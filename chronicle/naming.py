@@ -55,6 +55,8 @@ def project(text: str, others: Iterable[str] = ()) -> str:
     folders = _folders()
     for name in others:
         folders[name]
+    if not text:
+        raise library.NotFound("no project has an empty name" + _known(folders))
     if text in folders:
         return text
     if text == HERE or "/" in text or text.startswith("~"):

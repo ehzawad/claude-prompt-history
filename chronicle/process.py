@@ -46,7 +46,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     config = settings.load()
     found = discover()
     due = _due(found, config, wanted.force)
-    if wanted.project:
+    if wanted.project is not None:
         wanted = Wanted(naming.project(wanted.project, [session.project for session in found]), wanted.limit, wanted.force)
     most = _most_summaries(due, wanted)
     if dry_run:

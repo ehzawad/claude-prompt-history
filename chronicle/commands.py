@@ -14,7 +14,7 @@ from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress,
 # --- Looking ---
 
 def list_sessions(given: Namespace) -> int:
-    project = naming.project(given.project) if given.project else None
+    project = naming.project(given.project) if given.project is not None else None
     limit = None if given.all else given.limit
     count = listing.sessions(project, limit)
     if count == 0:
@@ -74,7 +74,7 @@ def search(given: Namespace) -> int:
     text = " ".join(f'"{word}"' if " " in word and '"' not in word else word for word in given.text)
     if not text.strip():
         raise library.NotFound("there is nothing to look for")
-    project = naming.project(given.project) if given.project else None
+    project = naming.project(given.project) if given.project is not None else None
     if found := listing.hits(text, project, given.full):
         say("\n" + wrap(f"{story.many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
         return OK
@@ -97,7 +97,7 @@ def record_and_summarize(given: Namespace) -> int:
 
 
 def write_story(given: Namespace) -> int:
-    project = naming.project(given.project or naming.HERE)
+    project = naming.project(naming.HERE if given.project is None else given.project)
     told = legacy.sessions(project) or any(one.summary.state in ("ok", "stale") for one in library.index(db.list_sessions, project))
     return _written(lambda: story.write(project), f"the story of {project}: one call, more for a long history" if told else "")
 
@@ -106,7 +106,7 @@ def write_insight(given: Namespace) -> int:
     if not library.index(db.list_sessions):
         say(_nothing_yet())
         return OK
-    project = naming.project(given.project) if given.project else None
+    project = naming.project(given.project) if given.project is not None else None
     return _written(lambda: insight.write(project), "observations on the charts: one call")
 
 

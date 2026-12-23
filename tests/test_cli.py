@@ -87,6 +87,7 @@ def test_h_only_prints_help(shell, name):
     (["delete", "--empty"], "name the sessions to delete"),
     (["delete", "abcd", "--prune", "--empty"], "name the sessions to delete"),
     (["search", ""], "there is nothing to look for"),
+    (["list", "--project", ""], "no project has an empty name"),
     (["config", "colour"], "unknown setting 'colour'; known: summaries, "),
     (["config", "effort", "huge"], "effort cannot be 'huge'"),
     (["config", "daily_cap", "-1"], "daily_cap"),
