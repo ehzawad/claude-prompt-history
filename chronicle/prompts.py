@@ -78,6 +78,9 @@ class Prover:
         self._rows = _Cache()
         self._messages = _Cache()
         self._recipes: dict[str, tuple[str, list[int]]] = {}
+        # Every place a message was written: the same words may be said twice.
+        self._places: dict[str, list[list[int]]] = {}
+        self._ends: dict[str, int] = {}
         self._units: list[_Unit] = []
         self._shapes: dict[str, dict] = {}
         self._requests: dict[str, tuple[_Chain, int]] = {}
@@ -104,6 +107,26 @@ class Prover:
                 result = "unresolved", "the request row has an unknown form"
             return str(row.get("id")), *result
         return None
+
+    def sent(self, request: dict) -> list[list[int] | None]:
+        """For each message this request added, the offsets of the rows it was made of, or None.
+
+        Only the unmasked transcript can tell, so it is asked right after `row(request)`.
+        """
+        self._hash_new_units()
+        tail, base = request.get("tail"), request.get("base")
+        end = self._ends.get(base, -1) if isinstance(base, str) else -1
+        found: list[list[int] | None] = []
+        for digest in tail if isinstance(tail, list) else ():
+            places = self._places.get(digest, ()) if isinstance(digest, str) else ()
+            place = next((place for place in places if place[0] > end), places[-1] if places else None)
+            if place:
+                end = max(end, place[-1])
+            elif isinstance(digest, str) and digest in self._recipes:
+                place = self._recipes[digest][1]
+            found.append(place)
+        self._ends[str(request.get("id"))] = end
+        return found
 
     # --- Messages ---
 
@@ -134,18 +157,21 @@ class Prover:
         del self._units[:-2]
 
     def _build(self, form: str, offsets: list[int]) -> bytes | None:
-        rows = []
-        for offset in offsets:
-            row = self._rows.get(offset)
-            rows.append(self._read_row(offset) if row is None else row)
         try:
+            rows = []
+            for offset in offsets:
+                row = self._rows.get(offset)
+                rows.append(self._read_row(offset) if row is None else row)
             message = _FORMS[form](rows)
             return None if message is None else canonical(message)
-        except (LookupError, TypeError, AttributeError, RecursionError):
+        except (LookupError, TypeError, AttributeError, RecursionError, OSError):
             return None
 
     def _keep(self, digest: str, message: bytes, recipe: tuple[str, list[int]]) -> None:
         self._recipes.setdefault(digest, recipe)
+        places = self._places.setdefault(digest, [])
+        if recipe[1] not in places:
+            places.append(recipe[1])
         self._messages.put(digest, message, len(message))
 
     def _message(self, digest: str) -> bytes:

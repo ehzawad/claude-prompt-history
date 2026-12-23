@@ -8,20 +8,24 @@ from tests.support import sessions
 from tests.support.sessions import call, image, text
 
 
-def prove(path):
-    """(result, why) of each request in a file."""
-    found = []
+def prove(path, sent=None):
+    """(result, why) of each request in a file; `sent` gets the rows of each message a request added."""
+    found, numbers = [], {}
     with open(path, "rb") as handle, open(path, "rb") as again:
         def read_row(offset):
             again.seek(offset)
             return rows.parse(again.readline().rstrip(b"\n"))[0]
 
         prover = Prover(read_row)
-        for start, _, line in rows.lines(handle, path.stat().st_size):
+        for number, (start, _, line) in enumerate(rows.lines(handle, path.stat().st_size), 1):
+            numbers[start] = number
             row, _ = rows.parse(line)
             proof = prover.row(row, start, len(line)) if isinstance(row, dict) else None
             if proof:
                 found.append(proof[1:])
+                places = prover.sent(row)
+                if sent is not None:
+                    sent.append([place and [numbers[offset] for offset in place] for place in places])
     return found
 
 
@@ -55,6 +59,34 @@ def test_every_shape_of_prompt_is_verified(tmp_path):
     transcripts = [p for p in session.home.projects.rglob("*.jsonl") if p.name != "journal.jsonl"]
     results = [result for path in transcripts for result in prove(path)]
     assert len(results) > 30 and set(results) == {("verified", "")}
+
+
+def test_each_message_sent_is_traced_to_its_rows(session):
+    main = session.main
+
+    def rows_of(*wanted):
+        return [number for number, row in enumerate(main.rows, 1) if any(row is one for one in wanted)]
+
+    first = main.prompt("Go on")
+    made = main.reply("Looking.", call("Bash", command="ls"), call("Bash", command="pwd"))
+    answer = main.rows[-3:]
+    results = [main.result(one, one.id) for one in reversed(made)]
+    note = main.reminder("Keep it short")
+    main.reply("Done.")
+    blob = next(row for row in main.rows if row["type"] == "api-request-blob")
+    done, again = main.rows[-1], main.prompt("Go on")
+    main.reply("Done.")
+    twice, third = main.rows[-1], main.prompt("Go on")
+    main.last = None
+    main.reply("All sent anew.")
+    sent = []
+    assert prove(main.path, sent) == [("verified", "")] * 4
+    assert note["uuid"] and sent == [
+        [rows_of(first)],
+        [rows_of(*answer), rows_of(*results), rows_of(blob)],
+        [rows_of(done), rows_of(again)],
+        [rows_of(first), rows_of(*answer), rows_of(*results), rows_of(blob), rows_of(done), rows_of(again),
+         rows_of(twice), rows_of(third)]]
 
 
 def test_a_changed_message_is_a_mismatch_and_a_missing_one_unresolved(session):
