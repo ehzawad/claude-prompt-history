@@ -358,6 +358,10 @@ class _Launchd:
         try:
             job = plistlib.loads(content)
         except Exception as error:  # expat's error is not a ValueError
+            # 0.12.x wrote "&" in a path as it is, which makes the file unreadable.
+            old = re.search(rb"<string>(/[^\n]+/chronicle)</string>\s*<string>daemon</string>", content)
+            if old:
+                return [old[1].decode(), "daemon"], {}
             raise ValueError(str(error)) from error
         return list(job["ProgramArguments"]), dict(job.get("EnvironmentVariables", {}))
 

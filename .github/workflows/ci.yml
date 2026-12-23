@@ -1,48 +1,118 @@
 name: CI
 
+# Everything a release has to pass. release.yml runs this file for a tag and
+# then publishes the very files it built and tested.
 on:
   pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    name: ${{ matrix.os }} / Python 3.14
+    name: Tests on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - macos-14
-          - ubuntu-22.04
+        os: [macos-15, ubuntu-22.04, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
           cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - name: Check the shell scripts
+        if: runner.os == 'Linux'
+        run: shellcheck install.sh packaging/build.sh
+      - name: Full test suite
+        run: python -m pytest -n auto
 
-      - name: Install test dependencies
-        run: python -m pip install -e ".[dev]"
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: darwin-arm64
+          # The oldest system the program runs on is the one it is built on.
+          - os: ubuntu-22.04
+            target: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install "pyinstaller==6.22.3"
+      - run: packaging/build.sh dist
+      - name: Leave the installer to one of the two builds
+        if: matrix.target != 'linux-x86_64'
+        run: rm dist/install.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: dist
+          if-no-files-found: error
 
-      - name: Validate Unix entry points
-        shell: bash
+  installed:
+    name: Install, upgrade, uninstall on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest, ubuntu-22.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CHRONICLE_TEST_RELEASE: ${{ github.workspace }}/release
+      CHRONICLE_TEST_OLD_RELEASE: ${{ github.workspace }}/old-release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python -m pip install pytest
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Fetch the last 0.12 release, to upgrade from
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bash -n install.sh
-          python -m compileall -q chronicle
-
-      - name: Check version consistency
-        shell: bash
+          gh release download v0.12.6 --repo "$GITHUB_REPOSITORY" --dir old-release
+          gh api "repos/$GITHUB_REPOSITORY/contents/install.sh?ref=v0.12.6" \
+            --header "Accept: application/vnd.github.raw" >old-release/install.sh
+      - name: In an empty home
+        run: python -m pytest -v tests/test_install_frozen.py
+      - name: With the real service manager
+        env:
+          CHRONICLE_TEST_REAL_SERVICE: "1"
         run: |
-          PYPROJECT=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          PACKAGE=$(python -c "import chronicle;print(chronicle.__version__)")
-          echo "pyproject=$PYPROJECT package=$PACKAGE"
-          test "$PYPROJECT" = "$PACKAGE"
-
-      - name: Run test suite
-        run: python -m pytest -q
+          if [ "$RUNNER_OS" = Linux ]; then sudo loginctl enable-linger "$USER"; fi
+          python -m pytest -v tests/test_install_frozen.py -k real_service
+      - name: On a system without Python, systemd or anything else
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --volume "$CHRONICLE_TEST_RELEASE:/release:ro" debian:13-slim bash -euxc '
+            apt-get update -qq && apt-get install -qq -y curl >/dev/null
+            version="$(sed -n "s/^RELEASE=\"\(.*\)\"$/\1/p" /release/install.sh)"
+            mkdir -p "/mirror/download/$version" && cp /release/* "/mirror/download/$version"
+            CHRONICLE_BASE_URL=file:///mirror bash /release/install.sh
+            ~/.local/bin/chronicle --version
+            echo yes | ~/.local/bin/chronicle uninstall --purge
+            test ! -e ~/.chronicle && test ! -e ~/.local/bin/chronicle'

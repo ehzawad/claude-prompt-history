@@ -46,9 +46,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--no-service", action="store_true")
     options = parser.parse_args(argv)
     new = Path(sys.executable).resolve().parent
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, _interrupt)
     try:
-        with _signals_raise():
-            install(new, with_service=not options.no_service)
+        install(new, with_service=not options.no_service)
     except (InstallError, service.ServiceError, OSError, subprocess.SubprocessError) as error:
         _report(f"ERROR: {error}", error)
         return 1
@@ -84,16 +85,20 @@ def install(new: Path, with_service: bool = True) -> None:
         _switch(hook_link(), "chronicle", undo)
         _check_command()
         service_note = _set_up_service(wanted, had_service, foreign_service)
+        _ignore_signals()
 
-    # From here on the new version is in use and nothing may fail the installation.
+    # The new version is in use now, so nothing below may fail the installation.
     say(f"\nChronicle {chronicle.__version__} is installed.")
     say(f"  command  {command_link()}")
     say(f"  data     {home}")
     say(f"  service  {service_note}")
-    for note in [_clean_hooks(), *_hints(upgrade_from_old)]:
-        if note:
-            say(f"\n{note}")
-    _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
+    try:
+        for note in [_clean_hooks(), *_hints(upgrade_from_old)]:
+            if note:
+                say(f"\n{note}")
+        _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
+    except OSError as error:
+        say(f"\nNot everything could be tidied up: {error}")
 
 
 def say(text: str, file=None) -> None:
@@ -165,8 +170,7 @@ def _undo_on_error() -> Iterator[list[Callable[[], None]]]:
     try:
         yield undo
     except BaseException as cause:
-        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(number, signal.SIG_IGN)
+        _ignore_signals()
         problems = []
         for step in reversed(undo):
             try:
@@ -178,14 +182,13 @@ def _undo_on_error() -> Iterator[list[Callable[[], None]]]:
         raise
 
 
-@contextlib.contextmanager
-def _signals_raise() -> Iterator[None]:
-    def stop(number, frame):
-        raise Interrupted
+def _interrupt(number, frame):
+    raise Interrupted
 
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, stop)
-    yield
+
+def _ignore_signals() -> None:
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_IGN)
 
 
 def _link_target(link: Path) -> str | None:

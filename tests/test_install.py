@@ -202,6 +202,18 @@ def test_upgrade_from_old_version(computers, platform):
     assert pc.hashes() == before
 
 
+def test_upgrade_from_a_service_file_the_old_version_broke(computers):
+    pc = computers("darwin", "First & Last")
+    pc.release("1.0.0")
+    pc.old_install()
+    os.kill(pc.service_pid(), signal.SIGKILL)
+    (pc.state / "job.json").unlink()
+    text = pc.service_file().read_text()
+    pc.service_file().write_text(text.replace("First &amp; Last", "First & Last"))
+    assert "service  on" in ok(pc.install())
+    assert pc.holder() == pc.service_pid() is not None
+
+
 def test_upgrade_from_old_foreground_mode(computers):
     pc = computers()
     pc.release("1.0.0")
@@ -237,6 +249,15 @@ def test_settings_that_cannot_be_edited(computers, spoil):
     event = json.dumps({"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x/y.jsonl"})
     result = pc.run(pc.hook, input=event)
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_unreadable_config_does_not_stop_the_update(computers):
+    pc = computers()
+    pc.release("1.0.0")
+    pc.old_install()
+    (pc.chronicle / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1"))
+    said = ok(pc.install())
+    assert "cannot read" in said and pc.holder() == pc.service_pid() is not None
 
 
 # --- Updates ---
