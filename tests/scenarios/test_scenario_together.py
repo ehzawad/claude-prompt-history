@@ -88,7 +88,7 @@ def test_nothing_of_a_deleted_session_stays(person):
     person.works("Mow the lawn", hours=48)
     person.claude_summarizes("All zanzibar beans are ready.")
     person("process", "--limit", 1)
-    person.claude_tells("The zanzibar bed.", session)
+    person.claude_tells("The zanzibar bed.", session.id)
     person("story", "garden")
     person.claude_observes("Mostly zanzibar beans.")
     person("insight")

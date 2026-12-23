@@ -17,6 +17,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -26,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import chronicle
-from tests.support.computer import REPO, TARGETS, Computer, script, wait_for
+from tests.support.computer import MANAGER, REPO, TARGETS, Computer, script, wait_for
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import Home, Session
 from tests.support.shell import _ANSWERS, Done, Shell
@@ -87,6 +88,8 @@ class Person(Shell):
         self.has_claude()
         self.signed_in()
         (self.computer.bin / "claude").unlink()
+        for manager in ("launchctl", "systemctl"):  # the real ones do not pass on which signals their caller ignores
+            script(self.computer.bin / manager, "import signal\n[signal.signal(number, signal.SIG_DFL) for number in (1, 2, 15)]\n" + MANAGER)
         self.computer.env |= {"PATH": f"{self.claude.bin}:{self.command.parent}:{self.computer.env['PATH']}",
                               "CLAUDE_CODE_TMPDIR": str(root / "tmp"), "TERM": "xterm"}
         self.env = self.computer.env
@@ -97,7 +100,7 @@ class Person(Shell):
         """Publish a release. The packed program is used for its own version, when nothing is changed in it."""
         directory = self.computer.releases / f"v{version}"
         if RELEASE and version == VERSION and not change:
-            directory.symlink_to(Path(RELEASE).resolve())
+            shutil.copytree(RELEASE, directory)
         else:
             name = f"chronicle-{TARGETS[PLATFORM]}"
             program = script(directory / "build" / name / "chronicle", _PROGRAM, REPO=str(REPO), VERSION=version, CHANGE=change)
@@ -174,9 +177,9 @@ class Person(Shell):
         self.claude.answer = {"title": text, "outcome": text, "what_happened": [text], "decisions": [
             {"what": text, "why": text, "alternatives": [text], "evidence": []}], "open_items": [text]}
 
-    def claude_tells(self, text: str, *sessions: Session) -> None:
-        """What `chronicle story` gets."""
-        cited = {"sessions": [session.id[:8] for session in sessions]}
+    def claude_tells(self, text: str, session: str) -> None:
+        """What `chronicle story` gets. The text rests on this session."""
+        cited = {"sessions": [session[:8]]}
         self.claude.answer = {
             "overview": text, "chapters": [{"title": text, "paragraphs": [{"text": text, **cited}]}],
             "turning_points": [{"what": text, "why": text, **cited}], "still_open": [{"what": text, **cited}]}

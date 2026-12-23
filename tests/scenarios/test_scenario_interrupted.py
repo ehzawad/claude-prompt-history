@@ -119,7 +119,7 @@ def test_kill_9_during_a_claude_call(person):
 def test_kill_9_while_another_file_is_written(person, words, place):
     session, file = person.works("Plant beans"), person.chronicle / place
     person("process")
-    person.claude_tells(LONG, session) if words[0] == "story" else person.claude_observes(LONG)
+    person.claude_tells(LONG, session.id) if words[0] == "story" else person.claude_observes(LONG)
     assert person(*words).code == 0
     whole = file.read_bytes()
     for _ in range(40):
@@ -139,11 +139,11 @@ def test_what_a_killed_command_had_begun_to_write_does_not_stay(person):
     person.claude_summarizes(LONG)
     assert killed_while_writing(person, "summary.json", person.stored(session), "process")
     assert person("process").code == 0
-    person.claude_tells(LONG, session)
+    person.claude_tells(LONG, session.id)
     (person.chronicle / "stories/-work-garden").mkdir(parents=True)
     assert killed_while_writing(person, "story.md", person.chronicle / "stories/-work-garden", "story", "garden")
     assert person("story", "garden").code == 0
-    assert person("process", "--force").code == 0
+    assert person("process", "--force", "--no-summaries").code == 0
     assert [str(path.relative_to(person.chronicle)) for path in person.chronicle.rglob(".*.tmp")] == []
 
 
