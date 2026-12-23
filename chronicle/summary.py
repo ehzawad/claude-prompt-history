@@ -83,28 +83,30 @@ to 15 points in "what_happened".
 _FIELDS = """\
 Write these fields:
 - "title": what the session was about, at most 10 words, concrete enough to find it again among hundreds.
-- "outcome": one paragraph of at most 80 words. First what the user wanted, then what exists or is known now, and \
+- "outcome": one paragraph of at most 70 words. First what the user wanted, then what exists or is known now, and \
 whether it was shown to work: say how it was checked, or that it was not. If it failed or was cut off, say so.
-- "what_happened": the course of the work in order, 3 to 8 points, fewer for a short session, each at most 35 words. \
+- "what_happened": the course of the work in order, 3 to 7 points, fewer for a short session, each at most 25 words. \
 A point is a stage: what was tried, what was found, what changed because of it. Tell the failures and changes of \
 direction that shaped the result. Leave out routine such as reading files.
 - "decisions": the choices that shaped the result and that somebody may question later, the weightiest first, at most \
-8 and usually fewer. A direction from the user counts; a request to do the work does not, and neither does a detail \
+6 and usually fewer. A direction from the user counts; a request to do the work does not, and neither does a detail \
 of little consequence. An empty list is fine.
-  - "what": the choice, and that the user made it if so.
-  - "why": the reason that the session itself gives, or null when it gives none. Never supply a reason of your own.
+  - "what": the choice in at most 20 words, and that the user made it if so.
+  - "why": the reason that the session itself gives, in at most 20 words, or null when it gives none. Never supply a \
+reason of your own.
   - "alternatives": the other options that the session shows were open when the choice was made; an empty list if it \
 shows none. What was offered later to repair or replace the choice is not one.
   - "evidence": one to three ids of entries whose own text shows this decision, copied exactly. Prefer the user's \
 words and Claude's explanation over tool calls.
 - "open_items": what the user would still have to do, decide or know at the end: requests not finished, failures left, \
-checks not made, questions without an answer. Not what was settled later, and no ideas of your own. An empty list is fine.
+checks not made, questions without an answer. The weightiest first, at most 6, each at most 20 words. Not what was \
+settled later, and no ideas of your own. An empty list is fine.
 
 Rules:
 - Say only what the session shows. Where it does not show something that matters, say that.
 - Do not state counts, dates, times, durations, tokens or cost of the session: a program adds them. Give another \
 number only if the reader needs it, exactly as it stands in the session.
-- Write plainly and briefly, in the language the user mostly wrote in. Name things concretely, with file names, \
+- Write plainly, in short whole sentences, in the language the user mostly wrote in. Name things concretely, with file names, \
 commands and code in backticks. Write "the user" and "Claude". Do not put ids anywhere but in "evidence".
 - Never repeat passwords, keys or private contact details.
 """
@@ -355,14 +357,17 @@ def _open_items(data: dict | None) -> Iterator[str]:
 
 
 def _decision(one: dict) -> str:
-    what = _prose(one["what"])
-    text = f"- **{what}{'' if what.endswith(('.', '!', '?')) else '.'}**"
+    text = f"- **{_sentence(one['what'])}**"
     if one["why"]:
-        text += f" {_prose(one['why'])}"
+        text += f" {_sentence(one['why'])}"
     if one["alternatives"]:
         text += f" Instead of: {'; '.join(map(_prose, one['alternatives']))}."
     links = ", ".join(f"[{name}](detail.html#{quote(name)})" for name in one["evidence"])
     return f"{text} ({links})" if links else text
+
+
+def _sentence(text: str) -> str:
+    return _prose(text) + ("" if text.endswith((".", "!", "?")) else ".")
 
 
 def _changed_files(facts: dict) -> Iterator[str]:

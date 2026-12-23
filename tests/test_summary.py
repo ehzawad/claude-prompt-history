@@ -87,7 +87,7 @@ def test_a_summary_is_written(home, capture, fake):
     assert (stored["model"], stored["effort"]) == ("claude-example-5", "medium") and stored["facts"]["calls"] == 29
     text = page(directory)
     parts = ["# Beans along the fence\n\nThe user wanted beans.", "| Facts | |", "\n## What happened\n\n- Claude checked",
-             "\n## Decisions\n\n- **Plant short rows, as the user asked.** The fence is short Instead of: Long rows.",
+             "\n## Decisions\n\n- **Plant short rows, as the user asked.** The fence is short. Instead of: Long rows.",
              "\n## Still open\n\n- Water the beans.\n", "Written by claude-example-5, effort medium, on "]
     places = [text.index(part) for part in parts]
     assert places == sorted(places)
