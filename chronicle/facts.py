@@ -190,7 +190,6 @@ def _missing(session: Session, steps: list[dict], calls: list[dict]) -> dict:
         "saved outputs that were cut": sum(one["file"] is not None and not one["complete"] for one in saved),
         "queued texts of unknown fate": sum(node.get("kind") == "queued, delivery unknown" for node in session.nodes),
         "agents without a transcript": sum(not agent.recorded for agent in session.agents),
-        "source files that are gone": sum(source["state"] == "gone" for source in session.sources),
         "commands whose changes to files are not known": sum(
             dig(call, "result", "notes", "bashEditDiff") == "unavailable" for call in calls),
         "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources),
