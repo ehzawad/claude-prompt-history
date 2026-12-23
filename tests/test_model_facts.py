@@ -125,6 +125,17 @@ def test_files_that_were_changed(home, out):
     assert files["/new"]["calls"] == [one["id"] for one in calls(session)][:2]
 
 
+def test_lines_that_claude_code_added_to_a_new_file_count(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    made, = main.reply(call("Write", file_path="/notes.md", content="one\ntwo\n"))
+    main.result(made, "File created successfully at: /notes.md", structured={
+        "type": "create", "filePath": "/notes.md", "content": "---\nkept: yes\n---\none\ntwo\n", "structuredPatch": [],
+        "originalFile": None, "memdirStamped": True})
+    file, = facts.compute(derive(home, out))["files"]
+    assert (file["state"], file["added"], file["removed"], file["exact"]) == ("created", 5, 0, True)
+
+
 def test_commits_and_pushes(home, out):
     found = shell(
         home, out,
@@ -185,6 +196,22 @@ def test_agents_workflows_and_everything_else(home, out):
     assert found["directories"] == ["/work/garden"]
     assert found["requests"] == {"verified": found["steps"]}
     assert found["missing"]["saved outputs that are gone"] == 1
+
+
+def test_every_title_and_permission_mode_is_told(home, out):
+    session = home.session()
+    main = session.main
+    main.prompt("Go")
+    for kind, name, value in (
+            ("ai-title", "aiTitle", "Planting"), ("ai-title", "aiTitle", "Planting beans"), ("custom-title", "customTitle", "Beans"),
+            ("ai-title", "aiTitle", "Planting beans"), ("custom-title", "customTitle", ""),
+            ("permission-mode", "permissionMode", "plan"), ("permission-mode", "permissionMode", "acceptEdits"),
+            ("permission-mode", "permissionMode", "plan")):
+        main.note(kind, **{name: value})
+    session.title("Garden")
+    found = facts.compute(derive(home, out))
+    assert (found["title"], found["other_titles"]) == ("Garden", ["Planting", "Planting beans", "Beans"])
+    assert found["permission_modes"] == ["default", "plan", "acceptEdits"]  # a prompt names its mode too
 
 
 def test_requests_that_claude_code_made_itself(home, out):

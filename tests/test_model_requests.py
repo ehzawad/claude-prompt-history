@@ -216,6 +216,47 @@ def test_two_texts_of_one_row_are_one_reference(home, out):
     assert added(session, of(session, "step")[0]) == of_each(session)[0]
 
 
+def tagged(content):
+    return f"<system-reminder>\n{content}\n</system-reminder>\n"
+
+
+def test_a_message_sent_in_two_blocks_is_one_reference(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    looked, = main.reply(call("Bash", command="ls"))
+    main.result(looked, "peas")
+    sent = [text(tagged("A neighbour can write to you")), text("The neighbour wrote: Hurry")]
+    main.linked("attachment", attachment={"type": "queued_command", "prompt": "Hurry", "origin": {"kind": "peer"}},
+                rendered=[{"content": sent}])
+    main.context[-1]["content"] += sent
+    main.reply("Fine.")
+    session = derive(home, out)
+    turns, _, steps = of_each(session)
+    assert added(session, of(session, "step")[1]) == [steps[0], next(calls(session))["id"], turns[1]]
+
+
+REMINDERS = ("Beds changed", "Dry", "One text\n</system-reminder>\nwith tags in it")
+
+
+@pytest.mark.parametrize("sent, expected", [
+    (tagged(REMINDERS[0]) + tagged(REMINDERS[1]), [0, 1]),
+    (f"{REMINDERS[0]}\n\n{tagged(REMINDERS[1])}{REMINDERS[0]}", [0, 1, 0]),
+    (tagged(REMINDERS[2]) + tagged(REMINDERS[0]), [2, 0]),
+    (tagged("Beds changed today"), None),
+    (tagged("Beds changed") + "and more", None),
+    ("<system-reminder>\nBeds changed", None),
+])
+def test_reminders_are_found_inside_their_tags(home, out, sent, expected):
+    main = home.session().main
+    for words in REMINDERS:
+        main.reminder(words)
+    main.context[:] = [{"role": "user", "content": [text(sent)]}]
+    main.reply("Fine.")
+    session = derive(home, out)
+    _, notices, _ = of_each(session)
+    assert added(session, of(session, "step")[0]) == ([sent] if expected is None else [notices[one] for one in expected])
+
+
 def test_a_prompt_repeated_after_a_compaction_is_the_new_one(home, out):
     main = home.session().main
     main.prompt("Go on")
@@ -244,6 +285,30 @@ def test_results_sent_together_with_text(home, out):
     step = of(session, "step")[1]
     assert added(session, step) == [
         of(session, "step")[0]["id"], "peas, but shortened", list(calls(session))[1]["id"], "Hurry"]
+
+
+def test_a_result_sent_in_another_form_names_its_call(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    page, shot, emptied = main.reply(call("Browse", url="garden"), call("Read", file_path="plan.png"), call("Bash", command="ls"))
+    main.result(page, [text("A page"), text("A hint")])
+    main.result(shot, [image(), text("wilted")], error=True)
+    main.result(emptied, "peas")
+    first, second, third = main.context[-1]["content"]
+    del first["content"][1]
+    second["content"][1]["text"] = "fresh"
+    third["content"] = []
+    main.context[-1]["content"].append({"type": "tool_result", "tool_use_id": "toolu_elsewhere", "content": "From afar"})
+    main.reply("Seen.")
+    session = derive(home, out)
+    page, shot, emptied = (one["id"] for one in calls(session))
+    step, seen, picture, fresh, nothing, afar = of(session, "step")[1]["request"]["added"]
+    assert "ref" in step
+    assert seen == {"text": "A page", "answers": page, "error": False}
+    assert (picture["media"], picture["answers"], picture["error"]) == ("image/png", shot, True)
+    assert fresh == {"text": "fresh", "answers": shot, "error": True}
+    assert nothing == {"text": "", "answers": emptied, "error": False}
+    assert afar == {"text": "From afar", "answers": "toolu_elsewhere", "error": False}
 
 
 def test_an_image_that_only_a_request_has_is_a_file(home, out):

@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from chronicle import facts
 from chronicle.branches import Link, rewound
 from tests.support import sessions
 from tests.support.models import calls, derive, named, of, said
@@ -125,6 +126,18 @@ def test_text_that_no_one_said_is_a_notice(home, out):
         "meta", "skill", "interrupted", "notification, not sent", "edited_text_file", "away_summary", "brand-new-row"]
     assert "kept" in said(of(session, "notice")[-1])
     assert of(session, "turn") == []
+
+
+def test_the_tools_that_a_command_allowed_are_a_notice(home, out):
+    main = home.session().main
+    main.command("/water")
+    main.linked("attachment", attachment={"type": "command_permissions", "allowedTools": ["Bash(hose *)"],
+                                          "disallowedTools": ["Write"]})
+    main.linked("attachment", attachment={"type": "command_permissions", "allowedTools": []})
+    session = derive(home, out)
+    notice, = of(session, "notice")
+    assert notice["kind"] == "command_permissions"
+    assert json.loads(said(notice)) == {"allowedTools": ["Bash(hose *)"], "disallowedTools": ["Write"]}
 
 
 # --- Steps ---
@@ -316,6 +329,26 @@ def test_output_of_a_background_command(home, out):
     assert saved[1] == {"file": None, "bytes": None, "complete": False}
     assert [(notice["kind"], said(notice)) for notice in of(session, "notice", "files")] == [
         ("background output", "nobody asked\n")]
+
+
+def test_output_of_a_monitor(home, out):
+    session = home.session()
+    session.main.prompt("Watch")
+    kept, lost, socket, refused, task = session.main.reply(
+        call("Monitor", command="tail -f log"), call("Monitor", command="tail -f old"),
+        call("Monitor", ws={"url": "wss://example.invalid"}), call("Monitor", command="tail"), call("TaskUpdate", taskId="1"))
+    for made, name in ((kept, "b1"), (lost, "b2"), (socket, "b3")):
+        session.main.result(made, f"Monitor started (task {name}, timeout 60000ms).",
+                            structured={"taskId": name, "timeoutMs": 60000, "persistent": False})
+    session.main.result(refused, "No", error=True, structured={})
+    session.main.result(task, "Updated", structured={"success": True, "taskId": "1"})
+    session.task_output("b1", "a drop\n")
+    session = derive(home, out)
+    kept, *others = (one["result"]["saved"] for one in calls(session))
+    assert said(named(session, kept["file"])) == "a drop\n"
+    # A socket has no command whose output a file could hold.
+    assert others == [{"file": None, "bytes": None, "complete": False}, None, None, None]
+    assert facts.compute(session)["missing"]["saved outputs that are gone"] == 1
 
 
 def test_an_output_that_was_replaced_keeps_its_old_text(home, out):

@@ -55,6 +55,8 @@ class Thread:
 class State:
     """What Claude Code noted about the session as a whole."""
     title: str | None = None
+    other_titles: list[str] = field(default_factory=list)  # that it had before, or that lost against this one
+    permission_modes: list[str] = field(default_factory=list)
     started: str | None = None
     ended: str | None = None
     directories: list[str] = field(default_factory=list)
@@ -124,6 +126,7 @@ def derive(record: Record) -> Session:
     threads += [Thread(agent.id, _in_order(transcripts[agent.id])) for agent in agents if agent.recorded]
     threads += [Thread(MODEL_CALLS, _in_order(own)), Thread(FILES, _other_files(record, events, kinds, shared))]
     _find_scripts(workflows, record, events, kinds, shared, threads[-1].nodes)
+    _find_outputs(workflows, record, shared, threads[-1].nodes)
     threads[1:] = [thread for thread in threads[1:] if thread.nodes]
     header = record.header
     session = Session(
@@ -288,6 +291,14 @@ def _find_scripts(workflows: list[Workflow], record: Record, events: dict[int, l
                 nodes.append(flow.script)
 
 
+def _find_outputs(workflows: list[Workflow], record: Record, shared: Shared, nodes: list[dict]) -> None:
+    """Link each workflow with the output file of its task."""
+    newest = {node["src"][0][0]: node for node in nodes}
+    for flow in workflows:
+        index = shared.saved.get(f"tasks/{flow.task_id}.output")
+        flow.output = None if index is None else newest.get(record.sources[index]["path"])
+
+
 def _file_node(record: Record, shared: Shared, index: int, event: Event, kind: str, parts: list[dict]) -> dict:
     return {"t": "notice", "id": shared.file_id(index), "thread": FILES, "kind": _FILE_KINDS.get(kind, "file"),
             "at": None, "branch": "old" if event.old else "live", "src": [[record.sources[index]["path"], event.n]],
@@ -295,8 +306,8 @@ def _file_node(record: Record, shared: Shared, index: int, event: Event, kind: s
 
 
 def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]]) -> State:
-    state, last, times = State(), {}, []
-    seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}}
+    state, last, times, titles = State(), {}, [], {}
+    seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}, "permissionMode": {}}
     pulls: dict[str, dict] = {}
     for index in kinds["main"]:
         for row in (event.row for event in events[index] if isinstance(event.row, dict)):
@@ -308,6 +319,7 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
             kind = row.get("type")
             if kind in ("custom-title", "ai-title", "cost-state"):
                 last[kind] = row
+                titles[string(row.get("customTitle") or row.get("aiTitle"))] = None
             elif kind == "pr-link" and string(row.get("prUrl")):
                 pulls[row["prUrl"]] = {"url": row["prUrl"], "number": row.get("prNumber"),
                                        "repository": row.get("prRepository"), "at": row.get("timestamp")}
@@ -316,8 +328,10 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     named = [string(dig(event.row, "customTitle")) for index in kinds["title"] for event in events[index]]
     state.title = next(filter(None, (*reversed(named), string(dig(last.get("custom-title"), "customTitle")),
                                      string(dig(last.get("ai-title"), "aiTitle")))), None)
+    titles.update(dict.fromkeys(named))
+    state.other_titles = [title for title in titles if title not in ("", state.title)]
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
-    state.directories, state.branches, state.versions = (list(values) for values in seen.values())
+    state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
     state.cost = fields(last.get("cost-state"))
     state.pull_requests = list(pulls.values())
     return state
@@ -366,8 +380,8 @@ def _resolve(session: Session, shared: Shared) -> None:
         if "shape" in request:
             request["shape"] = name(request["shape"])
         for part in request.get("added", ()):
-            if "ref" in part:
-                part["ref"] = name(part["ref"])
+            for key in part.keys() & {"ref", "answers"}:
+                part[key] = name(part[key])
         for call in every_call(node):
             if saved := dig(call, "result", "saved"):
                 saved["file"] = name(saved["file"])
@@ -376,4 +390,5 @@ def _resolve(session: Session, shared: Shared) -> None:
         for run in agent.runs:
             run.call, run.notice = name(run.call), name(run.notice)
     for flow in session.workflows:
-        flow.calls, flow.script = [name(call) for call in flow.calls], name(flow.script)
+        flow.calls = [name(call) for call in flow.calls]
+        flow.script, flow.output = name(flow.script), name(flow.output)

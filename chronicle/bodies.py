@@ -1,6 +1,8 @@
 """Transcript values as plain data and as body parts.
 
-A body is a list of parts: {"text"}, {"file", "media", "bytes"} or {"ref": node id}.
+A body is a list of parts: {"text"}, {"file", "media", "bytes"} or {"ref": node id}. In what a
+request added, a part of a result that was sent in another form than the transcript has it
+also says "answers", the id of the call, and "error".
 Nothing here raises, whatever a damaged row holds.
 """
 from __future__ import annotations
@@ -11,7 +13,8 @@ from datetime import UTC, datetime
 
 from .record import File, Omitted
 
-_REMINDER = re.compile(r"\A\s*<system-reminder>\n?(.*?)\n?</system-reminder>\s*\Z", re.S)
+REMINDER_START, REMINDER_END = "<system-reminder>", "</system-reminder>"
+_REMINDER = re.compile(rf"\A\s*{REMINDER_START}\n?(.*?)\n?{REMINDER_END}\s*\Z", re.S)
 
 _LATEST = 253_402_300_800_000  # the year 10000 in epoch milliseconds
 

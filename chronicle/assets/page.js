@@ -254,7 +254,10 @@ function notice(node) {
     () => [...body(node.body), foot(node)]), node);
 }
 
-const filesSaid = parts => many((parts ?? []).filter(part => part.file).length, "file");
+function filesSaid(parts) {
+  const count = (parts ?? []).filter(part => part.file).length;
+  return count ? many(count, "file") : "(empty)";
+}
 
 // --- Steps ---
 
@@ -297,7 +300,7 @@ function aboutStep(node) {
     ]),
     request.params ? fold("plain", ["Parameters"], () => [values(request.params)]) : null,
     added.length ? h("div", {}, h("p", {class: "label"}, request.reset ? "The whole prompt" : "Added to the prompt since the request before"),
-      h("ol", {class: "added"}, added.map(part => h("li", {}, part.ref ? reference(part.ref) : body([part]))))) : null,
+      h("ol", {class: "added"}, added.map(part => h("li", {}, part.ref ? reference(part.ref) : sentAs(part))))) : null,
     foot(node));
 }
 
@@ -320,6 +323,14 @@ function reference(id) {
     if (said) made.replaceChildren(short(said().join(""), 140));
   }, () => {});
   return made;
+}
+
+// Text that a request holds and no node does; a result says which call it answers.
+function sentAs(part) {
+  const shown = part.text === "" ? ["(empty)"] : body([part]);
+  if (!part.answers) return shown;
+  const call = part.answers.startsWith("c-") ? reference(part.answers) : `Result of ${part.answers}`;
+  return [h("p", {class: "label"}, call, ", sent in another form", part.error ? ", as an error" : "", ":"), ...shown];
 }
 
 const first = parts => (parts ?? []).find(part => part.text)?.text ?? filesSaid(parts);
@@ -495,20 +506,26 @@ function card(id, about, row) {
 function aboutAgent(id, about) {
   const runs = about.runs ?? [];
   const reports = runs.filter(run => run.report?.length);
-  const parts = [reports.length ? fold("plain", [runs.length > 1 ? "What each run returned" : "What it returned"], () => reports.flatMap((run, number) => [
+  const parts = [reports.length ? fold("plain report", [runs.length > 1 ? "What each run returned" : "What it returned"], () => reports.flatMap((run, number) => [
     runs.length > 1 ? h("p", {class: "label"}, `Run ${runs.indexOf(run) + 1}: ${run.outcome} `, time(run.ended)) : null,
     ...body(run.report, text => h("div", {class: "text"}, prose(text))),
   ])) : null];
   if (id.startsWith("w-")) {
-    parts.push(about.result ? fold("plain", ["What it returned"], () => [isText(about.result) ? plainText(about.result) : values(about.result)]) : null);
-    const said = {summary: about.summary, error: about.error, phases: about.phases, arguments: about.arguments, logs: about.logs,
-      tokens: about.tokens, tool_calls: about.tool_calls};
-    const kept = Object.fromEntries(Object.entries(said).filter(([, value]) => Array.isArray(value) ? value.length : value));
-    if (Object.keys(kept).length || about.script) {
-      parts.push(fold("plain", ["Phases, input and log"], () => [values(kept), about.script ? h("p", {}, link(about.script, "Its script")) : null]));
+    parts.push(about.result ? fold("plain report", ["What it returned"], () => [isText(about.result) ? plainText(about.result) : values(about.result)]) : null);
+    const kept = ranWith(about);
+    if (Object.keys(kept).length || about.script || about.output) {
+      parts.push(fold("plain ran", ["Phases, input and log"], () => [values(kept), about.script ? h("p", {}, link(about.script, "Its script")) : null,
+        about.output ? h("p", {}, link(about.output, "Its output file")) : null]));
     }
   }
   return h("div", {class: "returned"}, parts);
+}
+
+// What a workflow was given and how it went, as far as that was recorded.
+function ranWith({summary, error, phases, arguments: given, logs, tokens, tool_calls}) {
+  const lines = Array.isArray(logs) ? logs.map(line => isText(line) ? line : JSON.stringify(line)).join("\n") : logs;
+  return Object.fromEntries(Object.entries({summary, error, phases, arguments: given, logs: lines, tokens, tool_calls})
+    .filter(([, value]) => Array.isArray(value) ? value.length : value));
 }
 
 function shape(node) {
@@ -641,8 +658,8 @@ async function reveal(id, seek) {
   if (target.matches(".fold")) await folds.get(target).open();
   if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();
   if (seek && seek.part) {
-    const hidden = target.matches(".step") ? target
-      : target.querySelector(seek.part === "sent" ? ":scope > .fold" : ":scope > .work, :scope > .returned .fold");
+    const hidden = target.matches(".step") ? target : target.querySelector({
+      sent: ":scope > .fold", report: ":scope > .returned > .report", ran: ":scope > .returned > .ran"}[seek.part] ?? ":scope > .work");
     if (hidden) await folds.get(hidden)?.open();
   }
   document.querySelectorAll(".here").forEach(one => one.classList.remove("here"));
@@ -769,12 +786,17 @@ function match(texts, kinds, query) {
 async function agentHits(query) {
   const {about} = await theIndex();
   return [...document.querySelectorAll("#agents li[id]")].flatMap(entry => {
-    const card = entry.querySelector(".card"), {runs, result, summary} = about[entry.id] ?? {};
-    const reports = (runs ?? []).flatMap(run => (run.report ?? []).map(part => part.text ?? ""));
+    const card = entry.querySelector(".card"), said = about[entry.id] ?? {};
+    const reports = (said.runs ?? []).flatMap(run => (run.report ?? []).map(part => part.text ?? ""));
     const kinds = card.querySelector(".state.bad") ? ["agent", "error"] : ["agent"];
-    const own = match([[...card.children].slice(0, 3).map(part => part.textContent).join(" ")], kinds, query);
-    const hit = own ?? match([...reports, summary ?? "", ...leaves(result)], kinds, query);
-    return hit ? [{...hit, id: entry.id, kinds, part: own ? null : "report", at: null, thread: entry.id}] : [];
+    const found = [
+      [null, [[...card.children].slice(0, 3).map(one => one.textContent).join(" ")]],
+      ["report", [...reports, ...leaves(said.result)]], ["ran", [...leaves(ranWith(said))]],
+    ].flatMap(([part, texts]) => {
+      const hit = match(texts, kinds, query);
+      return hit ? [{...hit, id: entry.id, kinds, part, at: null, thread: entry.id}] : [];
+    });
+    return query ? found : found.slice(0, 1);
   });
 }
 

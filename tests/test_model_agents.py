@@ -296,6 +296,21 @@ def test_a_workflow_links_to_the_script_it_ran(home, out):
         "workflow script", [[f"{session.project}/{session.id}/workflows/{runs[1].run_id}.json", 1]])
 
 
+def test_a_workflow_links_to_its_output_file(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    kept, _ = (session.workflow(name, ["beans"]) for name in ("sow", "water"))
+    session.task_output(kept.task_id, "half")
+    derive(home, out)
+    session.task_output(kept.task_id, "whole")
+    model = derive(home, out)
+    first, second = model.workflows
+    assert said(named(model, first.output)) == "whole"
+    assert named(model, first.output)["kind"] == "background output"
+    assert second.output is None
+    assert [said(one) for one in of(model, "notice", "files", kind="background output")] == ["half", "whole"]
+
+
 def test_a_workflow_known_only_by_its_files_is_reported(home, out):
     session = home.session()
     session.main.prompt("Go")

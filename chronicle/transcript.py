@@ -325,18 +325,27 @@ class Transcript:
         found: list[list[dict]] = []  # the parts of each block, the last block first
         for block in reversed(blocks(dig(message, "content"))):
             kind = block.get("type")
-            call = next(iter(self.calls.get(string(block.get("tool_use_id") or block.get("id")), ())), None)
             if kind == "text":
                 found.append(texts.find(string(block.get("text"))))
             elif kind == "tool_result":
-                same = call and call.answered and call.given == block.get("content")
-                found.append([{"ref": call.block}] if same else body(block.get("content")))
-            elif call and dig(message, "role") == "assistant":
-                return [{"ref": call.step}]
+                found.append(self._sent_result(block))
+            elif dig(message, "role") == "assistant" and (
+                    calls := self.calls.get(string(block.get("id") or block.get("tool_use_id")))):
+                return [{"ref": calls[0].step}]
             elif kind != "thinking" or block.get("thinking"):
                 found.append(body([block]))
         rest = {key: value for key, value in fields(message).items() if key not in ("role", "content")}
         return [part for parts in reversed(found) for part in parts] + ([{"text": dump(rest)}] if rest else [])
+
+    def _sent_result(self, block: dict) -> list[dict]:
+        """A result as a reference to its call, or as what was sent when the transcript has it in another form."""
+        name, content = string(block.get("tool_use_id")), block.get("content")
+        calls = self.calls.get(name, ())
+        for call in calls:
+            if call.answered and call.given == content:
+                return [{"ref": call.block}]
+        about = {"answers": calls[0].block if calls else name, "error": bool(block.get("is_error"))}
+        return [{**part, **about} for part in body(content) or [{"text": ""}]]
 
     # --- Replies ---
 
@@ -466,11 +475,11 @@ class Transcript:
         text, details = plain(call.given), call.details
         stated = string(details.get("persistedOutputPath"))
         match = _SAVED.search(stated and f"saved to {stated}" or text[:4000])
-        background, monitor = details.get("backgroundTaskId"), None if details.get("runId") else details.get("taskId")
-        if not details and dig(call.block["input"], "command"):
-            background, monitor = (next(iter(pattern.findall(text[-2000:])[-1:]), None)
-                                   for pattern in (_IN_BACKGROUND, _MONITOR))
-        task = background or monitor
+        command, watches = dig(call.block["input"], "command"), call.block["tool"] == "Monitor"
+        task = details.get("taskId" if watches else "backgroundTaskId")
+        if not details and command:
+            told = [*_IN_BACKGROUND.findall(text[-2000:])[-1:], *_MONITOR.findall(text[-2000:])[-1:]]
+            task = next(iter(told), None)
         source = self.shared.saved.get(f"tool-results/{match[1].rstrip('.')}") if match else None
         if source is None and task:
             source = self.shared.saved.get(f"tasks/{task}.output")
@@ -481,7 +490,8 @@ class Transcript:
             if len(kept) > len(text):
                 parts.append({"text": kept})
             return {"file": None, "bytes": details.get("persistedOutputSize"), "complete": False}
-        return {"file": None, "bytes": None, "complete": False} if background else None
+        # A monitor of a socket runs no command, so it may never have had such a file.
+        return {"file": None, "bytes": None, "complete": False} if task and (command or not watches) else None
 
     def _saved_file(self, source: int, event: Event) -> dict:
         line, output = self.shared.record.sources[source], self.shared.events[source][-1]

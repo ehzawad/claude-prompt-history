@@ -230,6 +230,57 @@ def test_search_finds_what_claude_was_sent_around_a_message(home, made):
     assert log == []
 
 
+def test_search_reaches_everything_an_agent_or_workflow_holds(home, made):
+    session = home.session()
+    main = session.main
+    main.prompt("Go")
+    helper, = main.reply(call("Agent", prompt="Weed", description="Weed beds"))
+    child = session.agent(helper)
+    child.reply("All is weeded.")
+    main.notification(child.agent_id, result="No thistle is left.", tool_use_id=helper.id)
+    flow = session.workflow("sow", ["beans"])
+    file = session.dir / "workflows" / f"{flow.run_id}.json"
+    file.write_text(json.dumps({**json.loads(file.read_text()), "logs": ["The first row", 'A mole ate the "second" row'],
+                                "error": "Out of seeds", "args": {"bed": "north wall"}, "summary": "Sows in rows",
+                                "phases": [{"title": "Dig", "detail": "Loosen the clay"}], "result": {"rows": ["carrots only, for the mole"]}}))
+    session.task_output(flow.task_id, "mole alarm")
+    model, address = made()
+    agent, workflow = f"a-{child.agent_id}", f"w-{flow.run_id}"
+    wanted = [(agent, "thistle"), (workflow, 'the "second" row'), (workflow, "out of seeds"), (workflow, "north wall"),
+              (workflow, "sows in rows"), (workflow, "loosen the clay"), (workflow, "carrots only")]
+    steps = []
+    for name, words in wanted:
+        steps += [*search(words, "Agents"), {"click": "#found a"}, {"until": shown(name)},
+                  {"until": "CSS.highlights.get('found')?.size"},
+                  {"run": "[...CSS.highlights.get('found')].map(String)[0].toLowerCase()"}, {"press": "Escape"}]
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *steps, *search("mole", "Agents"),
+                         {"open": f"{address}#{model.workflows[0].output}"},
+                         {"until": shown(model.workflows[0].output, "mole alarm")})
+    assert [results[place] for place in range(4, len(results) - 5, 8)] == ["1 result"] * len(wanted)
+    assert [results[place] for place in range(8, len(results) - 5, 8)] == [words for _, words in wanted]
+    assert results[-3] == "2 results"  # in what it returned and in its log
+    assert log == []
+
+
+def test_a_result_that_was_sent_in_another_form_says_so(home, made):
+    main = home.session().main
+    main.prompt("Look")
+    page, listed = main.reply(call("Browse", url="garden.invalid"), call("Bash", command="ls"))
+    main.result(page, [text("The page"), text("A hint")], error=True)
+    main.result(listed, "peas")
+    first, second = main.context[-1]["content"]
+    del first["content"][1]
+    second["content"] = []
+    main.reply("Seen.")
+    session, address = made()
+    name = of(session, "step")[1]["id"]
+    results, log = drive({"open": address}, {"run": OPEN_ALL}, {"run": f"""[...document.querySelectorAll(
+        '[id="{name}"] .added li')].map(one => one.innerText.replace(/\\s+/g, " "))"""})
+    assert results[2][1:] == [
+        "Result of Browse: garden.invalid, sent in another form, as an error: The page Copy", "Result of Bash: ls, sent in another form: (empty)"]
+    assert log == []
+
+
 def test_a_search_can_be_stopped_and_lists_a_kind(home, made, monkeypatch):
     monkeypatch.setattr(page, "SEGMENT_BYTES", 2000)
     main = home.session(requests=False).main

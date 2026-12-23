@@ -327,6 +327,17 @@ def test_the_index_knows_every_id(home, out):
     assert [run["report"][0]["text"] for run in known["about"][twice.id]["runs"]] == ["Beds are weeded.", "Path weeded."]
 
 
+def test_replaced_titles_and_permission_modes_stand_in_the_record(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    session.main.note("ai-title", aiTitle="Planting <beans>")
+    session.main.note("permission-mode", permissionMode="acceptEdits")
+    session.title("Garden")
+    text = render(derive(home, out), out)
+    assert "<dt>Other titles</dt><dd>Planting &lt;beans&gt;</dd>" in text
+    assert "<dt>Permission modes</dt><dd>default, acceptEdits</dd>" in text
+
+
 def test_models_are_named_in_the_facts(home, out):
     sessions.small(home)
     assert MODEL in Static(render(derive(home, out), out)).text

@@ -3,15 +3,17 @@
 Reminders and prompts often travel joined, or as a copy that names no row, and the same text may
 have been written many times. So the messages of a request are read from the last to the first:
 each text belongs to the latest row that is still free and that stands before the reply which
-follows the text in the request.
+follows the text in the request. Reminder tags around a text do not make it another one.
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 
-from .bodies import unwrapped
+from .bodies import REMINDER_END, REMINDER_START, unwrapped
 
 _KEY = 8  # characters that sort the known texts, so that few have to be compared
+_END = re.compile(re.escape(REMINDER_END))
 
 type Place = tuple[int, dict]  # the position of a row in its transcript, and the node it became
 
@@ -27,18 +29,22 @@ class Texts:
             self._places[text[:_KEY]].setdefault(text, []).append((position, node))
 
     def places(self, text: str, end: int) -> list[Place]:
-        return [place for place in self._places[text[:_KEY]][text] if place[0] < end]
+        return [place for place in self._places.get(text[:_KEY], {}).get(text, ()) if place[0] < end]
 
     def split(self, text: str, end: int) -> list[str] | None:
         """`text` as the texts of rows before `end`, one after the other; None when that is not all of it."""
         found, rest = [], text.strip()
         while rest:
-            known = [one for one, places in self._places.get(rest[:_KEY], {}).items()
-                     if rest.startswith(one) and places[0][0] < end]
+            known = [(len(one), one) for one in self._places.get(rest[:_KEY], ()) if rest.startswith(one)]
+            if rest.startswith(REMINDER_START):
+                known += [(close.end(), rest[len(REMINDER_START):close.start()].strip())
+                          for close in _END.finditer(rest)]
+            known = [(length, one) for length, one in known if self.places(one, end)]
             if not known:
                 return None
-            found.append(max(known, key=len))
-            rest = rest[len(found[-1]):].lstrip()
+            length, one = max(known)
+            found.append(one)
+            rest = rest[length:].lstrip()
         return found
 
 

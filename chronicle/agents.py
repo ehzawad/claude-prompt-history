@@ -73,6 +73,7 @@ class Workflow:
     agents: list[str] = field(default_factory=list)
     script: Ref = None  # the notice that holds it
     script_path: str | None = None
+    output: Ref = None  # the notice that holds the output file of its task
     arguments: object = None
     result: object = None
     error: str | None = None

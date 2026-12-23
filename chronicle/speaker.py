@@ -23,7 +23,7 @@ STATE = frozenset((
     "last-prompt", "mode", "permission-mode", "pr-link", "session-owner", "tools-used",
 ))
 STATE_ATTACHMENTS = frozenset((
-    "auto_mode", "command_permissions", "credential_org", "deferred_tools_record", "prompt_snapshot",
+    "auto_mode", "credential_org", "deferred_tools_record", "prompt_snapshot",
     "session_context", "thinking_drop",
 ))
 _ENVELOPE = frozenset((
@@ -103,7 +103,9 @@ def _attachment(row: dict, attachment: dict) -> Said:
         return Said("turn", origin, prompt)
     if isinstance(row.get("rendered"), list) and row["rendered"]:
         return Said("notice", kind, [block for item in row["rendered"] for block in blocks(dig(item, "content"))])
-    if kind in STATE_ATTACHMENTS:
+    if kind == "command_permissions":
+        attachment = {name: rules for name, rules in attachment.items() if name != "type" and rules}
+    if kind in STATE_ATTACHMENTS or not attachment:
         return Said("state", f"attachment/{kind}")
     return Said("notice", kind, [attachment])
 

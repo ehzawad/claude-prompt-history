@@ -44,10 +44,10 @@ def compute(session: Session) -> dict:
     calls = [call for step in steps for call in every_call(step)]
     state = session.state
     return {
-        "session": session.id, "project": session.project, "title": state.title,
+        "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
         "captured": session.captured_at, "directories": state.directories, "git_branches": state.branches,
-        "versions": state.versions,
+        "versions": state.versions, "permission_modes": state.permission_modes,
         "prompts": sum(turns[origin] for origin in PROMPTS), "turns": dict(turns.most_common()),
         "steps": len(steps), "unanswered": sum(step["usage"] is None and not step["blocks"] for step in steps),
         "compactions": turns["compaction"], "api_errors": sum(node.get("kind") == "API error" for node in live),
@@ -165,7 +165,9 @@ def _changed_lines(call: dict, details: dict, created: bool) -> tuple[int, int] 
     if patch := details.get("structuredPatch"):
         return _hunk_lines(patch)
     if call["tool"] == "Write":
-        return (len(string(dig(given, "content")).splitlines()), 0) if created else None
+        # Claude Code may add lines of its own while it writes a file.
+        written = string(details.get("content")) or string(dig(given, "content"))
+        return (len(written.splitlines()), 0) if created else None
     edits = dig(given, "edits") if call["tool"] == "MultiEdit" else [given]
     if call["tool"] == "NotebookEdit" or dig(given, "replace_all") or not isinstance(edits, list):
         return None
