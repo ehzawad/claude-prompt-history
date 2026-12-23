@@ -43,7 +43,7 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
         for path in _still_told(gone, old):
             say(wrap(f"Still tells of what you deleted: {path}"))
     if len(begun) < len(chosen):
-        say(f"Stopped. {many(len(chosen) - len(begun), 'session')} of the list above stay.")
+        say(f"Stopped. Not deleted: {many(len(chosen) - len(begun), 'session')}.")
         return INTERRUPTED
     return SOME_FAILED if problems else OK
 
