@@ -150,6 +150,11 @@ def temp_name(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
 
 
+def private(path: str, flags: int) -> int:
+    """An `open` opener whose new files only the owner can read."""
+    return os.open(path, flags, 0o600)
+
+
 def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:
     """Replace `path` with `data` in one step that survives a crash or power cut."""
     if isinstance(data, str):
@@ -158,8 +163,7 @@ def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:
         data = (data,)
     temp = temp_name(path)
     try:
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as out:
+        with open(temp, "xb", opener=private) as out:
             for part in data:
                 out.write(part)
             commit(out, temp, path)

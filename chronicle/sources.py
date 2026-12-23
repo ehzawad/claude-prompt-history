@@ -1,0 +1,240 @@
+"""Find sessions among Claude Code's files. Reads only; follows no symlink."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from . import paths
+
+STASH_NAME = "pending"
+
+_UUID = paths.SESSION_ID.pattern
+_MAIN = re.compile(rf"({_UUID})\.jsonl", re.I)
+_SET_ASIDE = re.compile(rf"({_UUID})(?:\.jsonl)?\.(orphaned|superseded)-.+", re.I)
+_BESIDE = re.compile(rf"({_UUID})\..+", re.I)
+
+# What a file under <project>/<session>/ is, by its path there. First match wins.
+_KINDS = [(re.compile(pattern), kind) for pattern, kind in (
+    (r"subagents/(?:.*/)?wf_[^/]+/(?:.*/)?agent-[^/]+\.jsonl", "workflow-agent"),
+    (r"subagents/(?:.*/)?agent-[^/]+\.jsonl", "agent"),
+    (r"subagents/(?:.*/)?agent-[^/]+\.meta\.json", "agent-meta"),
+    (r"subagents/(?:.*/)?wf_[^/]+/journal\.jsonl", "journal"),
+    (r"subagents/model-calls/calls\.jsonl\.record", "model-calls"),
+    (r"workflows/wf_[^/]+\.json", "workflow-run"),
+    (r"workflows/scripts/.+", "workflow-script"),
+    (r"tool-results/.+", "tool-result"),
+    (r"custom-title\.json", "title"),
+    (r"precompact\.json", "precompact"),
+)]
+
+ROW_KINDS = frozenset(("main", "orphaned", "superseded", "agent", "workflow-agent", "journal", "model-calls"))
+JSON_KINDS = frozenset(("agent-meta", "workflow-run", "title", "precompact"))
+
+
+@dataclass(frozen=True)
+class SourceFile:
+    path: Path
+    rel: str  # "<project>/<session>.jsonl", "<project>/<session>/..." or "tmp/<project>/<session>/tasks/..."
+    kind: str
+    size: int
+    mtime_ns: int
+    inode: int
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    project: str
+    files: tuple[SourceFile, ...]
+    root: Path
+    tasks: Path
+
+    @property
+    def mains(self) -> list[SourceFile]:
+        return [file for file in self.files if file.kind == "main"]
+
+    @property
+    def last_write_ns(self) -> int:
+        return max((file.mtime_ns for file in self.files), default=0)
+
+
+def discover(root: Path | None = None, tasks: Path | None = None, only: str | None = None) -> list[Session]:
+    """Every session under a Claude Code directory, with all files that belong to it.
+
+    `tasks` is where background commands write; `only` limits the result to one session id.
+    """
+    root, tasks = Path(root or paths.claude_root()), Path(tasks or paths.task_output_root())
+    found: dict[str, list[SourceFile]] = defaultdict(list)
+    beside: dict[str, list[SourceFile]] = defaultdict(list)
+    for project in _entries(root / "projects"):
+        if not project.is_dir(follow_symlinks=False) or paths.CALL_DIR_PREFIX in project.name:
+            continue
+        for entry in _entries(project.path):
+            if only is None or entry.name.lower().startswith(only.lower()):
+                _place(entry, project.name, found, beside)
+    sessions = []
+    for session_id, files in sorted(found.items()):
+        files += beside.get(session_id, ())
+        for project in {file.rel.split("/", 1)[0] for file in files}:
+            files += _task_outputs(tasks, project, session_id)
+        files.sort(key=_order)
+        newest = max(files, key=lambda file: (file.kind == "main", file.mtime_ns))
+        sessions.append(Session(session_id, _project(newest), tuple(files), root, tasks))
+    return sessions
+
+
+def refresh(session: Session) -> Session:
+    """The same session as it is on disk now."""
+    now = discover(session.root, session.tasks, only=session.id)
+    return now[0] if now else replace(session, files=())
+
+
+def fingerprint(session: Session) -> str:
+    """Changes whenever any file of the session does."""
+    state = sorted((f.rel, f.size, f.mtime_ns, f.inode) for f in session.files)
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def open_file(file: SourceFile):
+    """Open an inventoried file for reading, refusing anything that took its place."""
+    fd = os.open(file.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"not a regular file: {file.path}")
+    return os.fdopen(fd, "rb", buffering=1 << 20)
+
+
+# --- Background command output, which Claude Code deletes soon ---
+
+def stash(session: Session, out_dir: Path) -> int:
+    """Copy background command output into the session's directory; returns files copied.
+
+    Cheap enough for every scan of an active session. The next capture takes the
+    copies into the record and `clear_stash` removes them.
+    """
+    copied = 0
+    for file in session.files:
+        if file.kind != "task-output":
+            continue
+        target = out_dir / STASH_NAME / file.rel
+        try:
+            known = target.stat()
+            if (known.st_size, known.st_mtime_ns) == (file.size, file.mtime_ns):
+                continue
+        except FileNotFoundError:
+            pass
+        paths.make_dir(target.parent)
+        temp = paths.temp_name(target)
+        try:
+            with open_file(file) as source, open(temp, "xb", opener=paths.private) as copy:
+                shutil.copyfileobj(source, copy)
+                os.utime(temp, ns=(file.mtime_ns, file.mtime_ns))
+                paths.commit(copy, temp, target)
+            copied += 1
+        except FileNotFoundError:
+            pass
+        finally:
+            temp.unlink(missing_ok=True)
+    return copied
+
+
+def with_stash(session: Session, out_dir: Path) -> Session:
+    """Add stashed output whose original is gone."""
+    present = {file.rel for file in session.files}
+    base = out_dir / STASH_NAME
+    extra = [file for file in _walk(base, "", task_output=True) if file.rel not in present]
+    return replace(session, files=tuple(sorted((*session.files, *extra), key=_order))) if extra else session
+
+
+def clear_stash(out_dir: Path, captured: Iterable[SourceFile]) -> None:
+    """Remove stashed copies that are no newer than what was captured."""
+    base = out_dir / STASH_NAME
+    if not base.is_dir():
+        return
+    for file in captured:
+        copy = base / file.rel
+        if file.kind == "task-output" and copy.exists() and copy.stat().st_mtime_ns <= file.mtime_ns:
+            copy.unlink()
+    for directory, _, _ in os.walk(base, topdown=False):
+        try:
+            os.rmdir(directory)
+        except OSError:
+            pass
+
+
+# --- Inventory ---
+
+def _place(entry: os.DirEntry, project: str, found: dict, beside: dict) -> None:
+    if entry.is_dir(follow_symlinks=False):
+        if paths.is_session_id(entry.name):
+            files = list(_walk(Path(entry.path), f"{project}/{entry.name}"))
+            if files:
+                found[entry.name.lower()] += files
+        return
+    for pattern, target in ((_MAIN, found), (_SET_ASIDE, beside), (_BESIDE, beside)):
+        match = pattern.fullmatch(entry.name)
+        if match:
+            kind = "main" if pattern is _MAIN else match[2].lower() if pattern is _SET_ASIDE else "other"
+            files = _stat(Path(entry.path), f"{project}/{entry.name}", kind)
+            if files:
+                target[match[1].lower()] += files
+            return
+
+
+def _walk(directory: Path, rel: str, task_output: bool = False) -> Iterator[SourceFile]:
+    waiting = [(directory, "")]
+    while waiting:
+        current, inside = waiting.pop()
+        for entry in _entries(current):
+            path = f"{inside}{entry.name}"
+            if entry.is_dir(follow_symlinks=False):
+                waiting.append((entry.path, path + "/"))
+                continue
+            kind = "task-output" if task_output else _kind(path)
+            yield from _stat(Path(entry.path), f"{rel}/{path}" if rel else path, kind)
+
+
+def _task_outputs(tasks: Path, project: str, session_id: str) -> Iterator[SourceFile]:
+    for entry in _entries(tasks / project / session_id / "tasks"):
+        if entry.name.endswith(".output"):
+            yield from _stat(Path(entry.path), f"tmp/{project}/{session_id}/tasks/{entry.name}", "task-output")
+
+
+def _kind(inside: str) -> str:
+    return next((kind for pattern, kind in _KINDS if pattern.fullmatch(inside)), "other")
+
+
+def _stat(path: Path, rel: str, kind: str) -> list[SourceFile]:
+    """The file as a one-item list, or nothing if it is no regular file."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return []
+    if not stat.S_ISREG(info.st_mode):
+        return []
+    rel = rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    return [SourceFile(path, rel, kind, info.st_size, info.st_mtime_ns, info.st_ino)]
+
+
+def _entries(directory) -> list[os.DirEntry]:
+    try:
+        with os.scandir(directory) as entries:
+            return sorted(entries, key=lambda entry: entry.name)
+    except OSError:
+        return []
+
+
+def _order(file: SourceFile) -> tuple:
+    return file.kind != "main", file.kind not in ROW_KINDS, file.rel
+
+
+def _project(file: SourceFile) -> str:
+    return file.rel.split("/")[1 if file.rel.startswith("tmp/") else 0]
