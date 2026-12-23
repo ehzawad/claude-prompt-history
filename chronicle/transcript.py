@@ -5,6 +5,7 @@ A node's "turn", "ref" and saved "file" hold the node they point to until
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -36,6 +37,11 @@ class Shared:
     moved: dict[int, tuple[dict, dict]] = field(default_factory=dict)  # id() of a notice -> it and its new place
     rows: Counter = field(default_factory=Counter)  # what became of each row
     mains: list[Transcript] = field(default_factory=list)
+
+    def file_id(self, source: int) -> str:
+        """The same for every version of a file, also when the session moves to another project folder."""
+        path = self.record.sources[source]["path"]
+        return hashlib.sha256(path.partition(string(self.record.header.get("session")) or "/")[2].encode()).hexdigest()
 
 
 @dataclass
@@ -477,8 +483,9 @@ class Transcript:
             self.shared.outputs[source] = {}
         else:
             if source not in self.shared.outputs:
-                node = {"t": "notice", "id": output.h, "thread": self.thread, "kind": "saved output", "at": None,
-                        "branch": self._branch(event), "src": [[line["path"], output.n]], "body": body(output.row)}
+                node = {"t": "notice", "id": self.shared.file_id(source), "thread": self.thread, "kind": "saved output",
+                        "at": None, "branch": self._branch(event), "src": [[line["path"], output.n]],
+                        "body": body(output.row)}
                 self.shared.outputs[source] = node
                 self.nodes.append(node)
             place = self.shared.outputs[source]

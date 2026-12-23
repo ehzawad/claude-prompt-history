@@ -260,7 +260,7 @@ def _other_files(record: Record, events: dict[int, list[Event]], kinds: dict[str
                 row = event.row
                 parts = [{"text": dump(row)}] if isinstance(row, dict) else body(row) if isinstance(row, str) \
                     else [{"file": row.name, "media": row.media, "bytes": row.bytes}]
-                nodes.append({"t": "notice", "id": event.h, "thread": FILES, "kind": _FILE_KINDS.get(kind, "file"),
+                nodes.append({"t": "notice", "id": shared.file_id(index), "thread": FILES, "kind": _FILE_KINDS.get(kind, "file"),
                               "at": None, "branch": "old" if event.old else "live",
                               "src": [[record.sources[index]["path"], event.n]], "body": parts})
     return nodes
@@ -314,7 +314,7 @@ def _name_nodes(session: Session) -> None:
             if name not in taken or taken[name] == full:
                 break
         if name in taken:
-            place = "old" if node.get("branch") == "old" else f"in-{node.get('thread', '')[2:10] or 'main'}"
+            place = "old" if node.get("branch") == "old" else f"in-{node.get('thread', '').removeprefix('a-')[:8]}"
             name, number = (copy := f"{name}-{place}"), 1
             while name in taken:
                 number += 1

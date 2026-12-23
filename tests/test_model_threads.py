@@ -305,9 +305,12 @@ def test_an_output_that_was_replaced_keeps_its_old_text(home, out):
     session.main.prompt("Water")
     water, = session.main.reply(call("Bash", command="water"))
     session.main.result(water, "Running", structured={"backgroundTaskId": "b1"})
+    names = set()
     for output in ("dripping", "pouring"):
         session.task_output("b1", output)
         model = derive(home, out)
+        names |= {one["result"]["saved"]["file"] for one in calls(model)}
+    assert len(names) == 1
     made, = calls(model)
     assert said(named(model, made["result"]["saved"]["file"])) == "pouring"
     assert [(said(one), one["branch"]) for one in of(model, "notice", "files")] == [("dripping", "old")]
