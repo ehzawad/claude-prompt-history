@@ -189,3 +189,14 @@ def test_marks_that_point_nowhere_are_unresolved(session):
 def test_a_transcript_without_requests_has_nothing_to_prove(tmp_path):
     session = sessions.everything(sessions.Home(tmp_path), requests=False)
     assert prove(session.main.path) == []
+
+
+@pytest.mark.parametrize("odd", [[], {}, 5, None])
+def test_a_row_with_an_odd_id_does_no_harm(session, odd):
+    main = session.main
+    main.linked("assistant", message={"id": odd, "role": "assistant", "content": [text("Hm")]})
+    main.rows[-1]["uuid"] = odd
+    main.path.write_text(json.dumps(main.rows[-1]) + "\n")
+    main.prompt("Plant")
+    main.reply("Planted.")
+    assert prove(main.path) == [("verified", "")]

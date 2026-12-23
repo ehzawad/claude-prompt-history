@@ -140,11 +140,12 @@ class Prover:
         message_id = str(message.get("id")) if isinstance(message, dict) else ""
         # After a compaction the kept rows are written again under the same ids.
         unit = next((u for u in reversed(self._units) if u.message_id == message_id), None)
-        if unit is None or row.get("uuid") in unit.uuids:
+        uuid = str(row.get("uuid"))
+        if unit is None or uuid in unit.uuids:
             unit = _Unit(message_id)
             self._units.append(unit)
         unit.offsets.append(offset)
-        unit.uuids.add(row.get("uuid"))
+        unit.uuids.add(uuid)
 
     def _hash_new_units(self) -> None:
         for unit in self._units:
