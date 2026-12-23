@@ -1,0 +1,180 @@
+"""`chronicle process`: what it announces, what it does, what it says at the end, and its exit codes."""
+import fcntl
+import re
+import subprocess
+
+import pytest
+
+from tests.support.library import age
+from tests.support.shell import Shell
+
+
+@pytest.fixture
+def shell(tmp_path):
+    shell = Shell(tmp_path)
+    for name, hours in (("garden", 50), ("api", 40), ("shed", 30)):
+        shell.session(f"/work/{name}", f"Work on the {name}", hours=hours)
+    empty = shell.home.session(project="-work-empty")
+    empty.bookkeeping()
+    shell.settle(empty, "/work/empty", 20)
+    return shell
+
+
+def said(done) -> str:
+    return " ".join(done.out.split())
+
+
+def test_records_everything_then_summarizes_and_says_so(shell):
+    done = shell("process")
+    assert (done.code, done.err) == (0, "")
+    first, *rest = done.out.split("\nnew: ", 1)
+    assert " ".join(first.split()) == "Recording 4 sessions that are new or changed, then writing up to 4 summaries, one Claude call each."
+    assert "Recorded 4 sessions: 4 new." in done.out
+    assert "Writing 3 summaries with Claude (sonnet, effort medium): 3 Claude calls, more only if" in said(done)
+    assert len(re.findall(r"^summary ok: -work-\w+/[-0-9a-f]{36}: An invented sentence\.$", done.out, re.M)) == 3
+    assert done.out.endswith("Wrote 3 summaries with 3 Claude calls.\nSkipped 1 session in which nothing was asked or done.\n")
+    assert len(shell.claude.calls) == 3
+    again = shell("process")
+    assert again.code == 0 and "Every session is recorded already (4).\nEvery session has its summary.\n" in again.out
+    assert len(shell.claude.calls) == 3
+
+
+def test_the_newest_first_up_to_the_limit(shell):
+    done = shell("process", "--limit", 1)
+    assert "then writing up to 1 summary, one Claude call each." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
+    assert "summary ok: -work-shed/" in done.out
+    assert "Skipped 2 sessions without an up-to-date summary, to stay within the limit of 1. `chronicle process --all` writes them too" in said(done)
+    assert "Wrote 2 summaries with 2 Claude calls." in shell("process", "--all").out
+
+
+def test_ten_summaries_unless_told_otherwise(shell):
+    for hour in range(9):
+        shell.session("/work/many", hours=100 + hour)
+    assert "Wrote 10 summaries with 10 Claude calls." in shell("process").out
+    assert "limit of 10" not in shell("process").out
+
+
+def test_no_summaries_needs_no_claude(shell):
+    shell.without_claude()
+    done = shell("process", "--no-summaries")
+    assert done.code == 0 and "summar" not in done.out and done.out.endswith("Recorded 4 sessions: 4 new.\n")
+
+
+def test_without_claude_it_records_and_says_what_is_missing(shell):
+    shell.without_claude()
+    preview = shell("process", "--dry-run")
+    assert preview.code == 0 and "4 summaries could not be written, because Claude Code's `claude` command was not found" in said(preview)
+    done = shell("process")
+    assert done.code == 3 and "Recorded 4 sessions: 4 new." in done.out and "Claude call" not in done.out
+    assert "3 summaries could not be written, because Claude Code's `claude` command was not found. Install Claude Code or put" in said(done)
+    assert shell("process", "--no-summaries").code == 0
+
+
+@pytest.mark.parametrize("mode, code, says", [
+    ("signed_out", 3, "Claude Code's sign-in does not work (Not logged in · Please run /login). Sign in with `claude auth login`"),
+    ("limit", 3, "The usage limit of your Claude plan is reached (You've hit your session limit · resets 3:45pm). Try again after "),
+    ("bad_model", 3, "Claude cannot be used now: There's an issue with the selected model"),
+    ("offline", 1, "3 summaries could not be written: API Error: Unable to connect to API (ENOTFOUND)"),
+    ("refusal", 1, "3 summaries could not be written: API Error: Example 5 can't help with this."),
+    ("invalid", 1, "3 summaries could not be written: unusable answer"),
+    ("extra_usage", 0, "Note: the usage of your plan is used up, so calls are billed as extra usage now."),
+])
+def test_when_claude_cannot_help(shell, mode, code, says):
+    shell.claude.plan(mode)
+    done = shell("process")
+    assert done.code == code and says in said(done) and done.err == ""
+    assert "Recorded 4 sessions: 4 new." in done.out
+    if code == 3:
+        assert len(shell.claude.calls) <= 2 and "Left to write: 3 summaries. The same command goes on from there." in done.out
+    shell.claude.plan("ok")
+    after = shell("process")
+    if mode == "refusal":
+        assert after.code == 0 and "Skipped 3 sessions that Claude could not summarize before." in said(after)
+        after = shell("process", "--force")
+    assert after.code == 0 and ("Wrote 3 summaries" in after.out) == (mode != "extra_usage")
+
+
+def test_one_call_is_tried_during_a_limit(shell):
+    shell.claude.plan("limit")
+    shell("process")
+    before = len(shell.claude.calls)
+    done = shell("process")
+    assert done.code == 3 and "One call is tried all the same" in said(done) and "with 1 Claude call." in done.out
+    assert len(shell.claude.calls) == before + 1
+
+
+def test_gives_up_after_a_few_failures_in_a_row(shell):
+    for hour in range(8):
+        shell.session("/work/many", hours=100 + hour)
+    shell.claude.plan("offline")
+    done = shell("process", "--all")
+    assert done.code == 1 and len(shell.claude.calls) in (4, 5)
+    assert re.search(r"Left to write: [67] summaries\. The same command goes on from there\.", done.out)
+
+
+def test_dry_run_changes_nothing(shell):
+    done = shell("process", "--dry-run")
+    assert done.code == 0 and "Claude Code has 4 sessions here. 4 sessions would be recorded:" in done.out
+    assert len(re.findall(r"^  [0-9a-f]{8}  .{12}  -work-\w+ \(new\)$", done.out, re.M)) == 4
+    assert "Then up to 4 summaries would be written with Claude (sonnet, effort medium), one call each" in said(done)
+    assert not (shell.chronicle / "sessions").exists() and not shell.claude.calls
+    shell("process")
+    assert shell("process", "--dry-run").out.endswith("0 sessions would be recorded.\nNo summary would be written.\n")
+
+
+def test_what_goes_on_waits_unless_forced(shell):
+    shell("process")
+    shell.session("/work/now", "Work on this now", hours=0)
+    done = shell("process")
+    assert done.code == 0 and "Recorded 1 session: 1 new.\nNo summary to write.\nSkipped 1 session written to in the last 5 minutes" in done.out
+    assert "`chronicle process --force --limit 1` does not wait." in said(done)
+    assert "Wrote 1 summary" in shell("process", "--force", "--limit", 1).out
+
+
+def test_a_changed_session_gets_a_new_summary(shell):
+    session = shell.session("/work/yard", "Sweep the yard")
+    shell("process")
+    session.main.prompt("And the gate")
+    session.main.reply("Swept.")
+    age(shell.home, 7200)
+    assert " older " in [shell("process", "--no-summaries"), shell("list")][1].out
+    done = shell("process", "--project", "yard")
+    assert done.code == 0 and "Wrote 1 summary" in done.out
+
+
+def test_project_limits_the_summaries_only(shell):
+    done = shell("process", "--project", "api")
+    assert "Recorded 4 sessions" in done.out and "Wrote 1 summary" in done.out and "summary ok: -work-api/" in done.out
+    unknown = shell("process", "--project", "cellar")
+    assert unknown.code == 2 and "no project fits 'cellar'" in unknown.err
+
+
+def test_a_session_that_cannot_be_recorded(shell):
+    broken = shell.session("/work/broken")
+    broken.main.path.chmod(0)
+    done = shell("process")
+    broken.main.path.chmod(0o600)
+    assert done.code == 1 and re.search(rf"^(failed|incomplete): -work-broken/{broken.id}: .+", done.out, re.M)
+    assert "Wrote 3 summaries" in done.out
+
+
+def test_sessions_that_may_not_be_read_are_not_no_sessions(shell):
+    shell.home.projects.chmod(0)
+    done = shell("process")
+    shell.home.projects.chmod(0o700)
+    assert done.code == 1 and "the sessions of Claude Code cannot be read: this user may not open" in done.err
+
+
+def test_nothing_at_all(tmp_path):
+    done = Shell(tmp_path)("process")
+    assert done.code == 0 and "Claude Code has no sessions in" in done.out and "summar" not in done.out
+
+
+def test_waits_for_another_process_and_says_so(shell):
+    shell.chronicle.mkdir()
+    with open(shell.chronicle / "chronicle.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        process = shell.start("process", "--no-summaries", stdout=subprocess.PIPE)
+        lines = [process.stdout.readline() for _ in range(2)]
+        assert lines[1].startswith(b"Another Chronicle process, perhaps the background service, is recording.")
+    assert process.stdout.read().endswith(b"Recorded 4 sessions: 4 new.\n") and process.wait(10) == 0

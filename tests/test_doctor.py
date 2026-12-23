@@ -1,0 +1,157 @@
+"""`chronicle doctor`: one line for everything that can be wrong, and exit code 1 only when something is."""
+import json
+import re
+import sqlite3
+import time
+
+import pytest
+
+from chronicle import __version__
+from tests.support.shell import Shell
+
+
+@pytest.fixture
+def shell(tmp_path):
+    shell = Shell(tmp_path)
+    shell.session("/work/garden")
+    shell.session("/work/api", "Fix the uploader")
+    shell("process", "--no-summaries")
+    yield shell
+    shell.shut_down()
+
+
+def doctor(shell, *words, problems=(), **options):
+    """What the checks said, by their names. `problems` are those that must have found one."""
+    done = shell("doctor", "--json", *words, **options)
+    found = json.loads(done.out)
+    assert {one["name"] for one in found["checks"] if one["state"] == "problem"} == set(problems), found
+    assert done.code == (1 if problems else 0) and found["ok"] == (not problems) and done.err == ""
+    checks = {}
+    for one in found["checks"]:
+        checks[one["name"]] = f"{checks.get(one['name'], '')}{one['state']}: {one['text']}\n"
+    return checks
+
+
+def test_nothing_wrong(shell):
+    done = shell("doctor")
+    assert done.code == 0 and done.out.startswith(f"Chronicle {__version__}, data in {shell.chronicle}\n\n")
+    assert done.out.endswith("\nNo problem found.\n") and "PROBLEM" not in done.out
+    assert re.search(r"^ok +index +2 sessions recorded, 0 with an up-to-date summary$", done.out, re.M)
+    assert max(len(line) for line in done.lines if "/" not in line) <= 80
+    found = json.loads(shell("doctor", "--json").out)
+    assert (found["schema_version"], found["ok"], found["version"], found["home"]) == (2, True, __version__, str(shell.chronicle))
+    assert [one["name"] for one in found["checks"]] == ["settings", "index", "sessions", "disk", "service", "hooks", "claude", "login"]
+
+
+def test_before_anything_was_recorded(tmp_path):
+    checks = doctor(Shell(tmp_path))
+    assert checks["index"].startswith("ok: 0 sessions recorded") and "Claude Code" in checks["sessions"]
+
+
+def test_claude_is_a_problem_only_for_automatic_summaries(shell):
+    shell.signed_in(False)
+    assert checks_login(doctor(shell))
+    shell("config", "summaries", "on")
+    assert checks_login(doctor(shell, problems=["login"]))
+    shell.without_claude()
+    assert "command was not found" in doctor(shell, problems=["claude"])["claude"]
+    shell("config", "summaries", "off")
+    assert doctor(shell)["claude"].startswith("note: ")
+
+
+def checks_login(checks) -> bool:
+    return "Claude Code is not signed in" in checks["login"] and "`claude auth login`" in checks["login"]
+
+
+@pytest.mark.parametrize("body, check, says", [
+    ("echo '2.1.100 (Claude Code)'", "claude", "is version 2.1.100. Summaries need 2.1.205 or newer: run `claude update`."),
+    ("echo broken >&2; exit 1", "claude", "does not work: broken"),
+    ("[ \"$1\" = --version ] && echo 2.1.357 || echo what", "login", "`claude auth status` gave no answer: what"),
+])
+def test_a_claude_that_cannot_be_used(shell, body, check, says):
+    shell.claude.command.write_text(f"#!/bin/sh\n{body}\n")
+    assert says in doctor(shell)[check]
+
+
+def test_a_login_that_ends_soon(shell):
+    ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
+    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "loginExpiresAt": ends}))
+    assert re.search("note: signed in, but only until .+ `claude auth login` renews it.", doctor(shell)["login"])
+
+
+def test_cloud_providers_are_not_supported(shell):
+    checks = doctor(shell, env={"CLAUDE_CODE_USE_BEDROCK": "1"})
+    assert "note: CLAUDE_CODE_USE_BEDROCK is set. Summaries cannot use a cloud provider" in checks["claude"]
+
+
+def test_settings(shell):
+    shell("config", "effort", "high")
+    assert "effort changed, the others as they come" in doctor(shell)["settings"]
+    file = shell.chronicle / "config.json"
+    file.write_text("{oops")
+    assert f"cannot read {file}" in doctor(shell, problems=["settings"])["settings"]
+    file.write_text('{"effort": "huge"}')
+    assert f"The wrong value is in {file}." in doctor(shell, problems=["settings"])["settings"]
+
+
+def test_index(shell):
+    file = shell.chronicle / "chronicle.db"
+    file.write_bytes(b"not a database at all " * 500)
+    assert "note: was lost and is built again; 2 sessions recorded" in doctor(shell)["index"]
+    with sqlite3.connect(file) as conn:
+        conn.execute("PRAGMA user_version = 99999")
+    checks = doctor(shell, problems=["index"])
+    assert "was made by a newer Chronicle. Update Chronicle" in checks["index"] and "calls" not in checks
+
+
+def test_a_session_that_was_not_recorded(shell):
+    broken = shell.session("/work/broken")
+    broken.main.path.chmod(0)
+    shell("process", "--no-summaries")
+    checks = doctor(shell, problems=["index"])
+    broken.main.path.chmod(0o600)
+    assert f"session {broken.id} is not recorded completely" in checks["index"]
+
+
+def test_sessions_that_cannot_be_read(shell):
+    shell.home.projects.chmod(0)
+    checks = doctor(shell, problems=["sessions"])
+    shell.home.projects.chmod(0o700)
+    assert "cannot be read" in checks["sessions"]
+
+
+def test_service(shell):
+    assert doctor(shell)["service"].startswith("note: off")
+    shell("service", "on")
+    assert re.match(r"ok: on, process \d+", doctor(shell)["service"])
+    shell.shut_down()
+    (shell.manager / "job.json").unlink()
+    assert "`chronicle service on`" in doctor(shell, problems=["service"])["service"]
+
+
+def test_hooks(shell):
+    shell("config", "session_titles", "on")
+    checks = doctor(shell, problems=["hooks"])  # from source there is no chronicle-hook to start
+    assert "chronicle-hook" in checks["hooks"]
+    (shell.home.root / "settings.json").write_text("{oops")
+    assert "cannot read" in doctor(shell, problems=["hooks"])["hooks"]
+
+
+def test_pauses_of_claude(shell):
+    shell.claude.plan("limit")
+    shell("process")
+    assert re.search("note: calls to Claude wait until .+: You've hit your session limit", doctor(shell)["calls"])
+    shell("config", "summaries", "on")
+    assert "0 of at most 40 automatic Claude calls made today" in doctor(shell)["calls"]
+
+
+def test_verify_reads_every_record(shell):
+    assert "ok: 2 of 2 records complete and undamaged" in doctor(shell, "--verify")["records"]
+    record = next((shell.chronicle / "sessions/-work-api").glob("*/record.jsonl.gz"))
+    content = bytearray(record.read_bytes())
+    content[len(content) // 2] ^= 0xFF
+    record.chmod(0o600)
+    record.write_bytes(content)
+    checks = doctor(shell, "--verify", problems=["records"])
+    assert f"problem: -work-api/{record.parent.name}: " in checks["records"] and "1 of 2 records" in checks["records"]
+    assert "records" not in doctor(shell)

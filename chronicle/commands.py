@@ -1,0 +1,215 @@
+"""What each command does. It gets the parsed command line, prints, and returns the exit code."""
+from __future__ import annotations
+
+import webbrowser
+from argparse import Namespace
+from collections.abc import Callable
+from pathlib import Path
+
+from . import (claude_cli, db, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service, settings, story)
+from .claude_cli import Outcome
+from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, clean, is_terminal, say, warn, wrap
+
+
+# --- Looking ---
+
+def list_sessions(given: Namespace) -> int:
+    project = naming.project(given.project) if given.project else None
+    limit = None if given.all else given.limit
+    count = listing.sessions(project, limit)
+    if count == 0:
+        say(_nothing_yet())
+    elif limit is not None and count > limit:
+        say(f"\n{limit} of {count:,} sessions. `chronicle list --all` shows all of them.")
+    return OK
+
+
+def _nothing_yet() -> str:
+    there = len(process.discover())
+    if not there:
+        return wrap(f"Nothing is recorded yet, and Claude Code has no sessions in {paths.claude_root() / 'projects'}.")
+    if service.status().pid:
+        return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here, and the background service is "
+                    "recording them. Look again in a minute.")
+    return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here:") + (
+        "\n  chronicle process                  records them and summarizes the newest"
+        "\n  chronicle process --no-summaries   only records them, without using Claude")
+
+
+def show(given: Namespace) -> int:
+    session = naming.session(given.id)
+    if given.diff is not None:
+        other = naming.session(given.diff) if given.diff else None
+        if isinstance(session, legacy.Old) or isinstance(other, legacy.Old):
+            raise library.NotFound("Chronicle 0.12 kept no figures of its sessions that could be compared")
+        first, second = (session, other) if other else (listing.before(session), session)
+        say(listing.compared(first, second))
+    elif isinstance(session, legacy.Old):
+        say(f"Written by Chronicle 0.12: {session.path}\n\n{clean(legacy.text(session)).strip()}")
+    else:
+        say(listing.told(session))
+    return OK
+
+
+def open_page(given: Namespace) -> int:
+    session = naming.session(given.id)
+    if isinstance(session, legacy.Old):
+        raise library.LibraryError(f"Chronicle 0.12 made no page of this session. `chronicle show {given.id}` prints what it wrote.")
+    page = paths.sessions_dir() / session.project / session.id / paths.DETAIL_NAME
+    if not page.exists():
+        raise library.LibraryError(f"{page} is missing. `chronicle process --no-summaries` makes it again.")
+    return _browse(page)
+
+
+def _browse(page: Path) -> int:
+    if webbrowser.open(page.as_uri()):
+        say(f"Opened {page}")
+        return OK
+    warn(f"no browser could be started. The page is {page}")
+    return SOME_FAILED
+
+
+def search(given: Namespace) -> int:
+    # What the shell gives as one word was typed in quotes: these words stay together.
+    text = " ".join(f'"{word}"' if " " in word and '"' not in word else word for word in given.text)
+    if not text.strip():
+        raise library.NotFound("there is nothing to look for")
+    project = naming.project(given.project) if given.project else None
+    if found := listing.hits(text, project, given.full):
+        say("\n" + wrap(f"{story.many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
+        return OK
+    if not library.index(db.list_sessions):
+        say(_nothing_yet())
+        return OK
+    say(f"Nothing found for {text}.")
+    if len(given.text) == 1 and '"' in text:
+        say("Without the quotes, the words need not stand together.")
+    if not given.full:
+        say(wrap("`--full` also looks through what tools printed and what Claude noted for itself."))
+    return OK
+
+
+# --- Working ---
+
+def record_and_summarize(given: Namespace) -> int:
+    limit = 0 if given.no_summaries else None if given.all else given.limit
+    return process.run(process.Wanted(given.project, limit, given.force), given.dry_run)
+
+
+def write_story(given: Namespace) -> int:
+    project = naming.project(given.project or naming.HERE)
+    told = legacy.sessions(project) or any(one.summary.state in ("ok", "stale") for one in library.index(db.list_sessions, project))
+    return _written(lambda: story.write(project), f"the story of {project}: one call, more for a long history" if told else "")
+
+
+def write_insight(given: Namespace) -> int:
+    if not library.index(db.list_sessions):
+        say(_nothing_yet())
+        return OK
+    project = naming.project(given.project) if given.project else None
+    return _written(lambda: insight.write(project), "observations on the charts: one call")
+
+
+def _written(write: Callable[[], story.Written], wanted: str) -> int:
+    config = settings.load()
+    if wanted:  # else there is nothing yet that Claude could be asked about
+        say(wrap(f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}."))
+    with claude_cli.stop_on_signals(), Progress() as progress:
+        progress.show("Waiting for Claude")
+        done = write()
+    if done.outcome is Outcome.CANCELLED:
+        return INTERRUPTED
+    if done.message:
+        limited = process.after_the_limit() if done.outcome is Outcome.LIMIT else ""
+        say(wrap(f"{done.message[:1].upper()}{done.message[1:].rstrip('.')}. {done.hint} {limited}"))
+    if done.path is None:
+        return OK
+    say(f"{'Wrote' if done.outcome is Outcome.OK else 'What there is without that:'} {done.path}")
+    if done.path.suffix == ".html" and is_terminal():
+        _browse(done.path)
+    if done.outcome in (Outcome.LIMIT, Outcome.AUTH, Outcome.CONFIG):
+        return NEEDS_USER
+    return OK if done.outcome is Outcome.OK else SOME_FAILED
+
+
+def delete(given: Namespace) -> int:
+    if given.prune != given.empty or bool(given.ids) == given.prune:
+        warn("name the sessions to delete, or type `chronicle delete --prune --empty` for all in which nothing was asked or done")
+        return USAGE
+    return removing.delete(given.ids, all_empty=given.prune, sure=given.yes)
+
+
+# --- Setting up ---
+
+def switch_service(given: Namespace) -> int:
+    if given.state == "on":
+        try:
+            pid = service.turn_on()
+        except service.ManagerUnavailable as error:
+            raise service.ServiceError(f"{error}. `chronicle process` records sessions without the service") from error
+        say(wrap(f"The background service is on (process {pid}). It records sessions on this computer as they go quiet and starts "
+                 "again when you log in."))
+        _say_summaries()
+        return OK
+    if given.state == "off":
+        say("The background service is off. `chronicle process` records sessions." if service.turn_off() else
+            "The background service was not on.")
+        return OK
+    now, found = service.status(), service.problems()
+    if found:
+        for problem in found:
+            say(wrap(problem))
+        return SOME_FAILED
+    if now.pid:
+        say(f"The background service is on (process {now.pid})." if now.installed else f"The service is off, but a daemon runs (process {now.pid}).")
+        say(f"What it does is in {paths.daemon_log()}")
+    else:
+        say("The background service is off. `chronicle service on` turns it on.")
+    _say_summaries()
+    return OK
+
+
+def _say_summaries() -> None:
+    if not settings.load()["summaries"]:
+        say(wrap("Automatic summaries are off. `chronicle config summaries on` turns them on; they use your Claude plan."))
+        return
+    state = gate.status()
+    say(f"Automatic summaries are on: {state.automatic_today} of at most {state.daily_cap} Claude calls made today.")
+    for pause in state.pauses:
+        say(wrap(f"They wait until {listing.when(pause.until).strip()}: {pause.message.rstrip('.')}. {pause.hint}"))
+
+
+def configure(given: Namespace) -> int:
+    if given.key is None:
+        config = settings.load()
+        for name, setting in settings.SETTINGS.items():
+            say(wrap(setting.help, f"{name:16} {_shown(config[name]) or '(none)':10} "))
+        say(f"\n`chronicle config KEY VALUE` changes one. They are kept in {paths.config_file()}")
+        return OK
+    if given.value is None and given.key in settings.SETTINGS:
+        say(_shown(settings.load()[given.key]))
+        return OK
+    try:
+        value = settings.parse(given.key, given.value or "")
+    except settings.SettingsError as error:
+        warn(str(error))
+        return USAGE
+    settings.save(given.key, value)
+    say(f"{given.key} = {_shown(value) or '(none)'}")
+    if given.key == "session_titles":
+        try:
+            install_hooks.sync()
+        except install_hooks.HooksError as error:
+            raise install_hooks.HooksError(f"the setting is saved, but Claude Code's own settings could not be changed: {error}") from error
+        say(wrap(f"Claude Code sessions that start from now on {'get' if value else 'no longer get'} the titles of earlier ones."))
+    if given.key == "summaries" and value:
+        cap = settings.load()["daily_cap"]
+        say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {cap} Claude calls a day "
+                 "(`chronicle config daily_cap N`)."))
+        if not service.status().pid:
+            say("The service is off now: `chronicle service on` turns it on.")
+    return OK
+
+
+def _shown(value: object) -> str:
+    return ("on" if value else "off") if isinstance(value, bool) else ", ".join(value) if isinstance(value, list) else str(value)

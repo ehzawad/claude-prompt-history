@@ -1,0 +1,309 @@
+"""`chronicle process`: records every session that is new or changed, then summarizes the newest.
+
+A signal ends it between two sessions, or in the middle of a call to Claude, with everything
+stored so far intact.
+"""
+from __future__ import annotations
+
+import math
+import os
+from collections import Counter, defaultdict
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
+
+from . import claude_cli, db, gate, library, locks, naming, paths, settings, sources, summary
+from .claude_cli import Outcome
+from .listing import folder, has_content, when
+from .story import many
+from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, say, width, wrap
+
+NEWEST = 10  # sessions summarized when the user names no number
+AT_ONCE = 2  # calls to Claude
+GIVE_UP = 4  # after so many failures in a row, for example without a network
+_LONG = ", more only if a session is too long to be read at once"
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """What the user asked for."""
+    project: str | None = None
+    limit: int | None = NEWEST  # of summaries; None is all, 0 is none
+    force: bool = False
+
+
+@dataclass
+class Choice:
+    """The sessions to summarize now, and why the others are not among them."""
+    now: list[db.Stored]
+    later: int = 0     # beyond the limit
+    busy: int = 0      # still being written to
+    given_up: int = 0  # Claude cannot summarize them
+    empty: int = 0
+
+
+def run(wanted: Wanted, dry_run: bool = False) -> int:
+    """Do it and say how it went. Returns the exit code."""
+    config = settings.load()
+    found = discover()
+    due = _due(found, config, wanted.force)
+    if wanted.project:
+        wanted = Wanted(naming.project(wanted.project, [session.project for session in found]), wanted.limit, wanted.force)
+    most = _most_summaries(due, wanted)
+    if dry_run:
+        _preview(found, due, most, config)
+        return OK
+    if not found:
+        say(wrap(f"Claude Code has no sessions in {paths.claude_root() / 'projects'}."))
+        if not library.index(db.list_sessions):
+            return OK
+    if due:
+        then = f", then writing up to {_count(most)}, one Claude call each" if most and claude_cli.find_claude() else ""
+        say(wrap(f"Recording {many(len(due), 'session')} that {'is' if len(due) == 1 else 'are'} new or changed{then}."))
+    with claude_cli.stop_on_signals():
+        try:
+            scan = _capture(len(due), wanted)
+            if scan.stopped:
+                say(wrap("Stopped before everything was recorded. `chronicle process` goes on where it stopped."))
+                return INTERRUPTED
+            code = SOME_FAILED if any(result.error for result in scan.results) else OK
+            return max(code, _summaries(wanted, scan.busy, config)) if wanted.limit != 0 else code
+        except BrokenPipeError:
+            return INTERRUPTED  # whoever read the output has left
+
+
+def discover() -> list[sources.Session]:
+    """Claude Code's sessions, or an error when their folder cannot be read, which is not the same as none."""
+    projects = paths.claude_root() / "projects"
+    if projects.is_dir() and not os.access(projects, os.R_OK | os.X_OK):
+        raise library.LibraryError(f"the sessions of Claude Code cannot be read: this user may not open {projects}")
+    return sources.discover()
+
+
+# --- Recording ---
+
+def _due(found: list[sources.Session], config: dict, force: bool) -> list[sources.Session]:
+    """The sessions that a scan will look into, newest first."""
+    known, asides, removed = library.index(db.states), library.index(db.asides), set(library.removed())
+    due = []
+    for session in sorted(found, key=lambda session: -session.last_write_ns):
+        state, aside = known.get(session.id), asides.get(session.id)
+        if session.id in removed or any(part and part in session.project for part in config["skip_projects"]):
+            continue
+        made_by_chronicle = aside and not aside.tries
+        if force or not made_by_chronicle and (not state or state.open or state.fingerprint != sources.fingerprint(session)):
+            due.append(session)
+    return due
+
+
+def say_if_waiting() -> None:
+    """Explain the wait that follows when another process records or deletes just now."""
+    with locks.work_lock(wait=False) as free:
+        if not free:
+            say(wrap("Another Chronicle process, perhaps the background service, is recording. This one waits for it."))
+
+
+def _capture(expected: int, wanted: Wanted) -> library.Scan:
+    say_if_waiting()
+    with Progress() as progress:
+        done = 0
+
+        def tell(result: library.Result) -> None:
+            nonlocal done
+            done += 1
+            progress.show(_recording(done, expected))
+            if not is_terminal():
+                say(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else ""))
+
+        progress.show(_recording(0, expected))
+        scan = library.scan(force=wanted.force, on_result=tell)
+    states = Counter(result.status for result in scan.results)
+    if recorded := states.total() - states["failed"]:
+        say(f"Recorded {many(recorded, 'session')}: " + ", ".join(
+            f"{states[state]:,} {word}" for state, word in (("new", "new"), ("updated", "changed"), ("incomplete", "with gaps"))
+            if states[state]) + ".")
+    elif scan.found and not states and not scan.stopped:
+        say(f"Every session is recorded already ({scan.found:,}).")
+    if is_terminal():
+        for result in scan.results:
+            if result.error:
+                what = "Not recorded" if result.status == "failed" else "Recorded with a gap"
+                say(wrap(f"{what}: {result.project}/{result.id}: {result.error}"))
+    return scan
+
+
+def _recording(done: int, expected: int) -> str:
+    return f"Recording: {done} of {expected} done" if done < expected else "Recording: checking the rest"
+
+
+# --- Summaries ---
+
+def _choose(wanted: Wanted, busy: list[str]) -> Choice:
+    choice = Choice([])
+    states = None if wanted.force else ("none", "stale", "empty")
+    for session in library.index(db.list_sessions, wanted.project, states):
+        if not has_content(session):
+            choice.empty += 1
+        elif wanted.force:
+            choice.now.append(session)
+        elif session.id in busy:
+            choice.busy += 1
+        elif session.summary.retry_at == math.inf:
+            choice.given_up += 1
+        else:
+            choice.now.append(session)
+    if wanted.limit is not None:
+        choice.later = max(0, len(choice.now) - wanted.limit)
+        choice.now = choice.now[:wanted.limit]
+    return choice
+
+
+def _summaries(wanted: Wanted, busy: list[str], config: dict) -> int:
+    choice = _choose(wanted, busy)
+    if not choice.now:
+        say("No summary to write." if choice.busy or choice.given_up else "Every session has its summary.")
+        _say_skipped(choice, wanted)
+        return OK
+    if not claude_cli.find_claude():
+        _say_no_claude(len(choice.now))
+        return NEEDS_USER
+    say(wrap(f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}): "
+             f"{_calls(len(choice.now))}{_LONG}."))
+    _say_usage()
+    outcomes = _ask_for_all(choice.now, wanted.force)
+    return _report(choice, outcomes, wanted)
+
+
+def _ask_for_all(sessions: list[db.Stored], fresh: bool) -> dict[str, summary.Outcome]:
+    """How the summary of each session went, without those that were not begun because no call can work now."""
+    outcomes: dict[str, summary.Outcome] = {}
+    waiting = iter(sessions)
+    running: dict[Future, db.Stored] = {}
+    hopeless, failures = False, 0
+    with Progress() as progress, ThreadPoolExecutor(AT_ONCE) as pool:
+        try:
+            while True:
+                while len(running) < AT_ONCE and not hopeless and (session := next(waiting, None)):
+                    directory = paths.sessions_dir() / session.project / session.id
+                    running[pool.submit(library.summarize, directory, fresh=fresh)] = session
+                if not running:
+                    return outcomes
+                progress.show(f"Summaries: {len(outcomes)} of {len(sessions)} done",
+                              "now " + "; ".join(f"{folder(one)}: {one.title}" for one in running.values()))
+                for future in wait(running, timeout=0.2, return_when=FIRST_COMPLETED).done:
+                    session = running.pop(future)
+                    outcome = outcomes[session.id] = future.result()
+                    failures = failures + 1 if outcome.state == Outcome.TRANSIENT else 0
+                    hopeless |= outcome.stops_all or failures >= GIVE_UP or claude_cli.stopping()
+                    if not is_terminal():
+                        said = outcome.message or (outcome.data or {}).get("title", "")
+                        say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {said}" if said else ""))
+        except BaseException:
+            claude_cli.stop()  # or the pool would wait until Claude has answered
+            raise
+
+
+def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted) -> int:
+    states = Counter(outcome.state for outcome in outcomes.values())
+    stopped = next((outcome for outcome in outcomes.values() if outcome.stops_all), None)
+    left = len(choice.now) - sum(not outcome.stops_all for outcome in outcomes.values())
+    say(f"Wrote {_count(states['ok']) if states['ok'] else 'no summary'} with {_calls(sum(one.calls for one in outcomes.values()))}"
+        + (f"; {states['current']:,} needed no change" if states["current"] else "") + ".")
+    failed: dict[str, list[db.Stored]] = defaultdict(list)
+    for session in choice.now:
+        outcome = outcomes.get(session.id)
+        if outcome and not outcome.stops_all and outcome.state not in ("ok", "current", "empty", "deleted"):
+            failed[outcome.message].append(session)
+    for why, sessions in failed.items():
+        say(wrap(f"{_missing(len(sessions))}: {why}"))
+        for session in sessions:
+            say(f"  {session.id[:8]}  " + cut(f"{folder(session)}: {session.title}", width() - 12))
+    if stopped and not claude_cli.stopping():
+        say(wrap(_why_stopped(stopped)))
+    if left:
+        say(wrap(f"{'Not begun or not finished' if claude_cli.stopping() else 'Left to write'}: {_count(left)}."
+                 + ("" if wanted.force else " The same command goes on from there.")))
+    _say_skipped(choice, wanted)
+    _say_usage(only_extra=True)
+    if claude_cli.stopping() or states[Outcome.CANCELLED]:
+        return INTERRUPTED
+    return NEEDS_USER if stopped else SOME_FAILED if failed else OK
+
+
+def _why_stopped(outcome: summary.Outcome) -> str:
+    """What the user has to know and do when no call to Claude can work now."""
+    said = outcome.message.rstrip(".")
+    if outcome.state == Outcome.LIMIT:
+        return f"The usage limit of your Claude plan is reached ({said}). {after_the_limit()}"
+    if outcome.state == Outcome.AUTH:
+        return f"Claude Code's sign-in does not work ({said}). {outcome.hint}"
+    return f"Claude cannot be used now: {said}. {outcome.hint}".strip()
+
+
+def after_the_limit() -> str:
+    ends = [pause.until for pause in gate.status().pauses if pause.kind == "limit"]
+    return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
+
+
+def _say_usage(only_extra: bool = False) -> None:
+    for pause in gate.status().pauses:
+        if pause.kind == "extra":
+            say(wrap("Note: the usage of your plan is used up, so calls are billed as extra usage now."))
+        elif pause.kind == "limit" and not only_extra:
+            say(wrap(f"The usage limit of your plan was reached before and ends {when(pause.until).strip()}. One call is tried "
+                     "all the same, in case that has changed."))
+
+
+def _say_skipped(choice: Choice, wanted: Wanted) -> None:
+    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "")
+    for count, why in (
+            (choice.busy, "written to in the last 5 minutes, because it may still go on. "
+                          f"`{command} --force --limit {choice.busy}` does not wait"),
+            (choice.given_up, "that Claude could not summarize before. `chronicle show ID` says why, `--force` tries again"),
+            (choice.empty, "in which nothing was asked or done"),
+            (choice.later, f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes "
+                           "them too, one Claude call each")):
+        if count:
+            say(wrap(f"Skipped {many(count, 'session')} {why}."))
+
+
+def _say_no_claude(summaries: int) -> None:
+    say(wrap(f"{_missing(summaries)}, because Claude Code's `claude` command was not found. Install Claude Code or put `claude` on "
+             "your PATH. `chronicle process --no-summaries` only records and does not need it."))
+
+
+def _count(summaries: int) -> str:
+    return f"{summaries:,} {'summary' if summaries == 1 else 'summaries'}"
+
+
+def _missing(count: int) -> str:
+    return f"{_count(count)} could not be written"
+
+
+def _calls(count: int) -> str:
+    return many(count, "Claude call")
+
+
+# --- Before it begins ---
+
+def _most_summaries(due: list[sources.Session], wanted: Wanted) -> int:
+    """How many summaries there can be at most: what is recorded only now may turn out to be empty."""
+    if wanted.limit == 0:
+        return 0
+    changed = {session.id for session in due if wanted.project in (None, session.project)}
+    lacking = {session.id for session in _choose(Wanted(wanted.project, None, wanted.force), []).now}
+    return min(len(changed | lacking), wanted.limit or math.inf)
+
+
+def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict) -> None:
+    known = {session.id: session for session in library.index(db.list_sessions)}
+    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be recorded"
+             + (":" if due else ".")))
+    for session in due:
+        stored = known.get(session.id)
+        begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "
+        say(begin + cut(f"{folder(stored)}: {stored.title}" if stored else f"{session.project} (new)", width() - len(begin)))
+    if most and not claude_cli.find_claude():
+        _say_no_claude(most)
+        return
+    say(wrap(f"Then up to {_count(most)} would be written with Claude ({config['model']}, effort {config['effort']}), "
+             f"one call each{_LONG}." if most else "No summary would be written."))

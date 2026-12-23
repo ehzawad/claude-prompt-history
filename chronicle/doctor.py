@@ -1,0 +1,209 @@
+"""`chronicle doctor`: looks at everything Chronicle depends on and says what is wrong and what to do.
+
+Nothing is repaired, except that a lost index is filled again from the stored sessions.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import time
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass
+
+from . import __version__, claude_cli, db, gate, install_hooks, library, paths, process, record, service, settings
+from .bodies import seconds
+from .listing import when
+from .story import many
+from .terminal import Progress, one_line, say, wrap
+
+OK, NOTE, PROBLEM = "ok", "note", "problem"
+
+LEAST_CLAUDE = (2, 1, 205)  # the first Claude Code with all options that a call uses
+LEAST_SPACE = 1_000_000_000
+LOGIN_ENDS_SOON = 7 * 86400
+_SHOWN = 10  # sessions with the same kind of problem
+
+_CLOUD = re.compile("CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)")
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    state: str  # OK, NOTE (worth knowing) or PROBLEM
+    text: str
+
+
+def run(as_json: bool = False, verify: bool = False) -> int:
+    """Print what was found. Returns 1 when there is a problem."""
+    checks = []
+    for part in (_settings, _index, _sessions, _space, _service, _hooks, _claude, _calls, *([_records] if verify else [])):
+        try:
+            checks += part()
+        except settings.SettingsError:
+            pass  # the check of the settings says so
+        except (OSError, sqlite3.Error, db.DatabaseTooNew, library.LibraryError) as error:
+            text = f"{paths.database()} cannot be used: {error}" if isinstance(error, sqlite3.Error) else str(error)
+            if text not in (one.text for one in checks):
+                checks.append(Check(part.__name__.strip("_"), PROBLEM, text))
+    checks = [Check(one.name, one.state, one_line(one.text)) for one in checks]
+    problems = sum(one.state == PROBLEM for one in checks)
+    if as_json:
+        say(json.dumps({"schema_version": 2, "ok": not problems, "version": __version__, "home": str(paths.home()),
+                        "checks": [asdict(one) for one in checks]}, ensure_ascii=False, indent=2))
+        return 1 if problems else 0
+    say(f"Chronicle {__version__}, data in {paths.home()}\n")
+    for one in checks:
+        say(wrap(one.text, f"{one.state.upper() if one.state == PROBLEM else one.state:8} {one.name:9} "))
+    say("\n" + (f"{many(problems, 'problem')} found." if problems else "No problem found."))
+    return 1 if problems else 0
+
+
+# --- Chronicle's own parts ---
+
+def _settings() -> Iterator[Check]:
+    try:
+        config = settings.load()
+    except settings.SettingsError as error:
+        yield Check("settings", PROBLEM, f"{unusable(error)} Until then nothing is recorded in the background.")
+        return
+    changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
+    yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
+
+
+def unusable(error: settings.SettingsError) -> str:
+    """What is wrong with the settings, and where they are."""
+    return f"{error}. Repair the file or delete it." if str(paths.config_file()) in str(error) else (
+        f"{error}. The wrong value is in {paths.config_file()}.")
+
+
+def _index() -> Iterator[Check]:
+    with db.connect() as conn:
+        lost, broken = db.needs_rebuild(conn), db.problems(conn)
+    if broken:
+        yield Check("index", PROBLEM, f"{paths.database()} is damaged ({broken[0]}). Delete it: it is built again from the stored sessions.")
+        return
+    stored = library.index(db.list_sessions)
+    summarized = sum(one.summary.state == "ok" for one in stored)
+    yield Check("index", NOTE if lost else OK, ("was lost and is built again; " if lost else "")
+                + f"{many(len(stored), 'session')} recorded, {summarized:,} with an up-to-date summary")
+    failed = [(session_id, aside.why) for session_id, aside in library.index(db.asides).items() if aside.tries]
+    for session_id, why in failed[:_SHOWN]:
+        yield Check("index", PROBLEM, f"session {session_id} is not recorded completely: {why}")
+    if len(failed) > _SHOWN:
+        yield Check("index", PROBLEM, f"{len(failed) - _SHOWN:,} more sessions are not recorded completely")
+
+
+def _sessions() -> Iterator[Check]:
+    projects = paths.claude_root() / "projects"
+    if not projects.is_dir():
+        yield Check("sessions", NOTE, f"{projects} does not exist. Claude Code makes it with its first session.")
+    else:
+        yield Check("sessions", OK, f"{many(len(process.discover()), 'session')} of Claude Code in {projects}")
+
+
+def _space() -> Iterator[Check]:
+    free = shutil.disk_usage(paths.home()).free
+    yield Check("disk", PROBLEM if free < LEAST_SPACE else OK, f"{free / 1e9:,.1f} GB free where Chronicle keeps its data")
+
+
+def _service() -> Iterator[Check]:
+    found, now = service.problems(), service.status()
+    yield from (Check("service", PROBLEM, text) for text in found)
+    if not found:
+        yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(
+            "service", NOTE, f"off, but a daemon runs (process {now.pid})" if now.pid else
+            "off: sessions are recorded only by `chronicle process`. `chronicle service on` turns it on.")
+
+
+def _hooks() -> Iterator[Check]:
+    found = install_hooks.problems()
+    yield from (Check("hooks", PROBLEM, text) for text in found)
+    if not found:
+        yield Check("hooks", OK, "Claude is shown the titles of recent sessions" if settings.load()["session_titles"] else "none needed")
+
+
+# --- Claude ---
+
+def _claude() -> Iterator[Check]:
+    """Only summaries, stories and observations need Claude, so it is a problem only if they are automatic."""
+    config = settings.load()
+    missing = PROBLEM if config["summaries"] else NOTE
+    if cloud := sorted(filter(_CLOUD.fullmatch, os.environ)):
+        yield Check("claude", NOTE, f"{cloud[0]} is set. Summaries cannot use a cloud provider, only a login to Claude. "
+                                    "Everything else works without one.")
+    claude = claude_cli.find_claude()
+    if not claude:
+        yield Check("claude", missing, "the `claude` command was not found. Summaries need it, recording does not.")
+        return
+    answer = _ask(claude, "--version", keys=config["api_key_billing"])
+    version = re.match(r"(\d+)\.(\d+)\.(\d+)", answer.stdout) if answer else None
+    if not version:
+        yield Check("claude", missing, f"{claude} does not work: {_reason(answer)}")
+        return
+    if tuple(map(int, version.groups())) < LEAST_CLAUDE:
+        yield Check("claude", missing, f"{claude} is version {version[0]}. Summaries need {'.'.join(map(str, LEAST_CLAUDE))} "
+                                       "or newer: run `claude update`.")
+        return
+    yield Check("claude", OK, f"{claude}, version {version[0]}")
+    yield _login(_ask(claude, "auth", "status", keys=config["api_key_billing"]), missing)
+
+
+def _login(answer: subprocess.CompletedProcess | None, missing: str) -> Check:
+    try:
+        state = json.loads(answer.stdout if answer else "")
+    except ValueError:
+        return Check("login", missing, f"`claude auth status` gave no answer: {_reason(answer)}")
+    if not isinstance(state, dict) or not state.get("loggedIn"):
+        return Check("login", missing, f"Claude Code is not signed in, which summaries need. {claude_cli.SIGN_IN}")
+    ends = seconds(state.get("loginExpiresAt"))
+    if ends and ends < time.time() + LOGIN_ENDS_SOON:
+        return Check("login", NOTE, f"signed in, but only until {when(ends).strip()}. `claude auth login` renews it.")
+    return Check("login", OK, f"signed in ({state.get('authMethod', 'unknown method')})")
+
+
+def _ask(claude: str, *arguments: str, keys: bool) -> subprocess.CompletedProcess | None:
+    """What `claude` answers where Chronicle calls it: without API keys unless `keys`. None if it hangs or cannot start."""
+    env = {name: value for name, value in os.environ.items()
+           if keys and name == "ANTHROPIC_API_KEY" or not name.startswith("ANTHROPIC_") and not _CLOUD.fullmatch(name)}
+    try:
+        return subprocess.run([claude, *arguments], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _reason(answer: subprocess.CompletedProcess | None) -> str:
+    if answer is None:
+        return "it could not be started or did not answer"
+    return (answer.stderr or answer.stdout).strip()[-300:] or f"exit code {answer.returncode}"
+
+
+def _calls() -> Iterator[Check]:
+    config, state = settings.load(), gate.status()
+    if config["summaries"]:
+        yield Check("calls", OK, f"{state.automatic_today} of at most {state.daily_cap} automatic Claude calls made today")
+    for pause in state.pauses:
+        if config["summaries"] or not pause.automatic_only:
+            yield Check("calls", PROBLEM if pause.hint else NOTE,
+                        f"{'automatic calls' if pause.automatic_only else 'calls'} to Claude wait until {when(pause.until).strip()}: "
+                        f"{pause.message.rstrip('.')}. {pause.hint}")
+
+
+# --- --verify ---
+
+def _records() -> Iterator[Check]:
+    known = {f"{state.project}/{session_id}" for session_id, state in library.index(db.states).items()}
+    stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
+              if paths.is_session_id(directory.name)}
+    damaged = 0
+    with Progress() as progress:
+        for number, name in enumerate(names := sorted(known | stored), 1):
+            progress.show(f"Checking record {number} of {len(names)}")
+            if problems := record.verify(paths.sessions_dir() / name):
+                damaged += 1
+                yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}")
+    yield Check("records", OK, f"{len(names) - damaged:,} of {many(len(names), 'record')} complete and undamaged")
