@@ -3,6 +3,8 @@ import json
 import math
 import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 
@@ -185,6 +187,25 @@ def test_a_removed_session_leaves_nothing_and_does_not_come_back(home):
     damage("missing")
     assert [row.id for row in rows()] == [other.id]
     assert b"heirloom" not in everything_under(paths.home())
+
+
+def test_what_a_killed_process_had_begun_to_write_goes_too(home):
+    session, other = sessions.small(home), sessions.small(home)
+    library.scan()
+    dead = subprocess.Popen([sys.executable, "-c", ""])
+    dead.wait()
+    places = [paths.home() / "config.json", paths.insight_page(), paths.story_file(session.project),
+              stored(other.id) / "summary.json", stored(other.id) / "files" / "x.png"]
+    begun = [paths.make_dir(place.parent) / f".{place.name}.{dead.pid}.abcd1234.tmp" for place in places]
+    ours = paths.temp_name(paths.insight_page())
+    for clean in (library.scan, lambda: library.remove([session.id])):
+        for path in (*begun, ours):
+            path.write_text("heirloom")
+        clean()
+        assert not any(path.exists() for path in begun) and ours.exists()
+    begun[0].write_text("heirloom")
+    library.scan(wait_for_quiet=True)
+    assert begun[0].exists()  # the background service looks once a day
 
 
 def test_an_empty_project_goes_with_its_last_session(home):

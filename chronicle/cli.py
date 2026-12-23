@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, naming, paths, process, record, removing,
+from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, naming, process, record, removing,
                service, settings, uninstall, update)
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, say, warn, wrap
 
@@ -222,7 +222,7 @@ def _run(words: list[str]) -> int:
         warn(str(error))
         return NEEDS_USER
     except sqlite3.Error as error:
-        warn(f"{paths.database()} cannot be used now: {error}")
+        warn(db.explain(error))
     except (OSError, library.LibraryError, service.ServiceError, record.Damaged) as error:
         warn(str(error))
     except Exception as error:

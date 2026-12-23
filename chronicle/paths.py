@@ -179,9 +179,9 @@ def commit(out, temp: Path, path: Path) -> None:
     sync_dir(path.parent)
 
 
-def remove_stale_temps(directory: Path) -> None:
-    """Delete temporary files left by a process that no longer runs."""
-    for temp in directory.glob(".*.tmp"):
+def remove_stale_temps(directory: Path, below: bool = False) -> None:
+    """Delete temporary files left by a process that no longer runs, with `below` also in the directories inside."""
+    for temp in (directory.rglob if below else directory.glob)(".*.tmp"):
         parts = temp.name.rsplit(".", 3)
         if len(parts) == 4 and parts[1].isdigit() and not _alive(int(parts[1])):
             temp.unlink(missing_ok=True)

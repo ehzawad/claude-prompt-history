@@ -215,6 +215,8 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
     try:
         known, asides, checked = index(_what_is_known)
         thorough = force or not wait_for_quiet or checked != _today()
+        if thorough:
+            _remove_stale_temps()
         _finish_removals(known, thorough, only)
         found = sources.discover(only=only)
         done.found = len(found)
@@ -381,6 +383,8 @@ def _index_capture(session: sources.Session, state: db.State | None, captured: p
 
 def said(error: Exception) -> str:
     """An error in one line. One that nobody expected also names its place in the code."""
+    if isinstance(error, sqlite3.OperationalError):
+        return db.explain(error)
     text = " ".join(str(error).split())
     if isinstance(error, (OSError, LibraryError, record.Damaged)):
         return text
@@ -482,6 +486,7 @@ def remove(ids: Iterable[str]) -> dict[str, str]:
     those that already have their marker.
     """
     problems = {}
+    _remove_stale_temps()
     for session_id in ids:
         with _working():
             try:
@@ -530,6 +535,14 @@ def _finish_removals(known: dict[str, db.State], thorough: bool, only: str | Non
         if only in (None, session_id):
             with _working(), contextlib.suppress(OSError):
                 _erase(session_id)
+
+
+def _remove_stale_temps() -> None:
+    """Delete what a killed process had begun to write. It may hold text of any session."""
+    with contextlib.suppress(OSError):
+        paths.remove_stale_temps(paths.home())
+        for directory in (paths.sessions_dir(), paths.stories_dir(), paths.deleted_dir()):
+            paths.remove_stale_temps(directory, below=True)
 
 
 def _erase(session_id: str) -> None:

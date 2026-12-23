@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
@@ -22,6 +23,7 @@ from . import locks, paths
 
 VERSION = 1
 BUSY_SECONDS = 20
+LEAST_SPACE = 1_000_000  # bytes; with less even reading fails, because SQLite makes files beside the database for it
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -337,6 +339,14 @@ def is_damage(error: sqlite3.DatabaseError) -> bool:
     """Whether the file is broken. connect() has replaced it by then, so the work can be done again."""
     code = getattr(error, "sqlite_errorcode", 0) & 0xFF
     return isinstance(error, _Damaged) or code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def explain(error: sqlite3.Error) -> str:
+    """What an error means for the user. SQLite names a full disk only when it fails late."""
+    with contextlib.suppress(OSError):
+        if shutil.disk_usage(paths.home()).free < LEAST_SPACE:
+            return f"the disk is full, so {paths.database()} cannot be used ({error}). Make room, then try again."
+    return f"{paths.database()} cannot be used now: {error}"
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:

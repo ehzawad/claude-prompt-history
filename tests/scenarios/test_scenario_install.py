@@ -62,6 +62,9 @@ def test_first_install_and_first_process(newcomer):
 def test_the_installer_names_the_command_that_turns_the_service_off(newcomer):
     """Section 13 of the specification asks for it."""
     assert "chronicle service off" in said(newcomer.installs("service"))
+    newcomer("config", "summaries", "on")
+    again = said(newcomer.runs_installer())
+    assert "chronicle service off" in again and "makes no Claude calls" not in again
 
 
 def test_first_process_without_the_service(person):

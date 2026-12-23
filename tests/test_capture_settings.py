@@ -70,8 +70,13 @@ def test_only_temporary_files_of_dead_processes_are_removed(home):
     own = paths.temp_name(directory / "record")
     for path in (stale, own, directory / ".hidden.tmp"):
         path.touch()
+    inside = paths.make_dir(directory / "inside") / stale.name
+    inside.touch()
     paths.remove_stale_temps(directory)
-    assert {p.name for p in directory.iterdir()} == {own.name, ".hidden.tmp"}
+    assert {p.name for p in directory.iterdir()} == {own.name, ".hidden.tmp", "inside"} and inside.exists()
+    paths.remove_stale_temps(directory, below=True)
+    assert own.exists() and not inside.exists()
+    paths.remove_stale_temps(directory / "missing", below=True)
 
 
 def test_defaults_without_a_file():

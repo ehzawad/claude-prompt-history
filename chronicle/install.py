@@ -31,6 +31,7 @@ import chronicle
 from . import install_hooks, paths, service, settings
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
+_TURN_OFF = "`chronicle service off` turns it off"
 
 
 class InstallError(RuntimeError):
@@ -239,8 +240,15 @@ def _set_up_service(wanted: bool, had_service: bool, foreign: bool) -> str:
             return (f"not available: {error}. `chronicle process` records sessions without it; "
                     "`chronicle service on` tries again")
         service.write_file(keep_environment=True)
-        return f"starts at your next login: {error}"
-    return f"on (process {pid}); it records sessions on this computer and makes no Claude calls by itself"
+        return f"starts at your next login: {error}. {_TURN_OFF}"
+    calls = "" if _automatic_summaries() else " and makes no Claude calls by itself"
+    return f"on (process {pid}); it records sessions on this computer{calls}. {_TURN_OFF}"
+
+
+def _automatic_summaries() -> bool:
+    with contextlib.suppress(settings.SettingsError):
+        return settings.load()["summaries"]
+    return False
 
 
 def _restore_service(saved: bytes | None, was_running: bool) -> None:

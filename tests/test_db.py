@@ -381,3 +381,13 @@ def test_work_lock():
             assert not second
     with locks.work_lock(wait=False) as held:
         assert held
+
+
+def test_a_full_disk_is_named(monkeypatch):
+    """SQLite says "unable to open database file" or "disk I/O error" instead."""
+    paths.make_dir(paths.home())
+    error = sqlite3.OperationalError("unable to open database file")
+    assert db.explain(error) == f"{paths.database()} cannot be used now: unable to open database file"
+    usage = db.shutil.disk_usage(paths.home())
+    monkeypatch.setattr(db.shutil, "disk_usage", lambda _: usage._replace(free=db.LEAST_SPACE - 1))
+    assert "the disk is full" in db.explain(error)
