@@ -16,6 +16,12 @@ const chrome = spawn(process.argv[2], [
   "--use-mock-keychain", "--password-store=basic", "--mute-audio", ...(process.env.CI ? ["--no-sandbox"] : []), "about:blank",
 ], {stdio: ["ignore", "ignore", "pipe"]});
 
+// Whoever started this may give up first, and Chrome must not outlive it.
+setTimeout(() => {
+  console.error("the steps took more than 60 seconds");
+  stop(1);
+}, 60000);
+
 function stop(code) {
   chrome.once("exit", () => {
     rmSync(profile, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});

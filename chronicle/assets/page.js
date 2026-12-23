@@ -359,22 +359,22 @@ function callRow(call) {
     document.getElementById(call.agent ?? call.workflow ?? "")?.querySelector(".state").cloneNode(true),
     state ? span(state === "no result" ? "state warn" : "state bad", state) : null,
     call.ms >= 1000 ? span("took", duration(call.ms)) : null,
-  ], () => callDetails(call));
+  ], () => callDetails(call, row));
   if (state === "failed" || state === "denied") {
     row.append(h("p", {class: "why"}, short(first(call.result?.body), 200)));
   }
   return named(row, call);
 }
 
-async function callDetails(call) {
+async function callDetails(call, row) {
   const {about} = await theIndex();
   const permission = call.permission && Object.entries(call.permission).map(([name, value]) => name === "decision" ? value : `${name}: ${value}`).join(", ");
   return [
     input(call.tool, call.input),
     call.wire ? fold("plain", ["The input as Claude wrote it, before Claude Code changed it"], () => [values(call.wire)]) : null,
     call.calls?.length ? h("div", {class: "nested"}, h("p", {class: "label"}, "Calls its code made"), call.calls.map(callRow)) : null,
-    call.agent ? card(call.agent, about) : null,
-    call.workflow ? card(call.workflow, about) : null,
+    call.agent ? card(call.agent, about, row) : null,
+    call.workflow ? card(call.workflow, about, row) : null,
     h("p", {class: "label"}, "Result"),
     ...result(call),
     foot({id: call.id, src: call.result?.src}, call.ms === null ? "time taken not recorded" : `took ${duration(call.ms)}`,
@@ -476,13 +476,17 @@ function copier(label, text) {
 // --- Agents and workflows ---
 
 // The card from the list of agents, shown where the agent was started.
-function card(id, about) {
+function card(id, about, row) {
   const entry = document.getElementById(id);
   if (!entry) return null;
+  // A fork holds a copy of the call that started it.
+  if (row.closest(`[data-agent="${CSS.escape(id)}"], [id="${CSS.escape(id)}"]`)) {
+    return h("p", {class: "quiet"}, "This call started the agent whose steps you are reading.");
+  }
   const own = entry.querySelector(":scope > .work");
   const copy = entry.querySelector(".card").cloneNode(true);
   copy.querySelector(".started")?.remove();
-  return h("div", {class: "agent"}, copy,
+  return h("div", {class: "agent", "data-agent": id}, copy,
     own ? newWork(own.dataset.thread, own.dataset.from, own.dataset.to, "", ...[...own.querySelector(".opener").childNodes].map(node => node.cloneNode(true))) : null,
     aboutAgent(id, about[id] ?? {}), entry.querySelector(":scope .agents") ? h("p", {}, link(id, "Its agents")) : null);
 }
@@ -894,7 +898,10 @@ async function toggleAll() {
   const runs = works.filter(one => one.closest("#conversation") && !one.classList.contains("about"));
   const opening = tools.all.textContent.startsWith("Open");
   tools.all.textContent = opening ? "Close all" : "Open all steps";
-  for (const run of runs) opening ? await folds.get(run).open() : folds.get(run).close();
+  for (const run of runs) {
+    if (!opening) folds.get(run).close();
+    else if (tools.all.textContent === "Close all") await folds.get(run).open();
+  }
 }
 
 function keyboard() {

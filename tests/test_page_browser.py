@@ -1,0 +1,388 @@
+"""detail.html in a real browser, opened from its file."""
+import json
+import re
+
+import pytest
+
+from chronicle import facts, page
+from chronicle.model import every_call
+from tests.browser.chrome import drive, needs_chrome
+from tests.support import sessions
+from tests.support.models import calls, derive, of
+from tests.support.sessions import call, image, png, text
+
+pytestmark = needs_chrome
+
+HOSTILE = '</script></title><img src=x onerror="alert(1)">\'"><svg/onload=alert(2)><a href=javascript:alert(3)>'
+
+# Opens everything that can be opened, until nothing closed is left.
+OPEN_ALL = """(async () => {
+  for (;;) {
+    document.querySelectorAll("details").forEach(one => { one.open = true; });
+    document.querySelectorAll("button.more").forEach(one => one.click());
+    const closed = [...document.querySelectorAll("main button[aria-expanded=false]")];
+    closed.forEach(one => one.click());
+    do await new Promise(later => setTimeout(later, 10)); while (document.querySelector("[aria-busy]"));
+    if (!closed.length) return document.querySelectorAll("*").length;
+  }
+})()"""
+STATUS = 'document.querySelector("[role=status]").textContent'
+
+
+def search(query, kind=""):
+    """Steps that search and wait for the answer, which the last step gives."""
+    chip = f"""[...document.querySelectorAll(".kinds button")].find(one => one.textContent === {json.dumps(kind)}).click()"""
+    return [
+        {"run": f"""(() => {{ document.querySelector("input[type=search]").value = {json.dumps(query)};
+          {chip if kind else 'document.querySelector("form").requestSubmit()'} }})()"""},
+        {"until": f"/result|Nothing/.test({STATUS})"}, {"run": STATUS}]
+
+
+def shown(name, inside=""):
+    """An expression that tells whether the place with this id is on the screen, marked, and holds a text."""
+    return f"""(() => {{ const here = document.querySelector(".here"); if (!here) return false;
+      const box = here.getBoundingClientRect(), bar = document.getElementById("tools").offsetHeight;
+      return (here.id || here.dataset.id) === {json.dumps(name)} && box.bottom > bar && box.top < innerHeight
+        && here.textContent.includes({json.dumps(inside)}) && !document.querySelector("[aria-busy]"); }})()"""
+
+
+@pytest.fixture
+def home(tmp_path):
+    return sessions.Home(tmp_path)
+
+
+@pytest.fixture
+def made(home, tmp_path):
+    """(session, address of its page) for the session written so far."""
+    def make():
+        session = derive(home, tmp_path / "out")
+        page.write(session, facts.compute(session), "ab" * 32, tmp_path / "out" / "detail.html")
+        return session, (tmp_path / "out" / "detail.html").as_uri()
+    return make
+
+
+def test_everything_opens_without_a_complaint(home, made):
+    sessions.everything(home)
+    session, address = made()
+    results, log = drive(
+        {"open": address}, {"run": OPEN_ALL}, {"run": "document.querySelector('main').textContent"},
+        {"run": """[...document.images].every(one => { one.loading = "eager"; return true; })"""},
+        {"until": "[...document.images].every(one => one.complete && one.naturalWidth > 0) && document.images.length"},
+        {"run": "document.querySelector('.all').click()"}, {"run": "document.querySelector('.all').click()"},
+        {"run": "new Promise(later => setTimeout(later, 100))"},
+        {"run": "document.querySelectorAll('#conversation .work:not(.about) > .inside').length"})
+    assert log == []
+    seen = results[2]
+    for node in session.nodes:
+        for part in (*node.get("body", ()), *node.get("blocks", ())):
+            assert part.get("text", "") in seen
+    for one in calls(session):
+        for part in (one["result"] or {}).get("body", ()):
+            assert part.get("text", "") in seen
+    assert results[4]["value"] >= 2
+    assert results[-1] == 0  # closing gives the elements back
+
+
+def test_every_id_leads_to_its_place(home, made):
+    sessions.everything(home)
+    session, address = made()
+    names = [node["id"] for node in session.nodes] + [one["id"] for one in calls(session)] + [
+        one["id"] for one in session.shapes] + [one.id for one in (*session.agents, *session.workflows)]
+    results, log = drive({"open": address}, {"run": f"""(async () => {{
+        const wrong = [];
+        for (const name of {json.dumps(names)}) {{
+          location.hash = name;
+          const start = performance.now();
+          const there = () => {{ const here = document.querySelector(".here"); return here && (here.id || here.dataset.id) === name; }};
+          while (!there() && performance.now() - start < 1000) await new Promise(later => setTimeout(later, 2));
+          await new Promise(requestAnimationFrame);
+          const box = document.querySelector(".here")?.getBoundingClientRect();
+          if (!there() || box.bottom < 0 || box.top > innerHeight || !box.height) wrong.push(name);
+        }}
+        return wrong;
+      }})()"""})
+    assert len(names) > 100
+    assert (results[1], log) == ([], [])
+
+
+def test_a_link_from_outside_opens_a_call_inside_an_agent(home, made):
+    sessions.everything(home)
+    session, address = made()
+    wanted = next(one for one in calls(session) if one["input"] == {"command": "ls pots | wc -l"})
+    results, log = drive({"open": f"{address}#{wanted['id']}"}, {"until": shown(wanted["id"], "ls pots | wc -l")},
+                         {"run": "document.activeElement.dataset.id"}, {"open": f"{address}#c-nothere"},
+                         {"until": f"{STATUS}.includes('c-nothere')"}, {"open": f"{address}#%E0%A4%A"}, {"until": STATUS})
+    assert results[2] == wanted["id"]
+    assert log == []
+
+
+def test_text_from_the_session_stays_text(home, made):
+    names = iter(range(1000))
+    said = []
+
+    def bad(place=""):
+        said.append(f"{HOSTILE}{place}{next(names)}")
+        return said[-1]
+
+    session = home.session()
+    main = session.main
+    main.prompt(bad("prompt"))
+    main.command("/" + bad("command"), bad("arguments"), bad("output"))
+    first, second, third, helper = main.reply(
+        main.thinking(bad("note")), bad("text"), call(bad("tool"), **{bad("key"): bad("value"), "command": bad("run")}),
+        call("mcp__" + bad("server") + "__" + bad("tool"), nested={"deep": [bad("deep")]}, wire={"wire": bad("wire")}),
+        call("Edit", file_path=bad("path"), old_string=bad("old"), new_string=bad("new")),
+        call("Agent", prompt=bad("task"), description=bad("description"), subagent_type=bad("type")))
+    main.result(first, bad("result"), error=True, decision={"decision": bad("decision"), bad("reason"): bad("source")})
+    main.result(second, [text(bad("part")), image()])
+    main.persisted(third, bad("saved") + "\n" + "x" * 5000)
+    agent = session.agent(helper)
+    agent.reply(bad("answer"), effort=bad("effort"))
+    main.notification(agent.agent_id, status=bad("status"), result=bad("report"))
+    main.reminder(bad("reminder"), kind=bad("kind"))
+    main.linked("system", subtype=bad("subtype"), content=bad("system"))
+    main.row({"type": bad("unknown"), "more": bad("more")})
+    main.raw(bad("line").encode())
+    main.reply(f"# {bad('heading')}\n\n- **{bad('bold')}**\n- `{bad('code')}`\n\n"
+               f"| a | {bad('cell')} |\n|---|---|\n| {bad('cell')} | b |\n\n"
+               f"```\n{bad('fence')}\n```\n> {bad('quote')} [x](javascript:alert(4)) [y](https://example.invalid/{bad('link')})")
+    flow = session.workflow("sow", [bad("label")])
+    session.write(f"workflows/{flow.run_id}.json", {
+        "runId": flow.run_id, "status": "completed", "workflowName": bad("flow"), "summary": bad("summary"),
+        "phases": [{"title": bad("phase")}],
+        "logs": [bad("log")], "result": {bad("name"): bad("returned")}, "args": bad("argument"), "error": bad("error")})
+    main.note("custom-title", customTitle=bad("title"))
+    _, address = made()
+    results, log = drive(
+        {"open": address}, {"run": OPEN_ALL}, {"run": "document.body.textContent"},
+        {"run": "[...new Set([...document.body.querySelectorAll('*')].map(one => one.localName))]"},
+        {"run": "[...document.querySelectorAll('*')].flatMap(one => [...one.attributes])"
+                ".filter(one => /^on|^style$/.test(one.name)).map(one => one.name)"},
+        {"run": "[...document.querySelectorAll('a')].map(one => one.getAttribute('href'))"},
+        {"run": "[...document.images].map(one => one.getAttribute('src'))"},
+        *search(HOSTILE), {"run": "document.querySelectorAll('#found svg, #found img').length"})
+    seen = results[2]
+    # A tag that Claude Code itself writes around a text is what splits these.
+    missing = [one for one in said if one not in seen and one.replace('"', '\\"') not in seen]
+    assert missing == []
+    assert not {"svg", "iframe", "object", "embed"} & set(results[3])
+    assert set(results[4]) <= {"style"}  # indentation of list items, set by the page's own script
+    assert all(re.match(r"#|https?://|files/", href) for href in results[5])
+    assert results[6] and all(src.startswith("files/") for src in results[6])
+    assert results[-2].endswith(" results") and results[-1] == 0
+    assert log == []
+
+
+def test_search_reaches_the_last_segment_and_goes_there(home, made, monkeypatch):
+    monkeypatch.setattr(page, "SEGMENT_BYTES", 3000)
+    session = home.session()
+    main = session.main
+    main.prompt("Look at all beds")
+    for number in range(170):
+        looked, = main.reply(call("Bash", command=f"cat bed-{number}"))
+        main.result(looked, "weeds\n" * 60 + ('Found the "blue\\kettle"\tunder ÉTÉ 100% (really?)' if number == 168 else ""),
+                    error=number == 77)
+    main.reply("All looked at.")
+    session, address = made()
+    wanted = next(one for one in calls(session) if one["input"]["command"] == "cat bed-168")
+    failed = next(one for one in calls(session) if one["result"]["error"])
+    results, log = drive(
+        {"view": {"width": 1400}}, {"open": address}, *search('THE "blue\\KETTLE" under été 100% (REALLY?)'),
+        {"click": "#found a"}, {"until": shown(wanted["id"], "blue\\kettle")},
+        {"run": "[...CSS.highlights.get('found')].map(String)"},
+        {"run": "(() => { const box = [...CSS.highlights.get('found')][0].getBoundingClientRect();"
+                " return box.top > 50 && box.bottom < innerHeight; })()"},
+        {"press": "Escape"}, *search("", "Errors"), {"run": "document.querySelector('#found li').textContent"},
+        {"click": "#found a"}, {"until": shown(failed["id"])}, {"run": "location.hash"},
+        {"press": "Escape"}, *search("-not there?"), {"run": "document.querySelectorAll('#found li').length"})
+    assert results[4] == "1 result"
+    assert results[7] == ['the "blue\\kettle"\tunder ÉTÉ 100% (really?)'] and results[8]
+    assert results[12] == "1 result" and "cat bed-77" in results[13]
+    assert results[16] == f"#{failed['id']}"
+    assert results[-2:] == ["Nothing found", 0]
+    assert log == []
+
+
+def test_a_search_can_be_stopped_and_lists_a_kind(home, made, monkeypatch):
+    monkeypatch.setattr(page, "SEGMENT_BYTES", 2000)
+    main = home.session(requests=False).main
+    for number in range(120):
+        main.prompt(f"Prompt {number}")
+        main.reply(f"Reply {number} " + "word " * 100)
+    _, address = made()
+    results, log = drive(
+        {"open": address}, *search("", "Prompts"), {"run": "document.querySelectorAll('#found li').length"},
+        {"run": "document.querySelector('#found .more').click()"}, {"run": "document.querySelectorAll('#found li').length"},
+        {"run": f"""(async () => {{ document.querySelector("input[type=search]").value = "word";
+          document.querySelector("form").requestSubmit();
+          [...document.querySelectorAll("#tools button")].find(one => one.textContent === "Stop").click();
+          while (!/stopped|Nothing/.test({STATUS})) await new Promise(later => setTimeout(later, 5)); return {STATUS}; }})()"""})
+    assert results[3:7] == ["120 results", 100, None, 120]
+    assert "the search was stopped" in results[7]
+    assert log == []
+
+
+def test_the_outline_reads_without_scripts(home, made):
+    sessions.everything(home)
+    session, address = made()
+    results, log = drive({"view": {"scripts": False}}, {"open": address}, {"run": "document.body.innerText"},
+                         {"run": "getComputedStyle(document.getElementById('tools')).display"},
+                         {"run": "[...document.images].filter(one => one.getBoundingClientRect().height).length"})
+    assert "Scripts are off" in results[2]
+    for wanted in ("Garden work", "Paint the fence green", "Painting it green.", "Weed beds", "harvest", "1 denied"):
+        assert wanted in results[2]
+    assert results[3] == "none" and results[4] >= 1
+    assert log == []
+
+
+def test_keys_and_buttons_work_without_a_mouse(home, made):
+    sessions.everything(home)
+    session, address = made()
+    prompts = [node["id"] for node in of(session, "turn", branch="live") if node["origin"] in facts.PROMPTS]
+    focus = {"run": "document.activeElement.id || document.activeElement.type"}
+    opener = "document.querySelector('#conversation .prompt .work:not(.about) > .opener')"
+    results, log = drive(
+        {"open": address}, {"press": "j"}, focus, {"press": "j"}, focus, {"press": "k"}, focus, {"press": "/"}, focus,
+        {"type": "j/k"}, {"run": "document.querySelector('input[type=search]').value"},
+        {"run": f"{opener}.focus()"}, {"press": "Enter"}, {"until": f"{opener}.getAttribute('aria-expanded') === 'true'"},
+        {"until": f"{opener}.parentElement.querySelector('.inside').childElementCount"}, {"press": " "},
+        {"run": f"[{opener}.getAttribute('aria-expanded'), document.activeElement === {opener}]"},
+        {"run": "document.querySelector('.keys input').click()"}, {"run": "document.activeElement.blur()"}, {"press": "/"}, focus)
+    assert [results[place] for place in (2, 4, 6, 8)] == [prompts[0], prompts[1], prompts[0], "search"]
+    assert results[10] == "j/k"
+    assert results[16] == ["false", True]
+    assert results[-1] != "search"
+    assert log == []
+
+
+def test_markdown_is_styled_and_keeps_every_character(home, made):
+    words = ("# Plan\n\nPlant **beans** and *peas* near `the_fence`, see [the map](https://example.invalid/a_(b)) "
+             "or https://example.invalid/x.\n"
+             "- one\n  - two **bold `code`**\n1. first\n\n| Bed | Rows |\n|:--|--:|\n| north | `3|4` |\n| south |\n\n> Quoted\n\n---\n"
+             "```python\nif x < 3:\n    **not bold**\n```\nsnake_case and 2 * 3 * 4 and **open\n\ttab `` a`b `` end\n\n```\nnever closed")
+    main = home.session().main
+    main.prompt("Plan it")
+    main.reply(words)
+    _, address = made()
+    pick = lambda kind: {"run": f"[...document.querySelectorAll('.reply .text {kind}')].map(one => one.innerText.trim())"}
+    results, log = drive({"open": address}, {"run": "document.querySelector('.reply .text').textContent"}, pick("strong"), pick("em"),
+                         pick(".code"), pick("th, .reply .text td"), pick("[role=heading]"),
+                         {"run": "[...document.querySelectorAll('.reply .text a')].map(one => one.href)"})
+    assert results[1] == words
+    assert results[2] == ["beans", "bold code"] and results[3] == ["peas"]
+    assert results[4] == ["if x < 3:\n    **not bold**", "never closed"]
+    assert results[5][:2] == ["Bed", "Rows"] and "north" in results[5]
+    assert results[6] == ["Plan"]
+    assert results[7] == ["https://example.invalid/a_(b)", "https://example.invalid/x"]
+    assert log == []
+
+
+def test_copy_gives_the_whole_text(home, made):
+    main = home.session().main
+    main.prompt("Look")
+    looked, = main.reply(call("Bash", command="cat log"))
+    main.result(looked, "".join(f"line {number}\n" for number in range(500)))
+    session, address = made()
+    name = next(calls(session))["id"]
+    results, log = drive(
+        {"open": f"{address}#{name}"}, {"until": shown(name)},
+        {"run": """(async () => { let copied; navigator.clipboard.writeText = async text => { copied = text; };
+          const box = [...document.querySelectorAll(".here .block")].find(one => one.textContent.includes("line 0"));
+          const before = box.querySelector("pre").textContent.split("\\n").length;
+          box.querySelector(".copy").click(); await 0; box.querySelector(".more").click();
+          return [before, copied, box.querySelector("pre").textContent]; })()"""})
+    whole = "".join(f"line {number}\n" for number in range(500))
+    assert results[2][0] < 40 and results[2][1:] == [whole, whole]
+    assert log == []
+
+
+@pytest.mark.parametrize("width", [320, 400, 768, 1600])
+@pytest.mark.parametrize("dark", [False, True])
+def test_nothing_sticks_out_and_all_text_has_contrast(home, made, width, dark):
+    session = home.session()
+    main = session.main
+    main.prompt("W" * 400 + " a long word")
+    wide, bad = main.reply("See `" + "x" * 300 + "`\n\n| " + " | ".join(["column"] * 30) + " |\n|" + "---|" * 30,
+                           call("Bash", command="y" * 500), call("mcp__some_very_long_server_name__and_a_very_long_tool_name_too", **{"k" * 80: "v" * 90}))
+    main.result(wide, "z" * 3000)
+    main.result(bad, "It broke: " + "e" * 300, error=True)
+    main.reply("Done with https://example.invalid/" + "p" * 300)
+    session, address = made()
+    results, log = drive({"view": {"width": width, "height": 900, "dark": dark, "touch": width < 500}},
+                         {"open": address}, {"run": OPEN_ALL}, {"run": "[document.documentElement.scrollWidth, innerWidth]"}, {"run": CONTRAST})
+    assert results[3][0] <= width
+    assert results[4] == []
+    assert log == []
+
+
+# Texts whose contrast with what is behind them is below 4.5 to 1.
+CONTRAST = """(() => {
+  const paint = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
+  const rgb = color => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = color; paint.fillRect(0, 0, 1, 1);
+    return [...paint.getImageData(0, 0, 1, 1).data]; };
+  const light = ([r, g, b]) => [r, g, b].map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  const behind = one => { for (; one; one = one.parentElement) {
+    const color = rgb(getComputedStyle(one).backgroundColor); if (color[3] === 255) return color; } };
+  const low = new Set();
+  for (const one of document.body.querySelectorAll("*")) {
+    if (![...one.childNodes].some(node => node.nodeType === 3 && node.data.trim()) || !one.getClientRects().length) continue;
+    const pair = [light(rgb(getComputedStyle(one).color)), light(behind(one))].sort((a, b) => b - a);
+    if ((pair[0] + .05) / (pair[1] + .05) < 4.5) low.add(`${one.localName}.${one.className}`);
+  }
+  return [...low];
+})()"""
+
+
+def test_a_damaged_segment_costs_only_itself(home, made, tmp_path):
+    sessions.everything(home)
+    _, address = made()
+    detail = tmp_path / "out" / "detail.html"
+    whole = detail.read_text()
+    broken = re.sub(r'(data-thread="files" data-first="0">).{60}', r"\1" + "A" * 60, whole, count=1)
+    assert broken != whole
+    detail.write_text(broken)
+    results, log = drive({"open": address}, {"click": '#more .work[data-thread="files"] > .opener'},
+                         {"until": "document.querySelector('#more').textContent.includes('damaged')"}, *search("pots"))
+    assert results[-1].endswith("; a damaged part was left out") and log == []
+
+
+def test_a_session_made_of_odd_rows_opens(home, made):
+    main = home.session(requests=False).main
+    for line in sessions.damaged_rows():
+        main.raw(line)
+    main.reply("Still here.")
+    _, address = made()
+    results, log = drive({"open": address}, {"run": OPEN_ALL},
+                         {"run": "document.body.textContent.includes('Still here.')"}, *search("half"))
+    assert results[2] and log == []
+
+
+def test_calls_that_code_made_are_inside_the_call_that_ran_it(home, made):
+    main = home.session().main
+    main.prompt("Run it")
+    outer, = main.reply(call("REPL", code="await Bash({command: 'ls'})"))
+    inner = call("Bash", command="ls inner")
+    inner.id = "repl_000001"
+    main.reply(inner, usage={"input_tokens": 0, "output_tokens": 0})
+    main.result(inner, "inner result")
+    main.result(outer, "outer result")
+    main.reply("Ran.")
+    session, address = made()
+    name = next(one["id"] for step in of(session, "step") for one in every_call(step) if one["tool"] == "Bash")
+    results, log = drive({"open": f"{address}#{name}"}, {"until": shown(name, "inner result")},
+                         {"run": "document.querySelector('.here').parentElement.closest('.call').textContent.includes('outer result')"},
+                         *search("inner result"), {"click": "#found a"}, {"until": shown(name, "inner result")})
+    assert results[2] and results[5] == "1 result" and log == []
+
+
+def test_the_browser_loads_nothing_but_stored_files(home, made):
+    main = home.session().main
+    main.prompt([image(png(3)), text("https://example.invalid/pixel.png")])
+    main.reply("![x](https://example.invalid/pixel.png)")
+    _, address = made()
+    results, log = drive({"open": address}, {"run": OPEN_ALL}, {"run": "performance.getEntriesByType('resource').map(one => one.name)"},
+                         {"run": "fetch('https://example.invalid/').then(() => 'sent', () => 'refused')"})
+    assert all("/files/" in name and name.startswith("file:") for name in results[2])
+    assert results[3] == "refused"
+    assert any("Content Security Policy" in line for line in log)
