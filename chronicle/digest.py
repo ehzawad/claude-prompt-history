@@ -1,0 +1,510 @@
+"""What Claude gets to see of a session: who said what, what was done, and how each agent ended.
+
+Everything of the main conversation is told in order. A line quoted from the session starts with
+"| " and any other text from it stands inside one line, so whatever a session holds, it cannot
+pass for another speaker, for an id or for the end of the record.
+
+When a session is too long, details go first: LEVELS says in which order. A prompt can be
+shortened, which the text then says, but it is never left out.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from functools import cached_property
+
+from .agents import Agent, Run, Workflow
+from .bodies import dig, dump, string
+from .claude_cli import estimate_tokens
+from .facts import PROMPTS, output
+from .model import MAIN, Session, every_call
+from .speaker import as_typed
+
+PART_TOKENS = 100_000  # of the text for one call, as claude_cli.estimate_tokens counts them
+AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
+NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer
+
+
+@dataclass(frozen=True)
+class Digest:
+    facts: str  # what code knows about the whole session
+    parts: tuple[str, ...]  # the session in order; more than one when it is too long for one call
+    ids: frozenset[str]  # what a decision may cite
+
+    @property
+    def text(self) -> str:
+        return "\n".join((self.facts, *self.parts))
+
+    @property
+    def hash(self) -> str:
+        return hashlib.sha256(self.text.encode("utf-8", "replace")).hexdigest()
+
+    @cached_property
+    def numbers(self) -> frozenset[str]:
+        """Every number in the text, as `digits` gives them."""
+        return frozenset(map(digits, NUMBER.findall(AN_ID.sub("", self.text))))
+
+
+@dataclass(frozen=True)
+class Level:
+    """How many characters each kind of text may have."""
+    prompt: int
+    reply: int
+    report: int  # what an agent, a workflow or a background task returned
+    recap: int  # a summary Claude wrote at a compaction, when what it repeats is told as well
+    note: int  # what Claude noted for itself between calls
+    members: int  # all agents of one workflow together
+    call: int
+    error: int
+    output: int  # of a call that went well
+    run: int = 0  # all calls until Claude says something again; 0 gives each call its own line
+
+
+LEVELS = (
+    Level(prompt=20_000, reply=10_000, report=6_000, recap=6_000, note=2_000, members=12_000, call=300, error=800, output=300),
+    Level(prompt=12_000, reply=6_000, report=4_000, recap=3_000, note=1_000, members=6_000, call=200, error=400, output=120),
+    Level(prompt=8_000, reply=4_000, report=3_000, recap=1_500, note=600, members=3_000, call=140, error=300, output=0),
+    Level(prompt=5_000, reply=3_000, report=2_000, recap=800, note=400, members=1_000, call=80, error=200, output=0, run=400),
+    Level(prompt=2_500, reply=1_500, report=1_000, recap=400, note=200, members=300, call=60, error=150, output=0, run=200),
+)
+PARTED = LEVELS[3]  # when even the last level is too long for one call, several calls see this much
+
+_SHOWN = {  # the inputs that say what a call did
+    "Bash": ("description", "command"), "Read": ("file_path",), "Edit": ("file_path", "new_string"),
+    "Write": ("file_path", "content"), "NotebookEdit": ("notebook_path", "new_source"), "Grep": ("pattern", "path"),
+    "Glob": ("pattern", "path"), "WebFetch": ("url", "prompt"), "WebSearch": ("query",), "Skill": ("skill", "args"),
+    "SendMessage": ("to", "message"), "REPL": ("description", "code"),
+}
+_SILENT = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep", "Glob", "Skill", "ToolSearch"}  # output not told
+_SHELL = {"Bash", "BashOutput", "REPL"}  # what matters stands at the end of the output
+_SPEAKERS = {
+    "typed": "USER", "midturn": "USER, while Claude was working", "command": "USER ran a command",
+    "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
+    "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
+}
+_NOTICES = {
+    "queued, delivery unknown": "USER typed this, but it is not known whether Claude ever saw it",
+    "interrupted": "USER INTERRUPTED CLAUDE", "API error": "API ERROR", "away_summary": "RECAP by Claude Code",
+}
+_APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
+_TASK = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
+_TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
+_OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
+_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
+
+
+def build(session: Session, facts: dict) -> Digest:
+    """The same session gives the same digest, and one that only grew the same first parts."""
+    about = _about(session, facts)
+    room = PART_TOKENS - estimate_tokens(about)
+    for level in LEVELS:
+        told = _Told(session, level)
+        text = "\n".join(entry for _, entry in told.entries)
+        if estimate_tokens(text) <= room:
+            return Digest(about, (text,), frozenset(told.ids))
+    told = _Told(session, PARTED)
+    return Digest(about, tuple(_parts(told.entries)), frozenset(told.ids))
+
+
+def _parts(entries: list[tuple[str, str]]) -> Iterator[str]:
+    """Entries packed from the start, so that parts stay the same when more is added at the end."""
+    part: list[str] = []
+    size = 0
+    for prompt, entry in entries:
+        tokens = estimate_tokens(entry) + 1
+        if part and size + tokens > PART_TOKENS:
+            yield "\n".join(part)
+            part, size = [], 0
+            if prompt:
+                part = [f"(This goes on with the work on the prompt: {prompt})"]
+        part.append(entry)
+        size += tokens
+    yield "\n".join(part)
+
+
+# --- The session in order ---
+
+class _Told:
+    """The main thread at one level: `entries` holds pairs of the prompt being worked on and a text."""
+
+    def __init__(self, session: Session, level: Level):
+        self.session, self.level = session, level
+        self.entries: list[tuple[str, str]] = []
+        self.ids: set[str] = set()
+        self._prompt = ""
+        self._calls: list[tuple[str, dict]] = []  # the calls of a run that is not told yet, with their steps
+        self._done: set[str] = set()  # agents and workflows whose end is told
+        self._agents = {agent.id: agent for agent in session.agents}
+        self._flows = {flow.id: flow for flow in session.workflows}
+        self._tasks = {flow.task_id: flow for flow in session.workflows if flow.task_id}
+        self._back: dict[str, list[tuple[Agent, Run]]] = defaultdict(list)  # by the turn that brought a report
+        for agent in session.agents:
+            for run in agent.runs:
+                if run.notice:
+                    self._back[run.notice].append((agent, run))
+        main = [node for node in session.threads[0].nodes
+                if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
+        self._announced = {name for node in main if node.get("origin") == "notification"
+                           for block in _TASK.findall(_text(node["body"])) for tag, name in _TAG.findall(block)
+                           if tag == "task-id"}
+        self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node)), None)
+        for node in main:
+            {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
+        self._run()
+        self._others(main)
+        self._end(main)
+
+    def _add(self, *lines: str) -> None:
+        self.entries.append((self._prompt, "\n".join(line for line in lines if line)))
+
+    def _say(self, name: str, label: str, text: str, limit: int) -> None:
+        """One thing somebody said, under its id."""
+        self._run()
+        self._add(f"{self._id(name)} {label}:", _quote(text, limit))
+
+    def _id(self, name: str) -> str:
+        self.ids.add(name)
+        return f"[{name}]"
+
+    def _turn(self, node: dict) -> None:
+        origin, text = node["origin"], _with_files(node)
+        if origin == "notification":
+            self._notification(node, text)
+            return
+        when = f", {node['at'][:16].replace('T', ' ')} UTC" if node["at"] else ""
+        if origin == "compaction":
+            limit = self.level.recap if self.entries else self.level.prompt
+            self._say(node["id"], f"RECAP that Claude wrote when the conversation was compacted{when}", text, limit)
+            return
+        if origin == "command":
+            text = as_typed(text) or text
+        if origin in PROMPTS:
+            self._prompt = _line(text, 200)
+        self._say(node["id"], _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), text, self.level.prompt)
+
+    def _notice(self, node: dict) -> None:
+        text = _text(node["body"])
+        label = _NOTICES.get(node["kind"])
+        if label and not text.lstrip().startswith("<task-notification>"):
+            limits = {"queued, delivery unknown": self.level.prompt, "away_summary": self.level.recap}
+            self._say(node["id"], label, text, limits.get(node["kind"], self.level.error))
+
+    def _step(self, node: dict) -> None:
+        name, undone = node["id"], node["branch"] == "rewound"
+        for block in node["blocks"]:
+            text = string(block.get("text")).strip()
+            if block["t"] == "call":
+                if not undone:
+                    self._call(name, block)
+            elif block["t"] == "note" and text and not undone:
+                self._say(name, "Claude's note", text, self.level.note)
+            elif block["t"] == "text" and text:
+                limit = LEVELS[0].reply if name == self._last_reply else self.level.reply
+                self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), text, limit)
+
+    # --- Calls ---
+
+    def _call(self, step: str, call: dict) -> None:
+        tool = call["tool"]
+        if call["workflow"] in self._flows and tool == "Workflow":
+            self._workflow_started(self._flows[call["workflow"]])
+        elif call["agent"] in self._agents and tool in ("Agent", "Task"):
+            self._agent_started(self._agents[call["agent"]], call)
+        elif tool == "AskUserQuestion":
+            self._question(call)
+        elif tool == "ExitPlanMode":
+            self._say(call["id"], "CLAUDE proposed a plan", string(dig(call["input"], "plan")), self.level.reply)
+            self._add("Answer:", _quote(output(call), self.level.error))
+        elif string(dig(call, "permission", "denial")).startswith("user"):
+            refused = f"USER REFUSED this call: {self._what(call, self.level.call)}"
+            self._say(call["id"], refused, output(call), self.level.prompt)
+        elif self.level.run:
+            self._calls.append((step, call))
+        else:
+            self._add(f"{self._id(step)} {self._what(call, self.level.call)}{self._came(call)}")
+            for inner in every_call({"blocks": call.get("calls", ())}):
+                self._add(f"  in it: {self._what(inner, self.level.call)}{self._came(inner)}")
+
+    def _what(self, call: dict, limit: int) -> str:
+        """The tool and what it was asked, in one line."""
+        given = call["input"]
+        shown = [_line(string(dig(given, name)), limit) for name in _SHOWN.get(call["tool"], ()) if dig(given, name)]
+        # Where there is room for one thing only, a description says more than the start of a command.
+        if call["tool"] not in _SHOWN and isinstance(given, dict):  # words say more than coordinates and switches
+            shown = [_line(value, limit) for value in given.values() if isinstance(value, str) and value]
+        text = " · ".join(shown[:1] if self.level.run else shown) or (dump(given) if given else "")
+        for place in self.session.state.directories:
+            text = text.replace(f"{place}/", "")
+        return f"{_line(call['tool'], 80) or 'A tool without a name'}: {_line(text, limit)}"
+
+    def _came(self, call: dict) -> str:
+        """How a call went, where that says something."""
+        if call["result"] is None:
+            return " → no result recorded"
+        if denial := string(dig(call, "permission", "denial")):
+            return f" → NOT RUN ({_line(denial, 40)}): {_line(output(call), self.level.error)}"
+        if call["result"]["error"]:
+            return f" → FAILED: {_line(output(call), self.level.error, tail=call['tool'] in _SHELL)}"
+        if call["tool"] in _SILENT or not self.level.output:
+            return ""
+        text = _line(output(call), self.level.output, tail=call["tool"] in _SHELL)
+        return f" → {text}" if text else ""
+
+    def _run(self) -> None:
+        """Tell the calls that waited, all in one line."""
+        if not self._calls:
+            return
+        steps, calls = zip(*self._calls)
+        self._calls = []
+        if len(calls) == 1:
+            self._add(f"{self._id(steps[0])} {self._what(calls[0], self.level.call)}{self._came(calls[0])}")
+            return
+        groups: dict[str, list[dict]] = defaultdict(list)
+        for call in calls:
+            groups[_line(call["tool"], 80)].append(call)
+        said = []
+        for tool, group in groups.items():
+            each = self.level.run // len(groups) // self.level.call or 1
+            what = [self._what(call, self.level.call).partition(": ")[2] for call in group[:each]]
+            said.append(f"{tool} ×{len(group)} ({'; '.join(what)}{'; …' if len(group) > each else ''})")
+        failed = [call for call in calls if dig(call, "result", "error")]
+        line = f"{self._id(steps[0])} {len(calls)} calls: {', '.join(said)}"
+        if failed:
+            last = f"{self._what(failed[-1], self.level.call)}{self._came(failed[-1])}"
+            line += f". {len(failed)} of them failed, the last one: {last}"
+        self._add(line)
+
+    def _question(self, call: dict) -> None:
+        self._run()
+        asked = [question for question in _items(dig(call["input"], "questions")) if isinstance(question, dict)]
+        answers = dig(self.session.details.get(call["id"]), "answers")
+        lines = [f"{self._id(call['id'])} CLAUDE ASKED THE USER:"]
+        for question in asked:
+            text = string(question.get("question"))
+            lines.append(_quote(text, self.level.reply))
+            options = "; ".join(filter(None, (_line(dig(option, "label"), 200) for option in _items(question.get("options")))))
+            lines.append(f"The options: {options}" if options else "")
+            if chosen := dig(answers, text):
+                lines += ["THE USER ANSWERED:", _quote(chosen if isinstance(chosen, str) else dump(chosen), self.level.prompt)]
+        if not isinstance(answers, dict):
+            lines += ["What came back:", _quote(output(call), self.level.prompt)]
+        if added := dig(self.session.details.get(call["id"]), "annotations"):
+            lines += ["THE USER ADDED:", _quote(dump(added), self.level.prompt)]
+        self._add(*lines)
+
+    # --- Agents and workflows ---
+
+    def _agent_started(self, agent: Agent, call: dict) -> None:
+        self._run()
+        kind = f" ({_line(agent.type, 60)})" if agent.type else ""
+        self._add(f"{self._id(agent.id)} AGENT STARTED{kind}: {_line(agent.description, 200)}. Its task:",
+                  _quote(_text(agent.task), self.level.report // 3))
+        for run in agent.runs:
+            if run.call == call["id"] and not run.notice:
+                self._agent_ended(agent, run)
+
+    def _agent_ended(self, agent: Agent, run: Run) -> None:
+        self._run()
+        self._done.add(agent.id)
+        report = _gist(_text(run.report), self.level.report)
+        self._add(f"{self._id(agent.id)} AGENT {_ended(run.outcome)}: {_line(agent.description, 200)}."
+                  + (" It reported:" if report else ""), _quote(report, self.level.report))
+
+    def _workflow_started(self, flow: Workflow) -> None:
+        self._run()
+        phases = ", ".join(_line(string(dig(phase, "title")), 80) for phase in flow.phases)
+        self._add(f"{self._id(flow.id)} WORKFLOW STARTED: {_line(flow.name, 100)}. {_line(flow.summary, 600)}"
+                  + (f" Phases: {_line(phases, 600)}." if phases else ""))
+        if flow.task_id not in self._announced and flow.id not in self._done:
+            self._workflow_ended(flow)
+
+    def _workflow_ended(self, flow: Workflow) -> None:
+        self._run()
+        self._done.add(flow.id)
+        lines = [f"{self._id(flow.id)} WORKFLOW {_ended(flow.status)}: {_line(flow.name, 100)}."
+                 + (f" Error: {_line(flow.error, self.level.error)}" if flow.error else "")]
+        lines += self._members([self._agents[name] for name in flow.agents if name in self._agents])
+        if flow.result is not None:
+            result = flow.result if isinstance(flow.result, str) else dump(flow.result)
+            lines += ["Its result:", _quote(_gist(result, self.level.report), self.level.report)]
+        self._add(*lines)
+
+    def _members(self, agents: list[Agent]) -> Iterator[str]:
+        """A line for each agent as long as there is room, those that did not complete first."""
+        self._done.update(agent.id for agent in agents)
+        if not agents:
+            return
+        outcomes = Counter(_line(agent.outcome, 40) for agent in agents)
+        yield "Agents: " + ", ".join(f"{count} {name}" for name, count in outcomes.most_common())
+        each = self.level.members // len(agents)
+        if each < 200:  # too little to say what they found
+            names = "; ".join(_line(agent.description, 80) for agent in agents)
+            yield f"They were: {_line(names, max(self.level.members, 600))}"
+            agents = [agent for agent in agents if agent.outcome != "completed"][:20]
+        for agent in agents:
+            report = _line(_gist(_text(agent.runs[-1].report), max(each, 200)), max(each, 200))
+            yield (f"- {self._id(agent.id)} {_line(agent.description, 100)}, {_line(agent.outcome, 40)}"
+                   + (f": {report}" if report else ""))
+
+    def _notification(self, node: dict, text: str) -> None:
+        for agent, run in self._back.get(node["id"], ()):
+            self._agent_ended(agent, run)
+        for block in _TASK.findall(text) or [text]:
+            tags = dict(_TAG.findall(block))
+            name = tags.get("task-id", "")
+            if flow := self._tasks.get(name):
+                if flow.id not in self._done:
+                    self._workflow_ended(flow)
+            elif f"a-{name}" not in self._agents:
+                self._run()
+                said = _line(tags.get("summary") or block, self.level.error)
+                event = _line(tags.get("event", ""), self.level.output)
+                self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else ""))
+
+    def _others(self, main: list[dict]) -> None:
+        """Agents and workflows that the main thread did not start, such as those of other agents."""
+        self._prompt = ""
+        undone = {call["id"] for node in main if node["branch"] == "rewound" for call in every_call(node)}
+        for flow in self.session.workflows:
+            if flow.id not in self._done and not undone.intersection(flow.calls):
+                self._workflow_ended(flow)
+        loose = [agent for agent in self.session.agents if agent.id not in self._done and agent.call not in undone]
+        if loose:
+            self._add("AGENTS that other agents started, or of which it is not known who did.", *self._members(loose))
+
+    def _end(self, main: list[dict]) -> None:
+        """What the last rows say about how it ended."""
+        live = [node for node in main if node["branch"] == "live"]
+        asked = [place for place, node in enumerate(live) if node.get("origin") in REQUESTS]
+        said = []
+        if asked and not any(map(_is_reply, live[asked[-1]:])):
+            said.append("The last prompt got no final reply.")
+        running = [one.id for one in (*self.session.agents, *self.session.workflows)
+                   if (one.outcome if isinstance(one, Agent) else one.status) == "running"]
+        if running:
+            said.append(f"Still running then: {', '.join(running[:20])}.")
+        self._add("THE RECORD ENDS HERE.", *said)
+
+
+def _ended(outcome: str) -> str:
+    return "WAS STILL RUNNING" if outcome == "running" else f"ENDED, {_line(outcome, 40)}"
+
+
+def _items(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _is_reply(node: dict) -> bool:
+    """A step that ends with words to the user, not with another call."""
+    return node["t"] == "step" and node["stop"] != "tool_use" and any(block["t"] == "text" for block in node["blocks"])
+
+
+# --- What code knows ---
+
+def _about(session: Session, facts: dict) -> str:
+    lines = [f"Folder: {_line(', '.join(facts['directories'][:5]), 600) or 'not recorded'}"]
+    if branches := [name for name in facts["git_branches"] if name != "HEAD"]:  # HEAD: no branch, or no repository
+        lines.append(f"Git branches: {_line(', '.join(branches), 300)}")
+    if facts["title"]:
+        lines.append(f"Title in Claude Code: {_line(facts['title'], 200)}")
+    files = facts["files"]
+    if files:
+        most = sorted(files, key=lambda file: (-file["added"] - file["removed"], file["path"]))[:40]
+        named = "; ".join(f"{_short_path(session, file['path'])} ({file['state']}, +{file['added']} -{file['removed']})"
+                          for file in most)
+        lines.append(f"Files changed with Claude's tools, {len(files)} in all, those with most changes first: {named}")
+    for commit in facts["commits"][:40]:
+        name = f" {commit['hash']}" if commit["hash"] else ""
+        lines.append(f"Commit{name}: {_line(commit['subject'], 200) or 'subject not known'}")
+    if facts["pushes"]:
+        lines.append(f"Pushed to: {_line(', '.join(dict.fromkeys(push['ref'] for push in facts['pushes'])), 300)}")
+    lines += [f"Pull request: {_line(pull['url'], 300)}" for pull in facts["pull_requests"][:10]]
+    if facts["tests"]:
+        lines.append(f"Test runs: {tally(facts['tests'])}")
+    return "\n".join(lines)
+
+
+def tally(tests: list[dict]) -> str:
+    """How the test runs of a session went, in words."""
+    names = {True: "passed", False: "failed", None: "with an unknown result"}
+    results = Counter(run["passed"] for run in tests)
+    return f"{len(tests):,}: {', '.join(f'{results[known]:,} {name}' for known, name in names.items() if results[known])}"
+
+
+def _short_path(session: Session, path: str) -> str:
+    place = next((place for place in session.state.directories if path.startswith(f"{place}/")), None)
+    return _line(path[len(place) + 1:] if place else path, 200)
+
+
+# --- Text ---
+
+def digits(number: str) -> str:
+    """The digits of a number, however it is written: 1,804 and 1.804 are the same, and so are 03 and 3."""
+    return "".join(str(unicodedata.decimal(sign)) for sign in number if sign.isdecimal()).lstrip("0") or "0"
+
+
+def _text(parts: Iterable[dict] | None) -> str:
+    return "\n".join(string(part.get("text")) for part in parts or ())
+
+
+def _with_files(node: dict) -> str:
+    """The text of a turn, and what came with it."""
+    kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file"
+                    for part in node["body"] if "file" in part)
+    came = ", ".join(f"{count} {kind}{'' if count == 1 else 's'}" for kind, count in kinds.items())
+    return "\n".join(filter(None, (_text(node["body"]), f"({came} came with this)" if came else "")))
+
+
+def _quote(text: str, limit: int) -> str:
+    lines = _INVISIBLE.sub("", _cut(text.strip(), limit)).split("\n")
+    return "\n".join(f"| {line.rstrip()}" for line in lines if line.strip())
+
+
+def _cut(text: str, limit: int) -> str:
+    """Two thirds from the start and one from the end, with a line that says what is missing."""
+    if len(text) <= limit:
+        return text
+    start, end = limit * 2 // 3, limit // 3
+    return f"{text[:start]}\n[… {len(text) - start - end:,} characters are left out here …]\n{text[-end:]}"
+
+
+def _line(text: object, limit: int, tail: bool = False) -> str:
+    """The start, or the tail, of a text as one line."""
+    text = string(text)
+    cut = text[-limit * 4:] if tail else text[:limit * 4]
+    line = _INVISIBLE.sub("", " ".join(cut.split()))
+    if len(line) <= limit and len(cut) == len(text):
+        return line
+    return "…" + line[-limit:].lstrip() if tail else line[:limit].rstrip() + "…"
+
+
+def _gist(text: str, limit: int) -> str:
+    """A long structured result as an outline of all of it: its long texts are cut, not its end."""
+    if len(text) <= limit or not text.lstrip().startswith(("{", "[")):
+        return text
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return text
+    for length, items in ((800, 40), (400, 20), (300, 8), (200, 4), (150, 2), (100, 1), (60, 1)):
+        outline = dump(_outlined(value, length, items))
+        if len(outline) <= limit:
+            break
+    return outline
+
+
+def _outlined(value: object, length: int, items: int) -> object:
+    if isinstance(value, str):
+        return _line(value, length) if len(value) > length else value
+    if isinstance(value, list):
+        kept = [_outlined(item, length, items) for item in value[:items]]
+        return [*kept, f"… {len(value) - items} more"] if len(value) > items else kept
+    if isinstance(value, dict):
+        return {key: _outlined(item, length, items) for key, item in value.items()}
+    return value
