@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SESSION = "00000000-1111-4222-8333-444444444444"
+PROJECT, SESSION = "project", "00000000-1111-4222-8333-444444444444"
 SECRET = "zz-9f8e7d6c5b4a39281706"
 ENV_FILE = "ALPHA=one and two\nBETA=three and four\nGAMMA=five and six"
 START = datetime(2030, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
@@ -55,7 +55,8 @@ class Transcript:
         self.sent: list[str] = []
         self.request: str | None = None
         self.waiting: list[dict] = []
-        self.shaped = False
+        self.written: set[str] = set()
+        self.shaped = self.altered = False
 
     @classmethod
     def mint(cls, prefix: str) -> str:
@@ -91,32 +92,58 @@ class Transcript:
     def typed(self, content, **fields) -> dict:
         return self.user(content, origin={"kind": "human"}, promptSource="typed", **fields)
 
-    def result(self, call: str, content, beside: list[dict] = (), error: bool | None = None, **fields) -> dict:
+    def result(self, call: str, content, beside: list[dict] = (), error: bool | None = None, sent=None,
+               **fields) -> dict:
+        """A result row. `sent` is what the model got when that is not what the row holds."""
         block = {"type": "tool_result", "tool_use_id": call, "content": content}
         if error is not None:
             block["is_error"] = error
-        return self.user([block, *beside], permissionDecision={"decision": "accept", "source": "config"}, **fields)
+        row = self.user([block, *beside], permissionDecision={"decision": "accept", "source": "config"}, **fields)
+        if sent is not None:
+            self.waiting[-1 - len(beside)] = {**block, "content": sent}
+            self.altered = True
+        return row
 
     def attach(self, kind: str, rendered: str | None = None, **fields) -> dict:
         extra = {"rendered": [{"content": rendered}], "renderedRole": "system"} if rendered else {}
         if rendered:
-            body = rendered.removeprefix("<system-reminder>\n").removesuffix("\n</system-reminder>")
-            self.blob({"role": "system", "content": body})
+            self.blob({"role": "system", "content": bare(rendered)})
         return self.row("attachment", attachment={"type": kind, **fields}, **extra)
+
+    def announce(self, *reminders: str, tool: dict, effort: str) -> None:
+        """Several reminders, a new tool and another effort, sent as one system message."""
+        for words in reminders:
+            self.row("attachment", attachment={"type": "invented_reminder"}, rendered=[{"content": reminder(words)}])
+        joined = "\n\n".join(reminders)
+        self.blob({"role": "system", "content": [text(joined), {"type": "tool_addition", "tool": tool}],
+                   "output_config": {"effort": effort}})
 
     def blob(self, message: dict) -> None:
         self.flush()
         key = digest(message)
-        self.plain("api-request-blob", hash=key, message=message)
+        self.write_blob(key, message)
         self.sent.append(key)
         self.messages[key] = message
+
+    def write_blob(self, key: str, message: dict) -> None:
+        if key not in self.written:
+            self.written.add(key)
+            self.plain("api-request-blob", hash=key, message=message)
+
+    def write_all(self) -> None:
+        """Before a restart Claude Code writes the messages out once more, whatever rows hold them."""
+        self.flush()
+        for key in self.sent:
+            self.write_blob(key, self.messages[key])
 
     messages: dict[str, dict] = {}
 
     def flush(self) -> None:
         if self.waiting:
             message = {"role": "user", "content": self.waiting}
-            self.waiting = []
+            if self.altered:
+                self.write_blob(digest(message), message)
+            self.waiting, self.altered = [], False
             self.sent.append(digest(message))
             self.messages[digest(message)] = message
 
@@ -148,8 +175,8 @@ class Transcript:
     kept = 0
 
     def reply(self, *blocks: dict, stop: str = "end_turn", wire: dict | None = None, ask: bool = True,
-              usage: int = 10) -> list[dict]:
-        reference = self.ask() if ask else None
+              restart: bool = False, usage: int = 10) -> list[dict]:
+        reference = self.ask(restart) if ask else None
         name = self.mint("msg_")
         rows = []
         for number, block in enumerate(blocks):
@@ -180,7 +207,8 @@ class Transcript:
             self.plain("queue-operation", operation="enqueue", timestamp=self.now(), content=words)
             self.plain("queue-operation", operation="remove", timestamp=self.now(), content=words,
                        reason="absorbed_mid_turn")
-        return self.attach("queued_command", f"<system-reminder>\nWhile you worked:\n{words}\n</system-reminder>",
+        tag = "<system-reminder>" if kind == "human" else '<system-reminder id="ab12">'
+        return self.attach("queued_command", f"{tag}\nWhile you worked:\n{words}\n\nGo on.\n</system-reminder>",
                            prompt=content, origin={"kind": kind}, commandMode=commandMode, **fields)
 
     def write(self, path: Path) -> None:
@@ -192,6 +220,10 @@ class Transcript:
 
 def reminder(words: str) -> str:
     return f"<system-reminder>\n{words}\n</system-reminder>"
+
+
+def bare(rendered: str) -> str:
+    return rendered.split(">\n", 1)[1].removesuffix("\n</system-reminder>")
 
 
 def write_session(project: Path) -> Path:
@@ -253,9 +285,26 @@ def write_session(project: Path) -> Path:
              "Preview\n</persisted-output>")
     main.result(big["id"], saved.format("big1.txt"))
     main.result(swept["id"], saved.format("gone1.txt"))
+    main.attach("invented_reminder", reminder("A reminder that comes twice"))
     main.reply(text("All read."))
     (folder / "tool-results").mkdir(parents=True)
     (folder / "tool-results/big1.txt").write_text(f"A long output with {SECRET}\n" * 40)
+
+    quoting = main.call("Bash", {"command": "cat notes"})
+    paper = main.call("WebFetch", {"url": "https://example.invalid/paper"})
+    main.announce("A first reminder in one message", "A second reminder in one message", effort="low",
+                  tool={"name": "Invented", "description": "A tool that came later", "input_schema": {}})
+    main.reply(quoting, paper, stop="tool_use")
+    main.result(quoting["id"], "Notes\n" + saved.format("gone2.txt"))
+    main.result(paper["id"], [text("The paper is one page."), text(
+        "[Binary content (application/pdf, 1KB) also saved to /invented/tool-results/paper1.pdf]")],
+        sent="The paper is one page, as it was sent.")
+    (folder / "tool-results/paper1.pdf").write_bytes(b"%PDF-1.4 \xff\xfe invented")
+    main.attach("invented_reminder", reminder("A reminder that comes twice"))
+    main.reply(text("One page."))
+    main.typed("Say it all once more")
+    main.write_all()
+    main.reply(text("All of it once more."), restart=True)
 
     direct, nested, fork = "a1111111111111111", "a2222222222222222", "a3333333333333333"
     launch = main.call("Agent", {"description": "Count", "prompt": "Count the files"})
@@ -322,7 +371,10 @@ def write_session(project: Path) -> Path:
         journal.lines.append({"type": "result", "key": f"k{number}", "agentId": agent, "result": returned})
     journal.write(folder / f"subagents/workflows/{run}/journal.jsonl")
     (folder / "workflows").mkdir()
-    (folder / f"workflows/{run}.json").write_text(json.dumps({"runId": run, "status": "completed", "result": None}))
+    (folder / f"workflows/{run}.json").write_text(json.dumps({
+        "runId": run, "status": "completed", "result": {"found": "The workflow found one invented thing"},
+        "script": "return await agent('Part of the work')", "logs": ["The first part took a while"],
+        "workflowProgress": [{"agentId": others[0], "promptPreview": "Part 0 of the wo\u2026"}]}))
 
     kept = [line for line in main.lines if line.get("uuid")][-1]
     boundary = main.row("system", subtype="compact_boundary", content="Conversation compacted")
@@ -364,5 +416,5 @@ def old_rows() -> dict[str, dict[int, dict]]:
                                                  "cache_read_input_tokens"), 5000)}}
     lost = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000003", "timestamp": "2030-01-01T00:00:02.000Z",
             "message": {"role": "user", "content": "The task of an agent whose file is gone"}}
-    return {f"{SESSION}.jsonl": {1: prompt, 2: reply},
-            f"{SESSION}/subagents/agent-a6666666666666666.jsonl": {1: lost}}
+    return {f"{PROJECT}/{SESSION}.jsonl": {1: prompt, 2: reply},
+            f"{PROJECT}/{SESSION}/subagents/agent-a6666666666666666.jsonl": {1: lost}}

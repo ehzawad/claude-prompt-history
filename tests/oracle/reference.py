@@ -31,6 +31,11 @@ class Builder:
         self.nodes: list[dict] = []
         self.shape_ids: dict[str, str] = {}
         self.node_of: dict[tuple[str, int], str] = {}
+        # What the nodes made so far hold, for messages that are written out again.
+        self.holds: dict[str, str] = {}
+        self.said: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        self.alike: dict[tuple, list[str]] = {}
+        self.twins: dict[str, list[str]] = {}
         self.totals = dict.fromkeys(COUNTERS, 0)
         self.static: list[str] = []
 
@@ -71,7 +76,8 @@ class Builder:
         return {"forked here": "inherited"}.get(source.rows[position].branch, source.rows[position].branch)
 
     def src(self, source: Source, positions) -> list[list]:
-        return [[source.name.removesuffix("#old"), source.rows[p].n + (source.old is None)] for p in positions]
+        name = source.name.removesuffix("#old")
+        return [[name, source.rows[p].n + (source.old is None)] for p in positions] if source.rows else [[name, 1]]
 
     def transcript(self, source: Source) -> None:
         rows = [self.session.row(source, p) for p in range(len(source.rows))]
@@ -123,6 +129,8 @@ class Builder:
         text = content if isinstance(content, str) else ""
         if text.startswith(("<command-name>", "<bash-input>")):
             return "command"
+        if row.get("promptSource") == "sdk":
+            return "sdk"
         if row.get("isMeta") or text.startswith(("<local-command", "<bash-")) or row.get("rowSource") == "harness":
             return None
         return "coordinator" if source.agent else "typed"
@@ -133,14 +141,30 @@ class Builder:
             name = f"{name}-{self.thread(source)}-{p}"
         content = row["attachment"]["prompt"] if row["type"] == "attachment" else \
             row["content"] if row["type"] == "system" else row["message"]["content"]
+        sent = [part for item in row.get("rendered") or [] for part in self.body(item["content"])]
         self.node_of[source.name, p] = name
+        self.remember(source, row, name)
         self.nodes.append({"t": "turn", "id": name, "thread": self.thread(source), "origin": origin,
                            "at": row.get("timestamp"), "branch": self.branch(source, p), "src": self.src(source, [p]),
-                           "body": self.body(content)})
+                           "body": self.body(content), **({"sent": sent} if sent else {})})
         if not source.agent and self.branch(source, p) == "live":
             self.static += [f"<div id='{name}'>", *(html.escape(part.get("text", "")) for part in
                                                     self.nodes[-1]["body"]), "</div>"]
         return name
+
+    def remember(self, source: Source, row, name: str) -> None:
+        """The texts of a row as they were sent: a system message carries a reminder without its tags."""
+        if not isinstance(row, dict) or not (row.get("rendered") or row.get("type") in ("user", "system")):
+            return
+        own = row["message"]["content"] if row["type"] == "user" else row.get("content") or []
+        for content in [item["content"] for item in row.get("rendered") or []] or [own]:
+            texts = [content] if isinstance(content, str) else [b["text"] for b in content if b["type"] == "text"]
+            if row.get("rendered"):
+                texts = [text.split(">\n", 1)[-1].removesuffix("\n</system-reminder>") for text in texts]
+            self.said[source.name] += [(text, name) for text in texts]
+            same = self.alike.setdefault((source.name, *texts), [])
+            same.append(name)
+            self.twins[name] = same
 
     def notice_body(self, source: Source, p: int, row) -> list[dict]:
         if not isinstance(row, dict):
@@ -169,9 +193,11 @@ class Builder:
     def notice(self, source: Source, p: int, row, body: list[dict], kind: str = "") -> None:
         name = f"n-{hashlib.sha256(f'{source.name}:{p}'.encode()).hexdigest()[:10]}"
         self.node_of[source.name, p] = name
+        self.remember(source, row, name)
         label = kind or (str(row.get("type")) if isinstance(row, dict) else "unreadable row")
         self.nodes.append({"t": "notice", "id": name, "thread": self.thread(source), "kind": label,
                            "at": row.get("timestamp") if isinstance(row, dict) else None,
+                           "branch": self.branch(source, p) if source.rows else "live",
                            "src": self.src(source, [p]), "body": body})
 
     def queue(self, source: Source) -> None:
@@ -207,6 +233,10 @@ class Builder:
                     blocks.append({"t": "text", "text": self.redact(block["text"])})
         for p in places:
             self.node_of[source.name, p] = name + own
+        shown = [block for p in places for block in rows[p]["message"]["content"]]
+        typed = {key: given for p in places for key, given in (rows[p].get("wireToolInputs") or {}).items()}
+        for given in (shown, [{**b, "input": typed[b["id"]]} if b.get("id") in typed else b for b in shown]):
+            self.holds[json.dumps(given)] = name + own
         usage = {key: message["usage"].get(key, 0) for key in COUNTERS}
         if branch == "live":
             self.totals = {key: self.totals[key] + usage[key] for key in COUNTERS}
@@ -226,14 +256,52 @@ class Builder:
         added = []
         for origin in request.tail:
             if origin and origin[0] == "rows":
-                added += [{"ref": self.node_of[source.name, source.rows[n].first]} for n in origin[1]
-                          if (source.name, source.rows[n].first) in self.node_of]
+                names = [self.node_of.get((source.name, source.rows[n].first)) for n in origin[1]]
+                added += [{"ref": name} for name in dict.fromkeys(names) if name]
             elif origin:
-                sent = self.session.row(self.session.sources[origin[1]], origin[2])["message"]["content"]
-                added += self.body(sent)
+                added += self.sent(source, self.session.row(self.session.sources[origin[1]], origin[2])["message"])
+        self.name_latest(added)
         return {"status": "verified" if request.proven else "unresolved", "shape": self.shape(source, request.shape),
                 "params": self.clean(row["params"]), "added": added, "removed": request.removed,
-                "reset": request.reset}
+                "reset": request.reset, **({} if request.proven else {"why": "the digest differs"})}
+
+    def name_latest(self, added: list[dict]) -> None:
+        """Of rows with the same words the last ones are what a request sent."""
+        places: dict[tuple, list[int]] = defaultdict(list)
+        for at, item in enumerate(added):
+            if same := self.twins.get(item.get("ref")):
+                places[tuple(same)].append(at)
+        for same, found in places.items():
+            for at, name in zip(found, same[-len(found):]):
+                added[at] = {"ref": name}
+
+    def sent(self, source: Source, message: dict) -> list[dict]:
+        """A message that was written out: the nodes that hold it, and as itself what no node holds."""
+        content = message["content"]
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+        if (name := self.holds.get(json.dumps(blocks))) and message["role"] == "assistant":
+            return [{"ref": name}]
+        parts = []
+        for block in blocks:
+            if block["type"] == "text":
+                parts += self.sent_text(source, block["text"])
+            elif name := self.holds.get(json.dumps(block)):
+                parts.append({"ref": name})
+            elif block.get("thinking") != "":
+                parts += self.body(block["content"] if block["type"] == "tool_result" else [block])
+        # A call holds its result and the text beside it, a turn all its texts, so each is named once.
+        parts = [part for place, part in enumerate(parts) if part not in parts[:place]
+                 or not part.get("ref", "").startswith(("c-", "t-"))]
+        beside = {key: value for key, value in message.items() if key not in ("role", "content")}
+        return parts + ([{"text": json.dumps(beside)}] if beside else [])
+
+    def sent_text(self, source: Source, text: str) -> list[dict]:
+        names, rest = [], text
+        while rest and (found := next((pair for pair in reversed(self.said[source.name])
+                                       if rest.startswith(pair[0])), None)):
+            names.append(found[1])
+            rest = rest[len(found[0]):].lstrip()
+        return [{"text": self.redact(text)}] if rest else [{"ref": name} for name in names]
 
     def shape(self, source: Source, wanted: str) -> str:
         if wanted not in self.shape_ids:
@@ -257,7 +325,8 @@ class Builder:
             return shown
         p, answer = result
         row = rows[p]
-        self.node_of[source.name, p] = name
+        self.node_of[source.name, p] = self.holds[json.dumps(answer)] = name
+        self.said[source.name] += [(b["text"], name) for b in self.blocks(row) if b["type"] == "text"]
         details = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
         if details.get("runId"):
             shown["workflow"] = f"w-{details['runId']}"
@@ -271,10 +340,12 @@ class Builder:
         return shown
 
     def saved(self, text: str, background: str | None) -> dict | None:
-        spilled = "saved to" in text[:4000] and "tool-results/" in text[:4000]
+        spilled = text.startswith(('"<persisted-output>', '"Error: result (')) or "Binary content" in text
+        if "Command " in text and "/tasks/" in text:
+            background = text.split("/tasks/")[1].split(".output")[0]
         for source in self.session.sources.values():
-            if spilled and "/tool-results/" in source.name and source.path.name in text[:4000] \
-                    or source.name == f"tasks/{background}.output":
+            if spilled and "/tool-results/" in source.name and source.path.name in text \
+                    or source.name.endswith(f"/tasks/{background}.output"):
                 data = source.path.read_bytes()
                 if source.path.suffix in (".txt", ".md", ".json", ".output"):
                     data = self.redact(data.decode()).encode()
@@ -304,6 +375,8 @@ class Builder:
                     row = self.session.row(source, p)
                     if row["type"] == "user":
                         self.notice(source, p, row, self.body(row["message"]["content"]))
+            elif source.name.endswith(f"/{source.run}.json"):
+                self.notice(source, 0, None, self.body(source.path.read_text()), "workflow run")
         self.write_record()
         self.write_page()
 

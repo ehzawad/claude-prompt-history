@@ -24,7 +24,15 @@ SENSITIVE_FILE = re.compile(
     r"|credentials[\w.-]*|secrets?\.\w+|[\w.-]*\.(?:p12|pfx)|\.(?:netrc|npmrc|pypirc|pgpass|htpasswd))"
     r"(?=$|[\s'\"|;&)])"
 )
-SAVED_FILE = re.compile(r"tool-results/([^\s\]\"'<]+)")
+# How a result says that Claude Code put its text, or the file it fetched, beside the transcript. The same words
+# anywhere else in a result are only a quotation.
+SPILLED = re.compile(r"\A(?:<persisted-output>\n|Error: result \()[^\n]*saved to:? [^\n]*/tool-results/([^/\n]+)")
+FETCHED = re.compile(r"\[Binary content [^\]\n]*saved to [^\]\n]*/tool-results/([^/\]\n]+)\]\s*\Z")
+# How a result says that a command goes on without it, and the task whose output file it writes to. What the command
+# printed before that stands above it, and nothing but a line on the working directory below.
+WENT_ON = re.compile(r"^Command [^\n]*/tasks/([\w-]+)\.output[^\n]*(?:\nSession cwd remains [^\n]*)?\s*\Z", re.M)
+MONITOR = re.compile(r"\AMonitor started \(task ([\w-]+)")
+# Rows that need no notice: names, ids, numbers, and text that stands elsewhere. `silent.py` holds them to that.
 TOP_LEVEL_BOOKKEEPING = {
     "agent-name", "ai-title", "api-request-route", "artifact-autoreact-ledger", "atis-latch", "bridge-session",
     "cost-state", "custom-title", "data-flow-records", "derived-from", "file-history-delta",
@@ -101,7 +109,9 @@ class Source:
         return line if self.limit is None else line[: self.limit - row.at]
 
     def whole(self) -> bytes:
-        """A file that has no rows, up to the size that was captured."""
+        """A file that has no rows, up to the size that was captured, or as the record kept it."""
+        if self.old is not None:
+            return str(next(iter(self.old.values()), "")).encode("utf-8", "replace")
         return self.path.read_bytes()[: self.limit]
 
     def read(self, row: Row):
@@ -193,6 +203,14 @@ def result_blocks(row: dict) -> dict[str, dict]:
     return {b.get("tool_use_id"): b for b in as_blocks(content) if b.get("type") == "tool_result"}
 
 
+def written_beside(text: str, details: dict) -> tuple[str | None, str | None]:
+    """(file in tool-results, background task) that a result says its output went to."""
+    spilled = SPILLED.match(text) or FETCHED.search(text)
+    kept = spilled[1].rstrip(".") if spilled else Path(details.get("persistedOutputPath") or "").name
+    went_on = WENT_ON.search(text) or MONITOR.match(text)
+    return kept or None, details.get("backgroundTaskId") or (went_on[1] if went_on else None)
+
+
 def speaker(row: dict, in_agent: bool) -> tuple[frozenset, bool, str]:
     """(origins a turn may have, whether a notice is also right, reason to count) from fields, not wording.
 
@@ -223,6 +241,8 @@ def speaker(row: dict, in_agent: bool) -> tuple[frozenset, bool, str]:
         return frozenset({"other"}), True, ""
     if in_agent:
         return frozenset({"coordinator", "other"}), False, ""
+    if row.get("promptSource") == "sdk":
+        return frozenset({"sdk", "other"}), False, ""
     return frozenset({"typed", "other"}), False, "speaker_not_recorded"
 
 
@@ -290,7 +310,7 @@ def classify(row, note: Row, source: Source) -> None:
         note.text = row.get("id") or row.get("shapeHash") or row.get("hash")
     elif kind == "call-started":
         note.want, note.ids = "started", (row.get("toolUseId"),)
-    elif kind in TOP_LEVEL_BOOKKEEPING:
+    elif isinstance(kind, str) and kind in TOP_LEVEL_BOOKKEEPING:
         note.reason = f"bookkeeping:{kind}"
     else:
         note.want = "notice"
@@ -510,13 +530,12 @@ def inventory(transcripts: list[Path]) -> list[Source]:
     found = []
     for transcript in transcripts:
         project, session = transcript.parent, transcript.name.removesuffix(".jsonl")
-        prefix = f"{project.name}/" if len(transcripts) > 1 else ""
         paths = [path for path in (transcript, *sorted(project.glob(f"{session}.*"))) if path.is_file()]
         paths += sorted(path for path in (project / session).rglob("*") if path.is_file())
         for path in dict.fromkeys(paths):
             if path.is_symlink() or path.name == ".DS_Store":
                 continue
-            name = prefix + str(path.relative_to(project))
+            name = f"{project.name}/{path.relative_to(project)}"
             source = Source(name, path, "side")
             agent = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
             run = re.search(r"/workflows/(wf_[^/]+?)(?:\.json)?(?:/|$)", name)
@@ -541,7 +560,9 @@ class Session:
     def __init__(self, transcripts: list[Path], limits: dict[str, int] | None = None, jobs: int = 1,
                  extra_files: list[Path] = ()):
         files = inventory(transcripts)
-        files += [Source(f"tasks/{p.name}", p, "side") for p in extra_files if p.is_file() and not p.is_symlink()]
+        self.folders = [f"{path.parent.name}/{path.name.removesuffix('.jsonl')}" for path in transcripts]
+        files += [Source("tmp/" + "/".join(p.parts[-4:]), p, "side") for p in extra_files
+                  if p.is_file() and not p.is_symlink()]
         self.meta: dict[str, dict] = {}
         for source in files:
             if source.path.name.startswith("agent-") and source.path.name.endswith(".meta.json"):
@@ -549,8 +570,7 @@ class Session:
                 if isinstance(meta, dict):
                     self.meta[source.path.name[len("agent-"):-len(".meta.json")]] = meta
         for source in files:
-            source.limit = next((size for name, size in (limits or {}).items()
-                                 if f"/{source.path}".endswith("/" + name.lstrip("/"))), None)
+            source.limit = (limits or {}).get(source.name)
         readable = [source for source in files if source.kind != "side"]
         by_agent = {source.agent: source for source in readable if source.agent}
         mains = [source for source in readable if source.kind == "main"]

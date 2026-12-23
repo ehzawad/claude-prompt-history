@@ -8,13 +8,13 @@ from rawsession import Source
 from textmatch import too_much
 
 FIELDS = {
-    "turn": "t id thread origin at branch src body",
+    "turn": "t id thread origin at branch src body sent",
     "step": "t id turn thread at model effort stop usage branch src request blocks",
-    "notice": "t id thread kind at src body",
+    "notice": "t id thread kind at branch src body",
     "shape": "t id system tools",
-    "call": "t id tool_use_id tool input wire ms permission agent workflow result",
+    "call": "t id tool_use_id tool input wire ms permission agent workflow result calls",
     "result": "src error body saved",
-    "request": "status shape params added removed reset",
+    "request": "status why shape params added removed reset",
 }
 
 

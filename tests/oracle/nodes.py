@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
 from bodies import FILE_REFERENCE
 from placing import instant
 from rawsession import (
-    REQUEST_SKIP, SAVED_FILE, Row, Source, as_blocks, body_parts, leaves, plain, prompt_of, result_blocks,
+    REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
 )
 from requested import Requested
 from textmatch import hidden, hidden_in, scalars, unwrapped
@@ -54,6 +55,8 @@ class Nodes(Requested):
         if origin not in row.origins:
             self.fault("wrong-origin", where, shown=str(origin) if origin in ORIGINS else "not in the list",
                        allowed=sorted(row.origins))
+        elif origin not in ORIGINS:
+            self.gaps[f"origin_not_in_the_specification:{origin}"] += 1
         elif row.reason:
             self.allowed[row.reason] += 1
         self.shown[f"origin:{origin}"] += 1
@@ -67,6 +70,9 @@ class Nodes(Requested):
                 self.allowed["command_shown_as_typed"] += 1
                 expected = [("text", short)]
         self.check_body(node.get("body"), expected, raw, where, "prompt")
+        if "sent" in node:
+            sent = [part for block in self.blocks_of(raw[0]) for part in body_parts([block])]
+            self.check_body(node["sent"], sent, [], where, "sent")
         if source.kind == "main" and row.branch == "live":
             texts = [str(part.get("text")) for part in node.get("body") or [] if isinstance(part, dict)
                      and part.get("text")]
@@ -257,6 +263,7 @@ class Nodes(Requested):
     def check_call(self, node: dict, block: dict, item: tuple, source: Source) -> None:
         _, given, position, row = item
         self.only_known_fields("call", block)
+        self.gaps["calls_inside_a_call_not_compared"] += len(block.get("calls") or [])
         call, where = given.get("id"), str(block.get("id"))
         self.check_id(where, "c-", source.rows[position], str(call), start=False)
         if (block.get("tool") or None) != (given.get("name") or None):
@@ -355,26 +362,25 @@ class Nodes(Requested):
         self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where)
 
     def check_saved(self, saved, text: str, answer: dict, where: str) -> None:
-        head, details = text[:4000], answer.get("toolUseResult")
-        names = [f"/tool-results/{name.rstrip('.')}" for name in SAVED_FILE.findall(head)] if "saved to" in head else []
-        background = details.get("backgroundTaskId") if isinstance(details, dict) else None
-        names += [f"tasks/{background}.output"] if background else []
-        side = next((s for name in names for s in self.session.sources.values()
-                     if s.kind == "side" and s.name.endswith(name)), None)
-        recorded = self.record.sources.values() if self.record else ()
+        details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
+        kept, task = written_beside(text, details)
+        names = [f"{folder}/tool-results/{kept}" for folder in self.session.folders if kept]
+        names += [f"tmp/{folder}/tasks/{task}.output" for folder in self.session.folders if task]
+        present = self.session.sources
+        side = next((present[key] for name in names for key in (name, f"{name}#old") if key in present), None)
+        recorded = {item["path"] for item in self.record.sources.values()} if self.record else set()
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")
         saved = saved if isinstance(saved, dict) else {}
-        if side is None and any(item["path"].endswith(name) for name in names for item in recorded):
-            self.gaps["saved_output_only_the_capture_saw"] += 1
-        elif side is None and (saved.get("complete") or saved.get("file")):
-            self.fault("saved-output", where, why="shown as complete, but there is no such file")
-        elif side is None and saved.get("bytes") is not None and saved["bytes"] not in scalars(answer):
-            self.fault("saved-output", where, why="wrong size")
-        elif side is None and names:
-            self.allowed["saved_output_already_deleted" if len(names) > bool(background)
-                         else "background_output_not_kept"] += 1
         if side is None:
+            if recorded & set(names):
+                self.gaps["saved_output_only_the_capture_saw"] += 1
+            elif saved.get("complete") or saved.get("file"):
+                self.fault("saved-output", where, why="the result names no such file")
+            elif saved.get("bytes") is not None and saved["bytes"] not in scalars(answer):
+                self.fault("saved-output", where, why="wrong size")
+            elif names:
+                self.allowed["saved_output_already_deleted" if kept else "background_output_not_kept"] += 1
             return
         self.shown["saved output"] += 1
         if not saved.get("complete") or not saved.get("file"):
@@ -393,25 +399,26 @@ class Nodes(Requested):
                 self.fault("saved-output", where, why="content differs")
             else:
                 self.hide(spans, where)
-        elif self.source_named(name) is not side and not any(s is side for s, _ in self.referenced(name) or []):
+        elif not any(s is side for s, _ in self.referenced(name) or []):
             self.fault("saved-output", where, why="points to something else")
         else:
             self.expected_side.setdefault(side.name, where)
 
     def check_notice(self, node: dict) -> None:
         where = str(node.get("id"))
-        rows = self.places(node.get("src"), None, where)
+        rows = self.places(node.get("src"), node.get("branch"), where)
         self.shown[f"notice:{str(node.get('kind'))[:40]}"] += 1
         texts, raw = [], []
         for source, position in rows:
             if source.kind == "side":
                 self.claims.setdefault((source.name, 0, ""), where)
-                raw.append(self.source_text(source))
-                texts.append([("text", raw[-1])])
+                raw.append(self.fields(source) or self.source_text(source))
+                texts.append(self.file_parts(source, node.get("body") or []))
                 continue
             row, value = source.rows[position], self.session.row(source, position)
             raw.append(value)
             self.in_thread(node, source)
+            self.right_branch(node, row)
             if row.want in ("turn", "step") and not row.may_be_notice:
                 self.fault("shown-as-notice", where, kind=row.want)
                 continue
@@ -434,6 +441,23 @@ class Nodes(Requested):
         self.at_right_time(node, rows)
         repeated = [part for index, part in enumerate(texts) if part not in texts[:index]]
         self.check_body(node.get("body"), [part for parts in repeated for part in parts], raw, where, "notice")
+
+    @staticmethod
+    def fields(source: Source) -> dict:
+        """What Claude Code noted about an agent, a workflow run or the session in a JSON file of its own."""
+        saved = "/tool-results/" in source.name or source.name.startswith("tmp/")
+        value = parse(source.whole()) if source.name.removesuffix("#old").endswith(".json") and not saved else None
+        return value if isinstance(value, dict) else {}
+
+    def file_parts(self, source: Source, body: list) -> list[tuple]:
+        """A file is shown whole, as text or as a file. Of the JSON files above a notice may pick what it shows."""
+        data, text = source.whole(), self.source_text(source)
+        if any("file" in part for part in body if isinstance(part, dict)):
+            return [("file", hashlib.sha256(data).hexdigest(), None, len(data), "")]
+        if self.fields(source) and not any(hidden(str(part.get("text")), text) is not None for part in body
+                                           if isinstance(part, dict)):
+            return []
+        return [("text", text)] if text else []
 
     def notice_parts(self, row: Row, value, body, where: str) -> list[tuple]:
         """The text a notice must show for a row. Injected text may stand without its reminder tags."""

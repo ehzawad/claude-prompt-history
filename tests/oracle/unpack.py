@@ -7,7 +7,6 @@ import gzip
 import json
 import mmap
 import re
-from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -108,7 +107,6 @@ class Record:
     def __init__(self, path: Path):
         self.sources: dict[int, dict] = {}
         self.digests: dict[int, list[str]] = {}
-        self.starts: dict[int, int] = {}
         self.old: dict[int, dict[int, object]] = {}
         self.ended = False
         for item in self.lines(path):
@@ -119,11 +117,8 @@ class Record:
                 self.old.setdefault(item["s"], {})[item["n"]] = item.get("row")
             elif kind == "event":
                 self.digests.setdefault(item["s"], []).append(item.get("h"))
-                self.starts[item["s"]] = min(item["n"], self.starts.get(item["s"], item["n"]))
             elif kind == "end":
                 self.ended = True
-        # The specification does not say whether the first row is 0 or 1, so the record's own numbers decide.
-        self.first_row = Counter(self.starts.values()).most_common(1)[0][0] if self.starts else 0
         if self.old:
             self.resolve(path)
 

@@ -21,11 +21,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from bodies import FILE_REFERENCE  # noqa: E402
 from findings import as_text  # noqa: E402
-from nodes import COUNTERS, Nodes  # noqa: E402
+from nodes import COUNTERS  # noqa: E402
 from rawsession import Row, Source, as_blocks, plain, prompt_of  # noqa: E402
+from silent import Silent  # noqa: E402
 
 
-class Oracle(Nodes):
+class Oracle(Silent):
     def __init__(self, transcripts: list[Path], output: Path, jobs: int = 1, extra_files: list[Path] = ()):
         super().__init__(transcripts, output, jobs, extra_files)
         for _, node in self.page.nodes():
@@ -35,6 +36,8 @@ class Oracle(Nodes):
         self.finish()
 
     def finish(self) -> None:
+        for given in self.lists:
+            self.check_added(*given)
         self.expected: Counter = Counter()
         live: dict[str, dict] = {}
         for source in list(self.session.sources.values()):
@@ -59,10 +62,11 @@ class Oracle(Nodes):
             if (name, 0, "") not in self.claims:
                 self.fault("saved-output", where, why="no node holds the text it points to")
         self.finish_queue()
+        self.check_silent()
         self.finish_static(totals)
 
     def missing(self, source: Source, position: int, code: str) -> None:
-        self.fault(code, (source, position + self.base if source.old is None else source.rows[position].n),
+        self.fault(code, (source, position + 1 if source.old is None else source.rows[position].n),
                    type=source.rows[position].type, branch=source.rows[position].branch)
 
     def finish_row(self, source: Source, position: int, row: Row) -> None:
@@ -107,12 +111,12 @@ class Oracle(Nodes):
         name = source.path.name
         if (source.name, 0, "") in self.claims or source.name in self.saved_shown:
             return
-        if "/tool-results/" in source.name or source.name.startswith("tasks/"):
+        if "/tool-results/" in source.name or source.name.startswith("tmp/"):
             self.fault("saved-file-missing", source.name)
         elif name.endswith(".meta.json"):
             self.allowed["agent_meta_file"] += 1
         elif source.run and name.endswith(".json"):
-            self.gaps["workflow_run_file_text"] += 1
+            self.allowed["workflow_run_file"] += 1
         else:
             self.allowed[f"side_file:{name if name in ('custom-title.json', 'precompact.json') else 'other'}"] += 1
 
@@ -191,7 +195,6 @@ class Oracle(Nodes):
         codes = Counter(fault["code"] for fault in self.faults)
         return {
             "ok": not self.faults,
-            "row_numbers_start_at": self.base,
             "source": {"files": Counter(s.kind for s in self.session.sources.values()),
                        "rows": sum(len(s.rows) for s in self.session.sources.values()),
                        "items": dict(sorted(self.expected.items()))},
@@ -200,7 +203,7 @@ class Oracle(Nodes):
             "faults_by_code": dict(codes.most_common()),
             "faults": self.faults,
             "exceptions": {key: value for key, value in sorted(self.allowed.items()) if value},
-            "gaps": dict(sorted(self.gaps.items())),
+            "gaps": {key: value for key, value in sorted(self.gaps.items()) if value},
             "redaction": {rule: dict(tally) for rule, tally in sorted(self.masks.items())},
         }
 

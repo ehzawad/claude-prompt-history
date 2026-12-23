@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -25,11 +26,9 @@ class Placing(Findings):
         super().__init__()
         self.output = output
         self.record = self.read_record(output / "record.jsonl.gz")
-        self.base = self.record.first_row if self.record else 0
         captured = {item["path"]: item.get("bytes") for item in self.record.sources.values()} if self.record else {}
         self.session = Session(transcripts, captured, jobs, extra_files)
         self.secrets = self.session.secrets
-        self.names = self.name_index()
         self.check_record()
         self.index_source()
         self.page = Page(output / "detail.html")
@@ -45,21 +44,10 @@ class Placing(Findings):
             self.fault("record-unreadable", path.name, why="no end line")
         return record
 
-    def name_index(self) -> dict[str, Source | None]:
-        """Every unambiguous way to write a source path, from the file name up to the full path."""
-        index: dict[str, Source | None] = {}
-        for source in self.session.sources.values():
-            parts = source.path.parts
-            for start in range(1, len(parts)):
-                name = "/".join(parts[start:])
-                index[name] = None if name in index and index[name] is not source else source
-            index[str(source.path)] = source
-        for source in self.session.sources.values():
-            index[source.name] = source
-        return index
-
     def source_named(self, name) -> Source | None:
-        return self.names.get(name) if isinstance(name, str) else None
+        """A present file by its name in the record: the path from the project folder on."""
+        source = self.session.sources.get(name)
+        return source if source and source.old is None else None
 
     def check_record(self) -> None:
         if not self.record:
@@ -68,18 +56,19 @@ class Placing(Findings):
         for number, item in self.record.sources.items():
             source = self.source_named(item["path"])
             if self.record.old.get(number):
-                self.session.add_old(source.name if source else item["path"], self.record.old[number])
+                self.session.add_old(item["path"], self.record.old[number])
             if source is None:
-                if item["path"].endswith(".output"):
+                if item["path"].startswith("tmp/"):
                     self.gaps["background_file_only_the_capture_saw"] += 1
                 elif item.get("state") != "gone" or self.record.digests.get(number):
                     self.fault("record-source-unknown", Path(item["path"]).name, state=item.get("state"))
                 continue
             listed.add(source.name)
             if source.kind == "side":
-                continue
+                source.sha256 = hashlib.sha256(source.whole()).hexdigest()
             if source.sha256 != item.get("sha256"):
                 self.fault("source-changed-since-capture", source.name)
+            if source.kind == "side" or source.sha256 != item.get("sha256"):
                 continue
             have, want = Counter(self.record.digests.get(number, [])), Counter(row.digest for row in source.rows)
             if missing := sum((want - have).values()):
@@ -117,6 +106,8 @@ class Placing(Findings):
         self.nodes: dict[str, list] = {}
         self.turns: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
         self.shapes: dict[str, dict] = {}
+        self.bodies: dict[str, list[str]] = {}
+        self.copies: dict[tuple, list[tuple[int, str]]] = defaultdict(list)
         threads_in: dict[int, set] = defaultdict(set)
         for segment, node in self.page.nodes():
             name, kind = str(node.get("id")), node.get("t")
@@ -127,6 +118,9 @@ class Placing(Findings):
             if name in self.nodes:
                 self.fault("id-used-twice", name)
             self.nodes[name] = [kind, pairs, node.get("branch"), node.get("thread")]
+            if kind in ("turn", "notice"):
+                self.bodies[name] = [part["text"] for part in [*(node.get("body") or []), *(node.get("sent") or [])]
+                                     if isinstance(part, dict) and isinstance(part.get("text"), str)]
             if node.get("thread") is not None:
                 threads_in[segment].add(node["thread"])
             if kind == "shape":
@@ -146,6 +140,7 @@ class Placing(Findings):
         self.last_place: dict[tuple[str, str], tuple[int, str]] = {}
         self.totals: Counter = Counter()
         self.counted: set[str] = set()
+        self.lists: list[tuple] = []
         self.shape_match: dict[tuple[str, str, str], bool] = {}
         self.files: dict[str, bool] = {}
         self.said: list[tuple[str, str, str]] = []
@@ -167,16 +162,14 @@ class Placing(Findings):
             self.fault("source-row-missing", where, why="no usable src")
         for path, number in pairs:
             source = self.source_named(path)
-            old = self.session.sources.get(f"{source.name if source else path}#old")
+            old = self.session.sources.get(f"{path}#old")
             if old and (branch == "old" or source is None):
                 position = next((p for p, row in enumerate(old.rows) if row.n == number), None)
                 if position is not None:
                     found.append((old, position))
                     continue
-            if source and source.kind == "side":
-                found.append((source, 0))
-            elif source and 0 <= number - self.base < len(source.rows):
-                found.append((source, number - self.base))
+            if source and 1 <= number <= (len(source.rows) if source.kind != "side" else 1):
+                found.append((source, number - 1))
             elif report:
                 self.fault("source-row-missing", where, why="no such row", src=f"{path}:{number}")
         return found

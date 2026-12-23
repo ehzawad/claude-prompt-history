@@ -11,7 +11,7 @@ from rawsession import canonical, leaves
 MARK = re.compile(r"\[redacted:([^\]\s]{1,60})\]")
 SURROGATE = re.compile("[\ud800-\udfff]")
 SECRET_NAME = re.compile(r"(?i)pass(word|wd|phrase)?|secret|token|api_?key|credential|auth|cookie|private_?key")
-REMINDER = re.compile(r"\A\s*<system-reminder>\n?(.*?)\n?</system-reminder>\s*\Z", re.S)
+REMINDER = re.compile(r"\A\s*<system-reminder(?: [^>]*)?>\n?(.*?)\n?</system-reminder>\s*\Z", re.S)
 LONG_TEXT_WORDS = 4
 
 

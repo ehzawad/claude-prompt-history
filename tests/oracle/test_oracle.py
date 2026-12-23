@@ -29,7 +29,7 @@ def redact(text: str) -> str:
 @pytest.fixture(scope="module")
 def correct(tmp_path_factory) -> tuple[Path, Path]:
     folder = tmp_path_factory.mktemp("correct")
-    transcript = invented.write_session(folder / "project")
+    transcript = invented.write_session(folder / invented.PROJECT)
     (folder / "out").mkdir()
     reference.build(transcript, folder / "out", redact, invented.old_rows())
     return transcript, folder / "out"
@@ -450,7 +450,7 @@ def dropped_usage(nodes, out):
 
 @fault("static-total-missing")
 def wrong_total_in_the_facts(nodes, out):
-    static(out, "<b>590</b>", "<b>591</b>")
+    static(out, "<b>683</b>", "<b>684</b>")
 
 
 @fault("notice-invented")
@@ -484,9 +484,178 @@ def unrecorded_request_shown_as_verified(nodes, out):
     step(nodes, "API Error")["request"] = {"status": "verified", "added": []}
 
 
+@fault("request-status")
+def open_request_without_a_reason(nodes, out):
+    step(nodes, "All read.")["request"]["status"] = "unresolved"
+
+
 @fault("request-text")
 def verified_request_without_its_text(nodes, out):
     step(nodes, "I will look at both")["request"]["added"] = []
+
+
+def once_more(nodes: list[dict]) -> list[dict]:
+    """What the request that sent the whole conversation again says it added."""
+    return step(nodes, "All of it once more.")["request"]["added"]
+
+
+def place(nodes: list[dict], node: dict) -> int:
+    return once_more(nodes).index({"ref": node["id"]})
+
+
+@fault("request-text")
+def reply_missing_from_a_request(nodes, out):
+    del once_more(nodes)[place(nodes, step(nodes, "I will look at both"))]
+
+
+@fault("request-text")
+def result_missing_from_a_request(nodes, out):
+    del once_more(nodes)[place(nodes, call(nodes, "picture.png"))]
+
+
+@fault("request-text")
+def prompt_missing_from_a_request(nodes, out):
+    del once_more(nodes)[place(nodes, turn(nodes, "Edit it and use"))]
+
+
+@fault("request-text")
+def own_reply_missing_from_the_next_request(nodes, out):
+    node = step(nodes, "I will look at both")
+    step(nodes, "There are two files.")["request"]["added"].remove({"ref": node["id"]})
+
+
+@fault("request-text", "request-text-invented")
+def request_refers_to_another_step(nodes, out):
+    once_more(nodes)[place(nodes, step(nodes, "All read."))]["ref"] = step(nodes, "One page.")["id"]
+
+
+@fault("request-text", "request-text-invented")
+def request_refers_to_another_result(nodes, out):
+    once_more(nodes)[place(nodes, call(nodes, "ls --key"))]["ref"] = call(nodes, "cat big")["id"]
+
+
+@fault("request-text", "request-text-invented")
+def request_refers_to_the_call_instead_of_the_reply(nodes, out):
+    once_more(nodes)[place(nodes, step(nodes, "cat big"))]["ref"] = call(nodes, "cat big")["id"]
+
+
+@fault("request-text", "request-text-invented")
+def request_refers_to_the_same_words_in_another_thread(nodes, out):
+    added = step(nodes, "Count the files")["request"]["added"]
+    assert added[-1] == {"ref": turn(nodes, "Use two agents")["id"]}
+    added[-1]["ref"] = turn(nodes, "Use two agents", "a-a3333333333333333")["id"]
+
+
+@fault("request-text")
+def result_sent_in_other_words_shown_as_a_reference(nodes, out):
+    added = once_more(nodes)
+    added[added.index({"text": "The paper is one page, as it was sent."})] = {"ref": call(nodes, "invalid/paper")["id"]}
+
+
+@fault("request-order")
+def request_in_another_order(nodes, out):
+    added = once_more(nodes)
+    added.append(added.pop(place(nodes, step(nodes, "All read."))))
+
+
+@fault("request-text-invented")
+def request_lists_a_message_twice(nodes, out):
+    at = place(nodes, step(nodes, "All read."))
+    once_more(nodes).insert(at, {"ref": step(nodes, "All read.")["id"]})
+
+
+@fault("request-text-invented")
+def request_lists_a_rewound_prompt(nodes, out):
+    at = place(nodes, turn(nodes, "This prompt replaced it"))
+    once_more(nodes).insert(at, {"ref": turn(nodes, "taken back later")["id"]})
+
+
+@fault("request-names-older-copy")
+def request_names_an_earlier_reminder_with_the_same_words(nodes, out):
+    first, second = (n["id"] for n in nodes if n["t"] == "notice" and "comes twice" in str(n["body"]))
+    added = step(nodes, "One page.")["request"]["added"]
+    added[added.index({"ref": second})] = {"ref": first}
+
+
+@fault("request-text-invented")
+def request_lists_a_result_as_text_and_in_its_call(nodes, out):
+    added = once_more(nodes)
+    added.insert(place(nodes, call(nodes, "invented-skill")), {"text": "Loaded"})
+
+
+@fault("request-text-invented")
+def request_with_an_invented_text(nodes, out):
+    once_more(nodes).append({"text": "Nobody sent this"})
+
+
+@fault("broken-reference")
+def request_refers_to_nothing(nodes, out):
+    once_more(nodes)[0]["ref"] = "t-nowhere"
+
+
+@fault("request-text")
+def one_of_several_joined_reminders_missing(nodes, out):
+    once_more(nodes).remove({"ref": notice(nodes, "A second reminder")["id"]})
+
+
+@fault("request-text")
+def new_tool_not_shown(nodes, out):
+    added = once_more(nodes)
+    added.remove(next(item for item in added if "A tool that came later" in item.get("text", "")))
+
+
+@fault("request-text")
+def new_effort_not_shown(nodes, out):
+    added = once_more(nodes)
+    added.remove(next(item for item in added if "output_config" in item.get("text", "")))
+
+
+@fault("request-text")
+def words_around_a_midturn_prompt_not_shown(nodes, out):
+    del turn(nodes, "Also count them")["sent"]
+
+
+@fault("sent-text", "request-text")
+def words_around_a_midturn_prompt_cut(nodes, out):
+    part = turn(nodes, "Also count them")["sent"][0]
+    part["text"] = part["text"][:-30]
+
+
+@fault("sent-invented")
+def words_around_a_midturn_prompt_invented(nodes, out):
+    turn(nodes, "Also count them")["sent"].append({"text": "Nobody sent this"})
+
+
+@fault("text-nowhere")
+def workflow_log_not_shown(nodes, out):
+    node = notice(nodes, "took a while")
+    node["body"][0]["text"] = node["body"][0]["text"].replace("The first part took a while", "")
+
+
+@fault("text-nowhere")
+def workflow_run_file_not_shown(nodes, out):
+    nodes.remove(notice(nodes, "found one invented thing"))
+
+
+@fault("saved-output")
+def quoted_message_taken_for_a_saved_output(nodes, out):
+    call(nodes, "cat notes")["result"]["saved"] = {**call(nodes, "cat big")["result"]["saved"]}
+
+
+@fault("saved-output")
+def fetched_file_not_linked(nodes, out):
+    call(nodes, "invalid/paper")["result"]["saved"] = None
+
+
+@fault("wrong-branch")
+def notice_on_another_branch(nodes, out):
+    notice(nodes, "The folder is")["branch"] = "rewound"
+
+
+@fault("source-row-missing")
+def source_without_its_project(nodes, out):
+    node = turn(nodes, "Run the workflow")
+    node["src"][0][0] = node["src"][0][0].split("/", 1)[1]
 
 
 @fault("wrong-system-or-tools")
@@ -610,12 +779,13 @@ def test_correct_page_is_accepted(correct):
     assert report["faults"] == []
     page = report["page"]
     assert {key: value for key, value in page.items() if key.startswith(("origin", "turn", "step"))} == {
-        "origin:typed": 10, "origin:midturn": 1, "origin:command": 2, "origin:notification": 3, "origin:peer": 1,
-        "origin:coordinator": 6, "origin:compaction": 1, "turn:live": 20, "turn:rewound": 1, "turn:inherited": 1,
-        "turn:old": 2, "step:live": 21, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
-    assert (page["call"], page["result"], page["result:error"], page["image"]) == (14, 14, 1, 2)
-    assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 1)
-    assert report["usage"]["output_tokens"] == 19 * 31 + 1
+        "origin:typed": 11, "origin:midturn": 1, "origin:command": 2, "origin:notification": 3, "origin:peer": 1,
+        "origin:coordinator": 6, "origin:compaction": 1, "turn:live": 21, "turn:rewound": 1, "turn:inherited": 1,
+        "turn:old": 2, "step:live": 24, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
+    assert (page["call"], page["result"], page["result:error"], page["image"]) == (16, 16, 1, 2)
+    assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
+    assert report["usage"]["output_tokens"] == 22 * 31 + 1
+    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 24)
     assert report["redaction"]["sensitive-file"]["times"] == 1
 
 
@@ -694,26 +864,26 @@ def test_record_without_one_event(copied):
 
 def test_file_the_record_never_listed(correct, tmp_path):
     transcript, out = correct
-    shutil.copytree(transcript.parent, tmp_path / "project")
-    late = tmp_path / "project" / invented.SESSION / "subagents/agent-a7777777777777777.jsonl"
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    late = tmp_path / invented.PROJECT / invented.SESSION / "subagents/agent-a7777777777777777.jsonl"
     late.write_text(json.dumps({"type": "user", "uuid": "1", "message": {"role": "user", "content": "Unseen"}}) + "\n")
-    codes = check(tmp_path / "project" / transcript.name, out)["faults_by_code"]
+    codes = check(tmp_path / invented.PROJECT / transcript.name, out)["faults_by_code"]
     assert {"source-not-captured", "prompt-missing"} <= codes.keys()
 
 
 def test_rows_written_after_the_capture_are_not_expected(correct, tmp_path):
     transcript, out = correct
-    shutil.copytree(transcript.parent, tmp_path / "project")
-    with open(tmp_path / "project" / transcript.name, "a") as handle:
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    with open(tmp_path / invented.PROJECT / transcript.name, "a") as handle:
         handle.write(json.dumps({"type": "user", "uuid": "1", "message": {"role": "user", "content": "Later"}}) + "\n")
-    assert check(tmp_path / "project" / transcript.name, out)["faults"] == []
+    assert check(tmp_path / invented.PROJECT / transcript.name, out)["faults"] == []
 
 
 def test_verified_needs_a_matching_digest(correct, tmp_path):
     """The page repeats what a wrong source would claim; only the oracle's own rebuild can object."""
     transcript, _ = correct
-    shutil.copytree(transcript.parent, tmp_path / "project")
-    changed = tmp_path / "project" / transcript.name
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
     changed.write_bytes(changed.read_bytes().replace(b'"max_tokens": 1000', b'"max_tokens": 1001', 1))
     (tmp_path / "out").mkdir()
     reference.build(changed, tmp_path / "out", redact)
@@ -728,8 +898,8 @@ def test_verified_needs_a_matching_digest(correct, tmp_path):
 def test_capture_that_ended_inside_a_row(correct, tmp_path):
     """The page shows the captured part of the row, also after the rest of the row was written."""
     transcript, _ = correct
-    shutil.copytree(transcript.parent, tmp_path / "project")
-    growing = tmp_path / "project" / transcript.name
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    growing = tmp_path / invented.PROJECT / transcript.name
     whole = json.dumps({"type": "mode", "mode": "a mode", "sessionId": invented.SESSION}).encode() + b"\n"
     before = growing.read_bytes()
     growing.write_bytes(before + whole[:30])
@@ -740,14 +910,108 @@ def test_capture_that_ended_inside_a_row(correct, tmp_path):
     assert check(growing, tmp_path / "out")["faults"] == []
 
 
+TASK = f"tmp/{invented.PROJECT}/{invented.SESSION}/tasks/b77.output"
+
+
+def with_background_task(correct, tmp_path, printed: str, before: str = "", after: str = "") -> tuple[Path, Path]:
+    """The session with a call whose result only says in words that its output goes to a file."""
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    said = b"Command running in background with ID: b77. Output is being written to: /tmp/x/tasks/b77.output. Wait."
+    said = json.dumps(before + said.decode() + after).encode()
+    changed.write_bytes(changed.read_bytes().replace(b'"content": "Launched"', b'"content": ' + said, 1))
+    task = tmp_path / TASK
+    task.parent.mkdir(parents=True)
+    task.write_text(printed)
+    (tmp_path / "out").mkdir()
+    return changed, task
+
+
+def test_background_output_named_only_in_the_text(correct, tmp_path):
+    changed, task = with_background_task(correct, tmp_path, "")
+    reference.build(changed, tmp_path / "out", redact, extra_files=[task])
+    assert oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults"] == []
+    nodes = read_nodes(tmp_path / "out")
+    call(nodes, "invented-flow")["result"]["saved"] = None
+    nodes.append({"t": "notice", "id": "n-task", "thread": "files", "kind": "output", "at": None, "branch": "live",
+                  "src": [[TASK, 1]], "body": []})
+    write_nodes(tmp_path / "out", nodes)
+    codes = oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults_by_code"]
+    assert codes == {"saved-output": 1}
+
+
+def test_background_output_named_below_what_was_printed_so_far(correct, tmp_path):
+    changed, task = with_background_task(correct, tmp_path, "All of it", "The first lines\n",
+                                         "\nSession cwd remains /tmp/x; directory changes do not apply.")
+    reference.build(changed, tmp_path / "out", redact, extra_files=[task])
+    assert oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults"] == []
+
+
+@pytest.mark.parametrize("before, after", [("It once said: ", ""), ("", "\nAnd then it went on with something else")])
+def test_quoted_background_message_is_no_link(correct, tmp_path, before, after):
+    changed, task = with_background_task(correct, tmp_path, "All of it", before, after)
+    reference.build(changed, tmp_path / "out", redact, extra_files=[task])
+    codes = oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults_by_code"]
+    assert codes == {"saved-output": 1, "saved-file-missing": 1}
+
+
+def test_prompt_from_a_program(correct, tmp_path):
+    """The specification has no word for it yet, so it is counted. To call it typed is a fault."""
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    old = b'"origin": {"kind": "human"}, "promptSource": "typed"'
+    assert old in changed.read_bytes()
+    changed.write_bytes(changed.read_bytes().replace(old, b'"promptSource": "sdk"', 1))
+    (tmp_path / "out").mkdir()
+    reference.build(changed, tmp_path / "out", redact)
+    report = check(changed, tmp_path / "out")
+    assert (report["faults"], report["gaps"]) == ([], {"origin_not_in_the_specification:sdk": 1})
+    nodes = read_nodes(tmp_path / "out")
+    next(node for node in nodes if node.get("origin") == "sdk")["origin"] = "typed"
+    write_nodes(tmp_path / "out", nodes)
+    assert check(changed, tmp_path / "out")["faults_by_code"] == {"wrong-origin": 1}
+
+
+def test_background_output_that_only_the_record_still_has(correct, tmp_path):
+    changed, task = with_background_task(correct, tmp_path, "")
+    task.unlink()
+    reference.build(changed, tmp_path / "out", redact, {TASK: {1: "Printed before it was swept"}})
+    codes = check(changed, tmp_path / "out")["faults_by_code"]
+    assert codes == {"saved-output": 1, "saved-file-missing": 1}
+    nodes = read_nodes(tmp_path / "out")
+    nodes.append({"t": "notice", "id": "n-task", "thread": "files", "kind": "output", "at": None, "branch": "old",
+                  "src": [[TASK, 1]], "body": [{"text": "Printed before it was swept"}]})
+    call(nodes, "invented-flow")["result"]["saved"] = {"file": "n-task", "bytes": 27, "complete": True}
+    write_nodes(tmp_path / "out", nodes)
+    assert check(changed, tmp_path / "out")["faults"] == []
+
+
+def test_row_type_without_a_notice_may_not_hide_a_sentence(correct, tmp_path):
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    with open(changed, "a") as handle:
+        for words in ("Go on after the sum\u2026", "Go on after the summary", "short label",
+                      "Words that stand nowhere else"):
+            handle.write("\n" + json.dumps({"type": "last-prompt", "lastPrompt": words}))
+    (tmp_path / "out").mkdir()
+    reference.build(changed, tmp_path / "out", redact)
+    faults = check(changed, tmp_path / "out")["faults"]
+    assert [(found["code"], found["type"], found["characters"]) for found in faults] == [
+        ("text-nowhere", "last-prompt", 29)]
+
+
 def test_background_output(correct, tmp_path):
     """Output of a background command is a source outside the session folder, and must be reachable from its call."""
     transcript, _ = correct
-    shutil.copytree(transcript.parent, tmp_path / "project")
-    changed = tmp_path / "project" / transcript.name
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
     changed.write_bytes(changed.read_bytes().replace(b'"content": "Edited"}]}', b'"content": "Edited"}]}, '
                                                      b'"toolUseResult": {"backgroundTaskId": "b77"}', 1))
-    task = tmp_path / "b77.output"
+    task = tmp_path / invented.PROJECT / invented.SESSION / "tasks/b77.output"
+    task.parent.mkdir(parents=True)
     task.write_text("Printed in the background")
     (tmp_path / "out").mkdir()
     built = reference.build(changed, tmp_path / "out", redact, extra_files=[task])
@@ -758,7 +1022,7 @@ def test_background_output(correct, tmp_path):
     write_nodes(tmp_path / "out", nodes)
     codes = oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults_by_code"]
     assert codes == {"saved-output": 1, "saved-file-missing": 1}
-    assert built.session.sources["tasks/b77.output"].kind == "side"
+    assert built.session.sources[TASK].kind == "side"
 
 
 def test_command_may_be_shown_as_it_was_typed(copied):
@@ -782,11 +1046,11 @@ def test_reply_that_launched_a_fork_counts_once_under_either_label(copied):
 
 def test_journal_result_that_differs_from_the_agent_needs_a_notice(correct, tmp_path):
     transcript, _ = correct
-    shutil.copytree(transcript.parent, tmp_path / "project")
-    journal = next((tmp_path / "project").rglob("journal.jsonl"))
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    journal = next((tmp_path / invented.PROJECT).rglob("journal.jsonl"))
     journal.write_text(journal.read_text().replace("says so", "says no", 1))
     (tmp_path / "out").mkdir()
-    changed = tmp_path / "project" / transcript.name
+    changed = tmp_path / invented.PROJECT / transcript.name
     reference.build(changed, tmp_path / "out", redact)
     assert check(changed, tmp_path / "out")["faults_by_code"] == {"journal-result-missing": 1}
 
@@ -812,7 +1076,7 @@ def test_accepted_page_exits_with_zero(correct, capsys):
 
 def test_parallel_results_are_not_a_rewind(correct):
     session = Session([correct[0]])
-    rows = session.sources[correct[0].name].rows
+    rows = session.sources[f"{invented.PROJECT}/{correct[0].name}"].rows
     assert sum(row.branch == "rewound" for row in rows if row.want == "result") == 0
     assert sum(row.branch == "rewound" for row in rows if row.want == "turn") == 1
 
