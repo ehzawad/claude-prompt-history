@@ -47,7 +47,8 @@ _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
 _PEM_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{32,}")
 # For a key that is cut off: line breaks (maybe escaped), line numbers, quotes, base64.
-_PEM_REST = re.compile(r"(?:(?:\\[nrt]|[\s\d\u2192|\"'+>,:-]){0,24}[A-Za-z0-9+/=]{16,})*(?:(?:\\n|\s)+[A-Za-z0-9+/=]+$)?")
+_PEM_REST = re.compile(
+    r"(?:(?:\\[nrt]|[\s\d\u2192|\"'+>,:-]){0,24}[A-Za-z0-9+/=]{16,})*(?:(?:\\n|\s)+[A-Za-z0-9+/=]+$)?")
 
 _URL_LOGIN = re.compile(r"://[^\s:/@\"'<>`\\]*:([^\s/\"'<>`\\]+)@(?=[\w\[.\-$\{])")
 _AUTH_HEADER = re.compile(
@@ -77,7 +78,7 @@ _PLACEHOLDER = re.compile(
 _OPENING = ("{", "[", "(", "")
 _SHORTEST = 6
 _PROSE = re.compile(r"(?i)\b(?:the|your|its|an?|is|are|for|to|of|and|or|not|no|must|enter|user|password|with|in)\b")
-_DOTTED = re.compile(r"[A-Za-z_]\w*(?:[?!]?\.[A-Za-z_]\w*)+")
+_CODE = re.compile(r"[A-Za-z_]\w*(?:(?:[?!]?\.[A-Za-z_]\w*)+(?:\([^()]*\))?|\([^()]*\))")
 _NAME = re.compile(r"(?:[A-Za-z]{2,}\d{0,3}|\d{1,4})(?:[_\-./](?:[A-Za-z]+\d{0,3}|\d{1,4}))*")
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -113,7 +114,7 @@ def is_secret_value(kind: str, value: str, literal: bool) -> bool:
         return False
     if any(c.isspace() for c in value):
         return literal and password and len(value) <= 64 and not _PROSE.search(value)
-    if _path_like(value) or _DOTTED.fullmatch(value):
+    if _path_like(value) or _CODE.fullmatch(value):
         return False
     if value.replace(".", "").replace("-", "").isdigit():
         return literal and password
@@ -127,7 +128,7 @@ def is_secret_value(kind: str, value: str, literal: bool) -> bool:
 def is_unmistakable(name: str, value: str) -> bool:
     """Whether a value from a sensitive file is safe to mask on sight, without its name beside it."""
     kind = secret_kind(name)
-    if len(value) < 8 or value.isalpha() or _UUID.fullmatch(value) and not kind:
+    if len(value) < 8 or value.isalpha() or value.startswith("---") or _UUID.fullmatch(value) and not kind:
         return False
     if kind == "password":
         return is_secret_value(kind, value, literal=True)
@@ -235,7 +236,7 @@ def _spans(text: str, lower: str) -> Iterator[tuple[int, int, str]]:
 
 
 def _credential(value: str) -> bool:
-    return any(c.isdigit() for c in value) and not _DOTTED.fullmatch(value) and _entropy(value) > 2.5
+    return any(c.isdigit() for c in value) and not _CODE.fullmatch(value) and _entropy(value) > 2.5
 
 
 def _lower(text: str) -> str:
@@ -254,7 +255,8 @@ def _secret_names(text: str, lower: str) -> Iterator[tuple[str, str, re.Match]]:
             if operator:
                 name = _name_before(text, at) + text[at:end]
                 kind = secret_kind(name)
-                if kind and (operator.re is _OPERATOR or name.startswith("--")) and text[operator.end():operator.end() + 1] not in _OPENING:
+                follows = text[operator.end():operator.end() + 1]
+                if kind and (operator.re is _OPERATOR or name.startswith("--")) and follows not in _OPENING:
                     yield kind, name, operator
             at = lower.find(stem, end)
 

@@ -104,7 +104,8 @@ def load(path: Path) -> Record:
                 row = _filled(item["row"], values)
                 record.events.append(Event(item["s"], item["n"], item["h"], row, item.get("old", False)))
             elif kind == "value":
-                values[item["id"]] = item["text"] if "text" in item else File(item["file"], item["media"], item["bytes"])
+                text = item.get("text")
+                values[item["id"]] = File(item["file"], item["media"], item["bytes"]) if text is None else text
             elif kind == "proof":
                 record.proofs[item["request"]] = item["result"], item["why"]
             elif kind == "source":

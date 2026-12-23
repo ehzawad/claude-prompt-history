@@ -29,6 +29,7 @@ _PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
 _QUIET = frozenset("cd set export source . true sleep".split())
 _WRITES_TO = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*[\"']?([^\s\"'<>|;&]+)")
 _HEREDOC = re.compile(r"^([^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*)\n(.*?)\n[ \t]*\2\b", re.S | re.M)
+_SHELL = re.compile(r"\b(?:ba|da|k|z)?sh\b")
 _LINE_NUMBER = re.compile(r"^\s*\d+[\t\u2192:]", re.M)
 _NAME_VALUE = re.compile(r"^[ \t+\-]*(?:export\s+)?[\"']?([A-Za-z_][\w.-]*)[\"']?\s*[=:]\s*[\"']?([^\s\"',]+)", re.M)
 _PATH_KEYS = ("file_path", "filePath", "notebook_path", "filename", "path")
@@ -51,6 +52,8 @@ def sensitive_call(tool_input: object) -> str | None:
     command = tool_input.get("command")
     if not isinstance(command, str):
         return None
+    # A heredoc is data, not commands, unless a shell reads it.
+    command = _HEREDOC.sub(lambda match: match[0] if _SHELL.search(match[1]) else match[1], command)
     shown, other, piped = False, False, False
     for part, end in re.findall(r"([^|;&\n]+)([|;&\n]*)", command):
         words = [word.strip("\"'") for word in _WORD.findall(part)]

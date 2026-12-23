@@ -154,7 +154,8 @@ def test_sensitive_paths(path, expected):
     ("cat .env", "whole"), ("cd app && cat .env.local | head -5", "whole"), ("sudo cat /etc/app/server.key", "whole"),
     ("grep URL .env", "whole"), ("base64 < id_rsa", "whole"), ("cat .env; ls", "mixed"), ("cat .env README.md", "mixed"),
     ("ls -la .env", None), ("git add .env", None), ("ls | grep .env", None), ("cat .env.example", None),
-    ("cp .env.example .env", None), ("source .env && make", None), ("echo cats", None)])
+    ("cp .env.example .env", None), ("source .env && make", None), ("echo cats", None),
+    ("python3 - <<'EOF'\nrun('x')\ncat .env\nEOF", None), ("ssh host bash <<EOF\ncat .env\nEOF", "mixed")])
 def test_commands_that_show_a_sensitive_file(command, expected):
     assert sensitive.sensitive_call({"command": command}) == expected
 
@@ -204,6 +205,14 @@ def test_mixed_output_masks_only_secret_values(tmp_path):
     redactor = collected(session)
     assert redactor.text("commit 3f78685 Plant") == "commit 3f78685 Plant"
     assert "spring" not in redactor.text("it is spring-Rain7")
+
+
+def test_code_beside_a_sensitive_file_is_not_masked(tmp_path):
+    session = sessions.Home(tmp_path).session()
+    made = session.main.reply(call("Bash", command="cat load.py .env"))[0]
+    session.main.result(made, 'token = self.next_token()\nPEM = "-----BEGIN"\nkey = settings.api.key\n' + ENV)
+    known = sensitive.collect(sources.discover(session.home.root, session.home.tasks)[0].files)
+    assert known == {"spring-Rain7", "q8Zt4Lw9Xv2K"}
 
 
 def test_a_failed_read_and_a_heredoc_beside_it_mask_nothing(tmp_path):
