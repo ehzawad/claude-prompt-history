@@ -1,0 +1,395 @@
+"""library: what a scan captures and when, and what the index then knows."""
+import math
+import os
+import shutil
+import time
+
+import pytest
+
+from chronicle import db, library, page, paths, record, settings, sources
+from tests.support import sessions
+from tests.support.library import age, home, rows, stored  # noqa: F401
+from tests.support.sessions import call
+
+HOUR = 3600
+
+
+def statuses(scan):
+    return [result.status for result in scan.results]
+
+
+def no_capture(monkeypatch):
+    def refuse(*_):
+        raise AssertionError("nothing had to be captured")
+    monkeypatch.setattr(library.pipeline, "capture_session", refuse)
+
+
+# --- A plain scan ---
+
+def test_a_session_is_captured_and_indexed(home):
+    session = home.session()
+    session.main.prompt("Plant three rows of beans")
+    made = session.main.reply("Looking.", call("Bash", command="dig --deep"))[0]
+    session.main.result(made, "Exit code 1: frozen ground", error=True)
+    session.main.reply("The ground is frozen.")
+    told = []
+    scan = library.scan(on_result=told.append)
+    assert (scan.found, statuses(scan), scan.stopped) == (1, ["new"], False) and told == scan.results
+    row = library.index(db.get_session, session.id)
+    assert (row.id, row.project, row.cwd, row.title) == (session.id, "-work-garden", "/work/garden", "Plant three rows of beans")
+    assert (row.prompts, row.replies, row.tool_calls, row.errors, row.open) == (1, 1, 1, 1, False)
+    assert row.started_at < row.ended_at and row.facts["tools"] == [{"tool": "Bash", "calls": 1, "failed": 1}]
+    directory = stored(session.id)
+    assert row.record_sha256 in (directory / paths.DETAIL_NAME).read_text()
+    assert "no summary yet" in (directory / paths.SUMMARY_NAME).read_text()
+    found = {text: library.index(db.search, text)[0] for text in ("three rows", "ground is frozen", "--deep", "Exit code 1")}
+    assert [hit.kind for hit in found.values()] == ["prompt", "reply", "command", "error"]
+    detail = (directory / paths.DETAIL_NAME).read_text()
+    assert f'id="{found["three rows"].ref}"' in detail and f'id="{found["ground is frozen"].ref}"' in detail
+
+
+def test_every_kind_of_text_is_found_once(home):
+    sessions.everything(home)
+    library.scan()
+
+    def hits(text):
+        return [(hit.kind, hit.in_session) for hit in library.index(db.search, text)][:1]
+
+    assert hits("Garden work") == [("title", 1)]
+    assert hits("Use the short rows please") == [("prompt", 1)]
+    assert hits('"/model claude-test-1"') == [("prompt", 1)]
+    assert hits("The shed is locked.") == [("reply", 1)]  # said by an agent
+    assert hits("Paint the fence red") == [("prompt", 1)]  # rewound
+    assert hits("Paint the fence green") == [("prompt", 1)]  # copied into a fork
+
+
+def test_a_second_scan_opens_nothing(home, monkeypatch):
+    sessions.small(home)
+    library.scan()
+    no_capture(monkeypatch)
+    monkeypatch.setattr(sources, "open_file", None)
+    scan = library.scan()
+    assert (scan.found, scan.results) == (1, [])
+    assert library.scan(wait_for_quiet=True).results == []
+
+
+def test_new_times_without_new_content_are_looked_into_once(home, monkeypatch):
+    sessions.small(home)
+    library.scan()
+    age(home, HOUR)
+    assert library.scan().results == []
+    no_capture(monkeypatch)
+    assert library.scan().results == []
+
+
+def test_a_grown_session_is_captured_again(home):
+    session = sessions.small(home)
+    library.scan()
+    session.main.prompt("And onions?")
+    assert statuses(library.scan()) == ["updated"]
+    assert library.index(db.get_session, session.id).prompts == 2
+    assert library.index(db.search, "onions")
+
+
+def test_only_one_session(home):
+    one, two = sessions.small(home), sessions.small(home)
+    assert [result.id for result in library.scan(only=one.id).results] == [one.id]
+    assert [result.id for result in library.scan().results] == [two.id]
+
+
+def test_the_newest_session_comes_first(home):
+    ids = []
+    for hours in (3, 1, 2):
+        session = sessions.small(home)
+        age(home, hours * HOUR, session)
+        ids.append(session.id)
+    assert [result.id for result in library.scan().results] == [ids[1], ids[2], ids[0]]
+
+
+def test_projects_that_are_left_out(home):
+    session = sessions.small(home)
+    session.task_output("b1", "secret garden")
+    settings.save("skip_projects", ["garden"])
+    assert library.scan().results == [] and rows() == [] and not paths.sessions_dir().exists()
+    settings.save("skip_projects", [])
+    assert statuses(library.scan()) == ["new"]
+
+
+def test_force_looks_into_what_seems_unchanged(home):
+    session = sessions.small(home)
+    library.scan()
+    file = session.main.path
+    info = file.stat()
+    file.write_bytes(file.read_bytes().replace(b"Beans and peas.", b"Peas and beans."))
+    os.utime(file, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert library.scan().results == []
+    assert statuses(library.scan(force=True)) == ["updated"]
+    assert library.index(db.search, "Peas and beans")
+
+
+@pytest.mark.parametrize("name", [paths.DETAIL_NAME, paths.RECORD_NAME])
+def test_a_missing_file_is_made_again(home, name):
+    session = sessions.small(home)
+    library.scan()
+    (stored(session.id) / name).unlink()
+    library.scan(force=True)
+    assert record.verify(stored(session.id)) == []
+    row = library.index(db.get_session, session.id)
+    assert page.is_current(stored(session.id) / paths.DETAIL_NAME, row.record_sha256)
+
+
+# --- Waiting for quiet ---
+
+def test_a_session_that_is_being_written_waits(home, monkeypatch):
+    session = sessions.small(home)
+    age(home, 10)
+    first = library.scan(wait_for_quiet=True)
+    assert statuses(first) == ["new"] and first.active == first.busy == [session.id]
+    session.main.prompt("And onions?")
+    age(home, 100)
+    waiting = library.scan(wait_for_quiet=True)
+    assert waiting.results == [] and waiting.busy == [session.id]
+    assert waiting.look_again == pytest.approx(time.time() + library.QUIET_SECONDS - 100, abs=5)
+    age(home, library.QUIET_SECONDS)
+    quiet = library.scan(wait_for_quiet=True)
+    assert statuses(quiet) == ["updated"] and quiet.busy == [] and quiet.active == [session.id]
+    age(home, 2 * HOUR)
+    assert library.scan(wait_for_quiet=True).active == []
+
+
+def test_a_session_that_never_rests_is_captured_every_half_hour(home):
+    session = sessions.small(home)
+    library.scan(wait_for_quiet=True)
+    session.main.prompt("And onions?")
+    waiting = library.scan(wait_for_quiet=True)
+    assert waiting.results == []
+    with db.connect() as conn:
+        long_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - library.LONGEST_WAIT - 1))
+        conn.execute("UPDATE sessions SET captured_at = ?", (long_ago,))
+    assert statuses(library.scan(wait_for_quiet=True)) == ["updated"]
+
+
+def test_output_of_background_commands_is_saved_before_it_vanishes(home):
+    session = sessions.small(home)
+    library.scan(wait_for_quiet=True)
+    session.main.prompt("Water them")
+    output = session.task_output("b1", "drip drip")
+    assert library.scan(wait_for_quiet=True).results == []
+    output.write_text("drip drip drop")
+    library.scan(wait_for_quiet=True)
+    shutil.rmtree(home.tasks)
+    age(home, HOUR)
+    assert statuses(library.scan(wait_for_quiet=True)) == ["updated"]
+    kept = [event.row for event in record.load(stored(session.id) / paths.RECORD_NAME).events]
+    assert "drip drip drop" in kept
+    assert not (stored(session.id) / sources.STASH_NAME).exists()
+    assert library.scan(wait_for_quiet=True).results == []
+
+
+def test_output_that_cannot_be_copied_is_reported_and_does_not_stop_the_scan(home, monkeypatch):
+    session, other = sessions.small(home), sessions.small(home)
+    library.scan()
+    session.main.prompt("Water them")
+    other.main.prompt("Water them too")
+    session.task_output("b1", "drip").chmod(0)
+    age(home, 10)
+    scan = library.scan(wait_for_quiet=True)
+    result, = scan.results
+    assert (result.id, result.status) == (session.id, "incomplete") and "background output" in result.error
+    assert set(scan.busy) == {session.id, other.id}
+
+
+def test_an_unfinished_workflow_is_looked_at_again_when_it_must_have_ended(home, monkeypatch):
+    session = home.session()
+    session.main.prompt("Go")
+    session.workflow("sow", ["carrot"], status=None)
+    age(home, 600)
+    scan = library.scan(wait_for_quiet=True)
+    detail = stored(session.id) / paths.DETAIL_NAME
+    if not page.shows_running(detail):
+        pytest.skip("the invented times are over")
+    ends = library.scan(wait_for_quiet=True).look_again
+    assert statuses(scan) == ["new"] and ends == pytest.approx(time.time() + library.IDLE_SECONDS - 600, abs=5)
+    clock = time.time
+    monkeypatch.setattr(time, "time", lambda: clock() + library.IDLE_SECONDS)
+    assert statuses(library.scan(wait_for_quiet=True)) == ["updated"]
+    assert record.load(detail.with_name(paths.RECORD_NAME)).header["capture"] == 2
+    again = library.scan(wait_for_quiet=True)
+    assert again.results == [] and again.look_again == math.inf
+
+
+# --- Trouble with one session ---
+
+def test_a_session_that_cannot_be_read_does_not_stop_the_others(home):
+    bad, good = sessions.small(home), sessions.small(home)
+    age(home, HOUR)
+    library.scan()
+    bad.main.prompt("And onions?")
+    good.main.prompt("And onions?")
+    age(home, HOUR)
+    bad.main.path.chmod(0)
+    scan = library.scan()
+    result = next(result for result in scan.results if result.id == bad.id)
+    assert (len(scan.results), result.status) == (2, "incomplete") and bad.main.path.name in result.error
+    assert library.index(db.search, "Which seeds")[0].in_session == 1  # what was stored is still there
+    bad.main.path.chmod(0o600)
+    assert [(result.id, result.status) for result in library.scan().results] == [(bad.id, "updated")]
+    assert library.index(db.get_session, bad.id).prompts == 2
+    assert library.index(db.asides) == {}
+
+
+def test_an_unexpected_error_names_its_place(home, monkeypatch):
+    bad, good = sessions.small(home), sessions.small(home)
+    age(home, HOUR, bad)
+    real = library.pipeline.capture_session
+
+    def capture(session, *rest):
+        if session.id == bad.id:
+            raise KeyError("odd")
+        return real(session, *rest)
+
+    monkeypatch.setattr(library.pipeline, "capture_session", capture)
+    scan = library.scan()
+    assert statuses(scan) == ["new", "failed"]
+    assert scan.results[1].error.startswith("KeyError: 'odd' (test_library.py, line ")
+    assert library.index(db.asides)[bad.id].why == scan.results[1].error
+
+
+def test_a_waiting_scan_tries_a_failing_session_less_and_less(home, monkeypatch):
+    session = sessions.small(home)
+    age(home, HOUR)
+    tries = []
+
+    def fail(*_):
+        tries.append(1)
+        raise OSError("a bad disk")
+
+    monkeypatch.setattr(library.pipeline, "capture_session", fail)
+    waits, skipped, clock = [], [0], time.time
+    monkeypatch.setattr(time, "time", lambda: clock() + skipped[0])
+    for _ in range(5):
+        assert statuses(library.scan(wait_for_quiet=True)) == ["failed"]
+        until = library.index(db.asides)[session.id].until
+        waits.append(round(until - time.time(), -1))
+        if waits[-1] > 0:
+            scan = library.scan(wait_for_quiet=True)
+            assert scan.results == [] and scan.look_again == until
+        skipped[0] += max(0, waits[-1]) + 1
+    assert waits == [0, 600, 3600, 6 * 3600, 6 * 3600] and len(tries) == 5
+    skipped[0] = 0
+    assert statuses(library.scan()) == ["failed"]  # a command always tries
+
+
+def test_a_session_that_ends_the_process_every_time_is_left_for_later(home, monkeypatch):
+    session = sessions.small(home)
+
+    class Killed(BaseException):
+        pass
+
+    def die(*_):
+        raise Killed
+
+    with monkeypatch.context() as patch:
+        patch.setattr(library.pipeline, "capture_session", die)
+        for _ in range(2):
+            with pytest.raises(Killed):
+                library.scan(wait_for_quiet=True)
+        assert library.scan(wait_for_quiet=True).results == []
+    aside = library.index(db.asides)[session.id]
+    assert aside.tries == 2 and "stopped while" in aside.why
+    assert statuses(library.scan()) == ["new"]
+
+
+def test_a_session_made_by_chronicle_itself_is_never_looked_at_again(home, monkeypatch):
+    session = home.session()
+    row = session.main.prompt(record._OLD_CALL + " of this session")
+    text = session.main.path.read_text().replace('"entrypoint":"cli"', '"entrypoint":"sdk-cli"')
+    session.main.path.write_text(text)
+    assert row and library.scan().results == [] and rows() == []
+    no_capture(monkeypatch)
+    session.main.reply("Done.")
+    for waiting in (False, True):
+        scan = library.scan(wait_for_quiet=waiting)
+        assert scan.results == [] and scan.look_again < math.inf  # only until it is quiet
+
+
+def test_unusable_settings_are_raised(home):
+    paths.make_dir(paths.home())
+    paths.config_file().write_text("{")
+    with pytest.raises(settings.SettingsError):
+        library.scan()
+
+
+# --- Sessions that move and vanish ---
+
+def test_a_session_that_moves_to_another_project_keeps_its_place(home):
+    session = sessions.small(home)
+    library.scan()
+    place = stored(session.id)
+    moved = home.projects / "-work-orchard"
+    moved.mkdir()
+    shutil.move(session.main.path, moved / session.main.path.name)
+    library.scan()
+    assert stored(session.id) == place and library.index(db.get_session, session.id).project == "-work-garden"
+    session.main.path = moved / session.main.path.name
+    session.main.prompt("And onions?")
+    assert statuses(library.scan()) == ["updated"]
+    row, = rows()
+    assert (row.project, row.prompts) == ("-work-garden", 2)
+
+
+def test_a_session_deleted_at_the_source_stays(home, monkeypatch):
+    session, other = sessions.small(home), sessions.small(home)
+    library.scan()
+    before = {path: path.read_bytes() for path in stored(session.id).rglob("*") if path.is_file()}
+    session.main.path.unlink()
+    with monkeypatch.context() as patch:
+        no_capture(patch)
+        assert library.scan().found == 1
+    assert {path: path.read_bytes() for path in before} == before
+    indexed = library.index(db.get_session, session.id)
+    assert {row.id for row in rows()} == {session.id, other.id}
+    (stored(session.id) / paths.DETAIL_NAME).unlink()  # as after an upgrade, which writes every page again
+    assert [result.id for result in library.scan().results] == [session.id]
+    assert {path: path.read_bytes() for path in before if path.name != paths.DETAIL_NAME} \
+        == {path: data for path, data in before.items() if path.name != paths.DETAIL_NAME}
+    assert "Which seeds do we have?" in (stored(session.id) / paths.DETAIL_NAME).read_text()
+    after = library.index(db.get_session, session.id)
+    assert (after.prompts, after.replies, after.facts) == (indexed.prompts, indexed.replies, indexed.facts)
+    assert after.prompts and library.scan().results == []
+
+
+def test_a_stored_session_without_row_or_source_gets_its_row(home):
+    session = sessions.small(home)
+    library.scan()
+    row, = rows()
+    session.main.path.unlink()
+    with db.connect() as conn:  # as if Chronicle had been killed just before the row
+        db.forget_session(conn, session.id)
+    (stored_dir := paths.session_dir(session.id, row.project)).joinpath(sources.STASH_NAME).mkdir(exist_ok=True)
+    assert [result.status for result in library.scan().results] == ["new"]
+    assert [(again.id, again.prompts) for again in rows()] == [(row.id, row.prompts)]
+    assert not any(event.old for event in record.load(stored_dir / paths.RECORD_NAME).events)
+
+
+def test_saved_output_of_a_session_that_vanished_still_gets_into_the_record(home):
+    session = sessions.small(home)
+    library.scan()
+    session.main.prompt("Water them")
+    session.task_output("b1", "drip drip")
+    library.scan(wait_for_quiet=True)
+    session.main.path.unlink()
+    shutil.rmtree(home.tasks)
+    library.scan()
+    loaded = record.load(stored(session.id) / paths.RECORD_NAME)
+    assert "drip drip" in [event.row for event in loaded.events]
+    assert not (stored(session.id) / sources.STASH_NAME).exists()
+
+
+def test_sessions_out_of_reach_are_not_taken_for_deleted(home, monkeypatch):
+    session = sessions.small(home)
+    library.scan()
+    (stored(session.id) / paths.DETAIL_NAME).unlink()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home.root / "elsewhere"))
+    assert library.scan().results == []
+    assert record.load(stored(session.id) / paths.RECORD_NAME).sources[0]["state"] == "present"

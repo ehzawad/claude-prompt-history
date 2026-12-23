@@ -1,0 +1,564 @@
+"""The stored sessions: captured, indexed, found, summarized, removed and brought back.
+
+    scan(...)               bring everything up to date with Claude Code's files
+    index(work, ...)        work(connection, ...) on the database; every command reads it this way
+    resolve(text)           the stored session a user means; remember(ids) numbers a list for it
+    summarize(directory)    summary.write, then the index
+    remove(ids)             restore(text)
+
+Apart from summary.py nothing else writes below sessions/ and deleted/ or to the database rows
+of sessions. Files come first and the row comes last, so whatever a crash cuts short, the
+next scan sees it and finishes it. A lost database is filled again from the files.
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime
+import hashlib
+import json
+import math
+import re
+import shutil
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import __version__, claude_cli, db, gate, locks, model, page, paths, pipeline, record, settings, sources, summary
+from . import facts as counted
+from .agents import IDLE_SECONDS
+from .bodies import dig, seconds, string
+from .speaker import as_typed
+
+QUIET_SECONDS = 5 * 60    # a waiting scan captures a session when nothing was written for so long,
+LONGEST_WAIT = 30 * 60    # or so long after its last capture
+ACTIVE_SECONDS = 60 * 60  # an agent can work for so long while nothing else in its session changes
+RETRY_DELAYS = (0, 10 * 60, 60 * 60, 6 * 60 * 60)  # before a waiting scan captures again what failed
+TITLE_LENGTH = 90
+SEARCHED_LENGTH = 4000  # of a command or an error; detail.html holds the rest
+
+
+class LibraryError(Exception):
+    """What was asked for cannot be done; the message says why."""
+
+
+class NotFound(LibraryError):
+    pass
+
+
+class Ambiguous(LibraryError):
+    """Several sessions fit. `candidates` holds them, newest first."""
+
+    def __init__(self, text: str, candidates: list[db.Stored]):
+        super().__init__(f"{text!r} fits {len(candidates)} sessions")
+        self.candidates = candidates
+
+
+class Stopped(KeyboardInterrupt):
+    """A signal came while something was waited for."""
+
+
+# --- The index ---
+
+def index[Answer](work: Callable[..., Answer], *args, **options) -> Answer:
+    """work(connection, *args, **options) on the database, which is filled first if it was lost.
+
+    When the file turns out to be damaged, the work is done again on a new one.
+    """
+    try:
+        return _on_index(work, *args, **options)
+    except sqlite3.DatabaseError as error:
+        if not db.is_damage(error):
+            raise
+    return _on_index(work, *args, **options)
+
+
+def _on_index[Answer](work: Callable[..., Answer], *args, **options) -> Answer:
+    with db.connect() as conn:
+        if not db.needs_rebuild(conn):
+            return work(conn, *args, **options)
+    rebuild()
+    with db.connect() as conn:
+        return work(conn, *args, **options)
+
+
+def rebuild() -> None:
+    """Fill a new database from the stored sessions, and set aside those that cannot be read."""
+    def next_one(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
+        if claude_cli.stopping():
+            raise Stopped
+        return describe(directory)
+
+    with _working(), db.connect() as conn:
+        if db.needs_rebuild(conn):
+            for directory, error in db.rebuild(conn, next_one):
+                db.set_aside(conn, directory.name, db.Aside(said(error), tries=1, until=0))
+
+
+def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
+    """What the index holds about a stored session, from its files alone."""
+    stored = record.load(directory / paths.RECORD_NAME)
+    session = model.derive(stored)
+    row, told, entries = _described(directory, session, counted.compute(session), _sha256(directory))
+    row.fingerprint = string(stored.header.get("fingerprint"))
+    if page.shows_running(directory / paths.DETAIL_NAME):
+        row.look_at = (seconds(session.captured_at) or 0) + IDLE_SECONDS
+    return row, told, entries
+
+
+def _described(directory: Path, session: model.Session, facts: dict,
+               record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
+    entries = list(_entries(session, facts))
+    first = next((entry.text for entry in entries if entry.kind == "prompt"), "")
+    replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
+                  for node in session.threads[0].nodes)
+    row = db.Session(
+        id=directory.name, project=directory.parent.name, cwd=next(iter(facts["directories"]), ""),
+        title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
+        captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
+        tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
+        workflows=facts["workflows"]["count"], facts=facts, record_sha256=record_sha256)
+    written = summary.read(directory)
+    if written:
+        entries.append(_summary_entry(written))
+    return row, _state_of(written, record_sha256), entries
+
+
+def _entries(session: model.Session, facts: dict) -> Iterator[db.Entry]:
+    """What a search looks through. A row that was copied into another transcript counts once."""
+    yield db.Entry("title", facts["title"] or "")
+    for thread in session.threads:
+        if thread.id in (model.MODEL_CALLS, model.FILES):
+            continue
+        for node in thread.nodes:
+            ref, at = node["id"], node["at"] or ""
+            if node["branch"] == "inherited":
+                continue
+            if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
+                text = _text(node["body"])
+                yield db.Entry("prompt", as_typed(text) or text, ref, at)
+            elif node["t"] == "notice" and node["kind"] == "API error":
+                yield db.Entry("error", _text(node["body"]), ref, at)
+            elif node["t"] == "step":
+                yield db.Entry("reply", _said_in(node), ref, at)
+                for call in model.every_call(node):
+                    yield db.Entry("command", string(dig(call["input"], "command"))[:SEARCHED_LENGTH], call["id"], at)
+                    if dig(call, "result", "error"):
+                        yield db.Entry("error", counted.output(call)[:SEARCHED_LENGTH], call["id"], at)
+    for file in facts["files"]:
+        yield db.Entry("file", file["path"], file["calls"][0])
+
+
+def _said_in(step: dict) -> str:
+    return _text([block for block in step["blocks"] if block["t"] == "text"])
+
+
+def _text(parts: list[dict]) -> str:
+    return "\n".join(part["text"] for part in parts if "text" in part)
+
+
+def _short(text: str) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= TITLE_LENGTH else line[:TITLE_LENGTH - 1] + "…"
+
+
+def _sha256(directory: Path) -> str:
+    with open(directory / paths.RECORD_NAME, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+# --- Scanning ---
+
+@dataclass(frozen=True)
+class Result:
+    """What came of capturing one session.
+
+    `status` is "new", "updated", "incomplete" (stored, but without what `error` names) or
+    "failed" (what was stored before still stands, `error` says why).
+    """
+    id: str
+    project: str
+    status: str
+    error: str = ""
+
+
+@dataclass
+class Scan:
+    found: int = 0  # sessions among Claude Code's files
+    results: list[Result] = field(default_factory=list)  # one for each session that was captured or should have been
+    active: list[str] = field(default_factory=list)  # sessions written to within ACTIVE_SECONDS
+    busy: list[str] = field(default_factory=list)  # and within QUIET_SECONDS
+    look_again: float = math.inf  # when another scan has something to do even if no file changes until then
+    stopped: bool = False  # by a signal, before it was done
+
+
+def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = False,
+         on_result: Callable[[Result], None] | None = None) -> Scan:
+    """Capture every session that changed, the newest first, and index it.
+
+    `only` is a session id. `force` also looks into the files of sessions that seem unchanged.
+    `wait_for_quiet` leaves sessions that are being written for later, and what failed for longer;
+    just the output of their background commands is saved, because it vanishes soon. Trouble with
+    one session is in its Result; unusable settings and an unusable database are raised.
+    """
+    config, now, done = settings.load(), time.time(), Scan()
+
+    def tell(result: Result | None) -> None:
+        if result:
+            done.results.append(result)
+            if on_result:
+                on_result(result)
+
+    try:
+        known, asides, checked = index(_what_is_known)
+        thorough = force or not wait_for_quiet or checked != _today()
+        _finish_removals(known, thorough, only)
+        found = sources.discover(only=only)
+        done.found = len(found)
+        if thorough and only is None:
+            found += _left_behind({session.id for session in found}, known)
+        due = []
+        for session in sorted(found, key=lambda session: -session.last_write_ns):
+            if paths.deleted_marker(session.id).exists() or _left_out(session.project, config):
+                continue
+            state, aside = known.get(session.id), asides.get(session.id)
+            at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
+            if at <= now:
+                due.append((session, state, aside))
+            quiet_at, active_until = (session.last_write_ns / 1e9 + time for time in (QUIET_SECONDS, ACTIVE_SECONDS))
+            done.busy += [session.id] if quiet_at > now else []
+            done.active += [session.id] if active_until > now else []
+            done.look_again = min(done.look_again, *(time for time in (at, quiet_at, math.inf) if time > now))
+            if at < math.inf and _changed(session, state):
+                tell(_save_output(session))
+        for session, state, aside in due:
+            if claude_cli.stopping():
+                raise Stopped
+            tell(_capture(session, state, aside, config, force))
+    except Stopped:
+        done.stopped = True
+    else:
+        if thorough and only is None:
+            index(db.set_meta, _CHECKED, _today())
+    return done
+
+
+_CHECKED = "pages checked"  # the version and day on which a scan last looked at every stored page
+
+
+def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], dict[str, db.Aside], str | None]:
+    return db.states(conn), db.asides(conn), db.get_meta(conn, _CHECKED)
+
+
+def _today() -> str:
+    return f"{__version__} {datetime.date.today()}"
+
+
+def _left_out(project: str, config: dict) -> bool:
+    return any(part and part in project for part in config["skip_projects"])
+
+
+def _changed(session: sources.Session, state: db.State | None) -> bool:
+    return state is None or state.open or state.fingerprint != sources.fingerprint(session)
+
+
+def _when(session: sources.Session, state: db.State | None, aside: db.Aside | None, now: float,
+          waiting: bool, thorough: bool) -> float:
+    """When to capture a session: 0 for at once, infinite for never as long as it stays as it is."""
+    if aside and aside.until > now and (waiting or not aside.tries):
+        return aside.until
+    if _changed(session, state):
+        if state is None or not waiting:
+            return 0
+        return min(session.last_write_ns / 1e9 + QUIET_SECONDS, (seconds(state.captured_at) or 0) + LONGEST_WAIT)
+    if thorough and not page.is_current(paths.sessions_dir() / state.project / session.id / paths.DETAIL_NAME, state.record_sha256):
+        return 0
+    return state.look_at or math.inf
+
+
+def _left_behind(found: set[str], known: dict[str, db.State]) -> list[sources.Session]:
+    """Stored sessions that Claude Code no longer has and whose record, page or row still needs work."""
+    root, tasks = paths.claude_root(), paths.task_output_root()
+    if not (root / "projects").is_dir():
+        return []  # out of reach rather than deleted
+    left = []
+    for directory in paths.sessions_dir().glob("*/*"):
+        if directory.name in found or not paths.is_session_id(directory.name):
+            continue
+        session = sources.Session(directory.name, directory.parent.name, (), root, tasks)
+        state = known.get(session.id)
+        whole = state and page.is_current(directory / paths.DETAIL_NAME, state.record_sha256)
+        if sources.with_stash(session, directory).files or not whole and (directory / paths.RECORD_NAME).exists():
+            left.append(session)
+    return left
+
+
+def _save_output(session: sources.Session) -> Result | None:
+    """Copy the output of background commands, which the next capture may find gone."""
+    if not any(file.kind == "task-output" for file in session.files):
+        return None
+    try:
+        with _working():
+            if not paths.deleted_marker(session.id).exists():
+                sources.stash(session, paths.session_dir(session.id, session.project))
+    except OSError as error:
+        return Result(session.id, session.project, "incomplete", f"background output is not saved: {said(error)}")
+    return None
+
+
+def _capture(session: sources.Session, state: db.State | None, aside: db.Aside | None, config: dict,
+             force: bool) -> Result | None:
+    """Capture and index one session. None when there was nothing to store after all."""
+    with _working():
+        session = sources.refresh(session)  # the lock may have taken long
+        now_known = index(db.states, session.id).get(session.id)
+        if now_known != state and not force and not _changed(session, now_known):
+            return None  # another process was faster
+        tries = aside.tries + 1 if aside else 1
+        until = time.time() + RETRY_DELAYS[min(tries, len(RETRY_DELAYS)) - 1]
+        # Written first, so that a session that ends the process every time does not hold up the others.
+        index(db.set_aside, session.id, db.Aside("Chronicle was stopped while it captured this", tries, until))
+        try:
+            captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config)
+            if captured.status == "busy":
+                raise LibraryError("its files were rewritten while they were read")
+            if captured.status == "own":
+                index(db.set_aside, session.id, db.Aside("made by Chronicle itself", 0, math.inf))
+                return None
+            problems = "; ".join(captured.result.problems) if captured.result else ""
+            if not captured.record_sha256:
+                index(db.set_aside, session.id, None)
+                return None
+            news = _index_capture(session, now_known, captured, bool(problems))
+            if problems:
+                index(db.set_aside, session.id, db.Aside(problems, tries, until))
+        except (sqlite3.OperationalError, db.DatabaseTooNew):
+            raise
+        except Exception as error:
+            index(db.set_aside, session.id, db.Aside(said(error), tries, until))
+            return Result(session.id, session.project, "failed", said(error))
+        if not news:
+            return None
+        return Result(session.id, captured.directory.parent.name,
+                      "incomplete" if problems else "updated" if now_known else "new", problems)
+
+
+def _page_again(session: sources.Session) -> pipeline.Captured | None:
+    """Write the page of a session that Claude Code no longer has from its record alone.
+
+    A capture would mark every row as gone from its source. None when there is something to capture.
+    """
+    directory = paths.session_dir(session.id, session.project)
+    if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
+        return None
+    digest = _sha256(directory)
+    derived = model.derive(record.load(directory / paths.RECORD_NAME))
+    facts = counted.compute(derived)
+    page.write(derived, facts, digest, directory / paths.DETAIL_NAME)
+    return pipeline.Captured("unchanged", directory, digest, None, derived, facts)
+
+
+def _index_capture(session: sources.Session, state: db.State | None, captured: pipeline.Captured, incomplete: bool) -> bool:
+    """Bring summary.md and the index up to date. False if they were."""
+    # The fingerprint is from before the capture: what was written since makes the session changed again.
+    fingerprint = "" if incomplete else sources.fingerprint(session)
+    idle_at = session.last_write_ns / 1e9 + IDLE_SECONDS
+    running = page.shows_running(captured.directory / paths.DETAIL_NAME) and idle_at > time.time()
+    if state and state.record_sha256 == captured.record_sha256 and not captured.session:
+        index(db.seen_unchanged, session.id, fingerprint, idle_at if running else 0)
+        return False
+    derived = captured.session or model.derive(record.load(captured.directory / paths.RECORD_NAME))
+    facts = captured.facts or counted.compute(derived)
+    summary.refresh(captured.directory, facts)
+    row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256)
+    row.fingerprint, row.look_at = fingerprint, idle_at if running else 0
+    index(db.save_session, row, entries, told)
+    return True
+
+
+def said(error: Exception) -> str:
+    """An error in one line. One that nobody expected also names its place in the code."""
+    text = " ".join(str(error).split())
+    if isinstance(error, (OSError, LibraryError, record.Damaged)):
+        return text
+    place = error.__traceback__
+    while place and place.tb_next:
+        place = place.tb_next
+    where = f" ({Path(place.tb_frame.f_code.co_filename).name}, line {place.tb_lineno})" if place else ""
+    return f"{type(error).__name__}: {text}{where}"
+
+
+# --- Summaries ---
+
+def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) -> summary.Outcome:
+    """summary.write, with the index told how it went. Takes minutes; several threads may do it at the same time.
+
+    An error that concerns only this session comes back as an outcome with the state "failed".
+    """
+    try:
+        outcome = summary.write(directory, automatic=automatic, fresh=fresh)
+    except (sqlite3.Error, db.DatabaseTooNew, settings.SettingsError):
+        raise
+    except Exception as error:
+        outcome = summary.Outcome("failed", message=said(error))
+    with _working():
+        stored = index(db.get_session, directory.name)
+        if outcome.state == "deleted" or stored is None:
+            return outcome
+        written = summary.read(directory)
+        if written and written["record_sha256"] != stored.record_sha256:
+            summary.refresh(directory, stored.facts)  # the session was captured again while Claude was working
+        state = _state_of(written, stored.record_sha256)
+        if outcome.state == "empty" and not written:
+            state.state = "empty"
+        elif outcome.state not in ("ok", "current", "empty"):
+            state.note, state.retry_at = outcome.message, _retry_at(outcome)
+        index(db.save_summary, directory.name, state, _summary_entry(written).text if written else "")
+    return outcome
+
+
+def _retry_at(outcome: summary.Outcome) -> float:
+    """When trying again by itself makes sense, infinite for not before the session changes."""
+    if outcome.stops_all:
+        return 0  # nothing is wrong with this session
+    if outcome.state == "failed":
+        return time.time() + RETRY_DELAYS[-1]
+    if outcome.state != claude_cli.Outcome.TRANSIENT:
+        return math.inf
+    if outcome.not_before is None and not outcome.calls:
+        return math.inf  # the gate has given up on it
+    return outcome.not_before or time.time() + gate.RETRY_DELAYS[0]
+
+
+def _state_of(written: dict | None, record_sha256: str) -> db.Summary:
+    if written is None:
+        return db.Summary()
+    return db.Summary("ok" if written["record_sha256"] == record_sha256 else "stale", written["input_hash"], written["at"])
+
+
+def _summary_entry(written: dict) -> db.Entry:
+    decisions = [text for one in written["decisions"] for text in (one["what"], one["why"] or "", *one["alternatives"])]
+    return db.Entry("summary", "\n".join((written["title"], written["outcome"], *written["what_happened"], *decisions,
+                                          *written["open_items"])), at=written["at"])
+
+
+# --- Finding ---
+
+_LISTED = "last list"
+
+
+def remember(ids: Iterable[str]) -> None:
+    """Number these sessions from 1 on, in this order, for resolve()."""
+    index(db.set_meta, _LISTED, json.dumps(list(ids)))
+
+
+def resolve(text: str) -> db.Stored:
+    """The stored session that `text` names: a number from the last list, the start of an id
+    (4 characters or more), or words of a title. Raises NotFound or Ambiguous."""
+    text = text.strip()
+    listed = json.loads(index(db.get_meta, _LISTED) or "[]")
+    if re.fullmatch(r"[1-9][0-9]*", text) and int(text) <= len(listed):
+        found = index(db.get_session, listed[int(text) - 1])
+        if not found:
+            raise NotFound(f"number {text} of the last list is not stored any more")
+        return found
+    candidates = index(db.find_sessions, text)
+    if not candidates:
+        raise NotFound(f"no session fits {text!r}")
+    if len(candidates) > 1:
+        raise Ambiguous(text, candidates)
+    return candidates[0]
+
+
+# --- Removing ---
+
+def remove(ids: Iterable[str]) -> dict[str, str]:
+    """Delete sessions with everything the index holds of them. They are not captured again.
+
+    Returns the ids that this did not work for, with the reason. The next scan deletes what is left of
+    those that already have their marker.
+    """
+    problems = {}
+    for session_id in ids:
+        with _working():
+            try:
+                paths.make_dir(paths.deleted_dir())
+                paths.write_atomic(paths.deleted_marker(session_id), b"")
+                _erase(session_id)
+            except OSError as error:
+                problems[session_id] = said(error)
+    return problems
+
+
+def removed() -> list[str]:
+    """The ids of all sessions that remove() was used on."""
+    if not paths.deleted_dir().is_dir():
+        return []
+    return sorted(marker.name for marker in paths.deleted_dir().iterdir() if paths.is_session_id(marker.name))
+
+
+def restore(text: str) -> db.Stored:
+    """Capture a removed session again, named by its id or the first characters of it (4 or more)."""
+    prefix = text.strip().lower()
+    matching = [session_id for session_id in removed() if len(prefix) >= 4 and session_id.startswith(prefix)]
+    if len(matching) != 1:
+        raise NotFound(f"{len(matching) or 'no'} removed sessions have an id that starts with {text!r}")
+    session_id, = matching
+    session = next(iter(sources.discover(only=session_id)), None)
+    if not session:
+        raise NotFound(f"session {session_id} cannot come back: Claude Code no longer has its transcript")
+    if _left_out(session.project, settings.load()):
+        raise LibraryError(f"session {session_id} belongs to {session.project}, which the setting skip_projects leaves out")
+    with _working():
+        _erase(session_id)  # what a removal that was cut short left would pass for a whole session
+        paths.deleted_marker(session_id).unlink(missing_ok=True)
+        paths.sync_dir(paths.deleted_dir())
+    results = scan(only=session_id).results
+    stored = index(db.get_session, session_id)
+    if not stored:
+        raise LibraryError(f"session {session_id} could not be captured: {results[0].error if results else 'it is empty'}")
+    return stored
+
+
+def _finish_removals(known: dict[str, db.State], thorough: bool, only: str | None) -> None:
+    """Delete what is left of removed sessions."""
+    left = set(known) | {directory.name for directory in (paths.sessions_dir().glob("*/*") if thorough else ())}
+    for session_id in left.intersection(removed()):
+        if only in (None, session_id):
+            with _working(), contextlib.suppress(OSError):
+                _erase(session_id)
+
+
+def _erase(session_id: str) -> None:
+    for directory in list(paths.sessions_dir().glob(f"*/{session_id}")):
+        shutil.rmtree(directory)
+        with contextlib.suppress(OSError):
+            directory.parent.rmdir()  # only if it was the last one of its project
+    index(db.forget_session, session_id)
+
+
+# --- Taking turns ---
+
+_mine = threading.local()
+
+
+@contextlib.contextmanager
+def _working() -> Iterator[None]:
+    """The work lock, which a thread can take again while it has it. A signal ends the wait for it."""
+    if getattr(_mine, "held", False):
+        yield
+        return
+    while True:
+        with locks.work_lock(wait=False) as free:
+            if free:
+                _mine.held = True
+                try:
+                    yield
+                finally:
+                    _mine.held = False
+                return
+        if claude_cli.stopping():
+            raise Stopped
+        time.sleep(0.05)
