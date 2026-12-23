@@ -1,0 +1,637 @@
+"""The oracle's own reader for Claude Code session files.
+
+It keeps one small `Row` per line and reads a line again when its content is
+needed, so memory follows the number of rows and not the size of the files.
+Nothing here is shared with Chronicle: that is what makes the oracle a check.
+"""
+
+from __future__ import annotations
+
+import base64
+import bisect
+import copy
+import functools
+import hashlib
+import json
+import re
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SENSITIVE_FILE = re.compile(
+    r"(?:^|[/\s'\"=])(?:\.env(?!\.example)(?:\.[\w-]+)*|[\w.-]*\.(?:pem|key)|id_(?:rsa|dsa|ecdsa|ed25519)\w*"
+    r"|credentials[\w.-]*|secrets?\.\w+|[\w.-]*\.(?:p12|pfx)|\.(?:netrc|npmrc|pypirc|pgpass|htpasswd))"
+    r"(?=$|[\s'\"|;&)])"
+)
+SAVED_FILE = re.compile(r"tool-results/([^\s\]\"'<]+)")
+TOP_LEVEL_BOOKKEEPING = {
+    "agent-name", "ai-title", "api-request-route", "artifact-autoreact-ledger", "atis-latch", "bridge-session",
+    "cost-state", "custom-title", "data-flow-records", "derived-from", "file-history-delta",
+    "file-history-snapshot", "last-prompt", "mode", "permission-mode", "pr-link", "session-owner", "tools-used",
+}
+ATTACHMENTS_NEVER_SENT = {
+    "auto_mode", "command_permissions", "credential_org", "deferred_tools_record", "model_call", "prompt_snapshot",
+    "session_context", "thinking_drop",
+}
+# Fields of a message block that a reader has no use for.
+REQUEST_SKIP = {"cache_control", "caller", "data", "id", "is_error", "media_type", "role", "signature", "tool_use_id",
+                "type"}
+COMMAND_TAGS = ("<command-name>", "<command-message>", "<bash-input>")
+COMMAND_OUTPUT_TAGS = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
+
+
+@dataclass(slots=True)
+class Row:
+    n: int
+    at: int
+    type: str
+    # What the page must do with this row: turn, step, result, notice, queue, request, shape, blob or quiet.
+    want: str = "quiet"
+    reason: str = ""
+    origins: frozenset = frozenset()
+    may_be_notice: bool = False
+    uuid: str | None = None
+    parent: str | None = None
+    logical: str | None = None
+    message: str | None = None
+    request: str | None = None
+    ids: tuple = ()
+    when: str | None = None
+    text: str | None = None
+    first: int = -1
+    branch: str = "live"
+    digest: str = ""
+
+
+@dataclass(slots=True)
+class Request:
+    id: str
+    n: int
+    shape: str
+    tail: list
+    removed: int | None
+    reset: bool
+    proven: bool
+    first: bool
+    answered: bool = False
+
+
+@dataclass
+class Source:
+    name: str
+    path: Path
+    kind: str
+    agent: str | None = None
+    run: str | None = None
+    limit: int | None = None
+    rows: list[Row] = field(default_factory=list)
+    requests: dict[str, Request] = field(default_factory=dict)
+    shapes: dict[str, int] = field(default_factory=dict)
+    outputs: set = field(default_factory=set)
+    secrets: list = field(default_factory=list)
+    old: dict[int, object] | None = None
+    size: int | None = None
+    sha256: str = ""
+
+    def raw(self, row: Row) -> bytes:
+        with open(self.path, "rb") as handle:
+            handle.seek(row.at)
+            line = handle.readline()
+        return line if self.limit is None else line[: self.limit - row.at]
+
+    def whole(self) -> bytes:
+        """A file that has no rows, up to the size that was captured."""
+        return self.path.read_bytes()[: self.limit]
+
+    def read(self, row: Row):
+        if self.old is not None:
+            return self.old[row.n]
+        return parse(self.raw(row))
+
+
+def text_key(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
+def canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def output_key(value) -> str:
+    """Key of something an agent returned. The journal writes "<\\" where the agent wrote "<" before a tag name."""
+    return text_key(canonical(value).replace("<\\\\", "<"))
+
+
+def sent_form(value) -> bytes:
+    """A message or body field as Claude Code hashes it."""
+    return canonical(value).encode("utf-8", "surrogatepass")
+
+
+def parse(line: bytes):
+    """The JSON object on a line, or the line as text when it is not one."""
+    text = line.decode("utf-8", "replace").rstrip("\r\n")
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return text
+    return value if isinstance(value, dict) else text
+
+
+def leaves(value, skip=()) -> list[str]:
+    """Every string in a JSON value, in document order."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [leaf for key, item in value.items() if key not in skip for leaf in leaves(item, skip)]
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in leaves(item, skip)]
+    return []
+
+
+def as_blocks(content) -> list:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def body_parts(content) -> list[tuple]:
+    """What a page body must show for message content: text, file or loose parts, in order."""
+    parts = []
+    for block in as_blocks(content):
+        source = block.get("source")
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            if block["text"]:
+                parts.append(("text", block["text"]))
+        elif isinstance(source, dict) and source.get("type") == "base64":
+            data = base64.b64decode(source.get("data") or "")
+            parts.append(("file", hashlib.sha256(data).hexdigest(), source.get("media_type"), len(data),
+                          text_key(source["data"])))
+        else:
+            parts.append(("loose", block))
+    return parts
+
+
+def prompt_of(row: dict):
+    """The content a turn shows: a user message, a queued prompt or a command written as a system row."""
+    if row.get("type") == "attachment":
+        return row["attachment"].get("prompt")
+    if row.get("type") == "system":
+        return row.get("content")
+    message = row.get("message")
+    return message.get("content") if isinstance(message, dict) else None
+
+
+def plain(content) -> str:
+    texts = [block.get("text") for block in as_blocks(content) if block.get("type") == "text"]
+    return "\n".join(text for text in texts if isinstance(text, str))
+
+
+def result_blocks(row: dict) -> dict[str, dict]:
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return {b.get("tool_use_id"): b for b in as_blocks(content) if b.get("type") == "tool_result"}
+
+
+def speaker(row: dict, in_agent: bool) -> tuple[frozenset, bool, str]:
+    """(origins a turn may have, whether a notice is also right, reason to count) from fields, not wording.
+
+    The tags of a slash command are the one exception: no field tells a command from its output.
+    """
+    attachment = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
+    kind = ((attachment or row).get("origin") or {}).get("kind")
+    text = plain(prompt_of(row)).lstrip()
+    if row.get("isCompactSummary"):
+        return frozenset({"compaction"}), False, ""
+    if kind == "human" or (attachment and kind is None and attachment.get("commandMode") != "task-notification"):
+        if text.startswith(COMMAND_TAGS):
+            return frozenset({"command"}), False, ""
+        return frozenset({"midturn"} if attachment else {"typed"}), False, ""
+    if kind == "task-notification" or attachment.get("commandMode") == "task-notification":
+        return frozenset({"notification"}), bool(row.get("queueTranscriptOnly")), ""
+    if kind in ("peer", "coordinator"):
+        return frozenset({kind}), False, ""
+    if kind:
+        return frozenset({"schedule", "other"}), False, f"origin_kind_not_in_spec:{kind}"
+    if row.get("isMeta"):
+        return frozenset({"other"}), True, ""
+    if text.startswith(COMMAND_TAGS):
+        return frozenset({"command"}), False, ""
+    if text.startswith(COMMAND_OUTPUT_TAGS):
+        return frozenset({"command", "other"}), True, ""
+    if row.get("interruptedMessageId") or row.get("rowSource") == "harness":
+        return frozenset({"other"}), True, ""
+    if in_agent:
+        return frozenset({"coordinator", "other"}), False, ""
+    return frozenset({"typed", "other"}), False, "speaker_not_recorded"
+
+
+def classify(row, note: Row, source: Source) -> None:
+    if not isinstance(row, dict):
+        blank = not row.strip()
+        note.want, note.reason, note.type = ("quiet", "blank_line", "blank") if blank else ("notice", "", "unparsed")
+        return
+    kind = row.get("type")
+    note.uuid, note.parent = row.get("uuid"), row.get("parentUuid")
+    note.logical, note.when = row.get("logicalParentUuid"), row.get("timestamp")
+    message = row.get("message") if isinstance(row.get("message"), dict) else {}
+    content = message.get("content")
+
+    def turn() -> None:
+        note.want, note.text = "turn", text_key(plain(prompt_of(row)))
+        note.origins, note.may_be_notice, note.reason = speaker(row, source.kind == "agent")
+
+    if source.kind == "journal":
+        note.want, note.reason = "quiet", f"journal:{kind}"
+        if kind == "result" and row.get("result") is not None:
+            note.want, note.ids, note.text = "journal", (row.get("agentId"),), output_key(row["result"])
+    elif kind == "user":
+        results = result_blocks(row)
+        if results:
+            note.want, note.ids = "result", tuple(results)
+        elif isinstance(content, (str, list)):
+            turn()
+        else:
+            note.want = "notice"
+    elif kind == "assistant" and message.get("id") and isinstance(content, list):
+        note.want, note.message = "step", message["id"]
+        note.may_be_notice = message.get("model") == "<synthetic>"
+        note.ids = tuple(b["id"] for b in as_blocks(content) if b.get("type") == "tool_use" and b.get("id"))
+        note.request = row.get("requestRef")
+    elif kind == "attachment" and isinstance(row.get("attachment"), dict):
+        attachment = row["attachment"]
+        name = str(attachment.get("type"))
+        note.type = f"attachment/{name}"
+        if name == "queued_command":
+            turn()
+        elif name == "structured_output":
+            note.want, note.ids = "answer", (attachment.get("toolUseID"),)
+            note.text = output_key(attachment.get("data"))
+        elif row.get("rendered") or name not in ATTACHMENTS_NEVER_SENT:
+            note.want = "notice" if leaves(row.get("rendered") or attachment, skip=("type",)) else "quiet"
+            note.reason = "" if note.want == "notice" else f"attachment_without_text:{name}"
+        else:
+            note.reason = f"attachment_never_sent:{name}"
+    elif kind == "system":
+        note.type = f"system/{row.get('subtype')}"
+        if isinstance(row.get("content"), str) and row["content"].lstrip().startswith(COMMAND_TAGS):
+            turn()
+        elif row.get("content"):
+            note.want = "notice"
+        else:
+            note.reason = f"system_without_text:{row.get('subtype')}"
+    elif kind == "queue-operation":
+        note.type = f"queue/{row.get('operation')}"
+        note.reason = "queue_row_without_text"
+        if isinstance(row.get("content"), str):
+            note.want, note.text = "queue", text_key(row["content"])
+    elif kind in ("api-request", "api-request-shape", "api-request-blob"):
+        note.want = {"api-request": "request", "api-request-shape": "shape", "api-request-blob": "blob"}[kind]
+        note.text = row.get("id") or row.get("shapeHash") or row.get("hash")
+    elif kind == "call-started":
+        note.want, note.ids = "started", (row.get("toolUseId"),)
+    elif kind in TOP_LEVEL_BOOKKEEPING:
+        note.reason = f"bookkeeping:{kind}"
+    else:
+        note.want = "notice"
+
+
+def collect(row: dict, source: Source) -> None:
+    """Facts that other files are checked against: what an agent returned, secrets, saved outputs."""
+    content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
+    for block in as_blocks(content):
+        kind = block.get("type")
+        if kind == "text" and row.get("type") == "assistant":
+            source.outputs.add(output_key(block.get("text")))
+        elif kind == "tool_use":
+            given = block.get("input")
+            source.outputs.add(output_key(given))
+            if isinstance(given, dict) and isinstance(given.get("message"), str):
+                source.outputs.add(output_key(given["message"]))
+            if any(SENSITIVE_FILE.search(leaf) for leaf in leaves(given) if len(leaf) < 4000):
+                source.secrets += leaves(given)
+                source.outputs.add(f"sensitive:{block.get('id')}")
+        elif kind == "tool_result":
+            text = plain(block.get("content"))
+            if f"sensitive:{block.get('tool_use_id')}" in source.outputs:
+                source.secrets.append(text)
+
+
+class Prompts:
+    """Rebuilds every recorded request of one file and compares it with its digest."""
+
+    def __init__(self, source: Source, elsewhere: list[tuple[str, Path]]):
+        self.source, self.elsewhere = source, elsewhere
+        self.known: dict[str, tuple[bytes, object]] = {}
+        self.shapes: dict[str, dict] = {}
+        self.lists: dict[str, list[str]] = {}
+        self.pending: list[tuple[int, list]] = []
+        self.reply: tuple[str | None, list, list, list] = (None, [], [], [])
+
+    def learn(self, role: str, content, where) -> None:
+        data = sent_form({"role": role, "content": content})
+        self.known.setdefault(hashlib.sha256(data).hexdigest(), (data, where))
+
+    def feed(self, n: int, row: dict) -> None:
+        kind, message = row.get("type"), row.get("message")
+        if kind == "api-request-blob" and isinstance(message, dict):
+            data = sent_form(message)
+            if hashlib.sha256(data).hexdigest() != row.get("hash"):
+                data = sent_form({**message, "content": as_blocks(message.get("content"))})
+            self.known[row.get("hash")] = (data, ("blob", self.source.name, n))
+        elif kind == "api-request-shape":
+            self.shapes[row["shapeHash"]] = row["shape"]
+            self.source.shapes.setdefault(row["shapeHash"], n)
+        elif kind == "user" and isinstance(message, dict):
+            content = message.get("content")
+            self.pending.append((n, as_blocks(content)))
+            self.learn("user", content, ("rows", (n,)))
+            self.learn("user", as_blocks(content), ("rows", (n,)))
+        elif kind == "assistant" and isinstance(message, dict):
+            if message.get("id") != self.reply[0]:
+                self.reply, self.pending = (message.get("id"), [], [], []), []
+            _, rows, shown, wire = self.reply
+            typed = row.get("wireToolInputs") or {}
+            rows.append(n)
+            for block in as_blocks(message.get("content")):
+                shown.append(block)
+                wire.append({**block, "input": typed[block["id"]]} if block.get("id") in typed else block)
+            self.learn("assistant", shown, ("rows", tuple(rows)))
+            self.learn("assistant", wire, ("rows", tuple(rows)))
+        elif kind == "api-request":
+            self.request(n, row)
+
+    def find(self, key: str) -> bool:
+        while key not in self.known and self.elsewhere:
+            name, path = self.elsewhere.pop(0)
+            with open(path, "rb") as handle:
+                for n, line in enumerate(handle):
+                    if b'"api-request-blob"' in line:
+                        row = parse(line)
+                        if isinstance(row, dict) and row.get("type") == "api-request-blob":
+                            self.known.setdefault(row["hash"], (sent_form(row["message"]), ("blob", name, n)))
+        return key in self.known
+
+    def request(self, n: int, row: dict) -> None:
+        if len(self.pending) > 1:
+            self.learn("user", [b for _, blocks in self.pending for b in blocks],
+                       ("rows", tuple(m for m, _ in self.pending)))
+        base = self.lists.get(row.get("base"), []) if row.get("base") else []
+        reset = not row.get("base")
+        keep, tail = row.get("keep") or 0, row.get("tail") or []
+        keys = base[:keep] + tail
+        lost_base = not reset and row["base"] not in self.lists
+        proven = False
+        if not lost_base:
+            self.lists[row["id"]] = keys
+            if all([self.find(key) for key in keys]) and row.get("shapeHash") in self.shapes:
+                body = {**self.shapes[row["shapeHash"]], **(row.get("params") or {})}
+                messages = [self.known[key][0] for key in keys]
+                proven = body_digest(body, messages, row.get("cacheControl") or []) == row.get("requestDigest")
+        self.source.requests[row["id"]] = Request(
+            row["id"], n, row.get("shapeHash"),
+            [self.known[key][1] if key in self.known else None for key in tail],
+            None if lost_base else len(base) - min(keep, len(base)), reset, proven, first=not self.source.requests)
+
+
+def body_digest(body: dict, messages: list[bytes], marks: list[dict]) -> str:
+    """sha256 of the request body as compact sorted JSON, with the cache marks put back."""
+    body = copy.deepcopy(body) if any(mark["path"][0] != "messages" for mark in marks) else body
+    for mark in marks:
+        path = mark["path"]
+        if path[0] == "messages":
+            message = {"messages": {path[1]: json.loads(messages[path[1]])}}
+            put_mark(message, path, mark["value"])
+            messages[path[1]] = sent_form(message["messages"][path[1]])
+        else:
+            put_mark(body, path, mark["value"])
+    digest = hashlib.sha256()
+    for position, key in enumerate(sorted([*body, "messages"])):
+        digest.update((("," if position else "{") + json.dumps(key) + ":").encode())
+        if key != "messages":
+            digest.update(sent_form(body[key]))
+            continue
+        for number, message in enumerate(messages):
+            digest.update(b"," if number else b"[")
+            digest.update(message)
+        digest.update(b"]" if messages else b"[]")
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
+def put_mark(value, path: list, mark) -> None:
+    for step in path:
+        if isinstance(value[step], str):
+            value[step] = as_blocks(value[step])
+        value = value[step]
+    value["cache_control"] = mark
+
+
+def load(source: Source, elsewhere: list[tuple[str, Path]] = ()) -> Source:
+    """Fill in one file: a `Row` for each line and a `Request` for each recorded request."""
+    prompts = Prompts(source, list(elsewhere))
+    whole = hashlib.sha256()
+    at = 0
+    with open(source.path, "rb") as handle:
+        for n, line in enumerate(handle):
+            if source.limit is not None:
+                if at >= source.limit:
+                    break
+                line = line[: source.limit - at]
+            whole.update(line)
+            row = parse(line)
+            note = Row(n, at, str(row.get("type")) if isinstance(row, dict) else "unparsed")
+            note.digest = hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()[:32]
+            classify(row, note, source)
+            if isinstance(row, dict):
+                collect(row, source)
+                if source.kind != "journal":
+                    prompts.feed(n, row)
+            source.rows.append(note)
+            at += len(line)
+    source.size, source.sha256 = at, whole.hexdigest()
+    finish(source)
+    return source
+
+
+def finish(source: Source) -> None:
+    seen: dict[str, int] = {}
+    for position, row in enumerate(source.rows):
+        row.first = seen.setdefault(row.uuid, position) if row.uuid else position
+        if row.want == "step" and row.request in source.requests:
+            source.requests[row.request].answered = True
+    mark_rewound(source.rows)
+
+
+def mark_rewound(rows: list[Row]) -> None:
+    """Label rows the user went back from.
+
+    Off the path from the last row there are also results of parallel calls, which are live. A side path was
+    rewound only when it, or the later live row that replaced it, starts with a prompt.
+    """
+    copies: dict[str, list[int]] = defaultdict(list)
+    for position, row in enumerate(rows):
+        if row.uuid:
+            copies[row.uuid].append(position)
+
+    def above(position: int) -> int | None:
+        places = copies.get(rows[position].parent or rows[position].logical or "", [])
+        earlier = bisect.bisect_left(places, position)
+        return places[earlier - 1] if earlier else None
+
+    linked = [position for position, row in enumerate(rows) if row.uuid]
+    if not linked:
+        return
+    path, position = set(), linked[-1]
+    while position is not None:
+        path.add(position)
+        position = above(position)
+    on_path = {rows[position].uuid for position in path}
+    live_children: dict[int | None, list[int]] = defaultdict(list)
+    for position in path:
+        live_children[above(position)].append(position)
+    gone: set[int] = set()
+    for position in linked:
+        if rows[position].uuid in on_path:
+            continue
+        parent = above(position)
+        if parent in gone:
+            gone.add(position)
+        elif parent is None or rows[parent].uuid in on_path:
+            replaced_by = [child for child in live_children[parent] if child > position]
+            if replaced_by and any(rows[p].want == "turn" for p in (position, *replaced_by)):
+                gone.add(position)
+    for position in gone:
+        rows[position].branch = "rewound"
+
+
+def inventory(transcripts: list[Path]) -> list[Source]:
+    """Every regular file that belongs to the session, named from its project directory."""
+    found = []
+    for transcript in transcripts:
+        project, session = transcript.parent, transcript.name.removesuffix(".jsonl")
+        prefix = f"{project.name}/" if len(transcripts) > 1 else ""
+        paths = [path for path in (transcript, *sorted(project.glob(f"{session}.*"))) if path.is_file()]
+        paths += sorted(path for path in (project / session).rglob("*") if path.is_file())
+        for path in dict.fromkeys(paths):
+            if path.is_symlink() or path.name == ".DS_Store":
+                continue
+            name = prefix + str(path.relative_to(project))
+            source = Source(name, path, "side")
+            agent = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
+            run = re.search(r"/workflows/(wf_[^/]+?)(?:\.json)?(?:/|$)", name)
+            source.run = run[1] if run else None
+            if path == transcript:
+                source.kind = "main"
+            elif ".orphaned-" in path.name or ".superseded-" in path.name:
+                source.kind = "extra"
+            elif agent and "/subagents/" in name:
+                source.kind, source.agent = "agent", agent[1]
+            elif path.name == "journal.jsonl" and source.run:
+                source.kind = "journal"
+            elif path.name == "calls.jsonl.record":
+                source.kind = "calls"
+            found.append(source)
+    return found
+
+
+class Session:
+    """All sources of one session, with the links between them that the raw files prove."""
+
+    def __init__(self, transcripts: list[Path], limits: dict[str, int] | None = None, jobs: int = 1,
+                 extra_files: list[Path] = ()):
+        files = inventory(transcripts)
+        files += [Source(f"tasks/{p.name}", p, "side") for p in extra_files if p.is_file() and not p.is_symlink()]
+        self.meta: dict[str, dict] = {}
+        for source in files:
+            if source.path.name.startswith("agent-") and source.path.name.endswith(".meta.json"):
+                meta = parse(source.path.read_bytes())
+                if isinstance(meta, dict):
+                    self.meta[source.path.name[len("agent-"):-len(".meta.json")]] = meta
+        for source in files:
+            source.limit = next((size for name, size in (limits or {}).items()
+                                 if f"/{source.path}".endswith("/" + name.lstrip("/"))), None)
+        readable = [source for source in files if source.kind != "side"]
+        by_agent = {source.agent: source for source in readable if source.agent}
+        mains = [source for source in readable if source.kind == "main"]
+
+        def parents(source: Source) -> list[Source]:
+            if source.kind != "agent":
+                return []
+            named = by_agent.get(self.meta.get(source.agent, {}).get("parentAgentId"))
+            return [named] if named and named is not source else mains
+
+        work = [(source, [(p.name, p.path) for p in parents(source)]) for source in readable]
+        if jobs > 1 and len(work) > 1:
+            work.sort(key=lambda item: -item[0].path.stat().st_size)
+            with ProcessPoolExecutor(jobs) as pool:
+                loaded = list(pool.map(load, *zip(*work)))
+        else:
+            loaded = [load(*item) for item in work]
+        done = {source.name: source for source in loaded}
+        self.sources = {source.name: done.get(source.name, source) for source in files}
+        self.agents = {source.agent: source for source in self.sources.values() if source.agent}
+        self.transcripts = [s for s in self.sources.values() if s.kind in ("main", "agent", "extra")]
+        self.parents = {s.name: [done[p.name] for p in parents(s)] for s in readable}
+        self.mark_inherited()
+        self.launched = {(parent.name, meta["toolUseId"]): agent for agent, meta in self.meta.items()
+                         if meta.get("toolUseId") and agent in self.agents
+                         for parent in self.parents[self.agents[agent].name]}
+        self.runs = {s.run for s in self.sources.values() if s.run}
+        self.delivered = Counter(row.text for s in self.transcripts for position, row in enumerate(s.rows)
+                                 if row.want == "turn" and row.first == position and row.branch != "inherited")
+        self.secrets = "\n".join(text for s in self.sources.values() for text in s.secrets)
+
+    def mark_inherited(self) -> None:
+        """A fork starts with a copy of its parent's rows, then writes the reply that launched it once more."""
+        @functools.cache
+        def held(names: tuple[str, ...]) -> tuple[set, set]:
+            rows = [row for name in names for row in self.sources[name].rows]
+            return {row.uuid for row in rows if row.uuid}, {row.message for row in rows if row.message}
+
+        mains = tuple(name for name, source in self.sources.items() if source.kind == "main")
+        for source in self.sources.values():
+            above = tuple(parent.name for parent in self.parents.get(source.name, []))
+            uuids, messages = held(mains if source.kind == "extra" else above)
+            for row in source.rows:
+                if row.uuid in uuids:
+                    row.branch = "inherited"
+                elif row.message in messages:
+                    row.branch = "forked here"
+                elif source.kind == "extra":
+                    row.branch = "aside"
+
+    @functools.lru_cache(maxsize=128)
+    def _row(self, name: str, position: int):
+        source = self.sources[name]
+        return source.read(source.rows[position])
+
+    def row(self, source: Source, position: int):
+        return self._row(source.name, position)
+
+    def add_old(self, name: str, rows: dict[int, dict]) -> None:
+        """Rows only the record still has, kept apart from the current rows of the same file."""
+        present = self.sources.get(name)
+        kind = present.kind if present else inventory_kind(name)
+        agent = re.search(r"/subagents/(?:.*/)?agent-([^/]+)\.jsonl$", name)
+        source = Source(f"{name}#old", Path(name), kind, agent=agent[1] if agent else None, old=rows)
+        for n, row in sorted(rows.items()):
+            note = Row(n, 0, str(row.get("type")) if isinstance(row, dict) else "unparsed")
+            classify(row, note, source)
+            if isinstance(row, dict):
+                collect(row, source)
+            note.branch = "old"
+            source.rows.append(note)
+        finish(source)
+        for note in source.rows:
+            note.branch = "old"
+        self.sources[source.name] = source
+        self.transcripts += [source] if kind in ("main", "agent", "extra") else []
+
+
+def inventory_kind(name: str) -> str:
+    if name.endswith("journal.jsonl"):
+        return "journal"
+    if re.search(r"/subagents/(?:.*/)?agent-[^/]+\.jsonl$", name):
+        return "agent"
+    return "main" if name.endswith(".jsonl") else "side"
