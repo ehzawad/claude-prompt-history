@@ -1,0 +1,749 @@
+"""What earlier versions got wrong at the command line, tried again: the same actions, the same kinds of input."""
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import unicodedata
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from chronicle import hook, legacy
+from tests.support import notes
+from tests.support.sessions import Home, call
+from tests.support.shell import PROGRAM, REPO, Shell
+
+WRITTEN = {"title": "Rotate the keys", "outcome": "The keys were rotated.\n\nThe migration was rolled back.",
+           "what_happened": ["One key was replaced."], "decisions": [], "open_items": ["Who rotates\nthe other keys?", "Which region is next?"]}
+
+
+@pytest.fixture
+def shell(tmp_path):
+    shell = Shell(tmp_path)
+    yield shell
+    shell.shut_down()
+
+
+def rows(done) -> list[str]:
+    """The sessions of a list."""
+    assert done.code == 0, done.err
+    return [line for line in done.lines if re.match(r" *\d+  ", line)]
+
+
+def said(done) -> str:
+    return " ".join((done.out + done.err).split())
+
+
+def suggested(done, command: str) -> list[str]:
+    """The words after `chronicle` in the only command of this name that the output tells the user to run."""
+    line, = {line for line in re.findall(r"`chronicle ([^`]+)`", said(done)) if line.split()[0] == command}
+    return shlex.split(line)
+
+
+def recorded(shell, *folders: str) -> None:
+    """One session in each folder, the last one the newest, titled after its folder."""
+    for number, folder in enumerate(folders):
+        shell.session(folder, f"Work in {folder}", hours=20 + len(folders) - number)
+    assert shell("process", "--no-summaries").code == 0
+
+
+def old(shell, written: str, folder: str = "/work/shed", key: str = "work-shed", title: str = "Dig a bed", letter: str = "0a") -> Path:
+    """A session that 0.12 summarized."""
+    file = shell.chronicle / "projects" / key / "sessions" / f"2031-01-01_1000_{letter * 4}_dig.md"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(notes.old_file(letter * 4, title, datetime(2031, 1, 1, 10, tzinfo=UTC), folder, written), "utf-8")
+    return file
+
+
+def told(shell) -> list[dict]:
+    """What the last call to Claude was given about sessions."""
+    return [json.loads(line) for line in shell.claude.calls[-1]["prompt"].split("<sessions>\n")[1].split("\n</sessions>")[0].splitlines()]
+
+
+def digest(shell, monkeypatch) -> dict:
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    return legacy.digest(legacy.sessions()[0])
+
+
+def claude_codes_name(folder: str) -> str:
+    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with a hash."""
+    units = unicodedata.normalize("NFC", folder).encode("utf-16-le")
+    name = re.sub("[^a-zA-Z0-9]", "-", "".join(chr(int.from_bytes(units[at:at + 2], "little")) for at in range(0, len(units), 2)))
+    return name if len(name) <= 200 else name[:200] + "-1x2y3z"
+
+
+def works_in(shell, folder: Path) -> None:
+    """Make the folder, and a session in it as Claude Code stores it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    session = shell.home.session(project=claude_codes_name(str(folder)))
+    session.main.prompt("Which seeds do we have?")
+    session.main.reply("Beans and peas.")
+    shell.settle(session, unicodedata.normalize("NFC", str(folder)))
+
+
+def edits(shell, *files: str, folder: str = "/work/shop", prompt: str = "Change them", hours: float = 24, tool: str = "Edit"):
+    """A session that changed these files, with the tool for edits or with a command."""
+    session = shell.home.session(project=re.sub("[^a-zA-Z0-9]", "-", folder))
+    session.main.prompt(prompt)
+    patch = [{"oldStart": 1, "lines": ["-a", "+b"]}]
+    for file in files:
+        given = {"file_path": file, "old_string": "a", "new_string": "b"} if tool == "Edit" else {"command": "sed -i s/a/b/ it"}
+        made, = session.main.reply(call(tool, **given))
+        session.main.result(made, "Done", structured={"filePath": file, "structuredPatch": patch} if tool == "Edit" else {
+            "bashEditDiff": {"changedFiles": [file], "files": [{"filePath": file, "hunks": patch}]}})
+    session.main.reply("Changed.")
+    return shell.settle(session, folder, hours)
+
+
+# --- Naming a project ---
+
+def test_the_exact_name_of_a_project_wins_over_longer_names(shell):
+    recorded(shell, "/work/acme-api-client", "/work/api", "/work/api-gateway")
+    for name in ("api", "API", "-work-api", "/work/api"):
+        row, = rows(shell("list", "--project", name))
+        assert row.endswith("Work in /work/api")
+        assert re.findall("Work in .*", shell("search", "work", "--project", name).out)[0] == "Work in /work/api"
+        assert "/stories/-work-api/" in shell("story", name).out
+        assert "/stories/-work-api/" in shell("insight", name).out
+        assert "Wrote 1 summary" in shell("process", "--force", "--project", name).out
+    assert {re.search(r"summary ok: (\S+)/", shell("process", "--force", "--project", "api").out)[1]} == {"-work-api"}
+
+
+def test_a_name_that_fits_several_projects_chooses_none(shell):
+    recorded(shell, "/home/kim/shop", "/work/shop")
+    for words in (["list", "--project", "shop"], ["search", "work", "--project", "shop"], ["story", "shop"], ["insight", "shop"],
+                  ["process", "--project", "shop"], ["list", "--project", "sho"]):
+        done = shell(*words)
+        assert (done.code, done.out) == (2, "") and "fits 2 projects" in done.err and "/home/kim/shop" in done.err, words
+    assert not shell.claude.calls
+
+
+@pytest.mark.parametrize("name", ["-", "_", " ", "..."])
+def test_punctuation_alone_names_no_project(shell, name):
+    for folder in ("/work/shop", "/work/web"):  # the only one, then one of two
+        recorded(shell, folder)
+        done = shell("process", "--project", name)
+        assert done.code == 2 and not shell.claude.calls, folder
+
+
+@pytest.mark.parametrize("words", [["list", "--project"], ["search", "work", "--project"], ["process", "--project"], ["story"], ["insight"]],
+                         ids=lambda words: words[0])
+def test_an_empty_project_name_is_refused(shell, words):
+    here = shell.root / "here"
+    here.mkdir()
+    recorded(shell, str(here), "/work/shop")
+    shell.session("/work/shop", "Not recorded yet")
+    done = shell(*words, "", cwd=here)
+    assert done.code == 2 and not shell.claude.calls
+    assert len(rows(shell("list"))) == 2
+
+
+def test_the_folder_of_a_project_names_it_in_every_command(shell):
+    recorded(shell, "/work/shop", "/work/web")
+    row, = rows(shell("list", "--project", "/work/shop"))
+    assert "Work in /work/shop" in row
+    assert "\n1 session." in shell("search", "work", "--project", "/work/shop").out
+    assert "Wrote 1 summary" in shell("process", "--project", "/work/shop").out
+    assert "for the story of -work-shop: " in said(shell("story", "/work/shop"))
+    assert "/stories/-work-shop/" in shell("insight", "/work/shop").out
+
+
+@pytest.mark.parametrize("name", [".", "./", "../shop", "../shop/", "deep/..", "..", "../"])
+def test_a_relative_path_names_its_folder(shell, name):
+    shop = shell.root / "work/shop"
+    (shop / "deep").mkdir(parents=True)
+    recorded(shell, str(shop), "/work/web")
+    row, = rows(shell("list", "--project", name, cwd=shop / "deep" if name in ("..", "../") else shop))
+    assert f"Work in {shop}"[:40] in row
+
+
+def test_a_slash_after_the_name_as_the_shell_completes_it_changes_nothing(shell):
+    work = shell.root / "work"
+    for name in ("api", "api-server"):
+        (work / name).mkdir(parents=True)
+    recorded(shell, str(work / "api"), str(work / "api-server"))
+    row, = rows(shell("list", "--project", "api/", cwd=work))
+    assert " api " in row
+    assert "api: Work" in shell("search", "work", "--project", "api/", cwd=work).out
+    assert suggested(shell("story", "api/", cwd=work), "process")[1].endswith("-work-api")
+    elsewhere = shell("list", "--project", "api/")
+    assert elsewhere.code == 2 and f"no session of {shell.root}/api is recorded" in elsewhere.err
+
+
+def test_the_project_that_was_found_is_named_and_not_what_was_typed(shell):
+    recorded(shell, "/work/api-server")
+    shell.session("/work/api", "Not recorded yet")
+    row, = rows(shell("list", "--project", "api"))
+    assert " api-server " in row
+    assert "-work-api-server" in said(shell("story", "api"))
+    waiting = shell("process", "--project", "api")
+    assert waiting.code == 2 and "fits 2 projects" in waiting.err and not shell.claude.calls
+
+
+ODD = {"decomposed": unicodedata.normalize("NFD", "café-app"), "emoji": "\N{ROCKET}-rocket", "long": f"{'a' * 120}/{'b' * 120}",
+       "no-latin": "家計簿"}
+
+
+@pytest.mark.parametrize("name", ODD.values(), ids=ODD)
+def test_a_folder_with_an_unusual_name_is_found_from_inside(shell, name):
+    works_in(shell, shell.root / name)
+    recorded(shell, "/work/shop")
+    row, = rows(shell("list", "--project", cwd=shell.root / name))
+    assert "Which seeds" in row
+    assert "\n1 session." in shell("search", "seeds", "--project", cwd=shell.root / name).out
+
+
+@pytest.mark.parametrize("name", ODD.values(), ids=ODD)
+def test_a_folder_with_an_unusual_name_can_be_chosen_for_its_first_recording(shell, name):
+    works_in(shell, shell.root / name)
+    shell.session("/work/shop")
+    done = shell("process", "--project", cwd=shell.root / name)
+    assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out, done.err
+
+
+def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
+    recorded(shell, "/work/家計簿", "/work/shop")
+    assert " 家計簿 " in shell("list").out
+    row, = rows(shell("list", "--project", "家計簿"))
+    assert " 家計簿 " in row
+    assert "\n1 session." in shell("search", "work", "--project", "家計簿").out
+    assert "Wrote 1 summary" in shell("process", "--project", "家計簿").out
+    assert "for the story of -work----: " in said(shell("story", "家計簿"))
+
+
+@pytest.mark.parametrize("folder", ["/__w/shop/shop", "/.config/nvim", "/srv"])
+def test_a_printed_name_that_starts_with_dashes_is_accepted(shell, folder):
+    recorded(shell, folder, "/work/web")
+    key = re.sub("[^a-zA-Z0-9]", "-", folder)
+    row, = rows(shell("list", f"--project={key}"))
+    assert f"Work in {folder}" in row
+    assert "Wrote 1 summary" in shell(*suggested(shell("story", folder), "process")).out
+    deleted = shell("delete", next((shell.chronicle / "sessions" / key).iterdir()).name, "--yes")  # it says how to write the story again
+    assert "unrecognized arguments" not in shell(*suggested(deleted, "story")).err
+
+
+def test_every_name_that_an_ambiguous_one_lists_is_accepted(shell):
+    recorded(shell, "/__w/shop/shop", "/_w/shop/shop")
+    names = re.findall(r"^  (-\S+)  ", shell("list", "--project", "shop").err, re.M)
+    assert len(names) == 2
+    for name in names:
+        assert len(rows(shell("list", "--project", name))) == 1
+
+
+def test_sessions_that_ran_in_the_root_folder_are_found(shell):
+    recorded(shell, "/", "/work/shop")
+    for done in (shell("list", "--project", "/"), shell("list", "--project", cwd="/")):
+        row, = rows(done)
+        assert "Work in /" in row and "shop" not in row
+
+
+def test_folders_that_share_one_name_are_marked_in_the_list(shell):
+    recorded(shell, "/work/shop/web", "/work/shop-web")
+    first, second = rows(shell("list", "--project", "/work/shop/web"))
+    assert re.search(r" shop-web +no +Work in /work/shop-web$", first) and re.search(r" web +no +Work in /work/shop/web$", second)
+
+
+def test_titles_from_another_folder_are_not_given_as_those_of_this_project(shell, monkeypatch):
+    recorded(shell, "/work/shop/web", "/work/shop-web")
+    shell("config", "session_titles", "on")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    text = hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": "/work/shop/web",
+                         "transcript_path": str(shell.home.root / "projects/-work-shop-web/x.jsonl")})
+    assert "- Work in /work/shop/web" in text
+    assert "- Work in /work/shop-web" not in text.splitlines()
+
+
+def test_projects_with_long_names_can_be_told_apart_in_the_list(shell):
+    recorded(shell, "/work/northwind-billing-service-api", "/work/northwind-billing-service-web")
+    first, second = (row.split()[4] for row in rows(shell("list")))
+    assert first != second
+
+
+def test_a_folder_named_like_those_of_chronicles_own_calls_is_recorded(shell):
+    recorded(shell, "/work/chronicle-call-center")
+    assert "Work in /work/chronicle-call-center" in shell("list").out
+
+
+def test_a_deleted_current_folder_is_explained(shell):
+    recorded(shell, "/work/shop")
+    for command in ("list --project", "story", "process --project"):
+        done = subprocess.run(["bash", "-c", f"mkdir gone; cd gone; rmdir ../gone; {shlex.join(PROGRAM)} {command}"], cwd=shell.root, env=shell.env,
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode in (1, 2) and "Traceback" not in done.stderr and "No such file or directory" not in done.stderr, command
+        assert "folder" in done.stderr
+    assert not shell.claude.calls
+
+
+# --- Projects that wait, are left out or cannot be summarized ---
+
+def test_before_the_first_recording_every_look_leads_to_it(shell):
+    shell.session("/work/shop")
+    for words in (["list", "--project", "shop"], ["story", "shop"]):
+        done = shell(*words)
+        assert done.code == 2 and "nothing is recorded yet. See `chronicle list`" in done.err
+    assert "Claude Code has 1 session here: chronicle process " in said(shell("list"))
+
+
+def test_a_project_that_waits_to_be_recorded_is_not_called_unknown(shell):
+    recorded(shell, "/work/web")
+    shell.session("/work/shop")
+    for name in ("shop", "/work/shop"):
+        assert "chronicle process" in said(shell("list", "--project", name)), name
+
+
+def test_the_command_suggested_for_one_project_summarizes_no_other(shell):
+    recorded(shell, "/work/api", "/work/api/deep", "/work/api-gateway")
+    done = shell(*suggested(shell("story", "/work/api"), "process"))
+    assert "Wrote 1 summary with 1 Claude call." in done.out and "ok: -work-api/" in done.out
+
+
+def test_the_command_suggested_for_one_session_summarizes_only_that(shell):
+    recorded(shell, "/work/shop", "/work/web", "/work/api")
+    done = shell(*suggested(shell("show", "shop"), "process"))
+    assert done.code == 0 and len(shell.claude.calls) == 1 and "ok: -work-shop/" in done.out
+
+
+def test_the_command_suggested_after_a_refusal_does_something(shell):
+    recorded(shell, "/work/shop")
+    shell.claude.plan("refusal")
+    shell("process")
+    shell.claude.plan("ok")
+    tried = len(shell.claude.calls)
+    if "`chronicle process" in said(told := shell("story", "shop")):
+        shell(*suggested(told, "process"))
+        assert len(shell.claude.calls) > tried
+
+
+def test_a_preview_tells_of_sessions_that_claude_could_not_summarize(shell):
+    recorded(shell, "/work/shop")
+    shell.claude.plan("refusal")
+    shell("process")
+    assert "could not summarize" in said(shell("process"))
+    assert "could not summarize" in said(shell("process", "--dry-run"))
+
+
+def test_projects_that_are_left_out_are_not_announced_as_waiting(shell):
+    shell.session("/work/private-notes", "Dear diary")
+    shell("config", "skip_projects", "private-notes")
+    assert "Claude Code has 1 session here: chronicle process" not in said(shell("list"))
+    assert "every session is recorded already" not in said(shell("process"))
+
+
+def test_a_project_that_is_left_out_later_is_not_sent_to_claude(shell):
+    recorded(shell, "/work/private-notes", "/work/shop")
+    shell("config", "skip_projects", "private-notes")
+    shell("process")
+    assert len(shell.claude.calls) == 1
+
+
+@pytest.mark.parametrize("name", ["notes", "private_notes", "家計簿"])
+def test_a_project_is_left_out_by_the_name_of_its_folder(shell, name):
+    shell.session(f"/work/{name}", "Dear diary")
+    assert shell("config", "skip_projects", name).code == 0
+    shell("process")
+    assert not shell.claude.calls and not (shell.chronicle / "sessions").exists()
+
+
+# --- Lists and numbers ---
+
+def test_sessions_deleted_one_after_the_other_are_those_that_were_shown(shell):
+    recorded(shell, *(f"/work/{name}" for name in "abcd"))
+    assert [row.split()[-1] for row in rows(shell("list"))] == ["/work/d", "/work/c", "/work/b", "/work/a"]
+    assert "c: Work in /work/c" in shell("delete", 2, "--yes").out
+    assert "b: Work in /work/b" in shell("delete", 3, "--yes").out
+    recorded(shell, "/work/new", "/work/newer", "/work/newest")
+    assert "a: Work in /work/a" in shell("delete", 4, "--yes").out
+    again = shell("delete", 4, "--yes")
+    assert again.code == 2 and "number 4 of the last list is not stored any more" in again.err
+    assert [row.split()[-1] for row in rows(shell("list"))] == ["/work/newest", "/work/newer", "/work/new", "/work/d"]
+
+
+def test_numbers_mean_the_list_they_came_from_in_any_folder(shell):
+    web = shell.root / "web"
+    web.mkdir()
+    recorded(shell, "/work/api", str(web))
+    row, = rows(shell("list", "--project", "api", cwd=web))
+    assert "Work in /work/api" in row
+    assert "api: Work in /work/api" in shell("delete", 1, "--yes", cwd=web).out
+
+
+def test_the_command_under_the_list_of_one_project_keeps_to_it(shell):
+    recorded(shell, "/work/api", "/work/api/deep", "/work/web")
+    shell.session("/work/api", "Work in /work/api again")
+    shell("process", "--no-summaries")
+    shorter = shell("list", "--project", "/work/api", "--limit", 1)
+    whole = rows(shell(*suggested(shorter, "list")))
+    assert len(whole) == 2 and all("/work/api" in row for row in whole)
+
+
+def test_sessions_of_the_same_minute_stand_in_order(shell):
+    for second, title in ((20, "Try the queue"), (50, "Replace the queue"), (5, "Choose the queue")):  # not the order of their ids
+        session = shell.home.session(project="-work-shop")
+        session.clock = datetime(2031, 5, 1, 10, 0, second, tzinfo=UTC)
+        session.main.prompt(title)
+        session.main.reply("Yes.")
+        shell.settle(session, "/work/shop")
+    shell("process", "--no-summaries")
+    assert [re.search(r"\w+ the queue", row)[0] for row in rows(shell("list"))] == ["Replace the queue", "Try the queue", "Choose the queue"]
+    assert re.search("Try the queue +Replace the queue", shell("show", 1, "--diff").out)
+    assert "there is no earlier session" in shell("show", 3, "--diff").err
+
+
+@pytest.mark.parametrize("words", [["show", "0"], ["show", "99"], ["show", "-1"], ["open", "0"], ["delete", "0", "--yes"], ["delete", "-1", "--yes"],
+                                   ["show", "1", "--diff", "0"], ["rewind", "0"], ["rewind", "--diff", "0"], ["rewind", "--delete", "0"],
+                                   ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"]], ids=" ".join)
+def test_a_number_that_no_session_has_is_refused(shell, words):
+    here = shell.root / "here"
+    here.mkdir()
+    recorded(shell, str(here))
+    shell("process")
+    rows(shell("list"))
+    paid = len(shell.claude.calls)
+    done = shell(*words, cwd=here)
+    assert (done.code, done.out) == (2, "") and len(shell.claude.calls) == paid
+    assert len(rows(shell("list"))) == 1
+
+
+@pytest.mark.parametrize("words", [["list", "--limit", "-1"], ["list", "--limit", "-10"], ["process", "--limit", "-1"],
+                                   ["query", "timeline", "--limit", "-1"]], ids=" ".join)
+def test_a_negative_limit_is_refused(shell, words):
+    recorded(shell, "/work/a", "/work/b", "/work/c")
+    done = shell(*words)
+    assert (done.code, done.out) == (2, "") and "argument --limit" in done.err and not shell.claude.calls
+
+
+# --- Options ---
+
+@pytest.mark.parametrize("words", [["rewind", "3", "--delete", "1"], ["rewind", "--since", "4", "--prune"],
+                                   ["rewind", "--summary", "2", "--diff", "2"], ["rewind", "--delete", "1", "--prune"], ["delete", "1", "--prune", "--empty"]], ids=" ".join)
+def test_actions_that_exclude_each_other_are_refused(shell, words):
+    recorded(shell, "/work/a", "/work/b", "/work/c", "/work/d")
+    rows(shell("list"))
+    done = shell(*words, input="yes\n")
+    assert (done.code, done.out) == (2, "") and not shell.claude.calls
+    assert len(rows(shell("list"))) == 4
+
+
+def test_a_limit_together_with_all_does_not_pay_for_all(shell):
+    recorded(shell, "/work/a", "/work/b", "/work/c")
+    shell("process", "--limit", 1, "--all")
+    assert len(shell.claude.calls) <= 1
+
+
+@pytest.mark.parametrize("line, code, says", [
+    ("query my api", 2, "unrecognized arguments: api"), ("query shop --help", 0, "usage: chronicle list"),
+    ("query --project shop search T", 2, "unrecognized arguments: search T")])
+def test_the_old_shortcut_for_a_project_ignores_nothing(shell, line, code, says):
+    recorded(shell, "/work/shop", "/work/my-api")
+    done = shell(*line.split())
+    assert done.code == code and says in done.out + done.err and "Work in" not in done.out
+
+
+def test_the_old_shortcut_for_a_project_honours_a_project_option(shell):
+    recorded(shell, "/work/shop", "/work/my-api")
+    row, = rows(shell("query", "shop", "--project", "my-api"))
+    assert "Work in /work/my-api" in row
+
+
+# --- Searching ---
+
+@pytest.mark.parametrize("term", ["--no-verify", "-rf", "--full-path", "-f"])
+def test_a_flag_can_be_looked_for(shell, term):
+    shell.session("/work/shop", f"Never commit with {term} again")
+    shell("process", "--no-summaries")
+    assert "\n1 session." in shell("search", "--", term).out
+    done = shell("search", term)
+    assert "\n1 session." in done.out or f"-- {term}" in done.err
+
+
+@pytest.mark.parametrize("words", [[""], [" "], ["--full", " "]], ids=repr)
+def test_a_search_for_nothing_is_refused(shell, words):
+    recorded(shell, "/work/shop")
+    old(shell, notes.WRITTEN)
+    done = shell("search", *words)
+    assert (done.code, done.out) == (2, "") and "there is nothing to look for" in done.err
+
+
+@pytest.mark.parametrize("stored, typed", [("NFD", "NFC"), ("NFC", "NFD")])
+@pytest.mark.parametrize("place", ["index", "full", "old"])
+def test_accents_are_found_however_they_are_composed(shell, place, stored, typed):
+    text = unicodedata.normalize(stored, "It printed café-fm.txt")
+    if place == "old":
+        recorded(shell, "/work/shop")
+        old(shell, f"## Summary\n\n{text}\n")
+    else:
+        shell.session("/work/shop", text)
+        shell("process", "--no-summaries")
+    done = shell("search", *(["--full"] if place == "full" else []), unicodedata.normalize(typed, "café"))
+    assert "\n1 session." in done.out
+
+
+def test_colours_in_what_a_command_printed_do_not_reach_the_terminal(shell):
+    session = shell.home.session(project="-work-shop")
+    session.main.prompt("Run the tests")
+    for printed, failed in (("\x1b[32mpassed\x1b[0m \x1b]0;owned\x07marrows\x1b[2J", False), ("\x1b[31mfailed\x1b[0m\x9b2J leeks\x1b[", True)):
+        made, = session.main.reply(call("Bash", command="pytest --color=yes"))
+        session.main.result(made, printed, error=failed)
+    shell.settle(session, "/work/shop")
+    old(shell, "## Summary\n\nIt printed \x1b[2J\x1b]0;owned\x07radishes.\n")
+    shell("process", "--no-summaries")
+    for words in (["search", "--full", "marrows"], ["search", "--full", "leeks"], ["search", "leeks"], ["search", "radishes"], ["show", "dig bed"]):
+        done = shell(*words)
+        assert words[-1] in done.out or words[0] == "show" and "radishes" in done.out
+        assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f]", done.out + done.err), words
+
+
+# --- Comparing and showing ---
+
+def test_comparing_claims_nothing_about_open_questions(shell):
+    edits(shell, "/work/shop/src/app.py", prompt="Rotate the keys", hours=50)
+    shell.claude.answer = WRITTEN
+    shell("process")
+    shell.claude.answer = WRITTEN | {"title": "Explain a hash", "open_items": [], "what_happened": []}
+    shell.session("/work/shop", "What is a hash?", hours=30)
+    shell.session("/work/shop", "And what is a salt?", hours=20)
+    shell("process")
+    rows(shell("list"))
+    for number in (1, 2):
+        done = shell("show", number, "--diff")
+        assert done.code == 0 and not re.search("resolved|answered|settled|no longer open|continu", done.out, re.I)
+    assert "- Who rotates the other keys?\n- Which region is next?" in shell("show", 3).out
+
+
+def test_two_sessions_that_only_asked_something_are_not_said_to_share_files_or_decisions(shell):
+    for hours, prompt in ((30, "What is a hash?"), (20, "And what is a salt?")):
+        shell.session("/work/shop", prompt, hours=hours)
+    shell("process", "--no-summaries")
+    rows(shell("list"))
+    done = shell("show", 1, "--diff")
+    assert done.code == 0 and not re.search("files|decisions|same", done.out, re.I)
+
+
+def test_a_file_is_the_same_whichever_tool_changed_it(shell):
+    edits(shell, "/work/shop/src/app.py", "/work/shop/src/old.py", hours=30)
+    edits(shell, "/work/shop/src/app.py", "/work/shop/src/new.py", hours=20, tool="Bash")
+    shell("process", "--no-summaries")
+    rows(shell("list"))
+    text = shell("show", 1, "--diff").out
+    assert "FILES CHANGED IN BOTH\n- /work/shop/src/app.py\n" in text
+    assert "IN THE FIRST ONLY\n- /work/shop/src/old.py\n" in text and "IN THE SECOND ONLY\n- /work/shop/src/new.py\n" in text
+
+
+def test_a_backtick_in_a_file_name_hides_no_other_file(shell):
+    files = ["src/a`b.py", "src/api.py", "src/cli.py", "src/db `retry()`.py"]
+    edits(shell, *(f"/work/shop/{file}" for file in files))
+    edits(shell, "/work/shop/src/api.py", hours=10)
+    shell("process", "--no-summaries")
+    rows(shell("list"))
+    shown = re.findall(r"^- (.*) \+1 −1$", shell("show", 2).out, re.M)
+    assert [line.strip("`") for line in shown] == files
+    compared = shell("show", 1, "--diff").out
+    assert all(f"\n- /work/shop/{file}\n" in compared for file in files)
+
+
+def test_every_paragraph_and_question_of_a_summary_is_shown(shell):
+    shell.session("/work/shop")
+    shell.claude.answer = WRITTEN
+    shell("process")
+    text = shell("show", "seeds").out
+    assert "The keys were rotated. The migration was rolled back." in " ".join(text.split())
+    assert "- Who rotates the other keys?\n- Which region is next?" in text
+
+
+# --- What 0.12 wrote ---
+
+def test_headings_in_the_log_of_an_old_session_are_not_decisions(shell):
+    log = "## Turn-by-turn log\n\n### Turn index\n\n- `T001` hi\n\n### Full chronological log\n\n### T001 · USER #1\n\nhi\n\n"
+    old(shell, "## Summary\n\nDug.\n\n## Key decisions\n\n### Dig by hand\n\n" + log)
+    old(shell, "## Summary\n\nNothing was asked.\n\n" + log, letter="0b", title="Nothing")
+    shell("story", "shed")
+    assert [[one["what"] for one in session["decisions"]] for session in told(shell)] == [["Dig by hand"], []]
+
+
+def test_all_of_an_old_summary_is_told(shell, monkeypatch):
+    old(shell, "## Summary\n\nThe keys were rotated.\n\nThe migration was rolled back.\n\n## Open questions\n\n- Which region?\n- When?\n\n")
+    assert digest(shell, monkeypatch)["outcome"] == "The keys were rotated. The migration was rolled back."
+    assert digest(shell, monkeypatch)["open_items"] == ["Which region?", "When?"]
+    assert "The migration was rolled back." in shell("show", "0a0a0a0a").out
+
+
+def test_an_old_question_with_a_line_break_is_told_whole(shell, monkeypatch):
+    old(shell, "## Summary\n\nDug.\n\n## Open questions\n\n- Which beans,\nthe white or the brown ones?\n- How deep?\n\n")
+    assert digest(shell, monkeypatch)["open_items"] == ["Which beans, the white or the brown ones?", "How deep?"]
+
+
+@pytest.mark.parametrize("what, whole", [
+    ("Move the version check into __init__", "Move the version check into __init__"),
+    ("Rename the package to _core_", "Rename the package to _core_"),
+    ("Move to another database _rejected_", "Move to another database (rejected)"),
+    ("Rename the package to _core_ _deferred_", "Rename the package to _core_ (deferred)")])
+def test_an_underscored_name_at_the_end_of_an_old_decision_is_no_status(shell, monkeypatch, what, whole):
+    old(shell, f"## Summary\n\nDug.\n\n## Key decisions\n\n### {what}\n**Rationale**: It is clearer\n\n")
+    assert [one["what"] for one in digest(shell, monkeypatch)["decisions"]] == [whole]
+
+
+def test_records_from_before_0_10_belong_to_the_same_project(shell):
+    old(shell, notes.WRITTEN, "/work/garden", key="-work-garden")  # up to 0.9.1 the first dash was kept
+    recorded(shell, "/work/garden")
+    assert len(rows(shell("list", "--project", "garden"))) == 2
+
+
+def test_settings_that_an_old_version_wrote_by_itself_do_not_choose_the_model(shell):
+    shell.chronicle.mkdir()
+    (shell.chronicle / "config.json").write_text(json.dumps({  # the first run of 0.8.6 to 0.8.9 left this
+        "processing_mode": "foreground", "concurrency": 5, "model": "opus", "poll_interval_seconds": 5, "quiet_minutes": 5,
+        "scan_interval_minutes": 30, "max_retries": 3, "skip_projects": [], "fallback_model": "sonnet"}))
+    shell.session("/work/shop")
+    assert shell("process").code == 0
+    args = shell.claude.calls[0]["args"]
+    assert "--fallback-model" not in args and args[args.index("--model") + 1] != "opus"
+
+
+# --- Files that move, vanish or cannot be read ---
+
+def test_project_folders_behind_links_are_shown_like_others(shell):
+    recorded(shell, "/work/shop", "/work/web")
+    old(shell, notes.WRITTEN)
+    elsewhere = shell.root / "notes"
+    elsewhere.mkdir()
+    for folder in ("sessions/-work-shop", "projects/work-shed"):
+        moved = shutil.move(shell.chronicle / folder, elsewhere / folder.replace("/", "-"))
+        (shell.chronicle / folder).symlink_to(moved)
+    for _ in range(2):
+        assert len(rows(shell("list"))) == 3
+        assert "\n3 sessions." in shell("search", "work").out and "\n1 session." in shell("search", "spade").out
+        assert "Work in /work/shop" in shell("search", "--full", "/work/shop").out
+        assert "Work in /work/shop" in shell("show", "shop").out and "The bed is dug." in shell("show", "dig bed").out
+        (shell.chronicle / "chronicle.db").unlink()  # the index is then made again from the folders
+    assert shell("doctor", "--verify").code == 0
+
+
+def test_reading_while_every_session_is_written_again(shell):
+    recorded(shell, *(f"/work/{name}" for name in "abcdefgh"))
+    rows(shell("list"))
+    codes, done = [], threading.Event()
+
+    def write():
+        while not done.is_set():
+            codes.append(shell("process", "--no-summaries", "--force").code)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        for _ in range(4):
+            for words in (["search", "--full", "work"], ["search", "work"], ["list"], ["show", 3], ["show", 3, "--diff", 4]):
+                read = shell(*words)
+                assert (read.code, read.err) == (0, ""), words
+                assert "\n8 sessions." in read.out or words[0] != "search"
+    finally:
+        done.set()
+        writer.join()
+    assert set(codes) == {0}
+
+
+def test_a_record_that_vanished_hides_no_other(shell):
+    recorded(shell, "/work/a", "/work/b", "/work/c")
+    shutil.rmtree(next((shell.chronicle / "sessions/-work-b").iterdir()))
+    done = shell("search", "--full", "work")
+    assert "\n2 sessions." in done.out and "one session cannot be searched" in done.err and "Traceback" not in done.err
+    assert shell("list").code == shell("search", "work").code == shell("show", "work in /work/a").code == 0
+
+
+def test_an_old_file_that_cannot_be_read_hides_no_other(shell):
+    recorded(shell, "/work/shop")
+    old(shell, notes.WRITTEN)
+    old(shell, notes.WRITTEN, letter="0b").unlink()
+    (shell.chronicle / "projects/work-shed/sessions/2031-01-01_1000_0b0b0b0b_dig.md").symlink_to(shell.root / "moved.md")
+    listed = shell("list")
+    assert "Work in /work/shop" in listed.out and "Dig a bed" in listed.out, listed.err
+    assert "\n1 session." in shell("search", "work").out
+
+
+# --- Settings and places ---
+
+@pytest.mark.parametrize("name, value", [("skip_projects", "secret"), ("skip_projects", [1]), ("daily_cap", "30"), ("daily_cap", 1.5),
+                                         ("model", 5), ("summaries", "yes"), ("session_titles", 1)])
+def test_a_setting_of_the_wrong_type_is_named_and_not_used(shell, name, value):
+    recorded(shell, "/work/shop")
+    (shell.chronicle / "config.json").write_text(json.dumps({name: value}))
+    checked = shell("doctor")
+    assert checked.code == 1 and f"PROBLEM settings {name} cannot be {value!r}" in said(checked) and "ok index 1 session" in said(checked)
+    done = shell("process")
+    assert done.code == 3 and f"{name} cannot be {value!r}" in done.err and not shell.claude.calls
+
+
+def test_settings_set_to_null_are_the_defaults(shell):
+    shell.chronicle.mkdir()
+    (shell.chronicle / "config.json").write_text('{"skip_projects": null, "daily_cap": null, "model": null}')
+    shell.session("/work/shop")
+    assert shell("doctor").code == 0 and "Wrote 1 summary" in shell("process").out
+
+
+def test_settings_in_another_encoding_are_named_and_the_rest_is_checked(shell):
+    recorded(shell, "/work/shop")
+    (shell.chronicle / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1"))
+    checked = shell("doctor")
+    assert checked.code == 1 and "PROBLEM settings cannot read" in said(checked) and "ok sessions 1 session" in said(checked)
+    done = shell("process")
+    assert done.code == 3 and "Repair the file or delete it" in done.err and "Traceback" not in done.err
+    assert len(rows(shell("list"))) == 1
+
+
+def test_two_accounts_are_read_from_their_own_folders(shell):
+    shell.session("/work/shop", "Paint the shop")
+    (shell.root / "second").mkdir()
+    other = Home(shell.root / "second")
+    session = other.session(seed=77, project="-work-home")
+    session.main.prompt("Clean the home")
+    session.main.reply("Clean.")
+    account = {"CLAUDE_CONFIG_DIR": str(other.root)}
+    assert "Paint" in shell("process", "--no-summaries").out or "Paint" in shell("list").out
+    assert "Clean" not in shell("list").out
+    assert f"1 session of Claude Code in {other.root}/projects" in said(shell("doctor", env=account))
+    assert "Recorded 1 session: 1 new." in shell("process", "--no-summaries", env=account).out
+    assert shell("config", "session_titles", "on", env=account).code == 0
+    assert "chronicle-hook" in (other.root / "settings.json").read_text() and not (shell.home.root / "settings.json").exists()
+
+
+def test_a_relative_home_does_not_give_each_folder_its_own_chronicle(shell):
+    shell.session("/work/shop")
+    for folder in ("a", "b"):
+        (shell.root / folder).mkdir()
+        shell("process", cwd=shell.root / folder, env={"CHRONICLE_HOME": "chronicle-data"})
+    assert len(shell.claude.calls) <= 1 and len(list(shell.root.glob("*/chronicle-data"))) <= 1
+
+
+# --- What the documents say, and the tests themselves ---
+
+def test_documented_ways_to_install_work_as_written():
+    texts = {path: path.read_text() for path in (REPO / "install.sh", *REPO.glob("*.md"), *REPO.glob("docs/**/*.md"))}
+    for path, text in texts.items():
+        assert not re.search(r"CHRONICLE_\w+=\S+\s+curl[^\n]*\|", text), f"{path}: the variable reaches curl and not the installer"
+        assert not re.search(r"install\.sh[^\n]*&&\s*chronicle\s", text), f"{path}: ~/.local/bin may not be on PATH yet"
+        assert not re.search(r"\|\s*(ba|z)?sh\b[^\n]*&&\s*chronicle\s", text), f"{path}: ~/.local/bin may not be on PATH yet"
+    assert "bash install.sh [--version vX.Y.Z]" in texts[REPO / "install.sh"]
+
+
+def test_running_the_tests_touches_nothing_of_the_person_who_runs_them(tmp_path):
+    browser = tmp_path / "browser"
+    browser.write_text(f"#!/bin/sh\necho \"$@\" >>{tmp_path}/opened\n")
+    browser.chmod(0o755)
+    own = {tmp_path / "home/.chronicle/config.json": '{"model": "opus"}', tmp_path / "data/config.json": '{"skip_projects": ["mine"]}',
+           tmp_path / "data/events.jsonl": "{}\n", tmp_path / "claude/settings.json": '{"mine": 1}'}
+    for file, text in own.items():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+    env = os.environ | {"HOME": str(tmp_path / "home"), "CHRONICLE_HOME": str(tmp_path / "data"), "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"),
+                        "BROWSER": str(browser), "PYTHONDONTWRITEBYTECODE": "1"}
+    before = notes.tree(tmp_path)
+    tests = [*(f"tests/test_{name}.py" for name in ("capture_settings", "hook", "library", "install_hooks", "legacy")),
+             *(f"tests/test_cli.py::test_{name}" for name in ("config", "story_and_insight", "open_starts_the_browser"))]
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist", f"--basetemp={tmp_path}-inner", *tests],
+                          cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout[-3000:]
+    assert notes.tree(tmp_path) == before and not (tmp_path / "opened").exists()
