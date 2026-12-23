@@ -6,12 +6,14 @@ test_install.py, test_service.py, test_install_hooks.py, test_uninstall.py, test
 """
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 import os
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 
 import pytest
@@ -56,10 +58,22 @@ class Account(Person):
 
     def __init__(self, root, platform: str):
         self.platform = platform
+        self.started: list[subprocess.Popen] = []
         super().__init__(root)
 
     def release(self, version: str = VERSION, change: str = "", latest: bool = True) -> None:
         super().release(version, _SETTING.format(platform=self.platform, root=str(self.root)) + change, latest)
+
+    def start(self, *words: object, **options) -> subprocess.Popen:
+        self.started.append(super().start(*words, **options))
+        return self.started[-1]
+
+    def shut_down(self) -> None:
+        """Also what a failed test left running."""
+        for pid in [*(one.pid for one in self.started if one.poll() is None), *(call["pid"] for call in self.claude.calls)]:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pid, signal.SIGKILL)
+        super().shut_down()
 
     def manager(self, text: str) -> None:
         """Another service manager. Every version of it answers both names."""
