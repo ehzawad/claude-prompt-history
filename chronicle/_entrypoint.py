@@ -1,29 +1,53 @@
-"""Single-binary dispatch entry point for PyInstaller builds.
+"""Start of the packaged program, which is one file with three uses.
 
-The frozen binary is shipped as `chronicle` and symlinked to `chronicle-hook`
-at install time (busybox pattern). sys.argv[0] basename picks which command
-to run.
-
-Unix-only by design: macOS (Apple Silicon) and Linux (x86_64) are the
-supported targets, so there is no Windows suffix handling here.
+`chronicle` is the command. The link `chronicle-hook` to it is the hook.
+`chronicle finish-install` is what install.sh runs from a freshly unpacked copy.
 """
+from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 
-def main():
-    os.umask(0o077)  # owner-only perms for everything chronicle writes (BUG-25)
-    prog = os.path.basename(sys.argv[0]).lower()
-    if prog == "chronicle-hook":
-        from chronicle.hook import main as hook_main
-        raise SystemExit(hook_main())
-    # Default: CLI. Covers "chronicle" and any unknown argv[0] (dev runs,
-    # symlinks, etc.) — the CLI's own dispatcher will print usage for bad
-    # invocations.
-    from chronicle.__main__ import main as cli_main
-    raise SystemExit(cli_main())
+def main() -> int:
+    os.umask(0o077)
+    if getattr(sys, "frozen", False):
+        _free_children_of_our_libraries()
+        _know_our_home()
+    if os.path.basename(sys.argv[0]) == "chronicle-hook":
+        try:
+            from chronicle.hook import main as hook
+            hook()
+        except BaseException:
+            pass  # a hook that fails would show up in the user's session
+        return 0
+    if sys.argv[1:2] == ["finish-install"]:
+        from chronicle.install import main as finish_install
+        return finish_install(sys.argv[2:])
+    from chronicle.__main__ import main as command
+    return command()
+
+
+def _free_children_of_our_libraries() -> None:
+    """Undo what PyInstaller's start code set for this process, so that programs
+    it starts (claude, systemctl, curl, a browser) load the system's libraries."""
+    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is not None:
+        os.environ["LD_LIBRARY_PATH"] = original
+    elif sys.platform != "darwin":
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    for name in [name for name in os.environ if name.startswith("_PYI_")]:
+        del os.environ[name]
+
+
+def _know_our_home() -> None:
+    """Take the home from the installed program's place, <home>/runtime/<version>/chronicle,
+    because a hook or a new shell may lack the CHRONICLE_HOME it was installed with."""
+    runtime = Path(sys.executable).resolve().parent.parent
+    if runtime.name == "runtime" and not os.environ.get("CHRONICLE_HOME"):
+        os.environ["CHRONICLE_HOME"] = str(runtime.parent)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

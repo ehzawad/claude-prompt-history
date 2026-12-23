@@ -1,0 +1,132 @@
+import fcntl
+import os
+import subprocess
+
+import pytest
+
+from tests.support.computer import Computer
+
+NEW_DATA = ["sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz", "stories/x/story.md",
+            "deleted/22222222-2222-4222-8222-222222222222", "chronicle.db", "chronicle.db-wal", "chronicle.lock"]
+
+
+@pytest.fixture(params=["darwin", "linux"])
+def pc(request, tmp_path):
+    computer = Computer(tmp_path / "pc", request.param)
+    computer.release("1.0.0")
+    yield computer
+    computer.shut_down()
+
+
+def install(pc: Computer, old: bool = True) -> None:
+    if old:
+        pc.old_install()
+    result = pc.install()
+    assert result.returncode == 0, result.stdout + result.stderr
+    (pc.chronicle / "daemon-env.json").unlink()  # belongs to the pretend daemon
+    for name in NEW_DATA:
+        file = pc.chronicle / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("data")
+
+
+def uninstall(pc: Computer, *args, answers: str = "") -> subprocess.CompletedProcess:
+    return pc.run(pc.command, "uninstall", *args, input=answers)
+
+
+def program_is_gone(pc: Computer) -> bool:
+    return not (os.path.lexists(pc.command) or os.path.lexists(pc.hook) or pc.service_file().exists()
+                or (pc.chronicle / "runtime").exists() or pc.service_pid() or list(pc.home.rglob("*.wants/*")))
+
+
+def data_left(pc: Computer) -> bool:
+    return all((pc.chronicle / name).exists() for name in NEW_DATA)
+
+
+def test_keeps_every_record(pc):
+    install(pc)
+    before = pc.hashes()
+    result = uninstall(pc)
+    assert result.returncode == 0 and program_is_gone(pc) and data_left(pc) and pc.hashes() == before
+    assert "chronicle-hook\"" not in pc.settings.read_text() and "Type yes" not in result.stdout
+
+
+@pytest.mark.parametrize("answers, new, old", [("yes\nyes\n", False, False), ("yes\nno\n", False, True),
+                                              ("\nyes\n", True, False), ("", True, True)])
+def test_purge_asks_about_new_and_old_records_separately(pc, answers, new, old):
+    install(pc)
+    before = {name: value for name, value in pc.hashes().items() if name != "config.json"}
+    result = uninstall(pc, "--purge", answers=answers)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("Type yes") == 2 and "which cannot be made again" in result.stdout
+    assert program_is_gone(pc)
+    assert data_left(pc) is new and (pc.chronicle / "config.json").exists() is new
+    left = {name: value for name, value in pc.hashes().items() if name != "config.json"}
+    assert left == (before if old else {})
+    assert pc.chronicle.exists() is (new or old)
+
+
+def test_purge_without_old_records_asks_once(pc):
+    install(pc, old=False)
+    result = uninstall(pc, "--purge", answers="yes\n")
+    assert result.stdout.count("Type yes") == 1
+    assert program_is_gone(pc) and not pc.chronicle.exists()
+
+
+def test_files_of_others_in_the_home_survive_a_purge(pc):
+    install(pc, old=False)
+    (pc.chronicle / "my notes.txt").write_text("mine")
+    result = uninstall(pc, "--purge", answers="yes\n")
+    assert result.returncode == 0 and os.listdir(pc.chronicle) == ["my notes.txt"] and "my notes.txt" in result.stdout
+
+
+def test_hooks_that_cannot_be_removed_stop_everything(pc):
+    install(pc)
+    pc.settings.write_text('{"hooks": {"Stop": [{"hooks": [{"command": "' + str(pc.hook) + '", "args": []}]}]},}')
+    result = uninstall(pc, "--purge", answers="yes\nyes\n")
+    assert result.returncode == 1 and "The program and its records are still here" in result.stderr
+    assert pc.command.exists() and pc.service_pid() == pc.holder() is not None and data_left(pc)
+
+
+def test_foreign_commands_and_unknown_service_stay(pc):
+    install(pc, old=False)
+    pc.hook.unlink()
+    pc.hook.write_text("mine")
+    result = uninstall(pc)
+    assert result.returncode == 0 and pc.hook.read_text() == "mine" and f"{pc.hook} is not this Chronicle's" in result.stdout
+    assert not os.path.lexists(pc.command) and pc.service_pid() is None
+
+
+def test_waits_for_no_running_command(pc):
+    install(pc, old=False)
+    with (pc.chronicle / "chronicle.lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = uninstall(pc, "--purge", answers="yes\n")
+    assert result.returncode == 1 and "Another `chronicle` command is running" in result.stderr
+    assert data_left(pc) and pc.command.exists()
+    assert uninstall(pc, "--purge", answers="yes\n").returncode == 0 and not pc.chronicle.exists()
+
+
+def test_twice(pc):
+    install(pc, old=False)
+    program = (pc.chronicle / "runtime/current/chronicle").resolve()
+    copy = pc.root / "copy/chronicle"
+    copy.parent.mkdir()
+    copy.write_bytes(program.read_bytes())
+    copy.chmod(0o755)
+    assert uninstall(pc, "--purge", answers="yes\n").returncode == 0
+    result = pc.run(copy, "uninstall")
+    assert result.returncode == 0 and "not installed" in result.stdout
+
+
+def test_what_cannot_be_deleted_is_reported(pc):
+    install(pc, old=False)
+    locked = pc.chronicle / "sessions/-work-demo"
+    locked.chmod(0o500)
+    try:
+        if os.access(locked, os.W_OK):
+            pytest.skip("this user can write anything")
+        result = uninstall(pc, "--purge", answers="yes\n")
+        assert result.returncode == 1 and "cannot remove" in result.stderr
+    finally:
+        locked.chmod(0o700)

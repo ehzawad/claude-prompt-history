@@ -1,17 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "chronicle"
-version = "0.12.6"
-description = "Hook-triggered persistent session knowledge tracker for Claude Code"
+description = "Keeps a complete, readable record of every Claude Code session"
 requires-python = ">=3.14"
+dynamic = ["version"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0", "pytest-asyncio>=0.23"]
+dev = ["pytest>=8", "pytest-xdist>=3.6"]
 
 [project.scripts]
 chronicle = "chronicle.__main__:main"
 chronicle-hook = "chronicle.hook:main"
 
+[tool.setuptools]
+packages = ["chronicle"]
+package-data = { chronicle = ["assets/*"] }
+
+[tool.setuptools.dynamic]
+version = { attr = "chronicle.__version__" }
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-asyncio_mode = "auto"
-filterwarnings = ["ignore::DeprecationWarning"]
+pythonpath = ["."]
+addopts = "--strict-markers"

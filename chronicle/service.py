@@ -1,441 +1,457 @@
-"""Platform service-manager integration (launchd + systemd-user).
+"""The background service: a launchd agent on macOS, a systemd user unit on Linux.
 
-Responsibilities:
-- Write/remove launchd plist (macOS) or systemd user unit (Linux).
-- Bootstrap/bootout (macOS) or enable/disable (Linux) the service.
-- Pause/resume service during `chronicle process` to prevent races.
-- Detect mode drift (config says foreground but service loaded, etc.).
-
-Designed to work under both macOS Tahoe (launchd) and Ubuntu 24.04 LTS
-(systemd --user). Status probes (`service_running`, `service_installed`,
-`mode_drift_warnings`) are best-effort — missing `launchctl`/`systemctl`
-is reported as not running rather than raising. Install / bootstrap failures
-are promoted to RuntimeError so `install-daemon` exits non-zero and rolls the
-config mode back instead of reporting a false success. A missing service
-manager and a filesystem failure are reported distinctly — conflating them
-sends a user with a permission problem chasing a systemd/WSL2 red herring.
-The processing lock is the correctness boundary across all code paths.
-
-Service files always include a full PATH in EnvironmentVariables /
-Environment="PATH=..." so the daemon can find `claude` even when
-launched by a service manager that doesn't source shell profiles.
+There is one service per user account. Its file records which Chronicle home it
+works for, so a second Chronicle never stops or replaces the service of the first.
 """
-
 from __future__ import annotations
 
 import os
+import plistlib
+import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
-from .claude_cli import try_resolve_claude_binary
+from . import locks, paths
 
-_MAC_LABEL = "com.chronicle.daemon"
-_LINUX_UNIT = "chronicle-daemon.service"
-_LAST_SERVICE_ERROR: Optional[str] = None
+LABEL = "com.chronicle.daemon"
+UNIT = "chronicle-daemon.service"
 
-_MAC_PLIST_PATH = Path.home() / "Library" / "LaunchAgents" / f"{_MAC_LABEL}.plist"
-_LINUX_UNIT_PATH = Path.home() / ".config" / "systemd" / "user" / _LINUX_UNIT
+EXIT_SECONDS = 20    # how long the manager lets a stopping daemon finish
+STOP_SECONDS = 30.0
+START_SECONDS = 30.0
+STEADY_SECONDS = 2.0  # a daemon that lives this long has started
 
-
-def _standard_path() -> str:
-    """PATH string to bake into service unit files."""
-    parts = [
-        str(Path.home() / ".local" / "bin"),
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-    ]
-    # Preserve anything unique from the current PATH too (helps nvm/pyenv)
-    for p in os.environ.get("PATH", "").split(os.pathsep):
-        if p and p not in parts:
-            parts.append(p)
-    return os.pathsep.join(parts)
+# Besides PATH and the homes: what the daemon needs to find sessions, and what
+# `claude` needs to reach the network. No tokens: the file would store them.
+_CARRIED = re.compile(
+    "CLAUDE_CONFIG_DIR|CLAUDE_CODE_PROJECT_DIR_NAME|CLAUDE_CODE_TMPDIR"
+    "|(?i:https?_proxy|all_proxy|no_proxy)"
+    "|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|CLAUDE_CODE_CERT_STORE|CLAUDE_CODE_CLIENT_(CERT|KEY)")
 
 
-def _set_last_service_error(message: Optional[str]) -> None:
-    global _LAST_SERVICE_ERROR
-    _LAST_SERVICE_ERROR = message
+class ServiceError(RuntimeError):
+    """The service could not be changed; the message says why and what to do."""
 
 
-def last_service_error() -> Optional[str]:
-    return _LAST_SERVICE_ERROR
+class ManagerUnavailable(ServiceError):
+    """This machine or login has no service manager to run the daemon."""
 
 
-class ServiceManagerUnavailable(RuntimeError):
-    """The platform service manager itself is missing.
-
-    Distinct from a filesystem error so the WSL2/systemd guidance is attached
-    only when it is actually relevant.
-    """
-
-
-def _manager_unavailable(manager: str) -> ServiceManagerUnavailable:
-    detail = f"{manager} was not found on PATH"
-    if manager == "systemctl":
-        detail += (
-            ". Background mode requires a systemd user session; on WSL2, "
-            "enable systemd or keep Chronicle in foreground mode."
-        )
-    _set_last_service_error(detail)
-    return ServiceManagerUnavailable(detail)
+@dataclass(frozen=True)
+class Status:
+    file: Path | None   # None on a system without a supported service manager
+    installed: bool
+    home: Path | None   # the Chronicle home the installed service works for
+    loaded: bool        # the service manager knows the service
+    pid: int | None     # the daemon of this home, whoever started it
 
 
-def _service_file_error(action: str, path: Path, error: OSError) -> RuntimeError:
-    detail = f"could not {action} service file {path}: {error}"
-    _set_last_service_error(detail)
-    return RuntimeError(detail)
-
-
-def _describe_process_failure(res: subprocess.CompletedProcess, prefix: str) -> str:
-    detail = (res.stderr or res.stdout or "").strip()
-    if detail:
-        return f"{prefix}: {detail}"
-    return f"{prefix} (exit {res.returncode})"
-
-
-def _chronicle_binary() -> str:
-    """Absolute path to the chronicle entry point used in launchd / systemd unit files.
-
-    For frozen PyInstaller builds, prefer sys.executable — that's the actual
-    binary running right now. shutil.which can pick up a dev checkout, a
-    stale symlink, or an older release on PATH and bake that into the
-    service file, leading to subtle drift.
-    """
-    if getattr(sys, "frozen", False):
-        candidate = Path(sys.executable)
-    else:
-        found = shutil.which("chronicle")
-        candidate = Path(found) if found else Path.home() / ".local" / "bin" / "chronicle"
-
-    try:
-        resolved = candidate.resolve(strict=True)
-    except FileNotFoundError as e:
-        raise RuntimeError(
-            f"chronicle binary not found at {candidate}; rerun install.sh or `chronicle update` first."
-        ) from e
-    if not resolved.is_file() or not os.access(resolved, os.X_OK):
-        raise RuntimeError(
-            f"chronicle binary path {resolved} is not an executable file."
-        )
-    return str(resolved)
-
-
-# ---------- macOS (launchd) ----------
-
-def _mac_plist_contents() -> str:
-    chronicle_bin = _chronicle_binary()
-    home = str(Path.home())
-    path_val = _standard_path()
-    claude = try_resolve_claude_binary()
-    claude_hint = f"    <!-- resolved claude at install: {claude} -->\n" if claude else ""
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-{claude_hint}    <key>Label</key>
-    <string>{_MAC_LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{chronicle_bin}</string>
-        <string>daemon</string>
-    </array>
-    <key>WorkingDirectory</key>
-    <string>{home}</string>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>ExitTimeOut</key>
-    <integer>20</integer>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>{path_val}</string>
-        <key>HOME</key>
-        <string>{home}</string>
-    </dict>
-    <key>StandardOutPath</key>
-    <string>{home}/.chronicle/daemon.log</string>
-    <key>StandardErrorPath</key>
-    <string>{home}/.chronicle/daemon.log</string>
-</dict>
-</plist>
-"""
-
-
-def _mac_run(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True)
-
-
-def _mac_bootout() -> None:
-    """Bootout the service if loaded; ignore errors if not loaded."""
-    uid = os.getuid()
-    _mac_run(["launchctl", "bootout", f"gui/{uid}/{_MAC_LABEL}"])
-
-
-def _mac_bootstrap() -> subprocess.CompletedProcess:
-    """Bootstrap the service."""
-    uid = os.getuid()
-    return _mac_run(["launchctl", "bootstrap", f"gui/{uid}", str(_MAC_PLIST_PATH)])
-
-
-def _mac_is_loaded() -> bool:
-    res = _mac_run(["launchctl", "print", f"gui/{os.getuid()}/{_MAC_LABEL}"])
-    return res.returncode == 0
-
-
-def _mac_install() -> bool:
-    """Write plist and (re)bootstrap. Returns True if launchd accepted the job."""
-    if not shutil.which("launchctl"):
-        raise _manager_unavailable("launchctl")
-    try:
-        _MAC_PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _MAC_PLIST_PATH.write_text(_mac_plist_contents())
-    except OSError as e:
-        raise _service_file_error("write", _MAC_PLIST_PATH, e) from e
-    _mac_bootout()
-    res = _mac_bootstrap()
-    if res.returncode != 0:
-        _set_last_service_error(_describe_process_failure(res, "launchctl bootstrap failed"))
-        return False
-    return True
-
-
-def _mac_uninstall() -> None:
-    # Mirror the Linux path: removing the plist must still work when launchctl
-    # is unreachable, otherwise a failed bootout strands the service file and
-    # `chronicle doctor` keeps reporting drift forever.
-    try:
-        if shutil.which("launchctl"):
-            _mac_bootout()
-    finally:
-        if _MAC_PLIST_PATH.exists():
-            try:
-                _MAC_PLIST_PATH.unlink()
-            except OSError as e:
-                raise _service_file_error("remove", _MAC_PLIST_PATH, e) from e
-
-
-# ---------- Linux (systemd --user) ----------
-
-def _linux_unit_contents() -> str:
-    chronicle_bin = _chronicle_binary()
-    path_val = _standard_path()
-    return f"""[Unit]
-Description=Decision Chronicle Daemon
-After=default.target
-
-[Service]
-Type=simple
-WorkingDirectory=%h
-Environment="PATH={path_val}"
-ExecStart={chronicle_bin} daemon
-Restart=on-failure
-RestartSec=10
-TimeoutStopSec=20s
-KillMode=control-group
-
-[Install]
-WantedBy=default.target
-"""
-
-
-def _linux_run(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True)
-
-
-def _linux_is_active() -> bool:
-    res = _linux_run(["systemctl", "--user", "is-active", _LINUX_UNIT])
-    return res.returncode == 0
-
-
-def _linux_install() -> bool:
-    """Write unit and `enable --now`. Returns True if systemctl reports success."""
-    if not shutil.which("systemctl"):
-        raise _manager_unavailable("systemctl")
-    try:
-        _LINUX_UNIT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _LINUX_UNIT_PATH.write_text(_linux_unit_contents())
-    except OSError as e:
-        raise _service_file_error("write", _LINUX_UNIT_PATH, e) from e
-    reload_res = _linux_run(["systemctl", "--user", "daemon-reload"])
-    if reload_res.returncode != 0:
-        _set_last_service_error(_describe_process_failure(reload_res, "systemctl daemon-reload failed"))
-        return False
-    res = _linux_run(["systemctl", "--user", "enable", "--now", _LINUX_UNIT])
-    if res.returncode != 0:
-        _set_last_service_error(_describe_process_failure(res, "systemctl enable --now failed"))
-        return False
-    return True
-
-
-def _linux_uninstall() -> None:
-    # Removing the unit file must still work in minimal WSL/container setups
-    # where systemctl is absent. If it exists, disable/reload best-effort.
-    have_systemctl = bool(shutil.which("systemctl"))
-    if have_systemctl:
-        _linux_run(["systemctl", "--user", "disable", "--now", _LINUX_UNIT])
-    if _LINUX_UNIT_PATH.exists():
-        try:
-            _LINUX_UNIT_PATH.unlink()
-        except OSError as e:
-            raise _service_file_error("remove", _LINUX_UNIT_PATH, e) from e
-    if have_systemctl:
-        _linux_run(["systemctl", "--user", "daemon-reload"])
-
-
-# ---------- Public API ----------
-
-def platform_key() -> str:
+def service_file() -> Path | None:
     if sys.platform == "darwin":
-        return "macos"
+        return Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
     if sys.platform.startswith("linux"):
-        return "linux"
-    return "other"
-
-
-def install_service() -> bool:
-    """Install and start the service on this platform. Idempotent.
-
-    Returns True only when the service manager accepted the job. Every failure
-    raises RuntimeError (ServiceManagerUnavailable for a missing manager) so
-    the CLI exits non-zero and rolls processing_mode back to foreground rather
-    than reporting a success that never happened.
-    """
-    _set_last_service_error(None)
-    p = platform_key()
-    if p == "macos":
-        accepted = _mac_install()
-    elif p == "linux":
-        accepted = _linux_install()
-    else:
-        raise RuntimeError(
-            f"Unsupported platform {sys.platform}; run `chronicle daemon` manually."
-        )
-
-    if not accepted:
-        raise RuntimeError(
-            last_service_error() or "service manager did not accept the Chronicle daemon"
-        )
-    return True
-
-
-def uninstall_service() -> None:
-    """Stop and remove the service on this platform. Idempotent."""
-    p = platform_key()
-    if p == "macos":
-        _mac_uninstall()
-    elif p == "linux":
-        _linux_uninstall()
-    else:
-        # Nothing to uninstall on unknown platform
-        return
-
-
-def service_installed() -> bool:
-    """Is the service file present on disk?"""
-    p = platform_key()
-    if p == "macos":
-        return _MAC_PLIST_PATH.exists()
-    if p == "linux":
-        return _LINUX_UNIT_PATH.exists()
-    return False
-
-
-def service_running() -> bool:
-    """Is the service currently loaded/active per the service manager?"""
-    p = platform_key()
-    if p == "macos":
-        if not shutil.which("launchctl"):
-            return False
-        return _mac_is_loaded()
-    if p == "linux":
-        if not shutil.which("systemctl"):
-            return False
-        return _linux_is_active()
-    return False
-
-
-def service_file_path() -> Optional[Path]:
-    """Path to the service unit file for this platform."""
-    p = platform_key()
-    if p == "macos":
-        return _MAC_PLIST_PATH
-    if p == "linux":
-        return _LINUX_UNIT_PATH
+        return Path.home() / ".config/systemd/user" / UNIT
     return None
 
 
-def pause_service() -> bool:
-    """Stop the service without removing the file (for `chronicle process`).
+def status() -> Status:
+    file = service_file()
+    installed = file is not None and os.path.lexists(file)
+    try:
+        loaded = installed and _manager().loaded()
+    except ManagerUnavailable:
+        loaded = False
+    return Status(file, installed, installed_for(), loaded, locks.running_daemon())
 
-    Returns True if the service was paused (and therefore should be resumed),
-    False otherwise.
+
+def installed_for() -> Path | None:
+    """The home the installed service works for. None: no service, or not one of Chronicle's."""
+    file = service_file()
+    if file is None or not os.path.lexists(file):
+        return None
+    try:
+        command, env = _manager().parse(file.read_bytes())
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if command[-1:] != ["daemon"]:
+        return None
+    if env.get("CHRONICLE_HOME"):
+        return Path(env["CHRONICLE_HOME"])
+    # Written by 0.12.x, which did not record the home.
+    if Path(command[0]).name != "chronicle":
+        return None
+    root = re.fullmatch(r"(/.+)/runtime/chronicle", command[0])
+    return Path(root[1]) if root else Path.home() / ".chronicle"
+
+
+def is_ours() -> bool:
+    found = installed_for()
+    return found is not None and os.path.realpath(found) == os.path.realpath(paths.home())
+
+
+def problems() -> list[str]:
+    """What `doctor` should report about the service."""
+    now = status()
+    if now.file is None or not now.installed:
+        return []
+    if not is_ours():
+        owner = f"belongs to the Chronicle in {now.home}" if now.home else "was not written by Chronicle"
+        return [f"The service file {now.file} {owner}."]
+    found = []
+    program = Path(_manager().parse(now.file.read_bytes())[0][0])
+    if not os.access(program, os.X_OK):
+        found.append(f"The service starts {program}, which is missing. Run the installer again.")
+    if not now.loaded:
+        found.append("The service is installed but not loaded. Run `chronicle service on`.")
+    elif now.pid is None:
+        found.append(f"The service is loaded but no daemon is running. See {paths.daemon_log()}, "
+                     "then run `chronicle service on`.")
+    return found
+
+
+# --- Turning it on and off ---
+
+def turn_on(keep_environment: bool = False) -> int:
+    """Install or refresh the service, restart the daemon and return its process id.
+
+    `keep_environment` is for upgrades: what the installed service was given and
+    this environment lacks stays.
     """
-    p = platform_key()
-    if p == "macos":
-        if not shutil.which("launchctl"):
+    manager = _manager()
+    _refuse_foreign()
+    manager.check()
+    write_file(keep_environment)
+    stop()
+    return start()
+
+
+def turn_off() -> bool:
+    """Stop the daemon and remove the service. False if there was no service."""
+    _refuse_foreign()
+    stop()
+    file = service_file()
+    if file is None or not os.path.lexists(file):
+        return False
+    try:
+        file.unlink()
+    except OSError as error:
+        raise ServiceError(f"cannot remove {file}: {error}") from error
+    _manager().forget()
+    return True
+
+
+def write_file(keep_environment: bool = False) -> Path:
+    _refuse_foreign()
+    manager = _manager()
+    file = service_file()
+    env = environment()
+    if keep_environment and file.exists():
+        before = manager.parse(file.read_bytes())[1]
+        path = [*env["PATH"].split(os.pathsep), *before.get("PATH", "").split(os.pathsep)]
+        env = before | env | {"PATH": os.pathsep.join(dict.fromkeys(filter(None, path)))}
+    content = manager.render(command(), env)
+    paths.make_dir(paths.home())
+    try:
+        paths.make_dir(file.parent)
+        paths.write_atomic(file, content)
+    except OSError as error:
+        raise ServiceError(f"cannot write {file}: {error}") from error
+    return file
+
+
+def stop() -> None:
+    """Stop this home's daemon, also one that no service manager started."""
+    if is_ours():
+        try:
+            _manager().stop()
+        except ManagerUnavailable:
+            pass
+    _stop_process()
+
+
+def start() -> int:
+    """Start the installed service and return the daemon's process id once it stays up."""
+    manager = _manager()
+    manager.check()
+    log = paths.daemon_log()
+    begin = log.stat().st_size if log.exists() else 0
+    manager.start(service_file())
+    return _wait_until_steady(log, begin)
+
+
+def command() -> list[str]:
+    if not getattr(sys, "frozen", False):
+        return [sys.executable, "-m", "chronicle", "daemon"]
+    program = paths.runtime_dir() / "current" / "chronicle"
+    if not program.exists():
+        raise ServiceError(f"{program} is missing. Run the installer first.")
+    return [str(program), "daemon"]
+
+
+def environment() -> dict[str, str]:
+    """What the daemon gets: a service manager starts it without the user's shell setup."""
+    env = {name: value for name, value in os.environ.items() if _CARRIED.fullmatch(name) and value}
+    if "CLAUDE_CONFIG_DIR" in env:
+        env["CLAUDE_CONFIG_DIR"] = str(paths.claude_root())
+    given = [part for part in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(part)]
+    env["PATH"] = os.pathsep.join(dict.fromkeys([*given, "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
+    env["HOME"] = str(Path.home())
+    env["CHRONICLE_HOME"] = str(paths.home())
+    return env
+
+
+def _refuse_foreign() -> None:
+    file = service_file()
+    if file is None or not os.path.lexists(file) or is_ours():
+        return
+    owner = installed_for()
+    if owner:
+        raise ServiceError(f"The background service of this account works for the Chronicle in {owner}. "
+                           f"Turn that one off first (CHRONICLE_HOME={owner} chronicle service off).")
+    raise ServiceError(f"{file} was not written by Chronicle. Move it away and try again.")
+
+
+def _stop_process() -> None:
+    pid = locks.running_daemon()
+    if pid is None:
+        return
+    for number, patience in ((signal.SIGTERM, STOP_SECONDS), (signal.SIGKILL, 5.0)):
+        try:
+            os.kill(pid, number)
+        except ProcessLookupError:
+            pass
+        except PermissionError as error:
+            raise ServiceError(f"cannot stop the running daemon (process {pid}): {error}") from error
+        if _wait(lambda: locks.running_daemon() != pid, patience):
+            return
+    raise ServiceError(f"The running daemon (process {pid}) does not stop.")
+
+
+def _wait_until_steady(log: Path, begin: int) -> int:
+    deadline = time.monotonic() + START_SECONDS
+    seen, since = None, 0.0
+    while time.monotonic() < deadline:
+        pid = locks.running_daemon()
+        if pid != seen:
+            seen, since = pid, time.monotonic()
+        elif pid is not None and time.monotonic() - since >= STEADY_SECONDS:
+            return pid
+        time.sleep(0.1)
+    raise ServiceError(f"The daemon did not start.{_new_log_lines(log, begin)}")
+
+
+def _new_log_lines(log: Path, begin: int) -> str:
+    try:
+        with log.open("rb") as file:
+            file.seek(begin if log.stat().st_size >= begin else 0)
+            text = file.read().decode("utf-8", "replace").strip()
+    except OSError:
+        text = ""
+    return f" From {log}:\n" + "\n".join(text.splitlines()[-15:]) if text else f" {log} says nothing about it."
+
+
+def _wait(condition, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
             return False
-        was_running = _mac_is_loaded()
-        _mac_bootout()
-        return was_running
-    if p == "linux":
-        if not shutil.which("systemctl"):
-            return False
-        was_active = _linux_is_active()
-        if was_active:
-            _linux_run(["systemctl", "--user", "stop", _LINUX_UNIT])
-        return was_active
-    return False
+        time.sleep(0.1)
+    return True
 
 
-def resume_service() -> None:
-    """Re-bootstrap / re-start the service. Called after a pause."""
-    p = platform_key()
-    if p == "macos":
-        if _MAC_PLIST_PATH.exists() and shutil.which("launchctl"):
-            _mac_bootstrap()
-    elif p == "linux":
-        if _LINUX_UNIT_PATH.exists() and shutil.which("systemctl"):
-            _linux_run(["systemctl", "--user", "start", _LINUX_UNIT])
+# --- The two service managers ---
+
+def _manager():
+    if sys.platform == "darwin":
+        return _Launchd
+    if sys.platform.startswith("linux"):
+        return _Systemd
+    raise ManagerUnavailable(f"Chronicle has no background service for {sys.platform}.")
 
 
-def mode_drift_warnings() -> list[str]:
-    """Return human-readable warnings about config/service mismatch.
+def _run(*args: str) -> subprocess.CompletedProcess:
+    env = os.environ | {"LC_ALL": "C"}
+    session = Path(f"/run/user/{os.getuid()}")
+    if args[0] == "systemctl" and "XDG_RUNTIME_DIR" not in env and session.is_dir():
+        env["XDG_RUNTIME_DIR"] = str(session)  # missing after `su`, needed to find the user's systemd
+    try:
+        return subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              errors="replace", timeout=90)
+    except FileNotFoundError as error:
+        raise ManagerUnavailable(f"{args[0]} was not found") from error
+    except subprocess.TimeoutExpired as error:
+        raise ServiceError(f"`{' '.join(args)}` did not finish") from error
 
-    Call from `chronicle doctor`.
-    """
-    from .mode import get_processing_mode  # local import avoids cycle
 
-    warnings: list[str] = []
-    mode = get_processing_mode()
-    installed = service_installed()
-    running = service_running()
+def _said(result: subprocess.CompletedProcess) -> str:
+    return (result.stderr or result.stdout).strip() or f"exit code {result.returncode}"
 
-    if mode == "foreground" and (installed or running):
-        bits = []
-        if installed:
-            bits.append("service file present")
-        if running:
-            bits.append("daemon running")
-        warnings.append(
-            f"Mode=foreground but {', '.join(bits)} — "
-            "run `chronicle uninstall-daemon` to fix."
-        )
-    elif mode == "background" and not installed:
-        warnings.append(
-            "Mode=background but service file missing — "
-            "run `chronicle install-daemon` to fix."
-        )
-    elif mode == "background" and installed and not running:
-        warnings.append(
-            "Mode=background and service file present, but daemon not running. "
-            "Check daemon.log; re-run `chronicle install-daemon` to reinstall the service."
-        )
-    return warnings
+
+class _Launchd:
+    BUSY = (5, 37)  # what bootstrap says while an earlier instance is still going away
+
+    @staticmethod
+    def _domain() -> str:
+        return f"gui/{os.getuid()}"
+
+    @classmethod
+    def _target(cls) -> str:
+        return f"{cls._domain()}/{LABEL}"
+
+    @classmethod
+    def loaded(cls) -> bool:
+        return _run("launchctl", "print", cls._target()).returncode == 0
+
+    @classmethod
+    def check(cls) -> None:
+        result = _run("launchctl", "print", cls._target())
+        if result.returncode != 0 and re.search("Could not find domain|Domain does not support", result.stderr):
+            raise ManagerUnavailable("nobody is logged in to the desktop of this Mac as this user")
+
+    @classmethod
+    def stop(cls) -> None:
+        if not cls.loaded():
+            return
+        result = _run("launchctl", "bootout", cls._target())
+        if not _wait(lambda: not cls.loaded(), STOP_SECONDS):
+            raise ServiceError(f"launchctl could not stop the service: {_said(result)}")
+
+    @classmethod
+    def start(cls, file: Path) -> None:
+        _run("launchctl", "enable", cls._target())
+        for _ in range(10):
+            result = _run("launchctl", "bootstrap", cls._domain(), str(file))
+            if result.returncode == 0 or cls.loaded():
+                return
+            if result.returncode not in cls.BUSY:
+                break
+            time.sleep(0.5)
+        raise ServiceError(f"launchctl did not accept the service: {_said(result)}")
+
+    @staticmethod
+    def forget() -> None:
+        pass
+
+    @staticmethod
+    def render(command: list[str], env: dict[str, str]) -> bytes:
+        log = str(paths.daemon_log())
+        return plistlib.dumps({
+            "Label": LABEL,
+            "ProgramArguments": command,
+            "EnvironmentVariables": env,
+            "WorkingDirectory": str(Path.home()),
+            "RunAtLoad": True,
+            "KeepAlive": {"SuccessfulExit": False},
+            "ExitTimeOut": EXIT_SECONDS,
+            "Umask": 0o077,
+            "StandardOutPath": log,
+            "StandardErrorPath": log,
+        }, sort_keys=False)
+
+    @staticmethod
+    def parse(content: bytes) -> tuple[list[str], dict[str, str]]:
+        try:
+            job = plistlib.loads(content)
+        except Exception as error:  # expat's error is not a ValueError
+            raise ValueError(str(error)) from error
+        return list(job["ProgramArguments"]), dict(job.get("EnvironmentVariables", {}))
+
+
+class _Systemd:
+    @staticmethod
+    def _call(*args: str) -> subprocess.CompletedProcess:
+        result = _run("systemctl", "--user", *args)
+        if result.returncode != 0 and re.search("Failed to connect to|not been booted with systemd", result.stderr):
+            raise ManagerUnavailable(f"systemd does not run for this user ({_said(result)})")
+        return result
+
+    @classmethod
+    def loaded(cls) -> bool:
+        shown = cls._call("show", "--property=ActiveState", UNIT).stdout
+        return any(f"ActiveState={state}" in shown for state in ("active", "activating", "reloading"))
+
+    @classmethod
+    def check(cls) -> None:
+        cls._call("show", "--property=Version")
+
+    @classmethod
+    def stop(cls) -> None:
+        result = cls._call("stop", UNIT)
+        if result.returncode != 0 and cls.loaded():
+            raise ServiceError(f"systemctl could not stop the service: {_said(result)}")
+
+    @classmethod
+    def start(cls, file: Path) -> None:
+        for args in (("daemon-reload",), ("reset-failed", UNIT), ("enable", UNIT), ("restart", UNIT)):
+            result = cls._call(*args)
+            if result.returncode != 0 and args[0] != "reset-failed":
+                raise ServiceError(f"systemctl {args[0]} failed: {_said(result)}")
+
+    @classmethod
+    def forget(cls) -> None:
+        (service_file().parent / "default.target.wants" / UNIT).unlink(missing_ok=True)
+        try:
+            cls._call("daemon-reload")
+        except ManagerUnavailable:
+            pass
+
+    @classmethod
+    def render(cls, command: list[str], env: dict[str, str]) -> bytes:
+        log = _plain(paths.daemon_log())
+        lines = [
+            "[Unit]",
+            "Description=Chronicle, a record of Claude Code sessions",
+            "",
+            "[Service]",
+            # systemd replaces variables in the arguments, not in the program's path.
+            "ExecStart=" + " ".join(_quoted(part) for part in [command[0], *(a.replace("$", "$$") for a in command[1:])]),
+            *("Environment=" + _quoted(f"{name}={value}") for name, value in env.items()),
+            f"WorkingDirectory={_plain(Path.home())}",
+            f"StandardOutput=append:{log}",
+            f"StandardError=append:{log}",
+            "UMask=0077",
+            "Restart=on-failure",
+            "RestartSec=10",
+            f"TimeoutStopSec={EXIT_SECONDS}",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+        ]
+        return ("\n".join(lines) + "\n").encode()
+
+    @staticmethod
+    def parse(content: bytes) -> tuple[list[str], dict[str, str]]:
+        text = content.decode()
+        start = re.search(r"^ExecStart=(.+)$", text, re.M)
+        if not start:
+            raise ValueError("no ExecStart")
+        old = re.fullmatch(r"([^\"]+/chronicle) daemon", start[1])  # 0.12.x did not quote
+        program, *arguments = [old[1], "daemon"] if old else _unquoted(start[1])
+        assignments = [part for line in re.findall(r"^Environment=(.+)$", text, re.M) for part in _unquoted(line)]
+        return [program, *(a.replace("$$", "$") for a in arguments)], dict(part.split("=", 1) for part in assignments if "=" in part)
+
+
+def _plain(path: Path) -> str:
+    """A path in a unit setting that takes the rest of the line as it is."""
+    _refuse_control(str(path))
+    return str(path).replace("%", "%%")
+
+
+def _quoted(text: str) -> str:
+    _refuse_control(text)
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def _unquoted(line: str) -> list[str]:
+    parts = re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', line)
+    return [(re.sub(r"\\(.)", r"\1", quoted) if quoted else bare).replace("%%", "%") for quoted, bare in parts]
+
+
+def _refuse_control(text: str) -> None:
+    if re.search(r"[\x00-\x1f\x7f]", text):
+        raise ServiceError(f"a service file cannot hold this value: {text!r}")
