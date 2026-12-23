@@ -330,10 +330,11 @@ def test_in_a_browser(garden, fake, monkeypatch):
     overflow = "document.documentElement.scrollWidth - document.documentElement.clientWidth"
     chart = "document.querySelectorAll('.bars > svg')[1]"
     results, log = drive(
-        {"open": address}, {"run": overflow}, {"run": f"{chart}.focus()"},
+        {"open": address}, {"run": overflow}, {"run": "scrollY"},
         {"run": "document.querySelector('.tip').hidden"},
-        {"run": f"{chart}.dispatchEvent(new KeyboardEvent('keydown', {{key: 'ArrowLeft', bubbles: true}}))"},
-        {"run": "new Promise(done => setTimeout(done, 100))"},  # the focus scrolled, and that event comes late
+        # The focus scrolls the chart into view, and the event of that comes after the key.
+        {"run": f"{chart}.focus(); {chart}.dispatchEvent(new KeyboardEvent('keydown', {{key: 'ArrowLeft', bubbles: true}}))"},
+        {"run": "new Promise(done => setTimeout(() => done(scrollY), 100))"},
         {"run": "document.querySelector('.tip').textContent"},
         {"run": "(b => b.left >= 0 && b.right <= innerWidth && b.height > 0)(document.querySelector('.tip').getBoundingClientRect())"},
         {"press": "Escape"}, {"run": "document.querySelector('.tip').hidden"},
@@ -343,6 +344,7 @@ def test_in_a_browser(garden, fake, monkeypatch):
         {"run": "document.querySelectorAll('details').forEach(one => { one.open = true; })"}, {"run": overflow},
         {"view": {"scripts": False}}, {"open": address}, {"run": "document.querySelectorAll('svg rect').length > 100"})
     assert log == []
+    assert results[2] == 0 < results[5]
     assert (results[1], results[3], results[9], results[14], results[18], results[21]) == (0, True, True, 0, 0, True)
     assert re.fullmatch(r"Week of \d+ \w+ 2032: [\d,]+ output tokens\nclaude-test-1: [\d,]+\nclaude-test-2: [\d,]+", results[6]) and results[7]
     assert re.fullmatch(r"\w+, \d+ \w+ 203[12]: \d+ prompts?", results[11])
