@@ -133,11 +133,15 @@ def is_plain_markdown(written: str) -> None:
 def test_hostile_text_in_the_page(attacked):
     source = attacked.page(attacked.session)
     is_harmless(source)
-    is_whole(attacked, attacked.session)
+    is_whole(attacked, attacked.session, [])
     everything = json.dumps(attacked.record(attacked.session))
     missing = [one for one in attacked.bad.said if one.startswith("zz") and json.dumps(one)[1:-1] not in everything
                and json.dumps(json.dumps(one)[1:-1])[1:-1] not in everything]
     assert [one[:20] for one in missing if not re.match("zz(title|outcome|happened|what|why|other|open|prompt|reply)", one)] == []
+
+
+def test_nothing_of_a_hostile_session_is_missing(attacked):
+    is_whole(attacked, attacked.session)
 
 
 @needs_chrome
