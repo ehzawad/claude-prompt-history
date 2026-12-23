@@ -266,7 +266,7 @@ def test_projects_with_long_names_can_be_told_apart_in_the_list(shell):
 
 def test_a_folder_named_like_those_of_chronicles_own_calls_is_recorded(shell):
     recorded(shell, "/work/chronicle-call-center")
-    assert "Work in /work/chronicle-call-center" in shell("list").out
+    assert "Work in /work/chronicle-call-center" in shell("show", "call-center").out  # the list would cut the title
 
 
 def test_a_deleted_current_folder_is_explained(shell):
