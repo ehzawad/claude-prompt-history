@@ -1,0 +1,97 @@
+
+/* insight.html, after the rules of page.css. The colours of the models hold up for colour-blind readers in this order. */
+:root {
+  --one: #0a6ea8; --two: #d9702a; --three: #1f9e7f; --four: #c9930a; --rest: #8b959d;
+  --level0: #e9edef; --level1: #c3dbe9; --level2: #8cbad7; --level3: #4c95c1; --level4: #0a6ea8; --level5: #08456a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --one: #3f97cf; --two: #e07a3c; --three: #23a98a; --four: #c98f12; --rest: #7d8890;
+    --level0: #242a2e; --level1: #1f4159; --level2: #266185; --level3: #3885b5; --level4: #63afdc; --level5: #b0def7;
+  }
+}
+
+.insight { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+.insight .figures { gap: 1rem 2.25rem; }
+.insight .figures dd { font-size: 1.375rem; font-variant-numeric: proportional-nums; line-height: 1.35; }
+.insight h2 { margin-bottom: .5rem; }
+.insight h3 { margin: 2rem 0 .75rem; font-size: .9375rem; font-weight: 600; }
+.insight section > p:not(.scale) { max-width: 46rem; }
+.insight section > .quiet, #about p { margin-top: .6rem; font-size: .875rem; color: var(--soft); }
+
+.observations { margin-top: 1rem; border-bottom: 1px solid var(--line); }
+.observations li { display: grid; grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 19rem); gap: .15rem 2.5rem; padding: 1rem 0; border-top: 1px solid var(--line); }
+.insight .observations h3 { margin: 0; font-size: 1.0625rem; }
+.observations p { grid-column: 1; }
+.observations dl { grid-column: 2; grid-row: 1 / span 2; font-size: .8125rem; line-height: 1.45; }
+.observations div + div { margin-top: .4rem; }
+.observations dt { color: var(--soft); }
+
+.chart { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); column-gap: .6rem; }
+.chart svg { display: block; width: 100%; }
+.chart > svg { overflow: visible; }
+.chart text { fill: var(--soft); font-size: .75rem; }
+.ticks { color: var(--soft); font-size: .75rem; text-align: end; font-variant-numeric: tabular-nums; }
+.ticks span { display: block; }
+.bars .ticks { display: flex; flex-direction: column; justify-content: space-between; height: 150px; }
+.bars .ticks span { height: 0; line-height: 0; }
+.map .ticks span { height: 16px; line-height: 14px; }
+.below .ticks { padding-top: 20px; }
+.grid { stroke: var(--line); }
+.base { stroke: var(--soft); opacity: .6; }
+.target { fill: transparent; }
+.target.here { fill: var(--ink); fill-opacity: .1; }
+.map .target.here { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.one, .model1 { fill: var(--one); }
+.model2 { fill: var(--two); }
+.model3 { fill: var(--three); }
+.model4 { fill: var(--four); }
+.model5 { fill: var(--rest); }
+.failed { fill: var(--bad); }
+.level0 { fill: var(--level0); }
+.level1 { fill: var(--level1); }
+.level2 { fill: var(--level2); }
+.level3 { fill: var(--level3); }
+.level4 { fill: var(--level4); }
+.level5 { fill: var(--level5); }
+
+.swatch { display: inline-block; vertical-align: -.05em; }
+.legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin-bottom: .75rem; font-size: .8125rem; }
+.legend .swatch, th .swatch { margin-inline-end: .45rem; }
+.scale { display: flex; align-items: center; justify-content: flex-end; gap: .2rem; margin-top: .25rem; color: var(--soft); font-size: .75rem; }
+.scale .swatch:first-of-type { margin-inline-start: .3rem; }
+.scale .swatch:last-of-type { margin-inline-end: .3rem; }
+
+.twin { margin-top: .5rem; font-size: .8125rem; }
+.twin > summary { color: var(--soft); }
+.twin > .wide { max-height: 24rem; margin-top: .5rem; overflow: auto; }
+.insight tbody th { color: var(--ink); font-weight: 400; }
+.insight td, .insight thead th + th { text-align: end; }
+.insight th, .insight td { white-space: nowrap; }
+
+.ranking li { display: grid; grid-template-columns: minmax(0, 19rem) minmax(0, 1fr) 7.5rem; align-items: baseline; gap: 0 1rem; padding: .4rem 0; font-size: .9375rem; line-height: 1.4; }
+.ranking .name { grid-row: 1 / span 2; unicode-bidi: isolate; }
+.ranking .bar { width: 100%; }
+.ranking b { font-weight: 500; text-align: end; font-variant-numeric: tabular-nums; }
+.ranking small { grid-column: 2 / -1; font-size: .8125rem; }
+
+.tip { position: fixed; z-index: 3; max-width: min(22rem, calc(100vw - 1rem)); padding: .4rem .65rem; background: var(--ink); color: var(--paper); border-radius: 6px; font-size: .8125rem; line-height: 1.45; white-space: pre-line; pointer-events: none; }
+
+@media (max-width: 40rem) {
+  .insight { padding: 1.5rem .9rem 3rem; }
+  .insight .figures { gap: .75rem 1.5rem; }
+  .insight .figures dd { font-size: 1.1875rem; }
+  .observations li { grid-template: none / minmax(0, 1fr); }
+  .observations dl { grid-column: 1; grid-row: auto; margin-top: .5rem; }
+  .observations dl div { display: flex; flex-wrap: wrap; gap: 0 .5rem; }
+  .chart { grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: .4rem; }
+  .ranking li { grid-template-columns: minmax(0, 1fr) auto; }
+  .ranking .name { grid-row: 1; }
+  .ranking .bar { grid-column: 1 / -1; grid-row: 2; margin: .3rem 0 .1rem; }
+  .ranking small { grid-column: 1 / -1; }
+}
+@media print {
+  .insight { max-width: none; padding: 0; }
+  .twin { display: none; }
+  rect { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

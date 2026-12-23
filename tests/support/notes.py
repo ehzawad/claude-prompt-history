@@ -54,7 +54,8 @@ class Project:
         steps = sum(one["steps"] for one in used)
         facts = {
             "session": session, "project": self.name, "title": title, "started": started, "ended": ended,
-            "worked_ms": int(hours * 1_800_000), "directories": [self.directory], "prompts": prompts, "steps": steps, "unanswered": 0,
+            "worked_ms": int(hours * 1_800_000), "directories": [self.directory], "prompts": prompts,
+            "turns": {"typed": prompts} if prompts else {}, "steps": steps, "unanswered": 0,
             "compactions": 0, "api_errors": 0, "usage": tokens(steps), "models": used, "recorded_cost_usd": None,
             "calls": calls, "failed_calls": failed, "denied_calls": 0,
             "tools": [{"tool": "Bash", "calls": calls, "failed": failed}] if calls else [],
@@ -62,17 +63,17 @@ class Project:
                        "calls": [f"c-{number}"]} for number in range(files)],
             "commits": [], "pushes": [], "pull_requests": [], "tests": [], "agents": {"count": 0, "in_workflows": 0, "outcomes": {}},
             "workflows": {"count": 0, "outcomes": {}}, "missing": {}} | facts
-        directory = paths.make_dir(paths.session_dir(session, self.name))
-        for name in (paths.RECORD_NAME, paths.DETAIL_NAME, paths.SUMMARY_NAME):
-            (directory / name).write_text("invented")
         given = made_up(title) if notes == "made up" else notes
-        if given is not None:
-            (directory / paths.SUMMARY_DATA_NAME).write_text(json.dumps(given | {"schema": 1, "session": session, "facts": facts}))
         row = db.Session(session, self.name, self.directory, title, started, ended, ended, prompts=prompts, tool_calls=calls,
                          facts=facts, record_sha256="ab" * 32)
         said = [db.Entry("prompt", f"Prompt {n}", f"t-{n}", (start + (end - start) * n / prompts).isoformat()) for n in range(prompts)]
-        with db.connect() as conn:
+        with db.connect() as conn:  # first, or a new database would want to read the files below
             db.save_session(conn, row, said, db.Summary("stale" if stale else "ok" if given else "none"))
+        directory = paths.make_dir(paths.session_dir(session, self.name))
+        for name in (paths.RECORD_NAME, paths.DETAIL_NAME, paths.SUMMARY_NAME):
+            (directory / name).write_text("invented")
+        if given is not None:
+            (directory / paths.SUMMARY_DATA_NAME).write_text(json.dumps(given | {"schema": 1, "session": session, "facts": facts}))
         return session
 
     def add_old(self, day: float, title: str = "Dig a bed", written: str | None = None, whole_id: bool = True) -> str:

@@ -19,9 +19,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, gate, legacy, paths
+from . import db, gate, legacy, library, paths
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
+from .digest import REQUESTS
 from .redact import Redactor
 
 BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"  # the last line of such a file
@@ -86,7 +87,7 @@ def write(project: str) -> Written:
     """Write the story of one project, named as under `sessions/`. A story by Claude is only replaced by a new one."""
     sessions = _sessions(project)
     if not sessions:
-        return Written(None, message=f"no session of {project} is stored")
+        return Written(None, message=f"no session of {project} with anything in it is stored")
     path = paths.story_file(project)
     noted = [session for session in sessions if session.notes]
     story, reply = _tell(noted) if noted else (None, None)
@@ -144,9 +145,9 @@ _NOTES = {
 
 
 def _sessions(project: str) -> list[Session]:
-    """Every session of the project, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
-    with db.connect() as conn:
-        found = {stored.id: _stored(stored, project) for stored in db.list_sessions(conn, project)}
+    """The sessions in which something happened, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
+    found = {stored.id: _stored(stored, project)
+             for stored in library.index(db.list_sessions, project) if not _is_empty(stored)}
     masked = Redactor()  # 0.12 did not mask anything
     for old in legacy.sessions(project, covered=True):
         same = next((session for name, session in found.items() if name.startswith(old.id)), None)
@@ -160,6 +161,11 @@ def _sessions(project: str) -> list[Session]:
         label = session.id[:8] if session.id[:8] not in short else session.id
         short[label] = replace(session, label=label, title=_plain(session.title)[:200] or f"Session {session.id[:8]}")
     return list(short.values())
+
+
+def _is_empty(stored: db.Stored) -> bool:
+    """Whether nothing was asked or done, so that summary.py will never have anything to write either."""
+    return stored.summary.state == "empty" or not (stored.facts["steps"] or stored.facts["turns"].keys() & set(REQUESTS))
 
 
 def _stored(stored: db.Stored, project: str) -> Session:
@@ -301,7 +307,7 @@ def _parts(sessions: list[Session]) -> list[list[Session]]:
 
 def _told(session: Session) -> str:
     for longest in _LONGEST:
-        line = _json({"id": session.label, "date": day(session.at)} | _cut(session.notes, longest))
+        line = data_line({"id": session.label, "date": day(session.at)} | _cut(session.notes, longest))
         if _cost(line) <= _ROOM // 4:
             break
     return line
@@ -311,7 +317,7 @@ def _outline(chapters: list[Chapter]) -> list[str]:
     """The chapters for the last call; when they are very many, with less of each paragraph."""
     room = _ROOM * 2 // 3
     for longest in (None, 600, 200, 80):
-        lines = [_json({"title": chapter.title[:200], "from": day(chapter.sessions[0].at), "to": day(chapter.sessions[-1].at),
+        lines = [data_line({"title": chapter.title[:200], "from": day(chapter.sessions[0].at), "to": day(chapter.sessions[-1].at),
                         "paragraphs": [{"text": passage.text[:longest], "sessions": [one.label for one in passage.sessions[:4]]}
                                        for passage in chapter.passages]}) for chapter in chapters]
         if sum(map(_cost, lines)) <= room:
@@ -321,7 +327,7 @@ def _outline(chapters: list[Chapter]) -> list[str]:
 
 def _left_open(sessions: list[Session]) -> list[str]:
     """Open items, those of the newest session first."""
-    return _fitting((_json({"id": session.label, "date": day(session.at), "open_items": _cut(session.notes["open_items"], _LONGEST[1])})
+    return _fitting((data_line({"id": session.label, "date": day(session.at), "open_items": _cut(session.notes["open_items"], _LONGEST[1])})
                      for session in reversed(sessions) if session.notes["open_items"]), _ROOM // 3)
 
 
@@ -349,8 +355,8 @@ def _cut(value: object, longest: int) -> object:
     return value[:longest] + "…" if isinstance(value, str) and len(value) > longest else value
 
 
-def _json(value: object) -> str:
-    """JSON on one line that cannot hold a closing tag of the prompt."""
+def data_line(value: object) -> str:
+    """JSON on one line that cannot hold a closing tag of a prompt."""
     return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
 
 

@@ -203,6 +203,18 @@ def test_without_any_summary_claude_is_not_asked(garden, fake):
     assert "2 of 2 sessions have no summary" in done.message and "Plant beans" in text() and "] Session " in text()
 
 
+def test_sessions_in_which_nothing_happened_are_no_part_of_it(garden, fake):
+    fake.plan("overloaded")
+    for turns in ({}, {"command": 2}):  # `chronicle process` writes no summary of these
+        garden.add(0, "Opened and left", notes=None, prompts=len(turns), turns=turns, models={"claude-test-1": 0}, calls=0)
+    assert story.write(GARDEN).path is None
+    garden.add(1, "Plant beans")
+    done = story.write(GARDEN)
+    assert "no summary" not in done.message and "Opened and left" not in text()
+    garden.add(2, "Asked, not answered", notes=None, prompts=1, models={"claude-test-1": 0})
+    assert "1 of 2 sessions has no summary" in story.write(GARDEN).message
+
+
 def test_a_project_without_sessions(fake):
     done = story.write("-home-kim-nowhere")
     assert done.path is None and "-home-kim-nowhere" in done.message
@@ -263,7 +275,8 @@ def test_0_12_stands_in_for_a_missing_summary(garden, fake):
     (held / paths.RECORD_NAME).write_text("invented")
     (held / paths.DETAIL_NAME).write_text("invented")
     with db.connect() as conn:
-        db.save_session(conn, db.Session(session, GARDEN, title="", started_at="2031-03-02T10:00:00Z", prompts=4), [])
+        db.save_session(conn, db.Session(session, GARDEN, title="", started_at="2031-03-02T10:00:00Z", prompts=4,
+                                         facts={"steps": 9, "turns": {"typed": 4}}), [])
     fake.plan("overloaded")
     done = story.write(GARDEN)
     assert "no summary" not in done.message and "zq81x" not in (text() + fake.calls[0]["prompt"]).lower()
