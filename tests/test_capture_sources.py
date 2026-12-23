@@ -80,6 +80,16 @@ def test_one_id_in_two_projects_is_one_session(home):
     assert {file.rel.split("/")[0] for file in session.files} == {"-work-garden", "-work-garden-shed", "tmp"}
 
 
+def test_background_output_is_found_wherever_the_command_was_started(home):
+    made = sessions.small(home)
+    made.task_output("b1", "here")
+    (home.tasks / made.project).rename(home.tasks / "-work-shed")
+    made.home.tasks.joinpath("-work-shed", "00000000-0000-4000-8000-000000000000", "tasks").mkdir(parents=True)
+    session, = found(home)
+    assert session.project == "-work-garden"
+    assert session.files[-1].rel == f"tmp/-work-shed/{made.id}/tasks/b1.output"
+
+
 def test_a_session_without_its_transcript_is_still_found(home):
     made = sessions.everything(home)
     made.main.path.unlink()

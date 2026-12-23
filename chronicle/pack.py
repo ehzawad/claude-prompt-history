@@ -17,6 +17,7 @@ from . import paths, rows
 from .redact import Redactor, secret_kind
 
 LONG = 200
+DEEPEST = 200  # levels; a row nested deeper is kept as text, so that every reader can walk rows
 
 # Account and credential labels, by row type (and attachment type).
 _LABELS = {
@@ -71,7 +72,7 @@ class Packer:
         """The stored form of a row, as JSON."""
         if isinstance(row, str):
             return self.finish(self._string("", row))
-        packed = self._dict(row)
+        packed = self._dict(row, 1)
         _hide_labels(row, packed)
         return self.finish(packed)
 
@@ -109,7 +110,9 @@ class Packer:
             self._emit(value)
             self.values.add(value["id"])
 
-    def _dict(self, source: dict) -> dict:
+    def _dict(self, source: dict, depth: int) -> dict:
+        if depth > DEEPEST:
+            raise RecursionError
         packed = {}
         for key, value in source.items():
             kind = type(value)
@@ -117,9 +120,9 @@ class Packer:
                 if len(value) > LONG:
                     value = self._embedded(key, value, source) or self._string(key, value)
             elif kind is dict:
-                value = self._dict(value)
+                value = self._dict(value, depth + 1)
             elif kind is list:
-                value = self._list(value)
+                value = self._list(value, depth + 1)
             packed[key] = value
         kind = source.get("type")
         if type(kind) is str and kind in _OPAQUE:
@@ -133,7 +136,9 @@ class Packer:
             packed = {f"${key}" if _MARKER.fullmatch(key) else key: value for key, value in packed.items()}
         return packed
 
-    def _list(self, source: list) -> list:
+    def _list(self, source: list, depth: int) -> list:
+        if depth > DEEPEST:
+            raise RecursionError
         packed = []
         for value in source:
             kind = type(value)
@@ -141,9 +146,9 @@ class Packer:
                 if len(value) > LONG:
                     value = self._string("", value)
             elif kind is dict:
-                value = self._dict(value)
+                value = self._dict(value, depth + 1)
             elif kind is list:
-                value = self._list(value)
+                value = self._list(value, depth + 1)
             packed.append(value)
         return packed
 

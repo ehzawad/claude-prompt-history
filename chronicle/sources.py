@@ -81,9 +81,11 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
             if only is None or entry.name.lower().startswith(only.lower()):
                 _place(entry, project.name, found, beside)
     sessions = []
+    # A command keeps writing where it was started, even after /cd moved the transcript.
+    folders = [entry.name for entry in _entries(tasks) if entry.is_dir(follow_symlinks=False)] if found else []
     for session_id, files in sorted(found.items()):
         files += beside.get(session_id, ())
-        for project in {file.rel.split("/", 1)[0] for file in files}:
+        for project in folders:
             files += _task_outputs(tasks, project, session_id)
         files.sort(key=_order)
         newest = max(files, key=lambda file: (file.kind == "main", file.mtime_ns))

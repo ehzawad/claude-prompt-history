@@ -30,8 +30,11 @@ def parse(line: bytes) -> tuple[dict | str, str | None]:
         text = line.decode("utf-8")
     except UnicodeDecodeError:
         text, reason = line.decode("utf-8", "replace"), "invalid UTF-8"
+    body = text.removeprefix("\ufeff")
+    if body is not text:
+        reason = reason or "a byte order mark is left out"
     try:
-        value = _decode(text.removeprefix("\ufeff"))
+        value = _decode(body)
     except RecursionError:
         return text, "nested too deeply"
     except ValueError:

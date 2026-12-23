@@ -14,7 +14,7 @@ import zlib
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -82,12 +82,14 @@ def read(path: Path) -> Iterator[dict]:
         with gzip.open(path, "rb") as lines:
             for line in lines:
                 last = json.loads(line)
+                if not isinstance(last, dict) or "k" not in last:
+                    raise ValueError("a line is not part of a record")
                 yield last
     except (OSError, EOFError, ValueError, zlib.error) as error:
         if isinstance(error, FileNotFoundError):
             raise
         raise Damaged(f"{path}: {error}") from error
-    if not isinstance(last, dict) or last.get("k") != "end":
+    if last is None or last["k"] != "end":
         raise Damaged(f"{path}: the end is missing")
 
 
@@ -140,8 +142,12 @@ def verify(directory: Path) -> list[str]:
                 rows_of[item["s"]] += 1
             elif item["k"] == "end" and (item["events"], item["values"]) != (counts["event"], counts["value"]):
                 problems.append("the end line counts other events or values")
+        if not counts["header"]:
+            problems.append("the header is missing")
     except (Damaged, FileNotFoundError) as error:
         problems.append(str(error))
+    except (KeyError, TypeError) as error:
+        problems.append(f"unexpected line, {error!r}")
     problems += [f"source {i} has {rows_of[i]} of {n} rows" for i, n in promised.items() if rows_of[i] != n]
     return problems
 
@@ -257,6 +263,10 @@ def _is_own(session: sources.Session) -> bool:
     return False
 
 
+_HEADER_KEYS = {"schema", "capture", "open", "redaction"}
+_SOURCE_KEYS = {"i", "path", "kind", "bytes", "sha256", "rows", "state"}
+
+
 class _Previous:
     """What the last capture stored. A damaged record gives what can still be read."""
 
@@ -266,12 +276,14 @@ class _Previous:
         self.sources: dict[str, dict] = {}
         self.problems: list[str] = []
         for item in self._items():
-            if item["k"] == "header":
+            if item["k"] == "header" and _HEADER_KEYS <= item.keys():
                 self.header = item
-            elif item["k"] == "source":
+            elif item["k"] == "source" and self.header and _SOURCE_KEYS <= item.keys():
                 self.sources[item["path"]] = item
             else:
                 break
+        if path.exists() and not self.header and not self.problems:
+            self.problems = [f"{path}: the header is missing"]
 
     def _items(self) -> Iterator[dict]:
         if not self.path.exists():
@@ -319,7 +331,7 @@ class _Capture:
         self.target = out_dir / paths.RECORD_NAME
         self.previous = previous
         self.parts = _pair(session.files, previous.sources)
-        self.problems = list(previous.problems)
+        self.problems: list[str] = []
         self.body = paths.temp_name(self.target)
         self.out: _Writer | None = None
 
@@ -380,7 +392,8 @@ class _Capture:
             "written", digest.hexdigest(), capture_number, still_open, sum(line["rows"] for line in self.lines
                                                                           if line["state"] != "gone"),
             self.events, self.old, len(self.packer.values), counts,
-            dict(Counter(result for result, _ in self.proofs.values())), tuple(self.lines), tuple(self.problems))
+            dict(Counter(result for result, _ in self.proofs.values())), tuple(self.lines),
+            (*self.previous.problems, *self.problems))
 
     def close(self) -> None:
         if self.out:
@@ -390,24 +403,20 @@ class _Capture:
     # --- Rows of the last record that its sources no longer have ---
 
     def _plan(self) -> None:
-        grown: dict[int, bool] = {}
+        grown, changed = set(), {}
         for part in self.parts:
             if part.before is None:
                 continue
-            index = part.before["i"]
-            if part.file:
-                try:
-                    grown[index] = _starts_with(part.file, part.before)
-                except OSError as error:
-                    self._give_up(part, error)
-        wanted = {part.before["i"] for part in self.parts if part.before
-                  and not (grown.get(part.before["i"]) and part.before["state"] == "present")}
-        stored = self.previous.rows(wanted)
-        for part in self.parts:
-            if part.before and part.before["i"] in wanted:
-                index = part.before["i"]
-                hashes = None if part.file is None or grown[index] else _hashes(part.file)
-                part.kept = _kept(stored[index], bool(part.file), hashes)
+            try:
+                if part.file and part.before["state"] != "gone" and _starts_with(part.file, part.before):
+                    grown.add(part.before["i"])
+            except OSError as error:
+                self._give_up(part, error)
+            if part.before["i"] not in grown or part.before["state"] != "present":
+                changed[part.before["i"]] = part
+        stored = self.previous.rows(set(changed))
+        for index, part in changed.items():
+            part.kept = _kept(stored[index], _hashes(part.file) if part.file else [], index in grown)
 
     def _give_up(self, part: _Part, error: OSError) -> None:
         self.problems.append(f"{part.file.rel}: {error.strerror or error}")
@@ -602,17 +611,19 @@ def _hashes(file: sources.SourceFile) -> list[str]:
         return [hashlib.file_digest(handle, "sha256").hexdigest()[:32]]
 
 
-def _kept(stored: list[dict], has_file: bool, hashes: list[str] | None) -> list[tuple[int, dict]]:
+def _kept(stored: list[dict], hashes: list[str], grown: bool) -> list[tuple[int, dict]]:
     """Stored rows the file no longer has, each with the number of file rows before it.
 
-    `hashes` are those of the file's rows, or None when it only grew.
+    `hashes` are those of the file's rows. A file that only grew still has every row that
+    is not old, and its last row may be the rest of a torn one.
     """
+    had = sum(not item.get("old") for item in stored) if grown else 0
     places: dict[str, list[int]] = defaultdict(list)
-    for number in range(len(hashes or ()), 0, -1):
+    for number in range(len(hashes), had, -1):
         places[hashes[number - 1]].append(number)
     kept, after = [], 0
     for item in stored:
-        if has_file and hashes is None and not item.get("old"):
+        if grown and not item.get("old"):
             after = item["n"]
         elif places.get(item["h"]):
             after = places[item["h"]].pop()
