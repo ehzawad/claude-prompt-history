@@ -209,7 +209,8 @@ NASTY = ["plain", "with space", 'quo"te', "it's", "back\\slash", "100%h", "$HOME
 @pytest.mark.parametrize("manager", [service._Launchd, service._Systemd])
 def test_any_path_survives(manager, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    command = [f"/opt/{'-'.join(NASTY)}/chronicle", *NASTY, "daemon"]
+    program = "-".join(NASTY) if manager is service._Launchd else "with space 100%h $HOME ${X} a & b <c> ünï"
+    command = [f"/opt/{program}/chronicle", *NASTY, "daemon"]
     env = {f"V{number}": text for number, text in enumerate(NASTY)} | {"EQUALS": "a=b=c", "EMPTY": ""}
     assert manager.parse(manager.render(command, env)) == (command, env)
 

@@ -49,8 +49,10 @@ def alive(pid: int) -> bool:
 
 # --- Clean install ---
 
-@pytest.mark.parametrize("platform", PLATFORMS)
-@pytest.mark.parametrize("home", ["home", "First & Last $HOME 100% \"it's\""])
+@pytest.mark.parametrize("platform, home", [
+    ("darwin", "home"), ("darwin", "First & Last $HOME 100%h \"it's\" \\"),
+    ("linux", "home"), ("linux", "First & Last $HOME 100%h"),
+])
 def test_clean_install_and_uninstall(computers, platform, home):
     pc = computers(platform, home)
     pc.release("1.0.0")
@@ -75,6 +77,15 @@ def test_clean_install_and_uninstall(computers, platform, home):
     assert not os.path.lexists(pc.command) and not os.path.lexists(pc.hook)
     assert not pc.service_file().exists() and not (pc.chronicle / "runtime").exists()
     assert (pc.chronicle / "sessions").is_dir() and "Still in" in said
+
+
+def test_path_that_systemd_cannot_start(computers):
+    pc = computers("linux", "it's")
+    pc.release("1.0.0")
+    said = failed(pc.install())
+    assert "no program with a quote or backslash in its path" in said and "undone" in said
+    ok(pc.install("--no-service"))
+    ok(pc.run(pc.command, "--version"))
 
 
 def test_piped_into_bash_like_the_updater_of_0_12_does(computers):

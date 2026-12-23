@@ -123,6 +123,8 @@ def systemctl(user, verb, *rest):
             end()
         text = unit_cache.read_text()
         program, *arguments = unit_words(text, "ExecStart")
+        if set(program) & set("\"'\\"):  # as systemd 259 does
+            say(1, "Unit chronicle-daemon.service has a bad unit file setting.")
         env = {"HOME": os.environ["HOME"], **dict(w.split("=", 1) for w in unit_words(text, "Environment"))}
         path = [expand(l.split("=", 1)[1]) for l in text.splitlines() if l.startswith("StandardOutput=append:")]
         launch([program, *(a.replace("$$", "$") for a in arguments)], env, env["HOME"],

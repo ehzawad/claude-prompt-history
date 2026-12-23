@@ -406,6 +406,8 @@ class _Systemd:
 
     @classmethod
     def render(cls, command: list[str], env: dict[str, str]) -> bytes:
+        if re.search(r"""["'\\]""", command[0]):
+            raise ServiceError(f"systemd starts no program with a quote or backslash in its path: {command[0]}")
         log = _plain(paths.daemon_log())
         lines = [
             "[Unit]",
