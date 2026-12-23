@@ -337,18 +337,17 @@ def test_a_rebuilt_database_waits_a_day(fake):
 
 # --- several processes ---
 
-def _ask_when_told(start, prompt, results):
+def _ask_when_told(start, prompt, options, results):
     start.wait()
-    reply = gate.ask(prompt, SCHEMA, purpose="summary", automatic=True)
+    reply = gate.ask(prompt, SCHEMA, purpose="summary", **options)
     results.put((str(reply.outcome), reply.called))
 
 
-def _together(prompts):
-    start, results = spawn.Event(), spawn.Queue()
-    workers = [spawn.Process(target=_ask_when_told, args=(start, prompt, results)) for prompt in prompts]
+def _together(prompts, **options):
+    start, results = spawn.Barrier(len(prompts)), spawn.Queue()
+    workers = [spawn.Process(target=_ask_when_told, args=(start, prompt, options, results)) for prompt in prompts]
     for worker in workers:
         worker.start()
-    start.set()
     answers = [results.get(timeout=60) for _ in workers]
     for worker in workers:
         worker.join(20)
@@ -357,16 +356,38 @@ def _together(prompts):
 
 def test_processes_share_the_daily_cap(fake):
     settings.save("daily_cap", 3)
-    answers = _together([f"Question {n}." for n in range(8)])
+    answers = _together([f"Question {n}." for n in range(8)], automatic=True)
     assert sorted(answers) == [("limit", False)] * 5 + [("ok", True)] * 3
     assert len(fake.calls) == 3
 
 
-def test_processes_do_not_ask_the_same_thing_twice(fake):
+@pytest.mark.parametrize("options", [{}, {"automatic": True}, {"fresh": True}])
+def test_processes_do_not_ask_the_same_thing_twice(fake, options):
+    """The others wait for the answer, which is as good as one of their own."""
+    ask("The same question.")
+    if not options.get("fresh"):
+        with db.connect() as conn:
+            conn.execute("DELETE FROM calls")
+    before = len(fake.calls)
     fake.plan("slow")
-    answers = _together(["The same question."] * 5)
-    assert len(fake.calls) == 1
-    assert [called for _, called in answers].count(True) == 1
+    answers = _together(["The same question."] * 5, **options)
+    assert len(fake.calls) == before + 1
+    assert sorted(answers) == [("ok", False)] * 4 + [("ok", True)]
+
+
+def test_a_question_that_fails_elsewhere_is_asked_here(fake):
+    fake.plan("invalid", "invalid", "ok")
+    answers = _together(["The same question."] * 2)
+    assert ("ok", True) in answers and len(fake.calls) == 3
+
+
+def test_waiting_for_another_process_can_be_stopped(fake):
+    fake.plan("hangs")
+    process = _asks(fake)
+    threading.Timer(0.5, claude_cli.stop).start()
+    reply = gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary")
+    assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.CANCELLED, False, 1)
+    _kill(fake, process)
 
 
 ASK = """
@@ -375,16 +396,25 @@ gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summ
 """
 
 
-def _killed_during_a_call(fake):
-    fake.plan("hangs")
+def _asks(fake):
+    """Another process in the middle of its call."""
     process = subprocess.Popen([sys.executable, "-c", ASK], cwd=Path(__file__).parents[1])
     while not fake.calls:
         assert process.poll() is None
         time.sleep(0.02)
     assert [row["outcome"] for row in rows()] == [None]
+    return process
+
+
+def _kill(fake, process):
     process.send_signal(signal.SIGKILL)
     process.wait()
     os.kill(fake.calls[0]["pid"], signal.SIGKILL)
+
+
+def _killed_during_a_call(fake):
+    fake.plan("hangs")
+    _kill(fake, _asks(fake))
     fake.plan("ok")
 
 
@@ -405,12 +435,11 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
 def test_a_reused_process_id_does_not_hold_a_call_for_ever(fake):
     _killed_during_a_call(fake)
     with db.connect() as conn:
-        conn.execute("UPDATE calls SET pid = ?", (os.getpid(),))
-    question = {"schema": {"type": "object"}, "purpose": "summary"}
-    assert "right now" in gate.ask("Summarize: a function was renamed.", **question).message
-    pass_time(HOUR)
+        conn.execute("UPDATE calls SET pid = ?, deadline = ?", (os.getpid(), time.time() + 1))
     fake.answer = {"title": "Renamed"}
-    assert gate.ask("Summarize: a function was renamed.", **question).called
+    begun = time.monotonic()
+    assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary").called
+    assert time.monotonic() - begun >= 0.9
 
 
 def test_what_is_kept_of_a_question(fake):

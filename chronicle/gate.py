@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -15,13 +16,14 @@ import time
 from dataclasses import dataclass
 
 from . import db, locks, settings
-from .claude_cli import TIME_LIMIT, Outcome, Result, call_claude
+from .claude_cli import TIME_LIMIT, Outcome, Result, call_claude, stopping
 
 DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
 LONGEST_LIMIT_PAUSE = 8 * 86400
 SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to sign in or change something
 TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure
 RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
+POLL = 0.3                          # while somebody else asks the same thing
 
 _trying = threading.Lock()  # held during the trial call, so that the rest of a batch waits for its answer
 _tried = False              # this process has called during the limit; once is enough
@@ -32,6 +34,12 @@ class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
     called: bool = True
     not_before: float | None = None  # when to try again, if that can be known
+
+
+@dataclass(frozen=True)
+class _Elsewhere:
+    """Somebody else, mostly another process, waits for the answer to the same question."""
+    call: int
 
 
 @dataclass(frozen=True)
@@ -56,7 +64,8 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
 
     `automatic` marks a call nobody asked for just now: it obeys the daily cap
     and does not repeat what failed. An answer to the very same question is
-    reused unless `fresh`. On limit, auth, config and cancelled a caller should
+    reused unless `fresh`. While another process asks it, this one waits, and
+    uses that answer also when it wants a fresh one. On limit, auth, config and cancelled a caller should
     stop its whole batch; the other failures concern only this prompt. When
     `called` is False and `not_before` is set, nothing failed: it is too early.
     Calls that are not automatic may come from several threads. During a usage
@@ -83,11 +92,17 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
         "key": _key(prompt, schema, config["model"], config["effort"]), "purpose": purpose, "session_id": session_id,
         "automatic": automatic, "asked_model": config["model"], "effort": config["effort"],
         "settings": _settings(config)}
-    reply = None
+    reply, oldest = None, math.inf if fresh else 0
     while True:
-        taken = _reserve(call, time_limit, config["daily_cap"], fresh, repeat=reply is not None, trial=trial)
+        taken = _reserve(call, time_limit, config["daily_cap"], oldest, repeat=reply is not None, trial=trial)
+        if isinstance(taken, _Elsewhere):
+            if stopping():
+                return _no_call(Outcome.CANCELLED, "stopped")
+            oldest = min(oldest, taken.call)
+            time.sleep(POLL)
+            continue
         if isinstance(taken, Reply):
-            return reply or taken
+            return taken if reply is None or taken.outcome is Outcome.OK else reply
         result = Result(Outcome.CANCELLED, message="stopped")
         try:
             result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
@@ -136,18 +151,22 @@ def _key(prompt: str, schema: dict, model: str, effort: str) -> str:
 
 # --- Before the call ---
 
-def _reserve(call: dict, time_limit: float, daily_cap: int, fresh: bool, repeat: bool, trial: bool) -> int | Reply:
-    """The id of a new row in `calls`, or the reply that makes a call unnecessary or impossible."""
+def _reserve(call: dict, time_limit: float, daily_cap: int, oldest: float, repeat: bool,
+             trial: bool) -> int | Reply | _Elsewhere:
+    """The id of a new row in `calls`, or the reply that makes a call unnecessary or impossible.
+
+    `oldest` is the first call whose answer is still good enough.
+    """
     now = time.time()
     with db.connect() as conn, db.writing(conn):
         _settle_lost(conn, now)
         history = conn.execute("SELECT * FROM calls WHERE key = ? ORDER BY id DESC", (call["key"],)).fetchall()
-        if not fresh:
-            for row in history:
-                if row["outcome"] == "ok" and row["answer"]:
-                    return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False)
-        if any(row["outcome"] is None for row in history):
-            return _no_call(Outcome.TRANSIENT, "another Chronicle process is asking the same thing right now")
+        for row in history:
+            if row["id"] >= oldest and row["outcome"] == "ok" and row["answer"]:
+                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False)
+        for row in history:
+            if row["outcome"] is None:
+                return _Elsewhere(row["id"])
         stopped = _stopped_by(conn, now, call["automatic"], call["settings"], daily_cap)
         if stopped and not trial:
             return stopped
