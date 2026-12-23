@@ -80,13 +80,14 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
         for entry in _entries(project.path):
             if only is None or entry.name.lower().startswith(only.lower()):
                 _place(entry, project.name, found, beside)
-    sessions = []
     # A command keeps writing where it was started, even after /cd moved the transcript.
-    folders = [entry.name for entry in _entries(tasks) if entry.is_dir(follow_symlinks=False)] if found else []
+    for project in _entries(tasks) if found else ():
+        for entry in _entries(project.path) if project.is_dir(follow_symlinks=False) else ():
+            if entry.name.lower() in found:
+                beside[entry.name.lower()] += _task_outputs(entry, project.name)
+    sessions = []
     for session_id, files in sorted(found.items()):
         files += beside.get(session_id, ())
-        for project in folders:
-            files += _task_outputs(tasks, project, session_id)
         files.sort(key=_order)
         newest = max(files, key=lambda file: (file.kind == "main", file.mtime_ns))
         sessions.append(Session(session_id, _project(newest), tuple(files), root, tasks))
@@ -205,10 +206,10 @@ def _walk(directory: Path, rel: str, task_output: bool = False) -> Iterator[Sour
             yield from _stat(Path(entry.path), f"{rel}/{path}" if rel else path, kind)
 
 
-def _task_outputs(tasks: Path, project: str, session_id: str) -> Iterator[SourceFile]:
-    for entry in _entries(tasks / project / session_id / "tasks"):
+def _task_outputs(session: os.DirEntry, project: str) -> Iterator[SourceFile]:
+    for entry in _entries(Path(session.path, "tasks")):
         if entry.name.endswith(".output"):
-            yield from _stat(Path(entry.path), f"tmp/{project}/{session_id}/tasks/{entry.name}", "task-output")
+            yield from _stat(Path(entry.path), f"tmp/{project}/{session.name}/tasks/{entry.name}", "task-output")
 
 
 def _kind(inside: str) -> str:
