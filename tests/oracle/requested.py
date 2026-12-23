@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from bodies import Bodies
 from placing import instant
-from rawsession import Source, as_blocks, body_parts
+from rawsession import Source, as_blocks, body_parts, plain
 from textmatch import hidden, hidden_in, unwrapped
 
 STATUSES = {"verified", "mismatch", "unresolved", "not recorded"}
@@ -15,7 +15,7 @@ STATUSES = {"verified", "mismatch", "unresolved", "not recorded"}
 class Requested(Bodies):
     def check_request(self, node: dict, source: Source, request_id: str | None, where: str) -> None:
         shown = node.get("request") if isinstance(node.get("request"), dict) else {}
-        self.only_known_fields("request", shown)
+        self.check_fields("request", shown, where)
         status = shown.get("status")
         self.shown[f"request:{status if status in STATUSES else 'status not in the list'}"] += 1
         request = source.requests.get(request_id)
@@ -46,11 +46,12 @@ class Requested(Bodies):
         for key, value in (shown.get("params") or {}).items():
             if key not in params or hidden_in(value, params[key], key) is None:
                 self.fault("wrong-request-params", where, field=key if key in params else "not in the source")
-        self.allowed["request_params_not_shown"] += bool(params.keys() - (shown.get("params") or {}).keys())
-        if isinstance(shown.get("removed"), int) and not isinstance(shown["removed"], bool) and request.removed \
-                is not None and shown["removed"] != request.removed:
+        for key in params.keys() - (shown.get("params") or {}).keys():
+            self.fault("wrong-request-params", where, field=key, why="missing")
+        if request.removed is not None and (isinstance(shown.get("removed"), bool)
+                                            or shown.get("removed") != request.removed):
             self.fault("wrong-request-change", where, field="removed")
-        if not request.first and bool(shown.get("reset")) != request.reset:
+        if shown.get("reset") is not request.reset:
             self.fault("wrong-request-change", where, field="reset")
         self.check_shape(str(shown.get("shape")), source, request.shape, where)
         if status == "verified":
@@ -82,10 +83,13 @@ class Requested(Bodies):
         if lost:
             self.fault("broken-reference", where, references=len(lost))
         for item in added:
+            self.check_part(item, where)
             if "file" in item:
                 self.check_file(item, where)
         walk = Walk(self, [item for item in added if item not in lost], source, request.n)
-        walk.follow([piece for origin in request.tail if origin for piece in self.pieces(source, origin)])
+        pieces = [piece for origin in request.tail if origin for piece in self.pieces(source, origin)]
+        walk.follow(pieces)
+        self.check_answers(added, pieces, where)
         for spans, whole in walk.spans:
             self.hide(spans, where, whole)
         if walk.missing:
@@ -104,6 +108,20 @@ class Requested(Bodies):
             self.fault("request-order", where, items=walk.misplaced)
         if older := self.older_copies([str(item["ref"]) for item in added if "ref" in item], source, request.n):
             self.fault("request-names-older-copy", where, nodes=older[:5])
+
+    def check_answers(self, added: list[dict], pieces: list, where: str) -> None:
+        """A result that was sent in other words than its row has is shown as text, with the call it answers."""
+        sent = {piece.block["tool_use_id"]: piece.block for piece in pieces if piece.block.get("type") == "tool_result"}
+        for item in added:
+            if "answers" not in item:
+                self.gaps["sent_result_that_names_no_call"] += item.get("text") in map(
+                    plain, [block.get("content") for block in sent.values()])
+                continue
+            block = sent.get(self.call_named.get(str(item["answers"])))
+            texts = [part[1] for part in body_parts(block.get("content")) if part[0] == "text"] if block else []
+            if not any(hidden(str(item.get("text")), text) is not None for text in texts) or \
+                    item.get("error") is not bool(block.get("is_error")):
+                self.fault("request-text-invented", where, why="not the result of the call it names")
 
     def older_copies(self, named: list[str], source: Source, asked: int) -> list[str]:
         """Turns and notices named although the same words arrived again before the request, in a node not named."""

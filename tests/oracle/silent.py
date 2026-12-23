@@ -2,36 +2,63 @@
 
 from __future__ import annotations
 
-from nodes import Nodes
-from rawsession import leaves
-from textmatch import LONG_TEXT_WORDS, hidden
+import json
+from collections import Counter
 
-# Titles that a later one replaced, and the first characters of a prompt or result that has its own row.
-LABELS = {"aiTitle", "promptPreview", "resultPreview"}
+from about import About
+from quiet import SILENT, not_judged
+from rawsession import leaves, plain, prompt_of
+from textmatch import LONG_TEXT_WORDS, hidden
 
 
 def sentences(value) -> list[str]:
     """Texts of several words, with single spaces. Names, ids, paths and settings are shorter."""
-    found = [" ".join(text.split()) for text in leaves(value, skip=LABELS)]
+    found = [" ".join(text.split()) for text in leaves(value)]
     return [text for text in found if len(text.split()) >= LONG_TEXT_WORDS]
 
 
-class Silent(Nodes):
+class Silent(About):
     def check_silent(self) -> None:
         self.unsaid: dict[str, tuple] = {}
         for source in self.session.sources.values():
             if source.kind == "side":
+                pieces = self.pieces_of_rows(source.run)
                 for key, item in self.fields(source).items():
-                    self.expect(sentences({key: item}), (source, 1), f"{self.kind_of(source)}.{key}")
+                    texts = [text for text in sentences({key: item}) if text not in pieces]
+                    self.expect(texts, (source, 1), f"{self.kind_of(source)}.{key}")
                 continue
+            judged: Counter = Counter()
             for position, row in enumerate(source.rows):
                 if row.want == "quiet" and (source.name, position, "") not in self.claims:
-                    self.expect(sentences(self.session.row(source, position)), (source, row.n + 1), row.type)
-        self.look_in([*self.shapes.values(), self.page.static.text()])
+                    value = self.session.row(source, position)
+                    self.expect(sentences(value), (source, row.n + 1), row.type)
+                    if row.type in SILENT and isinstance(value, dict):
+                        judged.update((row.type, name) for name in not_judged(row.type, value))
+            for (kind, name), times in judged.items():
+                self.gaps[f"field_not_judged:{kind}.{name}"] += times
+        self.look_in([*self.shapes.values(), self.page.static.text(), (self.page.index or {}).get("about")])
         if self.unsaid:
             self.look_in(node for _, node in self.page.nodes())
         for text, (where, kind) in self.unsaid.items():
             self.fault("text-nowhere", where, type=kind, characters=len(text))
+
+    def pieces_of_rows(self, run: str | None) -> set[str]:
+        """Previews in a run file that really are a piece of a prompt or result, whose own row has to be shown."""
+        found = set()
+        for entry in self.progress(run):
+            agent = str(entry.get("agentId"))
+            source, returned = self.session.agents.get(agent), self.journal.get((run, agent), [])
+            whole = [text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, separators=(",", ":"))
+                     for text in returned]
+            if source:
+                turns = [p for p, row in enumerate(source.rows[:9]) if row.want == "turn" and row.first == p]
+                whole += [plain(prompt_of(self.session.row(source, p))) for p in turns]
+            whole = [" ".join(text.split()) for text in whole]
+            for preview in (entry.get("promptPreview"), entry.get("resultPreview")):
+                piece = " ".join(str(preview or "").split())
+                if any(piece.removesuffix("\u2026") in text for text in whole):
+                    found.add(piece)
+        return found
 
     @staticmethod
     def kind_of(source) -> str:

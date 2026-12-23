@@ -14,12 +14,17 @@ import pytest
 
 import invented
 import oracle
+import quiet
 import reference
+import stated
 from rawsession import Session, body_digest, sent_form
 from textmatch import hidden, hidden_in, too_much
 from unpack import SCRIPT, SCRIPT_END, Page
 
 SEGMENTS = re.compile(r'<script type="application/x-chronicle"[^>]*>[^<]*</script>\n?')
+INDEX = re.compile(r'<script type="application/gzip" id="index">[^<]*</script>\n?')
+FIRST, NESTED, FORK = "a-a1111111111111111", "a-a2222222222222222", "a-a3333333333333333"
+WORKER, FLOW = "a-a4444444444444444", "w-wf_12345678-abc"
 
 
 def redact(text: str) -> str:
@@ -48,6 +53,20 @@ def write_nodes(out: Path, nodes: list[dict], separate: bool = True) -> None:
                      for number, lines in enumerate(threads.values()))
     page = out / "detail.html"
     page.write_text(SEGMENTS.sub("", page.read_text()) + blocks)
+    if (index := Page(page).index) is not None:
+        # As a page made of these nodes would have it, so that the damage itself has to be found.
+        write_index(out, {**index, "places": stated.places_of([n for _, n in Page(page).nodes()])})
+
+
+def write_index(out: Path, index: dict) -> None:
+    page = out / "detail.html"
+    page.write_text(INDEX.sub(lambda _: reference.index_block(index), page.read_text()))
+
+
+def change_index(out: Path, change) -> None:
+    index = Page(out / "detail.html").index
+    change(index["about"])
+    write_index(out, index)
 
 
 def check(transcript: Path, out: Path) -> dict:
@@ -448,9 +467,9 @@ def dropped_usage(nodes, out):
     step(nodes, "All read.")["usage"] = None
 
 
-@fault("static-total-missing")
+@fault("wrong-fact")
 def wrong_total_in_the_facts(nodes, out):
-    static(out, "<b>683</b>", "<b>684</b>")
+    static(out, "<dd>868</dd>", "<dd>869</dd>")
 
 
 @fault("notice-invented")
@@ -549,7 +568,14 @@ def request_refers_to_the_same_words_in_another_thread(nodes, out):
 @fault("request-text")
 def result_sent_in_other_words_shown_as_a_reference(nodes, out):
     added = once_more(nodes)
-    added[added.index({"text": "The paper is one page, as it was sent."})] = {"ref": call(nodes, "invalid/paper")["id"]}
+    sent = next(item for item in added if item.get("text") == "The paper is one page, as it was sent.")
+    added[added.index(sent)] = {"ref": call(nodes, "invalid/paper")["id"]}
+
+
+@fault("request-text-invented")
+def result_sent_in_other_words_under_another_call(nodes, out):
+    sent = next(item for item in once_more(nodes) if item.get("text") == "The paper is one page, as it was sent.")
+    sent["answers"] = call(nodes, "cat big")["id"]
 
 
 @fault("request-order")
@@ -626,15 +652,14 @@ def words_around_a_midturn_prompt_invented(nodes, out):
     turn(nodes, "Also count them")["sent"].append({"text": "Nobody sent this"})
 
 
-@fault("text-nowhere")
+@fault("text-nowhere", "wrong-workflow-fact")
 def workflow_log_not_shown(nodes, out):
-    node = notice(nodes, "took a while")
-    node["body"][0]["text"] = node["body"][0]["text"].replace("The first part took a while", "")
+    change_index(out, lambda about: about[FLOW].pop("logs"))
 
 
-@fault("text-nowhere")
-def workflow_run_file_not_shown(nodes, out):
-    nodes.remove(notice(nodes, "found one invented thing"))
+@fault("text-nowhere", "wrong-workflow-fact")
+def workflow_result_not_shown(nodes, out):
+    change_index(out, lambda about: about[FLOW].pop("result"))
 
 
 @fault("saved-output")
@@ -695,7 +720,7 @@ def reply_missing_from_the_static_part(nodes, out):
 
 @fault("static-agent-missing")
 def agent_missing_from_the_static_part(nodes, out):
-    static(out, "<li id='a-a2222222222222222'>agent</li>", "")
+    static(out, f"<li id='{NESTED}'>completed</li>", "")
 
 
 @fault("wrong-time")
@@ -762,6 +787,216 @@ def id_not_from_the_source(nodes, out):
     turn(nodes, "Run the workflow")["id"] = "t-17"
 
 
+@fault("saved-output")
+def lost_output_of_a_command_not_mentioned(nodes, out):
+    call(nodes, "sleep 9")["result"]["saved"] = None
+
+
+@fault("saved-output")
+def swept_output_not_mentioned(nodes, out):
+    call(nodes, "cat swept")["result"]["saved"] = None
+
+
+@fault("saved-output")
+def wrong_size_of_a_linked_output(nodes, out):
+    call(nodes, "cat big")["result"]["saved"]["bytes"] += 1
+
+
+@fault("hidden-thinking-missing")
+def hidden_thinking_not_marked(nodes, out):
+    node = step(nodes, "Two calls will do")
+    node["blocks"].remove(next(block for block in node["blocks"] if block["t"] == "reasoning"))
+
+
+@fault("wrong-request-params")
+def request_params_left_out(nodes, out):
+    del step(nodes, "All read.")["request"]["params"]["max_tokens"]
+
+
+@fault("field-missing")
+def field_left_out(nodes, out):
+    del call(nodes, "Look deeper")["result"]["error"]
+
+
+@fault("index-missing")
+def page_without_an_index(nodes, out):
+    page = out / "detail.html"
+    page.write_text(INDEX.sub("", page.read_text()))
+
+
+@fault("page-unreadable")
+def damaged_index(nodes, out):
+    static(out, 'id="index">', 'id="index">AAAA')
+
+
+@fault("index-entry-missing")
+def agent_missing_from_the_index(nodes, out):
+    change_index(out, lambda about: about.pop(NESTED))
+
+
+@fault("index-entry-invented")
+def agent_nobody_started(nodes, out):
+    change_index(out, lambda about: about.update({"a-a9999999999999999": {**about[NESTED]}}))
+
+
+@fault("wrong-outcome")
+def outcome_of_an_agent_changed(nodes, out):
+    change_index(out, lambda about: about[FIRST]["runs"][0].update(outcome="killed"))
+
+
+@fault("wrong-outcome")
+def outcome_of_a_workflow_changed(nodes, out):
+    change_index(out, lambda about: about[FLOW].update(status="failed"))
+
+
+@fault("wrong-outcome")
+def another_outcome_on_the_card(nodes, out):
+    static(out, f"<li id='{NESTED}'>completed", f"<li id='{NESTED}'>killed")
+
+
+@fault("report-text")
+def report_of_an_agent_changed(nodes, out):
+    change_index(out, lambda about: about[FIRST]["runs"][1].update(report=[{"text": "Nine files now"}]))
+
+
+@fault("report-text")
+def report_of_an_agent_dropped(nodes, out):
+    change_index(out, lambda about: about[NESTED]["runs"][0].update(report=[]))
+
+
+@fault("report-text")
+def reports_of_two_runs_exchanged(nodes, out):
+    change_index(out, lambda about: swap(*about[FIRST]["runs"], "report"))
+
+
+@fault("report-text")
+def report_of_a_worker_changed(nodes, out):
+    change_index(out, lambda about: about[WORKER]["runs"][0].update(report=[{"text": '{"answer": 7}'}]))
+
+
+@fault("wrong-agent-fact")
+def report_from_another_source(nodes, out):
+    change_index(out, lambda about: about[FIRST]["runs"][0].update(reported="last text"))
+
+
+@fault("wrong-agent-fact")
+def second_run_of_an_agent_not_shown(nodes, out):
+    change_index(out, lambda about: about[FIRST]["runs"].pop())
+
+
+@fault("wrong-agent-fact")
+def agent_under_another_parent(nodes, out):
+    change_index(out, lambda about: about[NESTED].update(parent="main"))
+
+
+@fault("wrong-agent-fact")
+def agent_started_by_another_call(nodes, out):
+    change_index(out, lambda about: swap(about[FIRST], about[FORK], "call"))
+
+
+@fault("wrong-agent-fact")
+def agent_with_another_model(nodes, out):
+    change_index(out, lambda about: about[FIRST].update(model="model-two"))
+
+
+@fault("wrong-agent-fact")
+def agent_with_another_end(nodes, out):
+    change_index(out, lambda about: about[FIRST]["runs"][0].update(ended=about[FIRST]["runs"][1]["ended"]))
+
+
+@fault("wrong-agent-fact")
+def notification_of_another_run(nodes, out):
+    change_index(out, lambda about: swap(*about[FIRST]["runs"], "notice"))
+
+
+@fault("wrong-workflow-fact")
+def result_of_a_workflow_changed(nodes, out):
+    change_index(out, lambda about: about[FLOW]["result"].update(found="The workflow found nothing"))
+
+
+@fault("wrong-workflow-fact")
+def script_of_a_workflow_not_linked(nodes, out):
+    change_index(out, lambda about: about[FLOW].pop("script"))
+
+
+@fault("wrong-workflow-fact")
+def another_notice_linked_as_the_script(nodes, out):
+    change_index(out, lambda about: about[FLOW].update(script=notice(nodes, "The folder is")["id"]))
+
+
+@fault("wrong-workflow-fact")
+def tokens_of_a_workflow_changed(nodes, out):
+    change_index(out, lambda about: about[FLOW].update(tokens=78))
+
+
+@fault("wrong-places")
+def node_that_cannot_be_opened(nodes, out):
+    index = Page(out / "detail.html").index
+    index["places"]["main"].remove(turn(nodes, "Run the workflow")["id"])
+    write_index(out, index)
+
+
+@fault("wrong-directories")
+def folder_not_listed(nodes, out):
+    write_index(out, {**Page(out / "detail.html").index, "directories": []})
+
+
+@fault("wrong-fact")
+def wrong_number_of_prompts(nodes, out):
+    static(out, "<dt>Prompts</dt><dd>13", "<dt>Prompts</dt><dd>12")
+
+
+@fault("wrong-fact")
+def wrong_number_of_changed_files(nodes, out):
+    static(out, "<dt>Files changed</dt><dd>4 ", "<dt>Files changed</dt><dd>5 ")
+
+
+@fault("wrong-fact")
+def failed_calls_not_counted(nodes, out):
+    static(out, " 1 failed", "")
+
+
+@fault("wrong-fact")
+def lost_outputs_not_counted(nodes, out):
+    static(out, "3 saved outputs that are gone", "2 saved outputs that are gone")
+
+
+@fault("text-nowhere", "wrong-fact")
+def replaced_title_not_shown(nodes, out):
+    static(out, "The title that was replaced", "")
+
+
+@fault("saved-output")
+def lost_output_of_a_monitor_not_mentioned(nodes, out):
+    call(nodes, "tail -f")["result"]["saved"] = None
+
+
+@fault("fact-missing")
+def fact_left_out(nodes, out):
+    static(out, "<dt>Prompts sent</dt>", "<dt>Sent</dt>")
+
+
+@fault("wrong-fact")
+def first_title_instead_of_the_last(nodes, out):
+    static(out, "The title that stayed", "The title that was replaced")
+
+
+@fault("wrong-table")
+def changed_file_not_listed(nodes, out):
+    page = out / "detail.html"
+    page.write_text(re.sub(r"<tr><td>/invented/other</td>.*?</tr>", "", page.read_text()))
+
+
+@fault("wrong-table")
+def commit_with_another_subject(nodes, out):
+    static(out, "<td>Say two as a number</td>", "<td>Say three as a number</td>")
+
+
+@fault("wrong-table")
+def tokens_of_a_model_changed(nodes, out):
+    static(out, "<td>868</td>", "<td>869</td>")
+
+
 @fault("node-type-unknown")
 def unknown_node_type(nodes, out):
     nodes.append({"t": "summary", "id": "x-1", "thread": "main"})
@@ -779,13 +1014,15 @@ def test_correct_page_is_accepted(correct):
     assert report["faults"] == []
     page = report["page"]
     assert {key: value for key, value in page.items() if key.startswith(("origin", "turn", "step"))} == {
-        "origin:typed": 11, "origin:midturn": 1, "origin:command": 2, "origin:notification": 3, "origin:peer": 1,
-        "origin:coordinator": 6, "origin:compaction": 1, "turn:live": 21, "turn:rewound": 1, "turn:inherited": 1,
-        "turn:old": 2, "step:live": 24, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
-    assert (page["call"], page["result"], page["result:error"], page["image"]) == (16, 16, 1, 2)
+        "origin:typed": 13, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
+        "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 25, "turn:rewound": 1, "turn:inherited": 1,
+        "turn:old": 2, "step:live": 30, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
+    assert (page["call"], page["result"], page["result:error"], page["image"]) == (26, 26, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
-    assert report["usage"]["output_tokens"] == 22 * 31 + 1
-    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 24)
+    assert report["usage"]["output_tokens"] == 28 * 31
+    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 30)
+    assert (report["exceptions"]["background_output_not_kept"], report["exceptions"]["beside:file/agent"],
+            report["exceptions"]["beside:file/workflow"]) == (2, 5, 1)
     assert report["redaction"]["sensitive-file"]["times"] == 1
 
 
@@ -833,7 +1070,7 @@ def test_damaged_segment(copied):
     content = (out / "detail.html").read_bytes()
     start = SCRIPT.search(content, content.index(b"x-chronicle") - 40).end()
     end = SCRIPT_END.search(content, start).start()
-    (out / "detail.html").write_bytes(content[:start] + content[start:end // 2] + content[end:])
+    (out / "detail.html").write_bytes(content[:(start + end) // 2] + content[end:])
     assert "page-unreadable" in check(transcript, out)["faults_by_code"]
 
 
@@ -892,7 +1129,8 @@ def test_verified_needs_a_matching_digest(correct, tmp_path):
     assert len(open_requests) == 1
     open_requests[0]["request"]["status"] = "verified"
     write_nodes(tmp_path / "out", nodes)
-    assert check(changed, tmp_path / "out")["faults_by_code"] == {"request-status": 1}
+    # The page's facts count the status it gave, so they no longer agree either.
+    assert check(changed, tmp_path / "out")["faults_by_code"] == {"request-status": 1, "wrong-fact": 2}
 
 
 def test_capture_that_ended_inside_a_row(correct, tmp_path):
@@ -967,7 +1205,7 @@ def test_prompt_from_a_program(correct, tmp_path):
     (tmp_path / "out").mkdir()
     reference.build(changed, tmp_path / "out", redact)
     report = check(changed, tmp_path / "out")
-    assert (report["faults"], report["gaps"]) == ([], {"origin_not_in_the_specification:sdk": 1})
+    assert (report["faults"], report["gaps"]["origin_not_in_the_specification:sdk"]) == ([], 1)
     nodes = read_nodes(tmp_path / "out")
     next(node for node in nodes if node.get("origin") == "sdk")["origin"] = "typed"
     write_nodes(tmp_path / "out", nodes)
@@ -979,7 +1217,8 @@ def test_background_output_that_only_the_record_still_has(correct, tmp_path):
     task.unlink()
     reference.build(changed, tmp_path / "out", redact, {TASK: {1: "Printed before it was swept"}})
     codes = check(changed, tmp_path / "out")["faults_by_code"]
-    assert codes == {"saved-output": 1, "saved-file-missing": 1}
+    assert codes == {"saved-output": 1, "saved-file-missing": 1, "wrong-fact": 1}
+    static(tmp_path / "out", "4 saved outputs that are gone", "3 saved outputs that are gone")
     nodes = read_nodes(tmp_path / "out")
     nodes.append({"t": "notice", "id": "n-task", "thread": "files", "kind": "output", "at": None, "branch": "old",
                   "src": [[TASK, 1]], "body": [{"text": "Printed before it was swept"}]})
@@ -1003,6 +1242,58 @@ def test_row_type_without_a_notice_may_not_hide_a_sentence(correct, tmp_path):
         ("text-nowhere", "last-prompt", 29)]
 
 
+def test_output_of_a_workflow_has_to_be_linked(correct, tmp_path):
+    transcript, _ = correct
+    task = tmp_path / TASK.replace("b77", "w77")
+    task.parent.mkdir(parents=True)
+    task.write_text("What the workflow printed")
+    (tmp_path / "out").mkdir()
+    reference.build(transcript, tmp_path / "out", redact, invented.old_rows(), extra_files=[task])
+    nodes = read_nodes(tmp_path / "out")
+    nodes.append({"t": "notice", "id": "n-printed", "thread": "files", "kind": "output", "at": None, "branch": "live",
+                  "src": [[TASK.replace("b77", "w77"), 1]], "body": [{"text": "What the workflow printed"}]})
+    write_nodes(tmp_path / "out", nodes)
+    report = oracle.Oracle([transcript], tmp_path / "out", extra_files=[task]).report()
+    assert report["faults_by_code"] == {"wrong-workflow-fact": 1}
+    change_index(tmp_path / "out", lambda about: about[FLOW].update(output="n-printed"))
+    assert oracle.Oracle([transcript], tmp_path / "out", extra_files=[task]).report()["faults"] == []
+
+
+def with_rows(correct, tmp_path, *rows: dict) -> tuple[Path, Path]:
+    """The session with more rows at its end, and the reference page of it."""
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    with open(changed, "a") as handle:
+        handle.write("".join("\n" + json.dumps(row) for row in rows))
+    (tmp_path / "out").mkdir()
+    reference.build(changed, tmp_path / "out", redact)
+    return changed, tmp_path / "out"
+
+
+@pytest.mark.parametrize("row", [
+    {"type": "queue-operation", "operation": "invented"}, {"type": "system", "subtype": "invented", "count": 3},
+    {"type": "invented-too", "count": 3}])
+def test_type_without_a_rule_needs_a_notice(correct, tmp_path, row):
+    """The reference does not know these types, so it leaves them out."""
+    assert check(*with_rows(correct, tmp_path, row))["faults_by_code"] == {"notice-missing": 1}
+
+
+def test_new_field_of_a_silent_type_is_reported_by_name_only(correct, tmp_path):
+    report = check(*with_rows(correct, tmp_path, {"type": "mode", "mode": "normal", "why": "a secret word"},
+                              {"type": "mode", "mode": "normal", "a sentence as a name": 1}))
+    assert report["faults"] == []
+    assert report["gaps"]["field_not_judged:mode.why"] == 1
+    assert report["gaps"]["field_not_judged:mode.(not a word)"] == 1
+    assert "secret word" not in json.dumps(report) and "a sentence" not in json.dumps(report)
+
+
+def test_every_silent_row_is_counted_under_a_rule(correct):
+    exceptions = check(*correct)["exceptions"]
+    rules = {name.split(":")[0] for name in exceptions if ":" in name}
+    assert rules <= quiet.RULES.keys() and {rule for rule, _ in quiet.SILENT.values()} == quiet.RULES.keys()
+
+
 def test_background_output(correct, tmp_path):
     """Output of a background command is a source outside the session folder, and must be reachable from its call."""
     transcript, _ = correct
@@ -1010,7 +1301,7 @@ def test_background_output(correct, tmp_path):
     changed = tmp_path / invented.PROJECT / transcript.name
     changed.write_bytes(changed.read_bytes().replace(b'"content": "Edited"}]}', b'"content": "Edited"}]}, '
                                                      b'"toolUseResult": {"backgroundTaskId": "b77"}', 1))
-    task = tmp_path / invented.PROJECT / invented.SESSION / "tasks/b77.output"
+    task = tmp_path / TASK
     task.parent.mkdir(parents=True)
     task.write_text("Printed in the background")
     (tmp_path / "out").mkdir()

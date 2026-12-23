@@ -14,13 +14,13 @@ from collections import defaultdict
 from pathlib import Path
 
 from rawsession import Session, Source
+from stated import COUNTERS, Stated
 
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "application/pdf": "pdf"}
-COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 SEGMENT = 2_000_000
 
 
-class Builder:
+class Builder(Stated):
     def __init__(self, transcript: Path, out: Path, redact=str, old: dict[str, dict[int, dict]] | None = None,
                  extra_files: list[Path] = ()):
         self.session, self.out, self.redact = Session([transcript], extra_files=extra_files), out, redact
@@ -46,6 +46,10 @@ class Builder:
             return {key: self.clean(item) for key, item in value.items()}
         return [self.clean(item) for item in value] if isinstance(value, list) else value
 
+    @staticmethod
+    def sha(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
     def store(self, data: bytes, extension: str) -> str:
         name = f"files/{hashlib.sha256(data).hexdigest()}.{extension}"
         (self.out / name).write_bytes(data)
@@ -69,7 +73,7 @@ class Builder:
     # Nodes of one file
 
     def thread(self, source: Source) -> str:
-        return f"a-{source.agent}" if source.agent else "main"
+        return "model-calls" if source.kind == "calls" else f"a-{source.agent}" if source.agent else "main"
 
     @staticmethod
     def branch(source: Source, position: int) -> str:
@@ -238,12 +242,13 @@ class Builder:
         for given in (shown, [{**b, "input": typed[b["id"]]} if b.get("id") in typed else b for b in shown]):
             self.holds[json.dumps(given)] = name + own
         usage = {key: message["usage"].get(key, 0) for key in COUNTERS}
+        asked = [source.requests[wanted].n] if (wanted := row.get("requestRef")) in source.requests else []
         if branch == "live":
             self.totals = {key: self.totals[key] + usage[key] for key in COUNTERS}
         self.nodes.append({
             "t": "step", "id": name + own, "turn": turn, "thread": self.thread(source), "at": row.get("timestamp"),
             "model": message["model"], "effort": row.get("effort"), "stop": message.get("stop_reason"),
-            "usage": usage, "branch": branch, "src": self.src(source, places),
+            "usage": usage, "branch": branch, "src": self.src(source, [*asked, *places]),
             "request": self.request(source, row.get("requestRef")), "blocks": blocks})
         if not source.agent and branch == "live" and message.get("stop_reason") == "end_turn":
             self.static += [f"<p>{html.escape(b['text'])}</p>" for b in blocks if b["t"] == "text"]
@@ -287,8 +292,11 @@ class Builder:
                 parts += self.sent_text(source, block["text"])
             elif name := self.holds.get(json.dumps(block)):
                 parts.append({"ref": name})
+            elif block["type"] == "tool_result":
+                parts += [{**part, "answers": f"c-{block['tool_use_id'][-8:]}", "error": bool(block.get("is_error"))}
+                          for part in self.body(block["content"])]
             elif block.get("thinking") != "":
-                parts += self.body(block["content"] if block["type"] == "tool_result" else [block])
+                parts += self.body([block])
         # A call holds its result and the text beside it, a turn all its texts, so each is named once.
         parts = [part for place, part in enumerate(parts) if part not in parts[:place]
                  or not part.get("ref", "").startswith(("c-", "t-"))]
@@ -331,7 +339,8 @@ class Builder:
         if details.get("runId"):
             shown["workflow"] = f"w-{details['runId']}"
         shown["ms"] = details.get("durationMs", details.get("totalDurationMs"))
-        shown["permission"] = (row.get("permissionDecision") or {}).get("decision")
+        shown["permission"] = {**(row.get("permissionDecision") or {}),
+                               **({"denial": row["toolDenialKind"]} if "toolDenialKind" in row else {})} or None
         body = self.body(answer.get("content"))
         body += [{"text": self.redact(b["text"])} for b in self.blocks(row) if b["type"] == "text"]
         shown["result"] = {"src": self.src(source, [p])[0], "error": bool(answer.get("is_error")),
@@ -341,8 +350,10 @@ class Builder:
 
     def saved(self, text: str, background: str | None) -> dict | None:
         spilled = text.startswith(('"<persisted-output>', '"Error: result (')) or "Binary content" in text
+        spilled |= text.startswith('"Monitor started')
         if "Command " in text and "/tasks/" in text:
             background = text.split("/tasks/")[1].split(".output")[0]
+            spilled = "Output is being written to" in text and text.startswith('"Command') and "." in text
         for source in self.session.sources.values():
             if spilled and "/tool-results/" in source.name and source.path.name in text \
                     or source.name.endswith(f"/tasks/{background}.output"):
@@ -373,10 +384,11 @@ class Builder:
             if source.kind == "calls":
                 for p in range(len(source.rows)):
                     row = self.session.row(source, p)
-                    if row["type"] == "user":
-                        self.notice(source, p, row, self.body(row["message"]["content"]))
-            elif source.name.endswith(f"/{source.run}.json"):
-                self.notice(source, 0, None, self.body(source.path.read_text()), "workflow run")
+                    self.notice(source, p, row, self.body(row["message"]["content"]) if row["type"] == "user" else
+                                [{"text": json.dumps(self.clean(row["attachment"]))}])
+            elif "/workflows/scripts/" in source.name:
+                self.notice(source, 0, None, self.body(source.path.read_text()), "workflow script")
+                self.nodes[-1]["thread"] = "files"
         self.write_record()
         self.write_page()
 
@@ -394,10 +406,11 @@ class Builder:
                     return {k: held(v) for k, v in value.items()}
                 return [held(v) for v in value] if isinstance(value, list) else value
 
-            put({"k": "header", "schema": 1, "session": "s", "project": "p", "capture": 1, "at": "", "open": False,
-                 "redaction": 1})
+            put({"k": "header", "schema": 1, "session": "s", "project": "p", "capture": 1, "open": False,
+                 "at": "2030-01-03T08:00:30Z", "redaction": 1})
             present = [source for source in self.session.sources.values() if source.old is None]
             names = [source.name for source in present] + [n for n in self.old if n not in self.session.sources]
+            self.states = {"present": len(present), **({"gone": gone} if (gone := len(names) - len(present)) else {})}
             for number, name in enumerate(names):
                 source = self.session.sources.get(name)
                 data = source.path.read_bytes()[: source.size] if source else b""
@@ -408,7 +421,7 @@ class Builder:
                     put({"k": "event", "s": number, "n": row.n + 1, "h": row.digest, "row": {}})
                 for n, row in self.old.get(name, {}).items():
                     put({"k": "event", "s": number, "n": n, "h": "0" * 32, "row": held(row), "old": True})
-            put({"k": "end", "events": 0, "values": 0, "redactions": {}})
+            put({"k": "end", "events": 0, "values": 0, "redactions": {"key": 3}})
 
     def write_page(self) -> None:
         threads: dict[str, list[dict]] = defaultdict(list)
@@ -416,8 +429,9 @@ class Builder:
             threads[node.get("thread", "")].append(node)
         with open(self.out / "detail.html", "w", encoding="utf-8", errors="replace") as page:
             digest = hashlib.sha256((self.out / "record.jsonl.gz").read_bytes()).hexdigest()
-            page.write(f"<!doctype html><meta name=record content={digest}><title>Invented</title><style>p{{}}</style>")
-            page.write("".join(f"<b>{value:,}</b>" for value in self.totals.values()))
+            index = self.index()
+            page.write(f"<!doctype html><meta name=record content={digest}>{self.head_part()}")
+            page.write(index_block(index))
             page.write("\n".join(self.static).encode("utf-8", "replace").decode() + self.agent_list())
             number = 0
             for nodes in threads.values():
@@ -433,9 +447,14 @@ class Builder:
     def agent_list(self) -> str:
         runs = defaultdict(list)
         for agent, source in self.session.agents.items():
-            runs[source.run].append(f"<li id='a-{agent}'>agent</li>")
-        return "".join(f"<ul id='w-{run}'>{''.join(items)}</ul>" if run else "".join(items)
+            runs[source.run].append(f"<li id='a-{agent}'>completed</li>")
+        return "".join(f"<ul id='w-{run}'>completed{''.join(items)}</ul>" if run else "".join(items)
                        for run, items in runs.items())
+
+
+def index_block(index: dict) -> str:
+    packed = base64.b64encode(gzip.compress(json.dumps(index).encode(), 1)).decode()
+    return f'<script type="application/gzip" id="index">{packed}</script>\n'
 
 
 def build(transcript: Path, out: Path, redact=str, old: dict | None = None, extra_files: list[Path] = ()) -> Builder:

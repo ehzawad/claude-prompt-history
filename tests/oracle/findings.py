@@ -7,14 +7,25 @@ from collections import Counter, defaultdict
 from rawsession import Source
 from textmatch import too_much
 
+# The fields of everything in a page, those that may be left out with a question mark.
 FIELDS = {
-    "turn": "t id thread origin at branch src body sent",
+    "turn": "t id thread origin at branch src body sent?",
     "step": "t id turn thread at model effort stop usage branch src request blocks",
     "notice": "t id thread kind at branch src body",
     "shape": "t id system tools",
-    "call": "t id tool_use_id tool input wire ms permission agent workflow result calls",
+    "words": "t text",
+    "call": "t id tool_use_id tool input wire ms permission agent workflow result calls?",
     "result": "src error body saved",
-    "request": "status why shape params added removed reset",
+    "saved": "file bytes complete",
+    "request": "status why? shape? params? added? removed? reset?",
+    "part:text": "text answers? error?",
+    "part:file": "file media bytes",
+    "part:ref": "ref",
+    "index": "about places directories",
+    "agent": "type description? parent? call? workflow? depth? fork? model? phase? recorded? runs",
+    "run": "call started ended outcome report reported notice",
+    "workflow": "status parent? calls started? ended? script? script_path? name? summary? task_id? arguments? phases? "
+                "logs? result? error? output? tokens? tool_calls? ms?",
 }
 
 
@@ -45,10 +56,18 @@ class Findings:
                 tally["prose"] += 1
                 self.fault("over-redaction", where, rule=rule, characters=len(text), words=len(text.split()))
 
-    def only_known_fields(self, kind: str, shown) -> None:
-        """A field the specification does not have may hold text that nothing here compares."""
-        for name in (shown or {}).keys() - set(FIELDS[kind].split()):
+    def check_fields(self, kind: str, shown: dict, where: str) -> None:
+        """A field nobody named may hold text that nothing here compares, and one that is gone says nothing."""
+        named = FIELDS[kind].split()
+        for name in shown.keys() - {name.rstrip("?") for name in named}:
             self.gaps[f"field_not_in_the_specification:{kind}.{name}"] += 1
+        for name in {name for name in named if not name.endswith("?")} - shown.keys():
+            self.fault("field-missing", where, field=f"{kind}.{name}")
+
+    def check_part(self, part: dict, where: str) -> None:
+        kind = next((name for name in ("text", "file", "ref") if name in part), None)
+        if kind:
+            self.check_fields(f"part:{kind}", part, where)
 
     def claim(self, source: Source, position: int, item: str, node_id: str) -> bool:
         key = (source.name, source.rows[position].first, item)

@@ -41,14 +41,15 @@ class Bodies(Placing):
         if not self.files[name]:
             return match[1] == expect[1] if expect else False
         path = self.output / name
-        if part.get("bytes") not in (None, path.stat().st_size):
+        if part.get("bytes", path.stat().st_size) != path.stat().st_size:
             self.fault("file-size", where, file=name)
         with open(path, "rb") as handle:
             start = handle.read(12)
         sniffed = next((media for magic, media in MAGIC.items() if start.startswith(magic)), None)
         if start[:4] == b"RIFF" and start[8:] == b"WEBP":
             sniffed = "image/webp"
-        if expect and part.get("media") not in (sniffed, expect[2]):
+        known = {sniffed, expect[2] if expect else None} - {None}
+        if "media" in part and known and part["media"] not in known:
             self.fault("file-type", where, file=name)
         return match[1] == expect[1] if expect else True
 
@@ -94,6 +95,8 @@ class Bodies(Placing):
         if isinstance(body, str) or len([p for p in body or [] if not isinstance(p, dict)]):
             self.fault(f"{what}-unreadable", where)
             return []
+        for part in parts:
+            self.check_part(part, where)
         at, extras = 0, []
         for number, item in enumerate(expected):
             found = next((i for i in range(at, len(parts)) if self.matches(parts[i], item, where)), None)

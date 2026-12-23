@@ -19,6 +19,9 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from quiet import rule_of
+from worked import Worked
+
 SENSITIVE_FILE = re.compile(
     r"(?:^|[/\s'\"=])(?:\.env(?!\.example)(?:\.[\w-]+)*|[\w.-]*\.(?:pem|key)|id_(?:rsa|dsa|ecdsa|ed25519)\w*"
     r"|credentials[\w.-]*|secrets?\.\w+|[\w.-]*\.(?:p12|pfx)|\.(?:netrc|npmrc|pypirc|pgpass|htpasswd))"
@@ -32,16 +35,6 @@ FETCHED = re.compile(r"\[Binary content [^\]\n]*saved to [^\]\n]*/tool-results/(
 # printed before that stands above it, and nothing but a line on the working directory below.
 WENT_ON = re.compile(r"^Command [^\n]*/tasks/([\w-]+)\.output[^\n]*(?:\nSession cwd remains [^\n]*)?\s*\Z", re.M)
 MONITOR = re.compile(r"\AMonitor started \(task ([\w-]+)")
-# Rows that need no notice: names, ids, numbers, and text that stands elsewhere. `silent.py` holds them to that.
-TOP_LEVEL_BOOKKEEPING = {
-    "agent-name", "ai-title", "api-request-route", "artifact-autoreact-ledger", "atis-latch", "bridge-session",
-    "cost-state", "custom-title", "data-flow-records", "derived-from", "file-history-delta",
-    "file-history-snapshot", "last-prompt", "mode", "permission-mode", "pr-link", "session-owner", "tools-used",
-}
-ATTACHMENTS_NEVER_SENT = {
-    "auto_mode", "command_permissions", "credential_org", "deferred_tools_record", "model_call", "prompt_snapshot",
-    "session_context", "thinking_drop",
-}
 # Fields of a message block that a reader has no use for.
 REQUEST_SKIP = {"cache_control", "caller", "data", "id", "is_error", "media_type", "role", "signature", "tool_use_id",
                 "type"}
@@ -98,6 +91,7 @@ class Source:
     shapes: dict[str, int] = field(default_factory=dict)
     outputs: set = field(default_factory=set)
     secrets: list = field(default_factory=list)
+    worked: Worked = field(default_factory=Worked)
     old: dict[int, object] | None = None
     size: int | None = None
     sha256: str = ""
@@ -262,7 +256,8 @@ def classify(row, note: Row, source: Source) -> None:
         note.origins, note.may_be_notice, note.reason = speaker(row, source.kind == "agent")
 
     if source.kind == "journal":
-        note.want, note.reason = "quiet", f"journal:{kind}"
+        note.type = f"journal/{kind}"
+        note.want, note.reason = ("quiet", rule_of(note.type)) if rule_of(note.type) else ("notice", "")
         if kind == "result" and row.get("result") is not None:
             note.want, note.ids, note.text = "journal", (row.get("agentId"),), output_key(row["result"])
     elif kind == "user":
@@ -287,22 +282,22 @@ def classify(row, note: Row, source: Source) -> None:
         elif name == "structured_output":
             note.want, note.ids = "answer", (attachment.get("toolUseID"),)
             note.text = output_key(attachment.get("data"))
-        elif row.get("rendered") or name not in ATTACHMENTS_NEVER_SENT:
+        elif row.get("rendered") or not rule_of(note.type):
             note.want = "notice" if leaves(row.get("rendered") or attachment, skip=("type",)) else "quiet"
             note.reason = "" if note.want == "notice" else f"attachment_without_text:{name}"
         else:
-            note.reason = f"attachment_never_sent:{name}"
+            note.reason = rule_of(note.type)
     elif kind == "system":
         note.type = f"system/{row.get('subtype')}"
         if isinstance(row.get("content"), str) and row["content"].lstrip().startswith(COMMAND_TAGS):
             turn()
-        elif row.get("content"):
+        elif row.get("content") or not rule_of(note.type):
             note.want = "notice"
         else:
-            note.reason = f"system_without_text:{row.get('subtype')}"
+            note.reason = rule_of(note.type)
     elif kind == "queue-operation":
         note.type = f"queue/{row.get('operation')}"
-        note.reason = "queue_row_without_text"
+        note.want, note.reason = ("quiet", rule_of(note.type)) if rule_of(note.type) else ("notice", "")
         if isinstance(row.get("content"), str):
             note.want, note.text = "queue", text_key(row["content"])
     elif kind in ("api-request", "api-request-shape", "api-request-blob"):
@@ -310,29 +305,38 @@ def classify(row, note: Row, source: Source) -> None:
         note.text = row.get("id") or row.get("shapeHash") or row.get("hash")
     elif kind == "call-started":
         note.want, note.ids = "started", (row.get("toolUseId"),)
-    elif isinstance(kind, str) and kind in TOP_LEVEL_BOOKKEEPING:
-        note.reason = f"bookkeeping:{kind}"
+    elif rule_of(note.type):
+        note.reason = rule_of(note.type)
     else:
         note.want = "notice"
 
 
-def collect(row: dict, source: Source) -> None:
-    """Facts that other files are checked against: what an agent returned, secrets, saved outputs."""
+def collect(row: dict, source: Source, position: int) -> None:
+    """Facts that other files and the page's own sums are checked against."""
     content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
+    # Other rows only repeat messages, some of them as they were sent.
+    worked = source.worked if row.get("type") in ("user", "assistant") else Worked()
     for block in as_blocks(content):
         kind = block.get("type")
         if kind == "text" and row.get("type") == "assistant":
             source.outputs.add(output_key(block.get("text")))
+            worked.said(position, "last text", str(block.get("text")))
+        elif kind == "text":
+            worked.prompted = position
         elif kind == "tool_use":
             given = block.get("input")
+            worked.called(block)
             source.outputs.add(output_key(given))
             if isinstance(given, dict) and isinstance(given.get("message"), str):
                 source.outputs.add(output_key(given["message"]))
+                if block.get("name") == "SubagentHandback":
+                    worked.said(position, "handback", given["message"])
             if any(SENSITIVE_FILE.search(leaf) for leaf in leaves(given) if len(leaf) < 4000):
                 source.secrets += leaves(given)
                 source.outputs.add(f"sensitive:{block.get('id')}")
         elif kind == "tool_result":
             text = plain(block.get("content"))
+            worked.answered(position, block, row, text)
             if f"sensitive:{block.get('tool_use_id')}" in source.outputs:
                 source.secrets.append(text)
 
@@ -464,7 +468,7 @@ def load(source: Source, elsewhere: list[tuple[str, Path]] = ()) -> Source:
             note.digest = hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()[:32]
             classify(row, note, source)
             if isinstance(row, dict):
-                collect(row, source)
+                collect(row, source, n)
                 if source.kind != "journal":
                     prompts.feed(n, row)
             source.rows.append(note)
@@ -639,7 +643,7 @@ class Session:
             note = Row(n, 0, str(row.get("type")) if isinstance(row, dict) else "unparsed")
             classify(row, note, source)
             if isinstance(row, dict):
-                collect(row, source)
+                collect(row, source, len(source.rows))
             note.branch = "old"
             source.rows.append(note)
         finish(source)

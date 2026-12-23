@@ -12,7 +12,7 @@ from rawsession import (
     REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
 )
 from requested import Requested
-from textmatch import hidden, hidden_in, scalars, unwrapped
+from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "other"}
@@ -25,7 +25,7 @@ class Nodes(Requested):
         if check is None:
             self.fault("node-type-unknown", node.get("id"), type=str(node.get("t")))
             return
-        self.only_known_fields(node["t"], node)
+        self.check_fields(node["t"], node, str(node.get("id")))
         check(node)
 
     def check_turn(self, node: dict) -> None:
@@ -120,6 +120,8 @@ class Nodes(Requested):
                 self.fault("unrelated-row", where, row=f"{s.name}:{p}")
             elif row.want == "step":
                 self.claim(s, p, "", where)
+        if request_id in source.requests and not any(s.rows and s.rows[p].want == "request" for s, p in rows):
+            self.gaps["request_not_named_as_a_source"] += 1
         self.in_thread(node, source)
         self.right_branch(node, source.rows[parts[0]])
         asked = source.requests[request_id].n if request_id in source.requests else parts[0]
@@ -159,16 +161,20 @@ class Nodes(Requested):
         if node.get("effort") not in efforts | {None}:
             self.fault("wrong-effort", where)
         elif node.get("effort") is None and efforts - {None}:
-            self.allowed["effort_not_shown"] += 1
+            self.fault("wrong-effort", where, why="missing")
         given = message.get("usage") or {}
         shown = node.get("usage")
         shown = shown if isinstance(shown, dict) else {}
+        for key in given.keys() - {*COUNTERS, *shown}:
+            self.gaps[f"usage_field_not_shown:{key}"] += given[key] is not None
         for key in {*COUNTERS, *shown}:
             if (shown.get(key) or 0) != (given.get(key) or 0) or (key in given and key not in shown):
                 known = key in given or key in COUNTERS
                 self.fault("wrong-usage", where, counter=key if known else "not in the source")
         if node.get("branch") == "live" and message["id"] not in self.counted:
             self.counted.add(message["id"])
+            # Claude Code writes some replies itself, without a request.
+            self.sent_status[(node.get("request") or {}).get("status")] += message.get("model") != "<synthetic>"
             self.totals.update({key: value for key in COUNTERS if isinstance(value := shown.get(key), int)})
 
     def check_unanswered(self, node: dict, rows: list, where: str) -> None:
@@ -181,6 +187,7 @@ class Nodes(Requested):
         if request.answered:
             self.fault("step-invented", where, why="the request was answered in another step")
         self.claim(source, position, "", where)
+        self.sent_status[(node.get("request") or {}).get("status")] += node.get("branch") == "live"
         self.in_thread(node, source)
         if node.get("blocks"):
             self.fault("block-invented", where, blocks=len(node["blocks"]))
@@ -206,10 +213,16 @@ class Nodes(Requested):
                     continue
                 wanted.append((kind, block, position, row))
         shown = [block for block in node.get("blocks") or [] if isinstance(block, dict)]
+        if len(shown) != len(node.get("blocks") or []):
+            self.fault("block-invented", where, kind="not an object")
+        for block in shown:
+            if block.get("t") in ("text", "note", "reasoning"):
+                self.check_fields("words", block, where)
         empty = [block for block in shown if block.get("t") in ("note", "reasoning") and not block.get("text")]
         if len(empty) > silent:
             self.fault("block-invented", where, kind="reasoning")
-        self.allowed["hidden_thinking_not_marked"] += max(0, silent - len(empty))
+        elif len(empty) < silent:
+            self.fault("hidden-thinking-missing", where, source=silent, page=len(empty))
         left = [block for block in shown if block not in empty and (block.get("t") != "text" or block.get("text"))]
         order = [id(block) for block in left]
         found, unmet = [], []
@@ -262,7 +275,7 @@ class Nodes(Requested):
 
     def check_call(self, node: dict, block: dict, item: tuple, source: Source) -> None:
         _, given, position, row = item
-        self.only_known_fields("call", block)
+        self.check_fields("call", block, str(block.get("id")))
         self.gaps["calls_inside_a_call_not_compared"] += len(block.get("calls") or [])
         call, where = given.get("id"), str(block.get("id"))
         self.check_id(where, "c-", source.rows[position], str(call), start=False)
@@ -321,13 +334,13 @@ class Nodes(Requested):
         elif stated:
             self.fault("duration-missing", where)
         decision = (answer or {}).get("permissionDecision")
+        decision = {**(decision if isinstance(decision, dict) else {}),
+                    **({"denial": answer["toolDenialKind"]} if (answer or {}).get("toolDenialKind") else {})}
         shown = block.get("permission")
-        recorded = shown not in (None, "", "not recorded")
-        if recorded and not isinstance(decision, dict):
+        if shown is not None and not decision:
             self.fault("permission-invented", where)
-        elif isinstance(decision, dict) and decision.get("decision") and \
-                str(decision["decision"]) not in json.dumps(shown):
-            self.fault("wrong-permission", where, shown=recorded)
+        elif decision and hidden_in(shown, decision) is None:
+            self.fault("wrong-permission", where, shown=shown is not None)
 
     def check_result(self, node: dict, block: dict, source: Source, call: str, answered: int | None,
                      answer: dict | None, where: str) -> None:
@@ -341,7 +354,7 @@ class Nodes(Requested):
         if not isinstance(shown, dict):
             self.fault("result-missing", where)
             return
-        self.only_known_fields("result", shown)
+        self.check_fields("result", shown, where)
         places = self.places(shown.get("src"), node.get("branch"), where)
         if not any(s is source and s.rows[p].want == "result" and call in s.rows[p].ids for s, p in places if s.rows):
             self.fault("result-of-another-call", where)
@@ -359,9 +372,10 @@ class Nodes(Requested):
         extras = self.check_body(shown.get("body"), expected, rows, where, "result")
         if beside and any(hidden(text, plain(beside)) is not None for text in extras):
             self.claim(source, answered, "beside", where)
-        self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where)
+        live = node.get("branch") == "live" and source.rows[answered].branch == "live"
+        self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, live)
 
-    def check_saved(self, saved, text: str, answer: dict, where: str) -> None:
+    def check_saved(self, saved, text: str, answer: dict, where: str, live: bool) -> None:
         details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
         kept, task = written_beside(text, details)
         names = [f"{folder}/tool-results/{kept}" for folder in self.session.folders if kept]
@@ -372,15 +386,22 @@ class Nodes(Requested):
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")
         saved = saved if isinstance(saved, dict) else {}
+        if saved:
+            self.check_fields("saved", saved, where)
         if side is None:
             if recorded & set(names):
                 self.gaps["saved_output_only_the_capture_saw"] += 1
             elif saved.get("complete") or saved.get("file"):
                 self.fault("saved-output", where, why="the result names no such file")
-            elif saved.get("bytes") is not None and saved["bytes"] not in scalars(answer):
+            elif saved.get("bytes") not in (None, details.get("persistedOutputSize")):
                 self.fault("saved-output", where, why="wrong size")
+            elif names and saved.get("complete") is not False:
+                self.fault("saved-output", where, why="does not say that the file is gone")
             elif names:
+                self.lost_outputs += live
                 self.allowed["saved_output_already_deleted" if kept else "background_output_not_kept"] += 1
+            elif saved:
+                self.fault("saved-output", where, why="the result names no such file")
             return
         self.shown["saved output"] += 1
         if not saved.get("complete") or not saved.get("file"):
@@ -401,6 +422,8 @@ class Nodes(Requested):
                 self.hide(spans, where)
         elif not any(s is side for s, _ in self.referenced(name) or []):
             self.fault("saved-output", where, why="points to something else")
+        elif saved.get("bytes") not in (len(data), len(clean("".join(self.bodies.get(name, []))).encode())):
+            self.fault("saved-output", where, why="wrong size")
         else:
             self.expected_side.setdefault(side.name, where)
 

@@ -108,6 +108,9 @@ class Placing(Findings):
         self.shapes: dict[str, dict] = {}
         self.bodies: dict[str, list[str]] = {}
         self.copies: dict[tuple, list[tuple[int, str]]] = defaultdict(list)
+        # Ids in the order the page holds them, a step together with its calls.
+        self.order: dict[str, list[list[str]]] = defaultdict(list)
+        self.call_named: dict[str, str] = {}
         threads_in: dict[int, set] = defaultdict(set)
         for segment, node in self.page.nodes():
             name, kind = str(node.get("id")), node.get("t")
@@ -125,8 +128,13 @@ class Placing(Findings):
                 threads_in[segment].add(node["thread"])
             if kind == "shape":
                 self.shapes[name] = node
+            order = self.order[str(node.get("thread") or f"{kind}s")]
+            order.append([name])
             for block in node.get("blocks") or [] if kind == "step" else []:
                 if isinstance(block, dict) and block.get("t") == "call":
+                    for shown in (block, *(block.get("calls") or [])):
+                        order[-1].append(str(shown.get("id")))
+                        self.call_named[str(shown.get("id"))] = shown.get("tool_use_id")
                     call_id = str(block.get("id"))
                     if call_id in self.nodes:
                         self.fault("id-used-twice", call_id)
@@ -146,6 +154,9 @@ class Placing(Findings):
         self.said: list[tuple[str, str, str]] = []
         self.saved_shown: set[str] = set()
         self.expected_side: dict[str, str] = {}
+        self.sent_status: Counter = Counter()
+        self.lost_outputs = self.queued_lost = 0
+        self.compared: set[str] = set()
 
     @staticmethod
     def pairs(src) -> list[tuple]:

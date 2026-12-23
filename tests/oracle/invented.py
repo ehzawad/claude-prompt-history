@@ -77,7 +77,8 @@ class Transcript:
         Transcript.minted += 1
         name = str(uuid.UUID(hashlib.md5(str(Transcript.minted).encode()).hexdigest()))
         row = {"parentUuid": parent or self.last, "type": kind, "uuid": name, "timestamp": self.now(),
-               "sessionId": SESSION, "isSidechain": bool(self.agent), "version": "9.9.9", **fields}
+               "sessionId": SESSION, "isSidechain": bool(self.agent), "version": "9.9.9", "cwd": "/invented/place",
+               "gitBranch": "main", **fields}
         if self.agent:
             row["agentId"] = self.agent
         self.lines.append(row)
@@ -232,7 +233,10 @@ def write_session(project: Path) -> Path:
     folder = project / SESSION
     main = Transcript()
     main.plain("mode", mode="normal")
+    main.plain("permission-mode", permissionMode="plan")
     main.plain("ai-title", aiTitle="Invented title")
+    main.plain("custom-title", customTitle="The title that was replaced")
+    main.plain("cost-state", totalCostUSD=0.5)
     main.typed(f"Please list the files, the key is {SECRET}")
     main.attach("environment", reminder("The folder is /invented/place"), snapshot={"platform": "none"})
     listing = main.call("Bash", {"command": f"ls --key={SECRET}", "description": "List"})
@@ -314,23 +318,14 @@ def write_session(project: Path) -> Path:
     fork_at = len(main.lines)
     main.result(launch["id"], "Started", toolUseResult={"status": "async_launched", "agentId": direct})
     main.result(split_off["id"], "Started too", toolUseResult={"status": "async_launched", "agentId": fork})
-    notice = "<task-notification><task-id>{}</task-id><result>{}</result></task-notification>"
-    main.queued("task-notification", notice.format(direct, "Seven files"), "task-notification")
-    main.reply(text("The agent counted seven."))
-    main.user(notice.format(fork, "Done alone"), origin={"kind": "task-notification"}, promptSource="system")
-    main.reply(text("Both agents are done."))
-    main.user(notice.format("b9", "A shell ended"), origin={"kind": "task-notification"}, queueTranscriptOnly=True)
-    main.plain("queue-operation", operation="enqueue", timestamp=main.now(), content="Never delivered to anyone")
-
     child = Transcript(direct)
     child.user("Count the files")
     deeper = child.call("Agent", {"description": "Deeper", "prompt": "Look deeper"})
     child.reply(deeper, stop="tool_use")
-    child.result(deeper["id"], "Three deeper", toolUseResult={"status": "completed", "agentId": nested,
-                                                              "totalDurationMs": 800})
+    child.result(deeper["id"], "Three deeper", toolUseResult={
+        "status": "completed", "agentId": nested, "totalDurationMs": 800, "content": [text("Three deeper")]})
     child.queued("coordinator", "Please hurry", isMeta=True)
     child.reply(text("Seven files"))
-    child.write(folder / f"subagents/agent-{direct}.jsonl")
     grandchild = Transcript(nested)
     grandchild.user("Look deeper")
     grandchild.reply(text("Three deeper"))
@@ -345,15 +340,37 @@ def write_session(project: Path) -> Path:
     forked.result(split_off["id"], "You are the fork")
     forked.reply(text("Done alone"))
     forked.write(folder / f"subagents/agent-{fork}.jsonl")
+    notice = ("<task-notification><task-id>{}</task-id><status>completed</status><result>{}</result>"
+              "</task-notification>")
+    main.queued("task-notification", notice.format(direct, "Seven files"), "task-notification")
+    main.reply(text("The agent counted seven."))
+    main.user(notice.format(fork, "Done alone"), origin={"kind": "task-notification"}, promptSource="system")
+    main.reply(text("Both agents are done."))
+    main.user(notice.format("b9", "A shell ended"), origin={"kind": "task-notification"}, queueTranscriptOnly=True)
+    main.plain("queue-operation", operation="enqueue", timestamp=main.now(), content="Never delivered to anyone")
+
     write_meta(folder / "subagents", direct, toolUseId=launch["id"], description="Count")
     write_meta(folder / "subagents", nested, toolUseId=deeper["id"], parentAgentId=direct, description="Deeper")
     write_meta(folder / "subagents", fork, toolUseId=split_off["id"], isFork=True, description="Fork")
+
+    again = main.call("SendMessage", {"to": direct, "message": "Count them again"})
+    main.typed("Let the first agent count again")
+    main.reply(again, stop="tool_use")
+    child.user("Count them again", origin={"kind": "coordinator"}, isMeta=True)
+    main.result(again["id"], "It counts again", toolUseResult={"success": True, "resumedAgentId": direct})
+    child.reply(text("Eight files now"))
+    child.write(folder / f"subagents/agent-{direct}.jsonl")
+    main.user(notice.format(direct, "Eight files now"), origin={"kind": "task-notification"}, promptSource="system")
+    main.reply(text("It counted eight."))
+    write_and_ship(main)
 
     run, others = "wf_12345678-abc", ("a4444444444444444", "a5555555555555555")
     flow = main.call("Workflow", {"name": "invented-flow"})
     main.typed("Run the workflow")
     main.reply(flow, stop="tool_use")
-    main.result(flow["id"], "Launched", toolUseResult={"status": "async_launched", "runId": run})
+    main.result(flow["id"], "Launched", toolUseResult={
+        "status": "async_launched", "runId": run, "taskId": "w77", "workflowName": "invented-flow",
+        "summary": "Two parts", "scriptPath": "/invented/script.js"})
     main.reply(text("It runs."))
     journal = Transcript()
     journal.lines.append({"type": "launched", "inputSha256": "0" * 64})
@@ -365,16 +382,22 @@ def write_session(project: Path) -> Path:
         worker.attach("structured_output", None, data=answer["input"], toolUseID=answer["id"])
         worker.result(answer["id"], "Structured output provided")
         worker.write(folder / f"subagents/workflows/{run}/agent-{agent}.jsonl")
-        write_meta(folder / f"subagents/workflows/{run}", agent, description=f"part-{number}")
+        write_meta(folder / f"subagents/workflows/{run}", agent, description=f"part-{number}", workflowPhase="Work")
         journal.lines.append({"type": "started", "key": f"k{number}", "agentId": agent})
         returned = {"answer": number, "why": f"Because <\\part {number}> says so"}
         journal.lines.append({"type": "result", "key": f"k{number}", "agentId": agent, "result": returned})
     journal.write(folder / f"subagents/workflows/{run}/journal.jsonl")
-    (folder / "workflows").mkdir()
+    script = "return await agent('Part of the work')"
+    (folder / "workflows/scripts").mkdir(parents=True)
+    (folder / f"workflows/scripts/invented-flow-{run}.js").write_text(script)
     (folder / f"workflows/{run}.json").write_text(json.dumps({
-        "runId": run, "status": "completed", "result": {"found": "The workflow found one invented thing"},
-        "script": "return await agent('Part of the work')", "logs": ["The first part took a while"],
-        "workflowProgress": [{"agentId": others[0], "promptPreview": "Part 0 of the wo\u2026"}]}))
+        "runId": run, "taskId": "w77", "status": "completed", "workflowName": "invented-flow", "summary": "Two parts",
+        "startTime": round(START.timestamp() * 1000) + 5, "timestamp": main.now(), "durationMs": 4321,
+        "script": script, "scriptPath": "/invented/script.js", "args": {"parts": 2}, "phases": [{"title": "Work"}],
+        "totalTokens": 77, "totalToolCalls": 2, "agentCount": 2, "defaultModel": "model-one", "error": "",
+        "result": {"found": "The workflow found one invented thing"}, "logs": ["The first part took a while"],
+        "workflowProgress": [{"agentId": others[0], "promptPreview": "Part 0 of the wo\u2026",
+                              "startedAt": round(START.timestamp() * 1000) + 9}]}))
 
     kept = [line for line in main.lines if line.get("uuid")][-1]
     boundary = main.row("system", subtype="compact_boundary", content="Conversation compacted")
@@ -393,15 +416,57 @@ def write_session(project: Path) -> Path:
     main.user("A colleague says hello", origin={"kind": "peer"}, isMeta=True)
     main.ask()
     failed = main.reply(text("API Error: overloaded"), stop="stop_sequence", ask=False, usage=0)[0]
-    failed["message"]["model"] = "<synthetic>"
+    failed["message"].update(model="<synthetic>", usage=dict.fromkeys(failed["message"]["usage"], 0))
+    main.plain("custom-title", customTitle="The title that stayed")
+    main.plain("pr-link", prNumber=5, prUrl="https://example.invalid/pull/5", prRepository="invented/place")
+    main.plain("cost-state", totalCostUSD=1234.5)
+    summary = Transcript("model-calls")
+    summary.row("attachment", attachment={
+        "type": "model_call", "source": "compact", "sent": {"model": "model-one", "max_tokens": 900},
+        "came": {"usage": {"input_tokens": 1, "output_tokens": 3001, "cache_creation_input_tokens": 0,
+                           "cache_read_input_tokens": 4001, "output_tokens_details": {"thinking_tokens": 12}}}})
+    summary.write(folder / "subagents/model-calls/calls.jsonl.record")
     main.lines += [b"null", b"[1, 2]", b'{"type":"user","message":{"role":"user","content":"cut o\xff']
     transcript = project / f"{SESSION}.jsonl"
     main.write(transcript)
     return transcript
 
 
+def write_and_ship(main: Transcript) -> None:
+    """Calls the facts of a page add up: files, commits, a push, a test run, and an output that is gone."""
+    creating = main.call("Write", {"file_path": "/invented/new", "content": "one\ntwo\nthree"})
+    editing = main.call("Edit", {"file_path": "/invented/new", "old_string": "two", "new_string": "2"})
+    shell = main.call("Bash", {"command": "sed -i s/a/b/ other && rm old"})
+    main.typed("Write it, try it and send it")
+    main.reply(creating, editing, shell, stop="tool_use")
+    main.result(creating["id"], "File created successfully at: /invented/new",
+                toolUseResult={"type": "create", "filePath": "/invented/new", "structuredPatch": []})
+    main.result(editing["id"], "The file has been updated", toolUseResult={
+        "filePath": "/invented/new", "structuredPatch": [{"lines": [" one", "-two", "+2", " three"]}]})
+    main.result(shell["id"], "", toolUseResult={"stdout": "", "stderr": "", "bashEditDiff": {
+        "files": [{"filePath": "/invented/other", "hunks": [{"lines": ["-a", "+b"]}]}],
+        "changedFiles": ["/invented/other"], "deletedFiles": ["/invented/old"]}})
+    trying = main.call("Bash", {"command": "pytest -q"})
+    noting = main.call("Bash", {"command": 'git add . && git commit -m "Say two as a number"'})
+    sending = main.call("Bash", {"command": "git push origin main"})
+    denied = main.call("Bash", {"command": "rm -r everything"})
+    lost = main.call("Bash", {"command": "sleep 9", "run_in_background": True})
+    watched = main.call("Monitor", {"command": "tail -f log"})
+    main.reply(trying, noting, sending, denied, lost, watched, stop="tool_use")
+    main.result(trying["id"], "....\n4 passed in 0.1s")
+    main.result(noting["id"], "[main abc1234] Say two as a number\n 1 file changed")
+    main.result(sending["id"], "To example.invalid\n   1..2  main -> main")
+    main.result(denied["id"], "The user said no", error=True, toolDenialKind="user-rejected")
+    main.lines[-1]["permissionDecision"] = {"decision": "reject", "source": "user"}
+    main.result(lost["id"], "Command running in background with ID: b55. Output is being written to: "
+                            "/tmp/x/tasks/b55.output. Wait.", toolUseResult={"backgroundTaskId": "b55"})
+    main.result(watched["id"], "Monitor started (task b56, timeout 300000ms). Wait for its events.")
+    main.reply(text("All of it is done."))
+
+
 def write_meta(folder: Path, agent: str, **fields) -> None:
-    (folder / f"agent-{agent}.meta.json").write_text(json.dumps({"agentType": "invented", "spawnDepth": 1, **fields}))
+    (folder / f"agent-{agent}.meta.json").write_text(json.dumps({
+        "agentType": "invented", "spawnDepth": 1, "model": "model-one", **fields}))
 
 
 def old_rows() -> dict[str, dict[int, dict]]:

@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from bodies import FILE_REFERENCE  # noqa: E402
 from findings import as_text  # noqa: E402
 from nodes import COUNTERS  # noqa: E402
+from quiet import rule_of  # noqa: E402
 from rawsession import Row, Source, as_blocks, plain, prompt_of  # noqa: E402
 from silent import Silent  # noqa: E402
 
@@ -39,6 +40,8 @@ class Oracle(Silent):
         for given in self.lists:
             self.check_added(*given)
         self.expected: Counter = Counter()
+        self.count_source()
+        self.check_about()
         live: dict[str, dict] = {}
         for source in list(self.session.sources.values()):
             if source.kind == "side":
@@ -63,7 +66,9 @@ class Oracle(Silent):
                 self.fault("saved-output", where, why="no node holds the text it points to")
         self.finish_queue()
         self.check_silent()
-        self.finish_static(totals)
+        self.check_fields_of_files()
+        self.finish_static()
+        self.check_facts(totals)
 
     def missing(self, source: Source, position: int, code: str) -> None:
         self.fault(code, (source, position + 1 if source.old is None else source.rows[position].n),
@@ -114,11 +119,13 @@ class Oracle(Silent):
         if "/tool-results/" in source.name or source.name.startswith("tmp/"):
             self.fault("saved-file-missing", source.name)
         elif name.endswith(".meta.json"):
-            self.allowed["agent_meta_file"] += 1
-        elif source.run and name.endswith(".json"):
-            self.allowed["workflow_run_file"] += 1
+            self.allowed[rule_of("file/agent")] += 1
+        elif source.name in self.stated:
+            self.allowed[rule_of("file/workflow")] += 1
+        elif rule := rule_of(f"file/{name}"):
+            self.allowed[rule] += 1
         else:
-            self.allowed[f"side_file:{name if name in ('custom-title.json', 'precompact.json') else 'other'}"] += 1
+            self.fault("file-not-shown", source.name)
 
     def finish_queue(self) -> None:
         """Text that waited in the queue is shown where it was delivered; what never arrived needs its own notice."""
@@ -130,9 +137,11 @@ class Oracle(Silent):
             for text, rows in waiting.items():
                 entries = max(rows.values(), key=len)
                 lost = len(entries) - self.session.delivered[text]
+                self.queued_lost += max(lost, 0)
                 everything = [p for positions in rows.values() for p in positions]
                 shown = {self.claims[key] for p in everything if (key := (source.name, p, "")) in self.claims}
                 if lost > len(shown) and self.is_inside_a_turn(source, entries[0]):
+                    self.queued_lost -= lost - len(shown)
                     self.allowed["queued_text_inside_a_longer_prompt"] += 1
                 elif lost > len(shown):
                     self.missing(source, entries[0], "queued-prompt-missing")
@@ -152,7 +161,7 @@ class Oracle(Silent):
 
     # The part of the page that needs no script
 
-    def finish_static(self, totals: Counter) -> None:
+    def finish_static(self) -> None:
         static = self.page.static
         text, cursor = static.text(), Counter()
         attributes = " ".join(static.attributes)
@@ -178,10 +187,6 @@ class Oracle(Silent):
         for run in self.session.runs:
             if run not in text and run not in attributes:
                 self.fault("static-workflow-missing", run)
-        numbers = static.numbers()
-        for key in COUNTERS:
-            if totals[key] and totals[key] not in numbers:
-                self.fault("static-total-missing", "facts", counter=key, source=totals[key])
         for name in FILE_REFERENCE.finditer(text + " " + attributes):
             self.check_file({"file": name[0]}, "static part")
         if self.record and not self.page.contains(self.record_digest()):
