@@ -75,7 +75,7 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
     found: dict[str, list[SourceFile]] = defaultdict(list)
     beside: dict[str, list[SourceFile]] = defaultdict(list)
     for project in _entries(root / "projects"):
-        if not project.is_dir(follow_symlinks=False) or paths.CALL_DIR_PREFIX in project.name:
+        if not project.is_dir(follow_symlinks=False) or paths.CALL_PROJECT.fullmatch(project.name):
             continue
         for entry in _entries(project.path):
             if only is None or entry.name.lower().startswith(only.lower()):

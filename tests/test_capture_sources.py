@@ -126,8 +126,11 @@ def test_a_file_swapped_after_the_inventory_is_refused(home, tmp_path):
 
 
 def test_transcripts_of_chronicles_own_calls_are_left_out(home):
-    sessions.small(home, project=f"-private-tmp-{paths.CALL_DIR_PREFIX}ab12")
+    sessions.small(home, project="-private-tmp-chronicle-call-a1b-c2d3-tmp")  # as it is called, see test_claude_cli.py
     assert found(home) == []
+    for project in ("-work-chronicle-call-recorder", "-work-chronicle-call-a1b-c2d3-tmp-notes", "-work-chronicle-call-tmp"):
+        sessions.small(home, project=project)
+    assert len(found(home)) == 3
 
 
 def test_the_fingerprint_follows_every_file(home):

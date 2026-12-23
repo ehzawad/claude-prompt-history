@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import claude_cli
+from chronicle import claude_cli, paths
 from chronicle.claude_cli import Outcome, call_claude, schema_problem
 from tests.support.fake_claude import MODEL, RESETS_IN, FakeClaude
 
@@ -178,7 +179,7 @@ def test_how_claude_is_started(fake, monkeypatch):
         assert args[args.index(flag) + 1] == value
     assert {"--no-session-persistence", "--verbose"} <= set(args)
     assert seen["prompt"] == "Read @/etc/hosts\n"
-    assert seen["files"] == [] and os.path.basename(seen["cwd"]).startswith("chronicle-call-")
+    assert seen["files"] == [] and paths.CALL_PROJECT.fullmatch(re.sub("[^a-zA-Z0-9]", "-", seen["cwd"]))
     assert not os.path.exists(seen["cwd"])
     assert env["CLAUDE_CODE_DISABLE_ATTACHMENTS"] == "1"
     assert env["https_proxy"] == env["CLAUDE_CONFIG_DIR"] == env["LC_ALL"] == "passed-on"
@@ -292,7 +293,7 @@ def test_a_finished_answer_does_not_wait_for_the_process(fake, monkeypatch):
 
 SCRIPT = """
 import sys
-from chronicle import claude_cli
+from chronicle import claude_cli, paths
 result = claude_cli.call_claude("Summarize.", {"type": "object"}, model="sonnet", effort="low")
 print(result.outcome, claude_cli.stopping(), flush=True)
 """

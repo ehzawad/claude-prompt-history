@@ -19,9 +19,10 @@ SUMMARY_NAME = "summary.md"
 SUMMARY_DATA_NAME = "summary.json"
 FILES_NAME = "files"
 
-# Working directories of Chronicle's own `claude -p` calls start with this, so
-# a transcript left behind by one of them is recognisable by its project name.
-CALL_DIR_PREFIX = "chronicle-call-"
+# Around the random part of the working directories of Chronicle's own `claude -p` calls. A transcript
+# left behind by one of them is recognisable by its project name, which no folder of a user has by chance.
+CALL_DIR_PREFIX, CALL_DIR_SUFFIX = "chronicle-call-", ".tmp"
+CALL_PROJECT = re.compile(rf".*-{CALL_DIR_PREFIX}[a-z0-9-]{{8}}-tmp")
 
 
 def is_session_id(text: str) -> bool:

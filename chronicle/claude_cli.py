@@ -178,7 +178,8 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
 
 def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: float, api_key_billing: bool) -> Result:
     # Files rather than pipes: nothing can block, whatever the child leaves running.
-    with tempfile.TemporaryDirectory(prefix=paths.CALL_DIR_PREFIX, ignore_cleanup_errors=True) as directory, \
+    with tempfile.TemporaryDirectory(prefix=paths.CALL_DIR_PREFIX, suffix=paths.CALL_DIR_SUFFIX,
+                                     ignore_cleanup_errors=True) as directory, \
          tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         stdin.write(prompt.encode("utf-8", "replace"))
         stdin.seek(0)
