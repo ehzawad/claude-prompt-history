@@ -1,0 +1,351 @@
+"""The derived model: a record as threads of turns, steps and notices, with its agents and workflows.
+
+`derive` is a pure function of the record. Nodes are plain JSON values:
+
+    turn    t id thread origin at branch src body
+    step    t id turn thread at model effort stop usage branch src request blocks
+    notice  t id thread kind at branch src body
+    shape   t id system tools
+
+`src` is a list of [source path, row], rows counted from 1. `branch` is live, rewound,
+old (no longer in its source) or inherited (a copy of another thread's row). A step
+without usage, stop reason and blocks is a request that got no answer.
+
+    request  status shape params added removed reset [why]
+    block    {"t": "text" | "note" | "reasoning", "text"} or a call
+    call     t id tool_use_id tool input wire ms permission agent workflow result [calls]
+    result   src error body saved
+    saved    file bytes complete
+
+`saved.file` is "files/..." or the id of the notice that holds the text, `calls` are those
+that the code of a REPL call made, and None stands for what the transcript does not say.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from . import agents as links
+from .agents import Agent, Workflow
+from .bodies import blocks, body, dig, dump, fields, iso, plain, seconds, string
+from .record import Event, File, Record
+from .speaker import as_typed
+from .transcript import Shared, Transcript
+
+MAIN, FILES, MODEL_CALLS = "main", "files", "model-calls"
+
+_AGENT_FILE = re.compile(r"/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$")
+_RUN_FOLDER = re.compile(r"/(wf_[^/]+?)(?:/|\.json$)")
+_SAVED_NAME = re.compile(r"/((?:tool-results|tasks)/.+)$")
+_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+_FILE_KINDS = {"tool-result": "saved output", "task-output": "background output",
+               "workflow-script": "workflow script", "precompact": "prepared summary"}
+
+
+@dataclass
+class Thread:
+    id: str  # "main", an agent's id, "model-calls" (Claude Code's own requests) or "files" (what nothing refers to)
+    nodes: list[dict]
+
+
+@dataclass
+class State:
+    """What Claude Code noted about the session as a whole."""
+    title: str | None = None
+    started: str | None = None
+    ended: str | None = None
+    directories: list[str] = field(default_factory=list)
+    branches: list[str] = field(default_factory=list)
+    versions: list[str] = field(default_factory=list)
+    cost: dict = field(default_factory=dict)  # Claude Code's own estimate
+    pull_requests: list[dict] = field(default_factory=list)
+    worked_ms: int = 0
+    model_calls: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class Session:
+    id: str
+    project: str
+    capture: int
+    captured_at: str | None
+    open: bool  # its files were still changing
+    threads: list[Thread]
+    agents: list[Agent]
+    workflows: list[Workflow]
+    shapes: list[dict]
+    state: State
+    details: dict[str, dict]  # call id -> Claude Code's own structured result
+    rows: dict[str, int]  # what became of the record's rows, one count for each
+    proofs: dict[str, int]
+    redactions: dict[str, int]
+    sources: list[dict]
+
+    @property
+    def nodes(self) -> Iterator[dict]:
+        return (node for thread in self.threads for node in thread.nodes)
+
+    @property
+    def unlinked(self) -> list[str]:
+        """Agents and workflows that no call is known to have started."""
+        return [one.id for one in self.agents if not one.call] + [one.id for one in self.workflows if not one.calls]
+
+
+def every_call(node: dict) -> Iterator[dict]:
+    """The calls of a step (no other node has any), with those that the code of a REPL call made."""
+    for block in node.get("blocks", ()):
+        if block["t"] == "call":
+            yield block
+            yield from every_call({"blocks": block.get("calls", ())})
+
+
+def derive(record: Record) -> Session:
+    events: dict[int, list[Event]] = defaultdict(list)
+    for event in record.events:
+        events[event.source].append(event)
+    kinds: dict[str, list[int]] = defaultdict(list)
+    saved = {}
+    for index, line in enumerate(record.sources):
+        kinds[line["kind"]].append(index)
+        name = _SAVED_NAME.search(line["path"])
+        if name and events[index] and line["kind"] in ("tool-result", "task-output"):
+            saved[name[1]] = index
+    shared = Shared(record, events, _undelivered(record, events), saved)
+    files = _files(record, events, kinds, shared.rows)
+    transcripts = _transcripts(record, events, kinds, files, shared)
+    _join_strays(transcripts)
+
+    agents, workflows = links.link(transcripts, files)
+    threads = [Thread(MAIN, _in_order(transcripts.pop(MAIN, [])))]
+    own = transcripts.pop(MODEL_CALLS, [])
+    threads += [Thread(agent.id, _in_order(transcripts[agent.id])) for agent in agents if agent.recorded]
+    threads += [Thread(MODEL_CALLS, _in_order(own)), Thread(FILES, _other_files(record, events, kinds, shared))]
+    scripts = {node["src"][0][0].rsplit("/", 1)[-1]: node for node in threads[-1].nodes
+               if node["kind"] == _FILE_KINDS["workflow-script"]}
+    for flow in workflows:
+        flow.script = scripts.get(string(flow.script_path).rsplit("/", 1)[-1])
+
+    threads[1:] = [thread for thread in threads[1:] if thread.nodes]
+    header = record.header
+    session = Session(
+        string(header.get("session")), string(header.get("project")), header.get("capture", 0), header.get("at"),
+        bool(header.get("open")), threads, agents, workflows,
+        list(shared.shapes.values()), _state(record, events, kinds), {}, dict(sorted(shared.rows.items())),
+        dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources)
+    everything = [one for group in (*transcripts.values(), own) for one in group] + shared.mains
+    session.state.worked_ms = sum(one.worked_ms for one in shared.mains)
+    session.state.model_calls = [call for one in everything for call in one.model_calls]
+    _name_nodes(session)
+    _resolve(session, shared)
+    session.details = {call.block["id"]: call.details for one in everything for calls in one.calls.values()
+                       for call in calls if call.details}
+    return session
+
+
+# --- Reading the sources ---
+
+def _files(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]], rows: Counter) -> links.Files:
+    files = links.Files(seconds(record.header.get("at")))
+    for kind in ("agent", "workflow-agent", "agent-meta", "workflow-run", "journal"):
+        for index in kinds[kind]:
+            path = record.sources[index]["path"]
+            agent, run = _AGENT_FILE.search(path), _RUN_FOLDER.search(path)
+            if agent and run:
+                files.run_of[agent[1]] = run[1]
+            if kind in ("agent-meta", "workflow-run", "journal"):
+                rows[kind] += len(events[index])
+            if kind == "agent-meta" and agent and events[index]:
+                files.metas[agent[1]] = fields(events[index][-1].row)
+            elif kind == "workflow-run" and run and events[index]:
+                files.runs[run[1]] = fields(events[index][-1].row)
+            elif kind == "journal" and run:
+                for row in (event.row for event in events[index] if isinstance(event.row, dict)):
+                    if name := string(row.get("agentId")):
+                        files.run_of.setdefault(name, run[1])
+                        files.journals.setdefault(name, {})[string(row.get("type"))] = row
+    return files
+
+
+def _transcripts(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]], files: links.Files,
+                 shared: Shared) -> dict[str, list[Transcript]]:
+    """Every transcript by thread. One that others copied rows from is read before them."""
+    made: dict[str, list[Transcript]] = {MAIN: []}
+    for index in sorted(kinds["main"], key=lambda index: _last_time(events[index]), reverse=True):
+        made[MAIN].append(Transcript(shared, index, MAIN))
+
+    def depth(index: int) -> int:
+        deep = files.metas.get(_AGENT_FILE.search(record.sources[index]["path"])[1], {}).get("spawnDepth")
+        return deep if isinstance(deep, int) else 1
+
+    for index in sorted((*kinds["agent"], *kinds["workflow-agent"]), key=depth):
+        thread = f"a-{_AGENT_FILE.search(record.sources[index]['path'])[1]}"
+        made.setdefault(thread, []).append(Transcript(shared, index, thread))
+    for index in kinds["model-calls"]:
+        made.setdefault(MODEL_CALLS, []).append(Transcript(shared, index, MODEL_CALLS))
+    for index in (*kinds["orphaned"], *kinds["superseded"]):
+        made[MAIN].append(Transcript(shared, index, MAIN, set_aside=True))
+    shared.mains = made[MAIN]
+    return made
+
+
+def _last_time(events: list[Event]) -> float:
+    return max((seconds(dig(event.row, "timestamp")) or 0 for event in events), default=0)
+
+
+def _in_order(transcripts: list[Transcript]) -> list[dict]:
+    """The nodes of a thread; several files stand in the order they began to differ."""
+    ordered = sorted(transcripts, key=lambda one: min(one.times, default=float("inf")))
+    return [node for one in ordered for node in one.nodes]
+
+
+def _join_strays(transcripts: dict[str, list[Transcript]]) -> None:
+    """Give results to calls that another file holds: of the same thread, or named by the result's row."""
+    for group in transcripts.values():
+        for one in group:
+            for notice, event, block in one.strays:
+                maker = event.row.get("sourceToolAssistantUUID")
+                near = [(other, call) for other in group if other is not one and (call := other.call_for(event, block))]
+                far = [(other, call) for others in transcripts.values() for other in others
+                       if (call := other.call_for(event, block)) and call.uuid == maker]
+                if found := next(iter(near or far), None):
+                    one.take(found[1], event, block, notice)
+
+
+def _undelivered(record: Record, events: dict[int, list[Event]]) -> set[tuple[int, int]]:
+    """Queue rows whose text never became a turn. Their number is known, not which of equal texts they are."""
+    waiting: dict[str, dict[str, list[tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+    delivered: Counter = Counter()
+    said: list[str] = []
+    seen: set[str] = set()
+    for source, rows in events.items():
+        for position, event in enumerate(rows):
+            row = event.row
+            kind = dig(row, "type")
+            name = string(dig(row, "uuid")) or event.h
+            if name in seen:
+                continue
+            if kind == "queue-operation" and (text := plain(row.get("content")).strip()):
+                seen.add(name)
+                waiting[text][string(row.get("operation"))].append((source, position))
+            elif kind == "user" or dig(row, "attachment", "type") == "queued_command":
+                seen.add(name)
+                content = dig(row, "message", "content") if kind == "user" else row["attachment"].get("prompt")
+                if any(block.get("type") == "tool_result" for block in blocks(content)):
+                    continue
+                for text in {plain(content).strip(), as_typed(content)} - {None}:
+                    delivered[text] += 1
+                    said.append(f"\n{text}\n")
+    lost = set()
+    for text, places in waiting.items():
+        entries, line = max(places.values(), key=len), f"\n{text}\n"
+        if len(entries) > delivered[text] and not any(line in longer and line != longer for longer in said):
+            lost.update(entries[delivered[text]:])
+    return lost
+
+
+def _other_files(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]],
+                 shared: Shared) -> list[dict]:
+    """Files that no node shows yet."""
+    known = {"main", "agent", "workflow-agent", "model-calls", "orphaned", "superseded", "agent-meta", "workflow-run",
+             "journal", "title"}
+    shared.rows["title"] += sum(len(events[index]) for index in kinds["title"])
+    nodes = []
+    for kind, indexes in kinds.items():
+        for index in indexes if kind not in known else ():
+            shared.rows["file"] += len(events[index])
+            # The newest version of a file stands last; a linked output is already shown beside its call.
+            for event in events[index][:-1] if index in shared.outputs else events[index]:
+                row = event.row
+                parts = [{"text": dump(row)}] if isinstance(row, dict) else body(row) if isinstance(row, str) \
+                    else [{"file": row.name, "media": row.media, "bytes": row.bytes}]
+                nodes.append({"t": "notice", "id": event.h, "thread": FILES, "kind": _FILE_KINDS.get(kind, "file"),
+                              "at": None, "branch": "old" if event.old else "live",
+                              "src": [[record.sources[index]["path"], event.n]], "body": parts})
+    return nodes
+
+
+def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]]) -> State:
+    state, last, times = State(), {}, []
+    seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}}
+    pulls: dict[str, dict] = {}
+    for index in kinds["main"]:
+        for row in (event.row for event in events[index] if isinstance(event.row, dict)):
+            if at := seconds(row.get("timestamp")):
+                times.append(at)
+            for name, values in seen.items():
+                if string(row.get(name)):
+                    values[row[name]] = None
+            kind = row.get("type")
+            if kind in ("custom-title", "ai-title", "cost-state"):
+                last[kind] = row
+            elif kind == "pr-link" and string(row.get("prUrl")):
+                pulls[row["prUrl"]] = {"url": row["prUrl"], "number": row.get("prNumber"),
+                                       "repository": row.get("prRepository"), "at": row.get("timestamp")}
+    for source in (index for kind in ("agent", "workflow-agent") for index in kinds[kind]):
+        times += [at for event in events[source] if (at := seconds(dig(event.row, "timestamp")))]
+    named = [string(dig(event.row, "customTitle")) for index in kinds["title"] for event in events[index]]
+    state.title = next(filter(None, (*reversed(named), string(dig(last.get("custom-title"), "customTitle")),
+                                     string(dig(last.get("ai-title"), "aiTitle")))), None)
+    state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
+    state.directories, state.branches, state.versions = (list(values) for values in seen.values())
+    state.cost = fields(last.get("cost-state"))
+    state.pull_requests = list(pulls.values())
+    return state
+
+
+# --- Ids ---
+
+def _name_nodes(session: Session) -> None:
+    """Short ids that stay the same when the session grows: the oldest of two that collide keeps the short one."""
+    entries = []
+    for node in session.nodes:
+        entries.append((node, node))
+        entries += [(call, node) for call in every_call(node)]
+    rank = {"old": 1, "inherited": 2}
+    entries.sort(key=lambda one: (rank.get(one[1]["branch"], 0), one[1]["at"] or "~"))
+    taken: dict[str, str] = {}
+    for item, node in entries + [(shape, {}) for shape in session.shapes]:
+        full, kind = _UNSAFE.sub("", string(item["id"])) or "x", item["t"]
+        prefix = {"turn": "t-", "step": "s-", "call": "c-", "notice": "n-", "shape": "p-"}[kind]
+        for length in range(8, max(len(full), 8) + 4, 4):
+            name = prefix + (full[-length:] if kind in ("step", "call") else full[:length])
+            if name not in taken or taken[name] == full:
+                break
+        if name in taken:
+            place = "old" if node.get("branch") == "old" else f"in-{node.get('thread', '')[2:10] or 'main'}"
+            name, number = (copy := f"{name}-{place}"), 1
+            while name in taken:
+                number += 1
+                name = f"{copy}-{number}"
+        taken[name] = full
+        item["id"] = name
+
+
+def _resolve(session: Session, shared: Shared) -> None:
+    """Replace every node that stands for a reference by its id."""
+    def name(value):
+        if isinstance(value, dict):
+            return shared.moved.get(id(value), (None, value))[1]["id"]
+        return value
+
+    for node in session.nodes:
+        if node["t"] != "step":
+            continue
+        node["turn"] = name(node["turn"])
+        request = node["request"]
+        if "shape" in request:
+            request["shape"] = name(request["shape"])
+        for part in request.get("added", ()):
+            if "ref" in part:
+                part["ref"] = name(part["ref"])
+        for call in every_call(node):
+            if saved := dig(call, "result", "saved"):
+                saved["file"] = name(saved["file"])
+    for agent in session.agents:
+        agent.call = name(agent.call)
+        for run in agent.runs:
+            run.call, run.notice = name(run.call), name(run.notice)
+    for flow in session.workflows:
+        flow.calls, flow.script = [name(call) for call in flow.calls], name(flow.script)

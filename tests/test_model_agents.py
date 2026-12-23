@@ -1,0 +1,286 @@
+"""Agents and workflows: who started them, their runs, outcomes and reports."""
+import json
+
+import pytest
+
+from tests.support import sessions
+from tests.support.models import calls, derive, named, of, said
+from tests.support.sessions import call
+
+
+@pytest.fixture
+def home(tmp_path):
+    return sessions.Home(tmp_path)
+
+
+@pytest.fixture
+def out(tmp_path):
+    return tmp_path / "out"
+
+
+def launch(session, prompt="Count the pots.", parent=None):
+    return (parent or session.main).reply(call("Agent", prompt=prompt, description="Count pots"))[0]
+
+
+# --- Agents ---
+
+def test_an_agent_in_the_foreground(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made, background=False)
+    child.reply("Twelve.")
+    session.finish_agent(made, child, "There are 12 pots.")
+    model = derive(home, out)
+    agent, = model.agents
+    assert (agent.id, agent.type, agent.description, agent.parent) == (
+        f"a-{child.agent_id}", "general-purpose", "Count pots", "main")
+    assert (agent.task, agent.call) == ([{"text": "Count the pots."}], next(calls(model, "main"))["id"])
+    run, = agent.runs
+    assert (run.outcome, said(run.report), run.reported) == ("completed", "There are 12 pots.", "result")
+    assert next(calls(model, "main"))["agent"] == agent.id
+    assert [turn["origin"] for turn in of(model, "turn", agent.id)] == ["coordinator"]
+    assert [said(step) for step in of(model, "step", agent.id)] == ["Twelve."]
+
+
+def test_an_agent_in_the_background_reports_by_notification(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Counting.")
+    session.main.notification(child.agent_id, status="failed", result="No <pots> here", tool_use_id=made.id)
+    model = derive(home, out)
+    run, = model.agents[0].runs
+    assert (run.outcome, said(run.report), run.reported) == ("failed", "No <pots> here", "notification")
+    assert named(model, run.notice)["origin"] == "notification"
+
+
+def test_a_notification_told_twice_is_one_outcome(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Counting.")
+    for midturn in (True, False):
+        session.main.notification(child.agent_id, result="Twelve", tool_use_id=made.id, midturn=midturn)
+    model = derive(home, out)
+    run, = model.agents[0].runs
+    assert named(model, run.notice)["src"] == of(model, "turn", origin="notification")[0]["src"]
+
+
+def test_a_launch_that_failed(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made, background=False)
+    session.main.result(made, "No such agent type", error=True)
+    run, = derive(home, out).agents[0].runs
+    assert (run.outcome, said(run.report)) == ("failed", "No such agent type")
+
+
+def test_a_nested_agent_belongs_to_the_agent_that_started_it(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    parent = session.agent(launch(session))
+    made = launch(session, "Check the shed.", parent)
+    child = session.agent(made, parent=parent)
+    child.reply("Locked.")
+    parent.notification(child.agent_id, result="Locked.", tool_use_id=made.id, midturn=True)
+    model = derive(home, out)
+    outer, inner = model.agents
+    assert (outer.parent, inner.parent, inner.depth) == ("main", outer.id, 2)
+    assert inner.call == next(calls(model, outer.id))["id"]
+    assert (inner.outcome, model.unlinked) == ("completed", [])
+
+
+def test_an_agent_woken_again_is_one_agent_with_two_runs(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Twelve.")
+    session.main.notification(child.agent_id, result="Twelve.", tool_use_id=made.id)
+    woken = session.resume(child, "And the trays?")
+    child.reply("Three.")
+    session.main.notification(child.agent_id, status="killed")
+    model = derive(home, out)
+    agent, = model.agents
+    first, second = agent.runs
+    assert [run.call for run in agent.runs] == [one["id"] for one in calls(model, "main")]
+    assert named(model, second.call)["tool_use_id"] == woken.id
+    assert (first.outcome, said(first.report)) == ("completed", "Twelve.")
+    assert (second.outcome, said(second.report), second.reported) == ("killed", "Three.", "last text")
+    assert first.ended < second.started
+    assert {one["agent"] for one in calls(model, "main")} == {agent.id}
+
+
+def test_a_late_notification_still_belongs_to_its_run(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    child.reply("Twelve.")
+    session.resume(child, "And the trays?")
+    child.reply("Three.")
+    session.main.notification(child.agent_id, result="Twelve.")
+    session.main.notification(child.agent_id, result="Three.")
+    agent, = derive(home, out).agents
+    assert [said(run.report) for run in agent.runs] == ["Twelve.", "Three."]
+
+
+def test_a_handback_is_the_report_before_the_last_text(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    done, = child.reply(call("SubagentHandback", message="Twelve pots."))
+    child.result(done, "Delivered")
+    child.reply("Bye.")
+    run, = derive(home, out).agents[0].runs
+    assert (said(run.report), run.reported) == ("Twelve pots.", "handback")
+
+
+@pytest.mark.parametrize("minutes, outcome", [(0, "running"), (29, "running"), (31, "interrupted")])
+def test_an_agent_that_nobody_heard_from(home, out, minutes, outcome):
+    session = home.session()
+    session.clock = sessions.datetime.now(sessions.UTC) - sessions.timedelta(minutes=minutes, seconds=20)
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    child.reply("Counting.")
+    run, = derive(home, out).agents[0].runs
+    assert (run.outcome, said(run.report), run.reported) == (outcome, "Counting.", "last text")
+
+
+def test_an_agent_that_was_stopped(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    stop, = session.main.reply(call("TaskStop", task_id=child.agent_id))
+    session.main.result(stop, "Stopped")
+    assert derive(home, out).agents[0].outcome == "killed"
+
+
+def test_an_agent_without_a_transcript_is_still_listed(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    session.main.result(made, "Launched", structured={"status": "remote_launched", "taskId": "r1"})
+    model = derive(home, out)
+    agent, = model.agents
+    assert (agent.id, agent.recorded, agent.outcome) == ("a-r1", False, "unknown")
+    assert (agent.description, agent.call) == ("Count pots", next(calls(model))["id"])
+
+
+def test_a_fork_shows_its_prefix_as_inherited(home, out):
+    session = home.session()
+    session.main.prompt("Plant")
+    session.main.reply("Planted.", usage={"output_tokens": 5})
+    session.main.prompt("Compare")
+    made = launch(session, "Compare greens.")
+    child = session.agent(made, fork=True)
+    child.reply("Moss green.")
+    session.main.notification(child.agent_id, result="Moss green.", tool_use_id=made.id)
+    model = derive(home, out)
+    agent, = model.agents
+    assert (agent.fork, agent.parent, agent.outcome) == (True, "main", "completed")
+    assert [(said(one), one["branch"]) for one in of(model, "turn", agent.id)] == [
+        ("Plant", "inherited"), ("Compare", "inherited"), ("Compare greens.", "live")]
+    assert [step["branch"] for step in of(model, "step", agent.id)] == ["inherited", "inherited", "live"]
+    assert {step["branch"] for step in of(model, "step")} == {"live"}
+    assert agent.runs[0].started > of(model, "step")[0]["at"]
+
+
+def test_an_agent_that_no_call_started_is_reported(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(sessions.Call("Agent", {"prompt": "Go"}, id="toolu_gone"), background=False)
+    assert derive(home, out).unlinked == [f"a-{child.agent_id}"]
+
+
+# --- Workflows ---
+
+def test_a_workflow_that_completed(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    run = session.workflow("harvest", ["beans", "peas"])
+    model = derive(home, out)
+    flow, = model.workflows
+    assert (flow.id, flow.name, flow.status, flow.ms) == (f"w-{run.run_id}", "harvest", "completed", 9000)
+    assert (flow.result, flow.phases, flow.parent) == ({"ok": True}, [{"title": "Work"}], "main")
+    assert flow.calls == [next(calls(model, "main"))["id"]]
+    assert next(calls(model, "main"))["workflow"] == flow.id
+    assert flow.agents == [f"a-{child.agent_id}" for child in run.agents]
+    assert "return await agent" in said(named(model, flow.script))
+    beans = model.agents[0]
+    assert (beans.description, beans.phase, beans.workflow, beans.call) == ("beans", "Work", flow.id, flow.calls[0])
+    assert (said(beans.task), beans.runs[0].started) == ("Do beans.", "2031-02-27T23:06:40.000Z")
+    assert (beans.outcome, beans.runs[0].reported) == ("completed", "journal")
+    assert json.loads(said(beans.runs[0].report)) == {"answer": "beans is done"}
+
+
+def test_a_workflow_that_was_killed(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    session.workflow("prune", ["apple", "pear"], status="killed")
+    model = derive(home, out)
+    flow, = model.workflows
+    assert (flow.status, flow.error) == ("killed", "Workflow stopped by the user")
+    assert [agent.outcome for agent in model.agents] == ["completed", "killed"]
+
+
+@pytest.mark.parametrize("minutes, status", [(5, "running"), (40, "interrupted")])
+def test_a_workflow_without_a_run_file(home, out, minutes, status):
+    session = home.session()
+    session.clock = sessions.datetime.now(sessions.UTC) - sessions.timedelta(minutes=minutes)
+    session.main.prompt("Go")
+    session.workflow("sow", ["carrot", "leek"], status=None)
+    model = derive(home, out)
+    assert [flow.status for flow in model.workflows] == [status]
+    assert [agent.outcome for agent in model.agents] == ["completed", status]
+    assert model.agents[1].runs[0].reported is None
+
+
+def test_a_workflow_that_crashed_but_was_told(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    run = session.workflow("sow", ["carrot"], status=None)
+    session.main.notification(run.task_id, status="failed")
+    flow, = derive(home, out).workflows
+    assert flow.status == "failed" and flow.ended
+
+
+def test_a_workflow_known_only_by_its_files_is_reported(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    session.write("subagents/workflows/wf_1-a/journal.jsonl",
+                  '{"type":"started","agentId":"a1","label":"dig","phase":"Work"}\n')
+    model = derive(home, out)
+    assert model.unlinked == ["a-a1", "w-wf_1-a"]
+    assert (model.agents[0].description, model.agents[0].recorded) == ("dig", False)
+
+
+def test_the_time_of_a_relayed_prompt_is_not_the_start(home, out):
+    """A workflow agent's file opens with the user's own prompt and the time of that."""
+    session = home.session()
+    session.main.prompt("Go")
+    run = session.workflow("sow", ["carrot"], status=None)
+    path = run.agents[0].path
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    relayed = {**rows[0], "uuid": session.uuid(), "timestamp": "2031-01-01T00:00:00.000Z",
+               "message": {"role": "user", "content": "The user asked: go"}}
+    path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in (relayed, *rows)))
+    agent, = derive(home, out).agents
+    assert agent.runs[0].started == rows[0]["timestamp"]
+    assert said(agent.task) == "Do carrot."
+
+
+def test_structured_output_is_not_shown_twice(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    made, = child.reply(call("StructuredOutput", answer=12))
+    child.result(made, "ok")
+    child.structured(made)
+    child.linked("attachment", attachment={"type": "structured_output", "toolUseID": "other", "data": {"answer": 13}})
+    model = derive(home, out)
+    notice, = of(model, "notice", model.agents[0].id)
+    assert '"answer": 13' in said(notice)

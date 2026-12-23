@@ -1,0 +1,479 @@
+"""Turns, steps, calls and branches of one transcript."""
+import json
+
+import pytest
+
+from chronicle.branches import Link, rewound
+from tests.support import sessions
+from tests.support.models import calls, derive, named, of, said
+from tests.support.sessions import call, image, text
+
+
+@pytest.fixture
+def home(tmp_path):
+    return sessions.Home(tmp_path)
+
+
+@pytest.fixture
+def out(tmp_path):
+    return tmp_path / "out"
+
+
+# --- Who spoke ---
+
+def origins(session, thread="main"):
+    return [(turn["origin"], said(turn)) for turn in of(session, "turn", thread)]
+
+
+def test_who_spoke_comes_from_the_fields_of_a_row(home, out):
+    main = home.session().main
+    main.prompt("Water the beans")
+    main.prompt("<task-notification>pasted by the user</task-notification>")
+    main.notification("b1")
+    main.prompt("Hello from next door", origin="peer")
+    main.prompt("Weed the path", origin="coordinator")
+    main.prompt("Water again", origin="task-notification", turnOrigin="cron")
+    main.prompt("Fired", origin="auto-continuation")
+    main.linked("user", message={"role": "user", "content": "No fields at all"})
+    main.prompt("Summary", isCompactSummary=True)
+    assert [origin for origin, _ in origins(derive(home, out))] == [
+        "typed", "typed", "notification", "peer", "coordinator", "notification", "other", "typed", "compaction"]
+
+
+@pytest.mark.parametrize("fields, origin", [
+    ({"origin": {"kind": "task-notification", "subkind": "scheduled-trigger"}}, "schedule"),
+    ({"origin": {"kind": "task-notification", "subkind": "peer-send-message"}}, "peer"),
+    ({"turnOrigin": "scheduled_task"}, "schedule"),
+])
+def test_scheduled_and_relayed_prompts(home, out, fields, origin):
+    home.session().main.linked("user", message={"role": "user", "content": "Go"}, **fields)
+    assert origins(derive(home, out)) == [(origin, "Go")]
+
+
+def test_a_prompt_typed_while_claude_works_is_a_turn(home, out):
+    main = home.session().main
+    main.prompt("Plant peas")
+    main.midturn("In short rows")
+    main.reminder("<task-notification>", "queued_command", prompt="done", commandMode="task-notification")
+    session = derive(home, out)
+    assert origins(session) == [("typed", "Plant peas"), ("midturn", "In short rows"), ("notification", "done")]
+    assert of(session, "notice") == []
+
+
+def test_a_queue_entry_without_a_turn_is_no_turn(home, out):
+    main = home.session().main
+    main.queued("Plant peas")
+    main.prompt("Plant peas")
+    main.queued("Water them")
+    main.queued("Water them")
+    session = derive(home, out)
+    assert origins(session) == [("typed", "Plant peas")]
+    lost = of(session, "notice")
+    assert [(notice["kind"], said(notice)) for notice in lost] == [("queued, delivery unknown", "Water them")] * 2
+
+
+def test_an_entry_queued_and_removed_counts_once(home, out):
+    main = home.session().main
+    main.queued("Water them")
+    main.note("queue-operation", operation="dequeue", timestamp=main.session.now(), content="Water them")
+    assert len(of(derive(home, out), "notice")) == 1
+
+
+def test_images_alone_and_slash_commands_are_prompts(home, out):
+    main = home.session().main
+    main.command("/model", "small", "Model set")
+    main.prompt([image()])
+    main.queued("/model small")
+    session = derive(home, out)
+    command, picture = of(session, "turn")
+    assert (command["origin"], picture["origin"]) == ("command", "typed")
+    part, = picture["body"]
+    assert (part["media"], part["file"][:6]) == ("image/png", "files/")
+    assert [notice["kind"] for notice in of(session, "notice")] == ["local_command"]
+
+
+def test_text_that_no_one_said_is_a_notice(home, out):
+    main = home.session().main
+    main.prompt("Skill text", isMeta=True, origin=None)
+    main.linked("user", isMeta=True, invokedSkill="prune", message={"role": "user", "content": "How to prune"})
+    main.linked("user", interruptedMessageId="m", message={"role": "user", "content": "[Request interrupted]"})
+    main.linked("user", queueTranscriptOnly=True, origin={"kind": "task-notification"},
+                message={"role": "user", "content": "Done"})
+    main.reminder("Beds changed", "edited_text_file")
+    main.linked("system", subtype="away_summary", content="You were away")
+    main.note("brand-new-row", value="kept")
+    session = derive(home, out)
+    assert [notice["kind"] for notice in of(session, "notice")] == [
+        "meta", "skill", "interrupted", "notification, not sent", "edited_text_file", "away_summary", "brand-new-row"]
+    assert "kept" in said(of(session, "notice")[-1])
+    assert of(session, "turn") == []
+
+
+# --- Steps ---
+
+def test_a_step_is_every_block_of_one_message(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    ls, = main.reply(main.thinking("First the beds."), main.thinking(), "Looking.", call("Bash", command="ls"),
+                     usage={"input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": None}, effort="high")
+    main.result(ls, "north")
+    main.reply("One bed.")
+    session = derive(home, out)
+    first, second = of(session, "step")
+    assert [block["t"] for block in first["blocks"]] == ["note", "reasoning", "text", "call"]
+    assert (first["effort"], first["stop"], first["model"]) == ("high", "tool_use", sessions.MODEL)
+    assert first["usage"] == {"input_tokens": 5, "output_tokens": 7}
+    assert len(first["src"]) == 5  # the request and four rows
+    assert first["turn"] == second["turn"] == of(session, "turn")[0]["id"]
+    assert second["request"]["status"] == "verified"
+
+
+def test_a_session_without_requests_groups_by_message(home, out):
+    sessions.small(home, requests=False)
+    session = derive(home, out)
+    assert [step["request"] for step in of(session, "step")] == [{"status": "not recorded"}] * 2
+    assert [len(step["blocks"]) for step in of(session, "step")] == [2, 1]
+
+
+def test_a_request_without_an_answer_is_kept(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply(answered=False, effort="low")
+    main.reply("Planted.")
+    lost, step = of(derive(home, out), "step")
+    assert (lost["blocks"], lost["usage"], lost["stop"], lost["effort"]) == ([], None, None, "low")
+    assert lost["request"]["status"] == "verified" and lost["model"] == sessions.MODEL
+    assert step["request"]["removed"] == 0
+
+
+def test_an_error_that_claude_code_wrote_itself_is_a_notice(home, out):
+    main = home.session().main
+    for error in (True, False):
+        main.linked("assistant", isApiErrorMessage=error, message={
+            "model": "<synthetic>", "id": main.session.uuid(), "role": "assistant", "content": [text("Overloaded")],
+            "usage": {"input_tokens": 0, "output_tokens": 0}})
+    session = derive(home, out)
+    assert [notice["kind"] for notice in of(session, "notice")] == ["API error", "synthetic reply"]
+    assert of(session, "step") == []
+
+
+def test_unknown_blocks_are_shown_as_json(home, out):
+    main = home.session().main
+    main.prompt([{"type": "hologram", "size": 3}])
+    main.reply({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "peas"}},
+               {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [text("Peas are green")]},
+               {"type": "hologram", "size": 4})
+    session = derive(home, out)
+    assert json.loads(said(of(session, "turn")[0])) == {"type": "hologram", "size": 3}
+    search, other = of(session, "step")[0]["blocks"]
+    assert (search["tool"], said(search)) == ("web_search", "Peas are green")
+    assert json.loads(other["text"]) == {"type": "hologram", "size": 4}
+
+
+# --- Calls and results ---
+
+def test_results_join_the_call_they_answer(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    north, south, east = main.reply(call("Bash", command="ls north", wire={"command": "ls  north"}),
+                                    call("Bash", command="ls south"), call("Bash", command="ls east"))
+    main.result(south, "peas", structured={"durationMs": 40})
+    main.result(north, "Exit code 1", error=True, toolDenialKind="user",
+                decision={"decision": "reject", "source": "user"})
+    made = list(calls(derive(home, out)))
+    assert [said(one) if one["result"] else None for one in made] == ["Exit code 1", "peas", None]
+    assert [one["result"] and one["result"]["error"] for one in made] == [True, False, None]
+    assert (made[0]["input"], made[0]["wire"]) == ({"command": "ls north"}, {"command": "ls  north"})
+    assert made[1]["wire"] is None
+    assert made[0]["permission"] == {"decision": "reject", "source": "user", "denial": "user"}
+    assert [one["ms"] for one in made] == [None, 40, None]
+    assert made[2]["permission"] is None
+
+
+def test_the_same_call_id_in_two_replies_joins_by_the_row_that_made_it(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    first, = main.reply(sessions.Call("Bash", {"command": "ls a"}, id="toolu_same"))
+    second, = main.reply(sessions.Call("Bash", {"command": "ls b"}, id="toolu_same"))
+    main.result(second, "b")
+    main.result(first, "a")
+    assert [(one["input"]["command"], said(one)) for one in calls(derive(home, out))] == [("ls a", "a"), ("ls b", "b")]
+
+
+def test_time_of_a_call_from_its_start(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    ls, = main.reply(call("Bash", command="ls"))
+    main.started(ls)
+    main.result(ls, "north")
+    session = derive(home, out)
+    assert [one["ms"] for one in calls(session)] == [2000]
+    assert session.rows["start of a call"] == 1
+
+
+def test_a_result_without_a_call_and_a_second_result_are_notices(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    ls, = main.reply(call("Bash", command="ls"))
+    main.result(ls, "north")
+    main.result(ls, "again")
+    main.result(sessions.Call("Bash", {}, id="toolu_unseen"), "from nowhere")
+    session = derive(home, out)
+    assert [(notice["kind"], said(notice)) for notice in of(session, "notice")] == [
+        ("another result", "again"), ("result without its call", "from nowhere")]
+
+
+def test_text_beside_a_result_is_not_lost(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    ls, = main.reply(call("Bash", command="ls"))
+    row = main.result(ls, "north")
+    main.linked("user", message={"role": "user", "content": [*row["message"]["content"], text("And hurry")]})
+    session = derive(home, out)
+    assert ("beside a result", "And hurry") in [(one["kind"], said(one)) for one in of(session, "notice")]
+
+
+def test_a_call_may_have_no_name(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    ls, = main.reply(call("", command="ls"))
+    main.result(ls, "north")
+    made, = calls(derive(home, out))
+    assert (made["tool"], said(made)) == (None, "north")
+
+
+def test_calls_made_by_code_are_inside_the_repl_call(home, out):
+    main = home.session().main
+    main.prompt("Count")
+    repl, = main.reply(call("REPL", code="for bed in beds: read(bed)"))
+    inner, = main.reply(sessions.Call("Read", {"file_path": "north"}, id="repl_1"))
+    main.result(inner, "one row")
+    coded, = main.reply(sessions.Call("Read", {"file_path": "south"}, id="toolu_cc_2"))
+    main.result(coded, "two rows")
+    main.result(repl, "3 rows")
+    session = derive(home, out)
+    step, = of(session, "step")
+    outer, = step["blocks"]
+    assert (outer["tool"], said(outer)) == ("REPL", "3 rows")
+    assert [(one["tool"], said(one)) for one in outer["calls"]] == [("Read", "one row"), ("Read", "two rows")]
+
+
+def test_a_result_of_code_without_its_call_stays_a_notice(home, out):
+    main = home.session().main
+    main.prompt("Count")
+    repl, = main.reply(call("REPL", code="read(bed)"))
+    main.result(sessions.Call("Read", {}, id="repl_9"), "one row")
+    main.result(repl, "1 row")
+    session = derive(home, out)
+    assert [said(notice) for notice in of(session, "notice")] == ["one row"]
+
+
+# --- Outputs saved in files ---
+
+def test_a_saved_output_is_kept_whole(home, out):
+    main = home.session().main
+    main.prompt("Read the log")
+    kept, lost = main.reply(call("Bash", command="cat log"), call("Bash", command="cat old"))
+    main.persisted(kept, "drip\n" * 9000)
+    main.persisted(lost, "drop\n" * 3000, keep=False)
+    session = derive(home, out)
+    whole, gone = (one["result"]["saved"] for one in calls(session))
+    assert said(named(session, whole["file"])) == "drip\n" * 9000
+    assert (whole["bytes"], whole["complete"]) == (45000, True)
+    assert gone == {"file": None, "bytes": 15000, "complete": False}
+    assert list(calls(session))[1]["result"]["body"][-1]["text"] == "drop\n" * 3000  # what the transcript still had
+
+
+def test_output_of_a_background_command(home, out):
+    session = home.session()
+    session.main.prompt("Water")
+    water, lost = session.main.reply(call("Bash", command="water"), call("Bash", command="spray"))
+    for made, task in ((water, "b1"), (lost, "b2")):
+        session.main.result(made, "Running", structured={"backgroundTaskId": task})
+    session.task_output("b1", "dripping\n")
+    session.task_output("b3", "nobody asked\n")
+    session = derive(home, out)
+    saved = [one["result"]["saved"] for one in calls(session)]
+    assert said(named(session, saved[0]["file"])) == "dripping\n"
+    assert saved[1] == {"file": None, "bytes": None, "complete": False}
+    assert [(notice["kind"], said(notice)) for notice in of(session, "notice", "files")] == [
+        ("background output", "nobody asked\n")]
+
+
+def test_an_output_that_was_replaced_keeps_its_old_text(home, out):
+    session = home.session()
+    session.main.prompt("Water")
+    water, = session.main.reply(call("Bash", command="water"))
+    session.main.result(water, "Running", structured={"backgroundTaskId": "b1"})
+    for output in ("dripping", "pouring"):
+        session.task_output("b1", output)
+        model = derive(home, out)
+    made, = calls(model)
+    assert said(named(model, made["result"]["saved"]["file"])) == "pouring"
+    assert [(said(one), one["branch"]) for one in of(model, "notice", "files")] == [("dripping", "old")]
+
+
+def test_a_path_that_output_merely_mentions_is_no_saved_output(home, out):
+    main = home.session().main
+    main.prompt("Search")
+    grep, = main.reply(call("Bash", command="grep -r saved"))
+    main.result(grep, "notes: Full output saved to: /else/tool-results/other.txt")
+    assert [one["result"]["saved"] for one in calls(derive(home, out))] == [None]
+
+
+# --- Branches ---
+
+def test_a_rewound_branch_is_kept_and_labelled(home, out):
+    main = home.session().main
+    main.prompt("Plan")
+    main.reply("Planned.")
+    dead = main.prompt("Paint it red")
+    main.reply("Red.")
+    main.rewind(dead)
+    main.prompt("Paint it green")
+    main.reply("Green.")
+    session = derive(home, out)
+    assert [(said(one), one["branch"]) for one in (*of(session, "turn"), *of(session, "step"))] == [
+        ("Plan", "live"), ("Paint it red", "rewound"), ("Paint it green", "live"),
+        ("Planned.", "live"), ("Red.", "rewound"), ("Green.", "live")]
+
+
+def test_parallel_results_are_no_branches(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    a, b, c = main.reply(call("Bash", command="a"), call("Bash", command="b"), call("Bash", command="c"))
+    for made in (c, a, b):
+        main.result(made, made.input["command"])
+    main.reply("Done.")
+    session = derive(home, out)
+    assert {node["branch"] for node in session.nodes} == {"live"}
+
+
+def test_file_order_wins_over_parents_and_times(home, out):
+    main = home.session().main
+    first = main.prompt("One")
+    main.linked("user", parent="nobody", at=sessions.START, message={"role": "user", "content": "Two"})
+    main.linked("user", parent=first["uuid"], message={"role": "user", "content": "Three"})
+    assert [said(turn) for turn in of(derive(home, out), "turn")] == ["One", "Two", "Three"]
+
+
+@pytest.mark.parametrize("links, expected", [
+    ([], set()),
+    ([Link("a", "a", True)], set()),
+    ([Link("a", "b", True), Link("b", "a", True)], set()),
+    ([Link("a", None, True), Link("b", "a", True), Link("c", "b", False), Link("d", "a", True)], {1, 2}),
+    ([Link("a", None, True), Link("b", "a", False), Link("c", "a", False)], set()),
+    ([Link("a", None, True), Link("b", None, True)], {0}),
+    ([Link("a", None, True), Link("b", "gone", True), Link("c", "a", True)], set()),
+    ([Link("a", None, True), Link("a", None, True), Link("b", "a", False)], set()),
+    ([Link("a", None, True), Link("b", "torn", True)], set()),
+    ([Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "torn", False)], {1}),
+])
+def test_rewound_links(links, expected):
+    assert rewound(links) == expected
+
+
+def test_rows_written_again_after_a_compaction_appear_once(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    main.prompt("Water")
+    main.reply("Watered.")
+    main.compact("Summary", preserve=3)
+    main.reply("Going on.")
+    session = derive(home, out)
+    assert [said(step) for step in of(session, "step")] == ["Planted.", "Watered.", "Going on."]
+    assert [turn["origin"] for turn in of(session, "turn")] == ["typed", "typed", "compaction"]
+    assert {node["branch"] for node in session.nodes} == {"live"}
+    assert session.rows["written again after a compaction"] == 3
+    boundary, = of(session, "notice")
+    assert '"preTokens": 90000' in said(boundary)
+
+
+def test_rows_that_left_the_transcript_are_old(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    before = derive(home, out)
+    lines = main.path.read_bytes().splitlines(keepends=True)
+    main.path.write_bytes(lines[0])
+    main.prompt("Water")
+    main.reply("Watered.")
+    session = derive(home, out)
+    assert {(said(one), one["branch"]) for one in (*of(session, "turn"), *of(session, "step"))} == {
+        ("Plant", "live"), ("Planted.", "old"), ("Water", "live"), ("Watered.", "live")}
+    planted, = of(session, "step", branch="old")
+    assert planted["id"] == of(before, "step")[0]["id"]
+
+
+def test_the_same_reply_old_and_live_is_two_steps(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.", usage={"input_tokens": 1, "output_tokens": 1})
+    derive(home, out)
+    changed = main.path.read_bytes().replace(b'"output_tokens":1', b'"output_tokens":9')
+    main.path.write_bytes(changed)
+    session = derive(home, out)
+    assert sorted((step["branch"], step["usage"]["output_tokens"]) for step in of(session, "step")) == [
+        ("live", 9), ("old", 1)]
+
+
+def test_a_transcript_set_aside_adds_only_what_it_has_alone(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    aside = main.path.with_name(main.path.name + ".superseded-1")
+    lost = {"type": "user", "uuid": "u-1", "message": {"role": "user", "content": "Lost"}}
+    aside.write_bytes(main.path.read_bytes() + json.dumps(lost).encode() + b"\n")
+    session = derive(home, out)
+    assert [(said(turn), turn["branch"]) for turn in of(session, "turn")] == [
+        ("Plant", "live"), ("Plant", "inherited"), ("Lost", "old")]
+    assert [step["branch"] for step in of(session, "step")] == ["live", "inherited"]
+
+
+def test_one_session_under_two_projects_counts_once(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    main.queued("Water them")
+    twin = home.projects / "-work-orchard" / main.path.name
+    twin.parent.mkdir()
+    twin.write_bytes(main.path.read_bytes())
+    session = derive(home, out)
+    assert sorted(step["branch"] for step in of(session, "step")) == ["inherited", "live"]
+    assert [notice["kind"] for notice in of(session, "notice")] == ["queued, delivery unknown"]
+
+
+# --- Ids ---
+
+def test_ids_name_what_they_stand_for(home, out):
+    made = sessions.small(home)
+    session = derive(home, out)
+    row, reply = made.main.rows[0], next(row for row in made.main.rows if row["type"] == "assistant")
+    turn, = of(session, "turn")
+    step = of(session, "step")[0]
+    assert turn["id"] == "t-" + row["uuid"][:8]
+    assert step["id"] == "s-" + reply["message"]["id"][-8:]
+    one, = calls(session)
+    assert one["id"] == "c-" + one["tool_use_id"][-8:]
+
+
+def test_ids_stay_when_the_session_grows(home, out):
+    made = sessions.everything(home)
+    before = derive(home, out)
+    made.main.prompt("One more")
+    made.main.reply("Done.")
+    after = derive(home, out)
+    first = {node["id"]: (node["t"], node["src"]) for node in before.nodes}
+    assert first == {node["id"]: (node["t"], node["src"]) for node in after.nodes if node["id"] in first}
+    assert {one["id"] for one in calls(before)} <= {one["id"] for one in calls(after)}
+    assert [agent.id for agent in before.agents] == [agent.id for agent in after.agents]
+
+
+def test_only_the_newer_of_two_equal_ids_gets_longer(home, out):
+    main = home.session().main
+    for tail in ("aaaa", "bbbb"):
+        main.linked("user", message={"role": "user", "content": tail})
+        main.rows[-1]["uuid"] = f"12345678-{tail}-4000-8000-000000000000"
+    main.path.write_bytes(b"".join(json.dumps({**row, "parentUuid": None}).encode() + b"\n" for row in main.rows))
+    assert [turn["id"] for turn in of(derive(home, out), "turn")] == ["t-12345678", "t-12345678-bbb"]

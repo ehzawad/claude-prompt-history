@@ -244,6 +244,15 @@ class Transcript:
             self.context.append({"role": "user", "content": [copy.deepcopy(block)]})
         return row
 
+    def started(self, made: Call) -> dict:
+        """The row that says when a call began to run."""
+        return self.note("call-started", toolUseId=made.id, timestamp=self.session.now())
+
+    def structured(self, made: Call) -> dict:
+        """The answer of an agent with a schema, written a second time as an attachment."""
+        return self.linked("attachment", attachment={"type": "structured_output", "toolUseID": made.id,
+                                                     "data": made.input})
+
     def persisted(self, made: Call, output: str, file_name: str = "", keep: bool = True) -> dict:
         """A result too large to show: a preview, and the whole output in tool-results/."""
         path = self.session.dir / "tool-results" / (file_name or self.session.name(9) + ".txt")
