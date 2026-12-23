@@ -114,6 +114,14 @@ def test_other_failures_are_not_repeated_at_once(fake, mode):
     assert len(fake.calls) == 1
 
 
+def test_a_call_counts_although_its_repetition_was_stopped_before_it_began(fake, monkeypatch):
+    fake.plan("invalid")
+    begin = gate.call_claude
+    monkeypatch.setattr(gate, "call_claude", lambda *given, **options: (begin(*given, **options), claude_cli.stop())[0])
+    reply = ask()
+    assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.CANCELLED, True, 1)
+
+
 @pytest.mark.parametrize("mode", ["refusal", "too_long"])
 def test_what_claude_will_refuse_again_is_not_repeated_automatically(fake, mode):
     fake.plan(mode)
@@ -157,7 +165,8 @@ def test_being_offline_never_gives_up(fake):
 
 def test_a_cancelled_call_is_not_a_failure(fake, monkeypatch):
     claude_cli.stop()
-    assert auto().outcome is Outcome.CANCELLED
+    reply = auto()
+    assert (reply.outcome, reply.called, fake.calls) == (Outcome.CANCELLED, False, [])
     monkeypatch.setattr(claude_cli, "_stopping", False)
     fake.plan("terminated", "ok")
     assert auto().outcome is Outcome.CANCELLED

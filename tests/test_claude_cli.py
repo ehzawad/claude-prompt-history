@@ -270,7 +270,7 @@ def test_stop_ends_the_call_and_what_it_started(fake):
 def test_no_call_starts_after_stop(fake):
     claude_cli.stop()
     result = call()
-    assert result.outcome is Outcome.CANCELLED and not result.spent
+    assert result.outcome is Outcome.CANCELLED and not result.called and not result.spent
     assert fake.calls == []
 
 

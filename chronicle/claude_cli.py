@@ -54,6 +54,7 @@ class Result:
     limit_reached: bool = False      # also true for an answer paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
     spent: bool = True               # False when no tokens can have been used
+    called: bool = True              # False when nobody tried to start claude
     model: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
@@ -156,17 +157,17 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
     if prompt.lstrip().startswith("/"):
         raise ValueError("a prompt that starts with '/' would run a command")
     if not fits(prompt):
-        return Result(Outcome.TOO_LONG, message="the prompt is too long to send", spent=False)
+        return Result(Outcome.TOO_LONG, message="the prompt is too long to send", called=False, spent=False)
     claude = find_claude()
     if claude is None:
-        return Result(Outcome.CONFIG, message="the claude command was not found", spent=False,
+        return Result(Outcome.CONFIG, message="the claude command was not found", called=False, spent=False,
                       hint="Install Claude Code, or put `claude` on the PATH.")
     command = [claude, "--safe-mode", "-p", "--model", model, "--effort", effort,
                "--tools", "", "--disallowed-tools", "mcp__*", "--no-session-persistence",
                "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(schema)]
     with stop_on_signals():
         if _stopping:
-            return Result(Outcome.CANCELLED, message="stopped before the call started", spent=False)
+            return Result(Outcome.CANCELLED, message="stopped before the call started", called=False, spent=False)
         try:
             return _run(command, prompt, schema, _environment(api_key_billing), time_limit, api_key_billing)
         except OSError as error:

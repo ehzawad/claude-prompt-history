@@ -32,7 +32,6 @@ _tried = False              # this process has called during the limit; once is 
 @dataclass(frozen=True)
 class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
-    called: bool = True
     not_before: float | None = None  # when to try again, if that can be known
 
 
@@ -111,7 +110,7 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
         finally:
             _finish(taken, call["settings"], result, trial)
         if reply or not result.bad_answer:
-            return Reply(**vars(result))
+            return Reply(**vars(result) | {"called": reply is not None or result.called})
         reply = Reply(**vars(result))
 
 

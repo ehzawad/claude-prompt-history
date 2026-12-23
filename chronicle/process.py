@@ -166,6 +166,9 @@ def _summaries(wanted: Wanted, busy: list[str], config: dict) -> int:
         say("No summary to write." if choice.busy or choice.given_up else "Every session has its summary.")
         _say_skipped(choice, wanted)
         return OK
+    if claude_cli.stopping():
+        say(wrap(f"Stopped before the summaries: {_count(len(choice.now))} not begun. The same command goes on from there."))
+        return INTERRUPTED
     if not claude_cli.find_claude():
         _say_no_claude(len(choice.now))
         return NEEDS_USER
