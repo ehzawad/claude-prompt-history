@@ -248,6 +248,54 @@ def test_a_workflow_that_crashed_but_was_told(home, out):
     assert flow.status == "failed" and flow.ended
 
 
+def test_background_commands_of_a_workflow_agent(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.workflow("harvest", ["beans"]).agents[0]
+    kept, lost, stopped, watched, read = child.reply(
+        call("Bash", command="water", run_in_background=True), call("Bash", command="weed"), call("Bash", command="dig"),
+        call("Monitor", command="tail"), call("Read", file_path="log"))
+    child.result(kept, "Command running in background with ID: b1. Output is being written to: /tmp/tasks/b1.output.")
+    child.result(lost, "half a bed\nCommand did not complete within its 5s timeout and was moved to the background "
+                       "(ID: b2). Output is being written to: /tmp/tasks/b2.output.\nThe directory stays the same.")
+    child.result(stopped, "Command was manually backgrounded by user with ID: b3")
+    child.result(watched, "Monitor started (task b4, expires in 5m)")
+    child.result(read, "Command running in background with ID: b1")
+    session.task_output("b1", "dripping\n")
+    session.task_output("b4", "a drop\n")
+    model = derive(home, out)
+    kept, lost, stopped, watched, read = (one["result"]["saved"] for one in list(calls(model, f"a-{child.agent_id}"))[-5:])
+    assert (said(named(model, kept["file"])), kept["complete"]) == ("dripping\n", True)
+    assert lost == stopped == {"file": None, "bytes": None, "complete": False}
+    assert said(named(model, watched["file"])) == "a drop\n"
+    assert read is None
+    assert of(model, "notice", "files", kind="background output") == []
+
+
+def test_a_workflow_links_to_the_script_it_ran(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    path = session.write("workflows/scripts/tend.js", "first")
+    runs = [session.workflow(name, ["beans"]) for name in ("sow", "water", "prune", "rake")]
+
+    def ran(run, script):
+        file = session.dir / "workflows" / f"{run.run_id}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), "scriptPath": str(path), "script": script}))
+
+    ran(runs[0], "first")
+    derive(home, out)
+    path.write_text("third")
+    ran(runs[1], "second")
+    ran(runs[2], "third")
+    ran(runs[3], None)
+    model = derive(home, out)
+    first, second, third, unknown = (named(model, flow.script) for flow in model.workflows)
+    assert [said(one) for one in (first, second, third)] == ["first", "second", "third"]
+    assert (first["branch"], third["branch"], unknown) == ("old", "live", third)
+    assert (second["kind"], second["src"]) == (
+        "workflow script", [[f"{session.project}/{session.id}/workflows/{runs[1].run_id}.json", 1]])
+
+
 def test_a_workflow_known_only_by_its_files_is_reported(home, out):
     session = home.session()
     session.main.prompt("Go")

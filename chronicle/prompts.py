@@ -80,7 +80,6 @@ class Prover:
         self._recipes: dict[str, tuple[str, list[int]]] = {}
         # Every place a message was written: the same words may be said twice.
         self._places: dict[str, list[list[int]]] = {}
-        self._ends: dict[str, int] = {}
         self._units: list[_Unit] = []
         self._shapes: dict[str, dict] = {}
         self._requests: dict[str, tuple[_Chain, int]] = {}
@@ -114,19 +113,18 @@ class Prover:
         Only the unmasked transcript can tell, so it is asked right after `row(request)`.
         """
         self._hash_new_units()
-        tail, base = request.get("tail"), request.get("base")
-        end = self._ends.get(base, -1) if isinstance(base, str) else -1
+        tail, before = request.get("tail"), float("inf")
         found: list[list[int] | None] = []
-        for digest in tail if isinstance(tail, list) else ():
+        # From the last message to the first: of rows with the same words, those written last were sent.
+        for digest in reversed(tail) if isinstance(tail, list) else ():
             places = self._places.get(digest, ()) if isinstance(digest, str) else ()
-            place = next((place for place in places if place[0] > end), places[-1] if places else None)
+            place = max([place for place in places if place[0] < before] or places, default=None)
             if place:
-                end = max(end, place[-1])
+                before = min(before, place[0])
             elif isinstance(digest, str) and digest in self._recipes:
                 place = self._recipes[digest][1]
             found.append(place)
-        self._ends[str(request.get("id"))] = end
-        return found
+        return found[::-1]
 
     # --- Messages ---
 

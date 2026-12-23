@@ -15,9 +15,13 @@ from . import speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
 from .branches import Link, rewound
 from .record import Event, File, Record
+from .texts import Search, Texts
 
 _SAVED = re.compile(r"saved to:? *\S*?tool-results/([^\s\]\"'<>]+)")
 _SAID_SAVED = ("<persisted-output>", "Error: result (")
+# What the end of a result says about a command that goes on. In agents of a workflow nothing else does.
+_IN_BACKGROUND = re.compile(r"^Command [^\n]{0,200}?\bbackground(?:ed)?\b[^\n]{0,30}?\bID: (\w+)", re.M)
+_MONITOR = re.compile(r"^Monitor started \(task (\w+)", re.M)
 _NESTED = ("repl_", "toolu_cc_")  # calls that code in a REPL call made
 _BY_CLIENT = "<synthetic>"  # the model of replies that Claude Code wrote itself
 _CALLS = ("tool_use", "server_tool_use", "mcp_tool_use")
@@ -77,13 +81,16 @@ class Transcript:
         self._repl: Call | None = None
         self._shown: dict[int, list[dict]] = {}
         self._by_uuid: dict[str, list[dict]] = {}
-        self._texts: dict[str, list[tuple[str, dict]]] = defaultdict(list)
-        self._blobs: dict[int, list[dict]] = {}
+        self._texts = Texts()
+        self._asked: list[tuple[Event, str, list[dict]]] = []  # requests, their branches and what they added
         self._lengths: dict[str, int] = {}
         self._events = shared.events.get(source, [])
         self._survey()
         for event in self._events:
             self._read(event)
+        # Rows that belong to a request may stand behind it.
+        for event, branch, added in self._asked:
+            added += self._added(event, branch)
         shared.uuids |= self._own_uuids
         shared.messages |= {message for message, old in self._replies if not old}
 
@@ -127,6 +134,9 @@ class Transcript:
         self._answers = {string(reply[0].row.get("requestRef")): key for key, reply in self._replies.items()
                          if reply[0].row["message"].get("model") != _BY_CLIENT}
         self._answers.pop("", None)
+        self._answered = {name: self._position[id(self._replies[key][0])] for name, key in self._answers.items()}
+        self._compactions = [position for position, event in enumerate(self._events)
+                             if dig(event.row, "subtype") == "compact_boundary"]
         self._known_calls = {string(block.get("id")) for reply in self._replies.values() for event in reply
                              for block in event.row["message"]["content"] if isinstance(block, dict)} - {""}
 
@@ -207,17 +217,19 @@ class Transcript:
         if dig(attachment, "type") == "model_call":
             self.model_calls.append(clean(attachment))
         node = self._node(said.what, event, {"origin" if said.what == "turn" else "kind": said.label}, parts)
+        rendered = dig(row, "rendered")
+        sent = [block for item in rendered for block in blocks(dig(item, "content"))] \
+            if isinstance(rendered, list) else blocks(said.content)
+        if said.what == "turn" and rendered and unwrapped(plain(sent)).strip() != plain(said.content).strip():
+            node["sent"] = body(sent)
         self._show(event, node)
         if said.what == "turn":
             self._turn = node
             if said.label == "coordinator" and row.get("type") == "user" and row.get("isMeta") \
                     and node["branch"] != "inherited" and (at := seconds(node["at"])):
                 self.wakes.append(at)
-        rendered = dig(row, "rendered")
-        sent = [dig(item, "content") for item in rendered] if isinstance(rendered, list) else [said.content]
-        for text in (block.get("text") for content in sent for block in blocks(content)):
-            if text := unwrapped(string(text)).strip():
-                self._texts[text[:8]].append((text, node))
+        for block in sent:
+            self._texts.add(string(block.get("text")), self._position[id(event)], node)
 
     def _node(self, kind: str, event: Event, label: dict, parts: list[dict]) -> dict:
         node = {"t": kind, "id": self._name(event), "thread": self.thread, **label,
@@ -254,13 +266,13 @@ class Transcript:
         self.shared.rows["request"] += 1
         key = self._answers.get(name)
         if key is None:
-            params = event.row.get("params")
+            params, branch = event.row.get("params"), self._branch_here(event)
             self.nodes.append({
                 "t": "step", "id": name or event.h, "turn": self._turn, "thread": self.thread,
                 "at": _time(event.row), "model": string(dig(params, "model")) or None,
                 "effort": dig(params, "output_config", "effort"),
-                "stop": None, "usage": None, "branch": self._branch_here(event), "src": [[self.path, event.n]],
-                "request": self._request(event), "blocks": []})
+                "stop": None, "usage": None, "branch": branch, "src": [[self.path, event.n]],
+                "request": self._request(event, branch), "blocks": []})
         elif self._replies[key]:
             self._step(key, event)
 
@@ -274,7 +286,7 @@ class Transcript:
                 return "rewound" if position in self._gone else "live"
         return "live"
 
-    def _request(self, event: Event | None) -> dict:
+    def _request(self, event: Event | None, branch: str) -> dict:
         if event is None:
             return {"status": "not recorded"}
         row, record = event.row, self.shared.record
@@ -283,57 +295,48 @@ class Transcript:
         status, why = record.proofs.get(name, ("unresolved", "the request was not checked"))
         self._lengths[name] = keep + (len(tail) if isinstance(tail, list) else 0)
         removed = 0 if not base else self._lengths[base] - keep if base in self._lengths else None
+        added: list[dict] = []
+        self._asked.append((event, branch, added))
         return {"status": status, "shape": self.shared.shapes.get(string(row.get("shapeHash"))),
-                "params": clean(row.get("params")), "added": self._added(name), "removed": removed, "reset": not base,
+                "params": clean(row.get("params")), "added": added, "removed": removed, "reset": not base,
                 **({"why": why} if why else {})}
 
-    def _added(self, request: str) -> list[dict]:
+    def _added(self, request: Event, branch: str) -> list[dict]:
         """The messages a request added, as references to the nodes that show them where there are any."""
-        parts: list[dict] = []
-        seen: set[int] = set()
-        for place in self.shared.record.sent.get(request, ()):
+        name, asked = string(request.row.get("id")), self._position[id(request)]
+        # A restart writes some of its rows only after the request.
+        texts = Search(self._texts, max(asked, self._answered.get(name, asked)), branch)
+        # The messages a compaction kept follow its summary, but their rows stand before it.
+        compacted = max((position for position in self._compactions if position < asked), default=-1)
+        messages: list[list[dict]] = []  # the last one first
+        for place in reversed(self.shared.record.sent.get(name, ())):
             first = self._numbered.get(place[0]) if place else None
             if first and dig(first.row, "type") == "api-request-blob":
-                if first.n not in self._blobs:
-                    self._blobs[first.n] = self._blob(first.row.get("message"))
-                found = self._blobs[first.n]
-            else:
-                found = [{"ref": node} for number in place or () for node in self._shown.get(number, ())]
-            for part in found:
-                if "ref" not in part or id(part["ref"]) not in seen:
-                    seen.add(id(part.get("ref")))
-                    parts.append(part)
-        return parts
+                messages.append(self._blob(first.row.get("message"), texts))
+                continue
+            nodes = {id(node): node for number in place or () for node in self._shown.get(number, ())}
+            messages.append([{"ref": node} for node in nodes.values()])
+            if first and _is_reply(first.row) and self._position[id(first)] > compacted:
+                texts.before = self._position[id(first)]
+        return [part for message in reversed(messages) for part in message]
 
-    def _blob(self, message: object) -> list[dict]:
+    def _blob(self, message: object, texts: Search) -> list[dict]:
         """A message that was sent in a form no transcript row has."""
-        parts: list[dict] = []
-        for block in blocks(dig(message, "content")):
+        found: list[list[dict]] = []  # the parts of each block, the last block first
+        for block in reversed(blocks(dig(message, "content"))):
             kind = block.get("type")
             call = next(iter(self.calls.get(string(block.get("tool_use_id") or block.get("id")), ())), None)
             if kind == "text":
-                parts += self._known_text(string(block.get("text")))
+                found.append(texts.find(string(block.get("text"))))
             elif kind == "tool_result":
                 same = call and call.answered and call.given == block.get("content")
-                parts += [{"ref": call.block}] if same else body(block.get("content"))
+                found.append([{"ref": call.block}] if same else body(block.get("content")))
             elif call and dig(message, "role") == "assistant":
                 return [{"ref": call.step}]
             elif kind != "thinking" or block.get("thinking"):
-                parts += body([block])
+                found.append(body([block]))
         rest = {key: value for key, value in fields(message).items() if key not in ("role", "content")}
-        return parts + ([{"text": dump(rest)}] if rest else [])
-
-    def _known_text(self, text: str) -> list[dict]:
-        """References, if the text is exactly what some nodes show, one after the other."""
-        found, rest = [], text.strip()
-        while rest:
-            options = [one for one in self._texts.get(rest[:8], ()) if rest.startswith(one[0])]
-            if not options:
-                return [{"text": text}]
-            known, node = max(reversed(options), key=lambda one: len(one[0]))
-            found.append({"ref": node})
-            rest = rest[len(known):].lstrip()
-        return found
+        return [part for parts in reversed(found) for part in parts] + ([{"text": dump(rest)}] if rest else [])
 
     # --- Replies ---
 
@@ -349,13 +352,13 @@ class Transcript:
             for event in reply:
                 self._show(event, self._node("notice", event, {"kind": kind}, body(event.row["message"]["content"])))
             return
+        branch = self._branch(reply[0])
         node = {
             "t": "step", "id": key[0], "turn": self._turn, "thread": self.thread,
             "at": (request and _time(request.row)) or _time(first), "model": string(message.get("model")) or None,
             "effort": first.get("effort"), "stop": message.get("stop_reason"), "usage": _usage(message.get("usage")),
-            "branch": self._branch(reply[0]),
-            "src": [[self.path, event.n] for event in ([request] if request else []) + reply],
-            "request": self._request(request), "blocks": []}
+            "branch": branch, "src": [[self.path, event.n] for event in ([request] if request else []) + reply],
+            "request": self._request(request, branch), "blocks": []}
         inside = self._repl
         for event in reply:
             wire = event.row.get("wireToolInputs")
@@ -463,7 +466,11 @@ class Transcript:
         text, details = plain(call.given), call.details
         stated = string(details.get("persistedOutputPath"))
         match = _SAVED.search(stated and f"saved to {stated}" or text[:4000])
-        task = details.get("backgroundTaskId") or (None if details.get("runId") else details.get("taskId"))
+        background, monitor = details.get("backgroundTaskId"), None if details.get("runId") else details.get("taskId")
+        if not details and dig(call.block["input"], "command"):
+            background, monitor = (next(iter(pattern.findall(text[-2000:])[-1:]), None)
+                                   for pattern in (_IN_BACKGROUND, _MONITOR))
+        task = background or monitor
         source = self.shared.saved.get(f"tool-results/{match[1].rstrip('.')}") if match else None
         if source is None and task:
             source = self.shared.saved.get(f"tasks/{task}.output")
@@ -474,7 +481,7 @@ class Transcript:
             if len(kept) > len(text):
                 parts.append({"text": kept})
             return {"file": None, "bytes": details.get("persistedOutputSize"), "complete": False}
-        return {"file": None, "bytes": None, "complete": False} if details.get("backgroundTaskId") else None
+        return {"file": None, "bytes": None, "complete": False} if background else None
 
     def _saved_file(self, source: int, event: Event) -> dict:
         line, output = self.shared.record.sources[source], self.shared.events[source][-1]

@@ -89,6 +89,19 @@ def test_each_message_sent_is_traced_to_its_rows(session):
          rows_of(twice), rows_of(third)]]
 
 
+def test_a_message_said_before_a_compaction_is_not_taken_for_a_later_one(session):
+    main = session.main
+    main.prompt("Go on")
+    main.reply("One.")
+    main.compact("The story so far")
+    main.context[:] = [{"role": "user", "content": [text("The story so far, retold")]}]
+    again = main.prompt("Go on")
+    main.reply("Two.")
+    sent = []
+    assert prove(main.path, sent) == [("verified", "")] * 2
+    assert sent[1][1] == [main.rows.index(again) + 1]
+
+
 def test_a_changed_message_is_a_mismatch_and_a_missing_one_unresolved(session):
     path = long_talk(session)
     assert prove(path) == [("verified", "")] * 3

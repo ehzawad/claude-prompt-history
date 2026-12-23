@@ -2,14 +2,15 @@
 
 `derive` is a pure function of the record. Nodes are plain JSON values:
 
-    turn    t id thread origin at branch src body
+    turn    t id thread origin at branch src body [sent]
     step    t id turn thread at model effort stop usage branch src request blocks
     notice  t id thread kind at branch src body
     shape   t id system tools
 
 `src` is a list of [source path, row], rows counted from 1. `branch` is live, rewound,
 old (no longer in its source) or inherited (a copy of another thread's row). A step
-without usage, stop reason and blocks is a request that got no answer.
+without usage, stop reason and blocks is a request that got no answer. `sent` is what Claude
+was given for a turn when that was more than the words in its body.
 
     request  status shape params added removed reset [why]
     block    {"t": "text" | "note" | "reasoning", "text"} or a call
@@ -122,11 +123,7 @@ def derive(record: Record) -> Session:
     own = transcripts.pop(MODEL_CALLS, [])
     threads += [Thread(agent.id, _in_order(transcripts[agent.id])) for agent in agents if agent.recorded]
     threads += [Thread(MODEL_CALLS, _in_order(own)), Thread(FILES, _other_files(record, events, kinds, shared))]
-    scripts = {node["src"][0][0].rsplit("/", 1)[-1]: node for node in threads[-1].nodes
-               if node["kind"] == _FILE_KINDS["workflow-script"]}
-    for flow in workflows:
-        flow.script = scripts.get(string(flow.script_path).rsplit("/", 1)[-1])
-
+    _find_scripts(workflows, record, events, kinds, shared, threads[-1].nodes)
     threads[1:] = [thread for thread in threads[1:] if thread.nodes]
     header = record.header
     session = Session(
@@ -260,10 +257,41 @@ def _other_files(record: Record, events: dict[int, list[Event]], kinds: dict[str
                 row = event.row
                 parts = [{"text": dump(row)}] if isinstance(row, dict) else body(row) if isinstance(row, str) \
                     else [{"file": row.name, "media": row.media, "bytes": row.bytes}]
-                nodes.append({"t": "notice", "id": shared.file_id(index), "thread": FILES,
-                              "kind": _FILE_KINDS.get(kind, "file"), "at": None, "branch": "old" if event.old else "live",
-                              "src": [[record.sources[index]["path"], event.n]], "body": parts})
+                nodes.append(_file_node(record, shared, index, event, kind, parts))
     return nodes
+
+
+def _find_scripts(workflows: list[Workflow], record: Record, events: dict[int, list[Event]],
+                  kinds: dict[str, list[int]], shared: Shared, nodes: list[dict]) -> None:
+    """Link each workflow with the script it ran.
+
+    A run file repeats the script, and the script's own file may have been rewritten for a later run.
+    When no version of that file is the one that ran, the one in the run file becomes a notice of its own.
+    """
+    versions: dict[str, list[dict]] = defaultdict(list)
+    for node in nodes:
+        if node["kind"] == _FILE_KINDS["workflow-script"]:
+            versions[node["src"][0][0].rsplit("/", 1)[-1]].append(node)
+    runs = {f"w-{match[1]}": index for index in kinds["workflow-run"]
+            if events[index] and (match := _RUN_FOLDER.search(record.sources[index]["path"]))}
+    for flow in workflows:
+        known = versions[string(flow.script_path).rsplit("/", 1)[-1]]
+        flow.script = known[-1] if known else None
+        if flow.id not in runs:
+            continue
+        index = runs[flow.id]
+        event = events[index][-1]
+        if ran := body(string(dig(event.row, "script"))):
+            flow.script = next((node for node in reversed(known) if node["body"] == ran), None)
+            if not flow.script:
+                flow.script = _file_node(record, shared, index, event, "workflow-script", ran)
+                nodes.append(flow.script)
+
+
+def _file_node(record: Record, shared: Shared, index: int, event: Event, kind: str, parts: list[dict]) -> dict:
+    return {"t": "notice", "id": shared.file_id(index), "thread": FILES, "kind": _FILE_KINDS.get(kind, "file"),
+            "at": None, "branch": "old" if event.old else "live", "src": [[record.sources[index]["path"], event.n]],
+            "body": parts}
 
 
 def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]]) -> State:

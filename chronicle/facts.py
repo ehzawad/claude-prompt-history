@@ -14,7 +14,7 @@ from .bodies import dig, fields, string
 from .model import MAIN, Session, every_call
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-PROMPTS = ("typed", "midturn", "command")
+PROMPTS = ("typed", "midturn", "command", "sdk")
 
 _START = r"(?:^|[;&|(\n]|\bthen\b|\bdo\b)\s*(?:\w+=\S*\s+|(?:time|sudo|env|command|timeout(?:\s+-\S+)*\s+\S+)\s+)*"
 _COMMIT = re.compile(_START + r"git(?:\s+-[cC]\s+\S+|\s+--\S+)*\s+commit\b(?!\s+--help)")

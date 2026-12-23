@@ -74,7 +74,7 @@ def test_everything_opens_without_a_complaint(home, made):
     assert log == []
     seen = results[2]
     for node in session.nodes:
-        for part in (*node.get("body", ()), *node.get("blocks", ())):
+        for part in (*node.get("body", ()), *node.get("sent", ()), *node.get("blocks", ())):
             assert part.get("text", "") in seen
     for one in calls(session):
         for part in (one["result"] or {}).get("body", ()):
@@ -200,6 +200,33 @@ def test_search_reaches_the_last_segment_and_goes_there(home, made, monkeypatch)
     assert results[12] == "1 result" and "cat bed-77" in results[13]
     assert results[16] == f"#{failed['id']}"
     assert results[-2:] == ["Nothing found", 0]
+    assert log == []
+
+
+def test_search_finds_what_claude_was_sent_around_a_message(home, made):
+    session = home.session()
+    main = session.main
+    main.prompt("Plant peas")
+    main.midturn("In short rows")
+    made_by, = main.reply(call("Agent", prompt="Weed", description="Weed"))
+    child = session.agent(made_by)
+    told = child.linked("attachment", attachment={"type": "queued_command", "prompt": "Hurry", "origin": {"kind": "peer"}},
+                        rendered=[{"content": "Your neighbour in the garden wrote: Hurry"}])
+    child.reply("Weeded.")
+    session, address = made()
+    midturn, = of(session, "turn", origin="midturn")
+    peer, = of(session, "turn", f"a-{child.agent_id}", origin="peer")
+    assert told and midturn["sent"] and peer["sent"]
+    results, log = drive(
+        {"view": {"width": 1400}}, {"open": address}, *search("sent a message while you were working"),
+        {"click": "#found a"}, {"until": shown(midturn["id"], "while you were working")},
+        {"run": "[...CSS.highlights.get('found')].map(String)"},
+        {"press": "Escape"}, *search("neighbour in the garden"),
+        {"click": "#found a"}, {"until": shown(peer["id"], "Your neighbour in the garden wrote: Hurry")},
+        {"press": "Escape"}, *search("In short rows"))
+    assert results[4] == results[11] == "1 result"
+    assert results[7] == ["sent a message while you were working"]
+    assert results[-1] == "1 result"  # the words of the prompt itself count once
     assert log == []
 
 

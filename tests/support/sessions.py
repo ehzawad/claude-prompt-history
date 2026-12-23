@@ -490,11 +490,12 @@ class Session:
 
     def workflow(self, name: str, labels: list[str], status: str | None = "completed") -> Workflow:
         """A run with one agent per label. `status` None is a run that crashed: no run file, agents unfinished."""
-        made = self.main.reply(call("Workflow", script=f"export const meta = {{name: '{name}'}}"))[0]
+        code = f"export const meta = {{name: '{name}'}}\nreturn await agent('go')\n"
+        made = self.main.reply(call("Workflow", script=code))[0]
         run_id = f"wf_{self._digest().hex()[:8]}-{self._digest().hex()[:3]}"
         run = Workflow(run_id, "w" + self.name(8).lower())
         directory = self.dir / "subagents" / "workflows" / run_id
-        script = self.write(f"workflows/scripts/{name}-{run_id}.js", f"// {name}\nreturn await agent('go')\n")
+        script = self.write(f"workflows/scripts/{name}-{run_id}.js", code)
         self.main.result(made, f"Workflow launched. Task ID: {run.task_id}\nRun ID: {run_id}", structured={
             "status": "async_launched", "runId": run_id, "taskId": run.task_id, "scriptPath": str(script),
             "transcriptDir": str(directory), "workflowName": name, "taskType": "local_workflow"})
@@ -525,7 +526,7 @@ class Session:
         if status:
             self.write(f"workflows/{run_id}.json", {
                 "runId": run_id, "taskId": run.task_id, "timestamp": self.now(), "workflowName": name,
-                "status": status, "startTime": 1930000000000, "durationMs": 9000, "agentCount": len(labels),
+                "script": code, "scriptPath": str(script), "status": status, "startTime": 1930000000000, "durationMs": 9000, "agentCount": len(labels),
                 "phases": [{"title": "Work"}], "workflowProgress": progress, "logs": [],
                 "result": {"ok": True} if status == "completed" else None,
                 **({"error": "Workflow stopped by the user"} if status == "killed" else {})})

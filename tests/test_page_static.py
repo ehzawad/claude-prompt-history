@@ -174,6 +174,24 @@ def test_a_command_reads_as_typed_and_keeps_what_was_recorded(home, out):
     assert '<div class="text typed">! ls beds</div>' in text
 
 
+def test_a_prompt_shows_what_claude_was_sent_around_it(home, out):
+    main = home.session().main
+    main.prompt("Plant peas")
+    main.midturn("In <short> rows")
+    text = render(derive(home, out), out)
+    assert '<div class="text">In &lt;short&gt; rows</div>' in text
+    assert "The user sent a message while you were working:\nIn &lt;short&gt; rows\n" in text
+
+
+def test_a_prompt_from_a_program_is_a_prompt(home, out):
+    home.session().main.linked("user", message={"role": "user", "content": "Count the pots"}, promptSource="sdk")
+    session = derive(home, out)
+    assert facts.compute(session)["prompts"] == 1
+    static = Static(render(session, out))
+    assert "Prompt from a program" in static.text and "Count the pots" in static.text
+    assert "You " not in static.text
+
+
 def test_images_and_files_of_a_prompt(home, out):
     main = home.session().main
     main.prompt([image()])

@@ -86,7 +86,9 @@ def _user(row: dict, content: str | list, in_agent: bool) -> Said:
         return Said("notice", "command output", content)
     if row.get("interruptedMessageId") or row.get("rowSource") == "harness":
         return Said("notice", "interrupted" if row.get("interruptedMessageId") else "harness", content)
-    return Said("turn", "coordinator" if in_agent else "typed", content)
+    if in_agent:
+        return Said("turn", "coordinator", content)
+    return Said("turn", "sdk" if "sdk" in (row.get("promptSource"), row.get("turnOrigin")) else "typed", content)
 
 
 def _attachment(row: dict, attachment: dict) -> Said:

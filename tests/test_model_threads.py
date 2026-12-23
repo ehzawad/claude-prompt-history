@@ -44,8 +44,11 @@ def test_who_spoke_comes_from_the_fields_of_a_row(home, out):
     ({"origin": {"kind": "task-notification", "subkind": "scheduled-trigger"}}, "schedule"),
     ({"origin": {"kind": "task-notification", "subkind": "peer-send-message"}}, "peer"),
     ({"turnOrigin": "scheduled_task"}, "schedule"),
+    ({"promptSource": "sdk", "turnOrigin": "sdk"}, "sdk"),
+    ({"promptSource": "sdk"}, "sdk"),
+    ({"promptSource": "sdk", "origin": {"kind": "human"}}, "typed"),
 ])
-def test_scheduled_and_relayed_prompts(home, out, fields, origin):
+def test_prompts_that_were_not_typed_here(home, out, fields, origin):
     home.session().main.linked("user", message={"role": "user", "content": "Go"}, **fields)
     assert origins(derive(home, out)) == [(origin, "Go")]
 
@@ -58,6 +61,21 @@ def test_a_prompt_typed_while_claude_works_is_a_turn(home, out):
     session = derive(home, out)
     assert origins(session) == [("typed", "Plant peas"), ("midturn", "In short rows"), ("notification", "done")]
     assert of(session, "notice") == []
+
+
+def test_what_claude_was_sent_around_a_prompt_is_kept(home, out):
+    main = home.session().main
+    main.prompt("Plant peas")
+    main.midturn("In short rows")
+    main.notification("b1", midturn=True)
+    main.linked("attachment", attachment={"type": "queued_command", "prompt": "Hurry", "origin": {"kind": "peer"}},
+                rendered=[{"content": "A neighbour wrote: Hurry"}, {"content": "Answer the neighbour"}])
+    typed, midturn, told, peer = of(derive(home, out), "turn")
+    assert said(midturn) == "In short rows"
+    assert said(midturn["sent"]) == (
+        "<system-reminder>\nThe user sent a message while you were working:\nIn short rows\n</system-reminder>")
+    assert (said(peer), said(peer["sent"])) == ("Hurry", "A neighbour wrote: Hurry\nAnswer the neighbour")
+    assert "sent" not in typed and "sent" not in told  # nothing but the tags came with it
 
 
 def test_a_queue_entry_without_a_turn_is_no_turn(home, out):

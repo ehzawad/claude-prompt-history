@@ -6,11 +6,11 @@ const CHUNK = 100;          // nodes shown at once when a run of work is long
 const CLIP_LINES = 30;
 const CLIP_CHARACTERS = 2500;
 const KEPT_SEGMENTS = 8;
-const PROMPTS = new Set(["typed", "midturn", "command"]);
+const PROMPTS = new Set(["typed", "midturn", "command", "sdk"]);
 const SPEAKERS = {
   typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
   peer: "Message from another session", coordinator: "Message to this agent", schedule: "Scheduled prompt",
-  compaction: "Conversation compacted", other: "Message",
+  sdk: "Prompt from a program", compaction: "Conversation compacted", other: "Message",
 };
 const BRANCHES = {rewound: "rewound", old: "no longer in the transcript", inherited: "copied from its parent"};
 const PROOFS = {
@@ -240,7 +240,8 @@ const badge = node => BRANCHES[node.branch] ? span("state warn", BRANCHES[node.b
 
 function turn(node, isNamed = true) {
   return named(h("div", {class: PROMPTS.has(node.origin) ? "message prompt" : "message"},
-    isNamed ? h("p", {class: "label"}, SPEAKERS[node.origin] ?? node.origin, " ", time(node.at), badge(node)) : null, body(node.body, plainText)), node);
+    isNamed ? h("p", {class: "label"}, SPEAKERS[node.origin] ?? node.origin, " ", time(node.at), badge(node)) : null, body(node.body, plainText),
+    node.sent ? fold("plain", ["As sent to Claude"], () => body(node.sent)) : null), node);
 }
 
 const time = (at, form = "short") => at ? h("time", {datetime: at, title: clock(at, "full")}, clock(at, form)) : null;
@@ -640,7 +641,8 @@ async function reveal(id, seek) {
   if (target.matches(".fold")) await folds.get(target).open();
   if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();
   if (seek && seek.part) {
-    const hidden = target.matches(".step") ? target : target.querySelector(":scope > .work, :scope > .returned .fold");
+    const hidden = target.matches(".step") ? target
+      : target.querySelector(seek.part === "sent" ? ":scope > .fold" : ":scope > .work, :scope > .returned .fold");
     if (hidden) await folds.get(hidden)?.open();
   }
   document.querySelectorAll(".here").forEach(one => one.classList.remove("here"));
@@ -722,8 +724,11 @@ function* leaves(value) {
 // Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened].
 function* spoken(node) {
   const texts = parts => (parts ?? []).filter(part => isText(part.text)).map(part => part.text);
-  if (node.t === "turn") yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
-  else if (node.t === "notice") yield [node.id, node.kind === "API error" ? ["error"] : ["note"], [...texts(node.body), kindOf(node)]];
+  if (node.t === "turn") {
+    yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
+    // The words of the body are in there again.
+    yield [node.id, ["as sent"], texts(node.sent).map(text => texts(node.body).reduce((rest, said) => rest.replace(said, () => "…"), text)), "sent"];
+  } else if (node.t === "notice") yield [node.id, node.kind === "API error" ? ["error"] : ["note"], [...texts(node.body), kindOf(node)]];
   else if (node.t === "shape") yield [node.id, ["system prompt"], [...leaves(node.system), ...leaves(node.tools)]];
   else if (node.t === "step") {
     yield [node.id, ["reply"], texts(node.blocks.filter(block => block.t === "text"))];

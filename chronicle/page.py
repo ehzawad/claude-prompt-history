@@ -2,7 +2,8 @@
 
 The conversation, the facts and the list of agents are plain HTML. Every node of the
 model is also in the page as data: `<script type="application/x-chronicle">` blocks of
-base64 gzip JSON lines, one thread per block, which page.js opens on demand.
+base64 gzip JSON lines, one thread per block, which page.js opens on demand. The block `index`
+says where every id is and holds what the lists of agents and workflows leave out.
 
 A `work` element stands for a run of nodes of one thread: data-from and data-to are
 their places in that thread. Without scripts it is a line that says how much was done.
@@ -39,7 +40,8 @@ _TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 _SPEAKERS = {
     "typed": "You", "midturn": "You, while Claude was working", "command": "You",
     "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
-    "schedule": "Scheduled prompt", "compaction": "Conversation compacted", "other": "Message",
+    "schedule": "Scheduled prompt", "sdk": "Prompt from a program", "compaction": "Conversation compacted",
+    "other": "Message",
 }
 _APART = {
     "rewound": "Rewound: the session went back to before this, so it was no part of how it ended",
@@ -258,6 +260,9 @@ def _prompt(node: dict) -> str:
                      f'<div class="text">{_text(text)}</div></details>\n')
     else:
         parts += [f'<div class="text">{_text(part["text"])}</div>\n' for part in node["body"] if "text" in part]
+    if sent := "\n".join(string(part.get("text")) for part in node.get("sent", ())):
+        parts.append(f'<details class="raw"><summary>As sent to Claude</summary><div class="text">{_text(sent)}</div>'
+                     '</details>\n')
     return "".join(parts) + "".join(_file(part) for part in node["body"] if "file" in part)
 
 
