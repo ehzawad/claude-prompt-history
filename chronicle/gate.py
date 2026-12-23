@@ -208,14 +208,15 @@ def _automatic_today(conn: sqlite3.Connection) -> int:
 
 
 def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
-    """Why an automatic call must not repeat this question, judging by how it went before."""
+    """Why an automatic call must not repeat this question, judging by how it went before, the newest first."""
     if not history:
         return None
     if history[0]["outcome"] == Outcome.LOST:
         return _no_call(Outcome.LOST, "Chronicle stopped during this call before; it is not repeated automatically")
     if history[0]["outcome"] in ("refused", "too_long"):
         return _no_call(Outcome(history[0]["outcome"]), history[0]["message"])
-    failed = [row for row in history if row["outcome"] == "transient"]
+    by_hand = next((place for place, row in enumerate(history) if not row["automatic"]), len(history))
+    failed = [row for row in history[:by_hand + 1] if row["outcome"] == "transient"]  # the user began the count anew
     if sum(row["spent"] for row in failed) > len(RETRY_DELAYS):
         return _no_call(Outcome.TRANSIENT, f"failed {len(failed)} times: {failed[0]['message']}")
     if failed:
