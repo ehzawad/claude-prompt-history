@@ -333,6 +333,7 @@ def test_in_a_browser(garden, fake, monkeypatch):
         {"open": address}, {"run": overflow}, {"run": f"{chart}.focus()"},
         {"run": "document.querySelector('.tip').hidden"},
         {"run": f"{chart}.dispatchEvent(new KeyboardEvent('keydown', {{key: 'ArrowLeft', bubbles: true}}))"},
+        {"run": "new Promise(done => setTimeout(done, 100))"},  # the focus scrolled, and that event comes late
         {"run": "document.querySelector('.tip').textContent"},
         {"run": "(b => b.left >= 0 && b.right <= innerWidth && b.height > 0)(document.querySelector('.tip').getBoundingClientRect())"},
         {"press": "Escape"}, {"run": "document.querySelector('.tip').hidden"},
@@ -342,9 +343,9 @@ def test_in_a_browser(garden, fake, monkeypatch):
         {"run": "document.querySelectorAll('details').forEach(one => { one.open = true; })"}, {"run": overflow},
         {"view": {"scripts": False}}, {"open": address}, {"run": "document.querySelectorAll('svg rect').length > 100"})
     assert log == []
-    assert (results[1], results[3], results[8], results[13], results[17], results[20]) == (0, True, True, 0, 0, True)
-    assert re.fullmatch(r"Week of \d+ \w+ 2032: [\d,]+ output tokens\nclaude-test-1: [\d,]+\nclaude-test-2: [\d,]+", results[5]) and results[6]
-    assert re.fullmatch(r"\w+, \d+ \w+ 203[12]: \d+ prompts?", results[10])
+    assert (results[1], results[3], results[9], results[14], results[18], results[21]) == (0, True, True, 0, 0, True)
+    assert re.fullmatch(r"Week of \d+ \w+ 2032: [\d,]+ output tokens\nclaude-test-1: [\d,]+\nclaude-test-2: [\d,]+", results[6]) and results[7]
+    assert re.fullmatch(r"\w+, \d+ \w+ 203[12]: \d+ prompts?", results[11])
 
 
 # --- Charts ---

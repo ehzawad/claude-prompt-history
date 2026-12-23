@@ -22,7 +22,7 @@ function show(mark) {
 document.addEventListener("pointerover", event => show(event.target.closest("[data-tip]")));
 document.addEventListener("pointerleave", () => show(null));
 document.addEventListener("focusout", () => show(null));
-document.addEventListener("scroll", () => show(null), {passive: true});
+document.addEventListener("scroll", () => show(here), {passive: true});  // it goes along: the focus alone can scroll
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") show(null);
   const step = {ArrowRight: 1, ArrowLeft: -1}[event.key], chart = event.target.closest(".chart svg");
