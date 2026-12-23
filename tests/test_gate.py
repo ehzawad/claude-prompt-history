@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -27,6 +28,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
     monkeypatch.setattr(claude_cli, "_stopping", False)
     monkeypatch.setattr(claude_cli, "STOP_GRACE", 0.3)
+    monkeypatch.setattr(gate, "_tried", False)
     return fake
 
 
@@ -177,6 +179,88 @@ def test_a_limit_stops_every_call_until_it_ends(fake):
     pass_time(RESETS_IN + 60)
     assert gate.blocked(automatic=True) is None
     assert auto("Another.").outcome is Outcome.OK
+
+
+@pytest.fixture
+def limited(fake, monkeypatch):
+    """A limit that another process met."""
+    fake.plan("limit")
+    auto("The one that met the limit.")
+    monkeypatch.setattr(gate, "_tried", False)
+    fake.plan("ok")
+    return pauses()["limit"].until
+
+
+def test_a_command_tries_once_during_a_limit_and_success_ends_it(fake, limited):
+    assert not auto().called and gate.blocked(automatic=True) and gate.blocked() is None
+    assert ask().outcome is Outcome.OK
+    assert "limit" not in pauses()
+    assert ask("Another.").called and auto("A third.").called
+
+
+def test_a_second_limit_answer_ends_the_trying_and_counts_from_now(fake, limited):
+    pass_time(600)
+    fake.plan("limit")
+    reply = ask()
+    assert reply.called and reply.outcome is Outcome.LIMIT
+    assert abs(pauses()["limit"].until - time.time() - RESETS_IN) < 30
+    assert gate.blocked().outcome is Outcome.LIMIT
+    assert not ask("Another.").called and not auto("Another.").called
+    assert len(fake.calls) == 2
+
+
+def test_a_trial_that_ends_sooner_than_known_shortens_the_pause(fake, limited):
+    with db.connect() as conn:
+        conn.execute("UPDATE pauses SET until = until + 86400")
+    fake.plan("limit")
+    ask()
+    assert abs(pauses()["limit"].until - time.time() - RESETS_IN) < 30
+
+
+@pytest.mark.parametrize("mode", ["limit_without_time", "offline", "terminated"])
+def test_a_trial_that_says_nothing_new_leaves_the_pause(fake, limited, mode):
+    fake.plan(mode)
+    assert ask().called
+    assert pauses()["limit"].until == pytest.approx(limited, abs=30)
+    assert not ask("Another.").called
+
+
+@pytest.mark.parametrize("mode", ["refusal", "empty"])
+def test_any_answer_to_a_trial_shows_that_the_limit_is_over(fake, limited, mode):
+    fake.plan(mode, "ok")
+    ask()
+    assert "limit" not in pauses()
+
+
+def test_a_trial_paid_with_extra_usage_frees_only_what_was_asked_for(fake, limited):
+    fake.plan("extra_usage")
+    assert ask().outcome is Outcome.OK
+    assert ask("Another.").called and not auto("A third.").called
+
+
+@pytest.mark.parametrize("mode, calls", [("slow", 4), ("limit", 1)])
+def test_the_rest_of_a_batch_waits_for_the_trial(fake, limited, mode, calls):
+    fake.plan(mode)
+    before, replies = len(fake.calls), []
+    batch = [threading.Thread(target=lambda n=n: replies.append(ask(f"Question {n}."))) for n in range(4)]
+    for thread in batch:
+        thread.start()
+    while len(fake.calls) == before:
+        time.sleep(0.02)
+    stopped = gate.blocked()
+    for thread in batch:
+        thread.join()
+    assert len(fake.calls) - before == calls
+    assert (stopped is None) == (mode == "slow")
+    entries = sorted(call["at"] for call in fake.calls[before:])
+    assert all(at - entries[0] > 0.9 for at in entries[1:])
+    assert {reply.outcome for reply in replies} == {Outcome.OK if mode == "slow" else Outcome.LIMIT}
+
+
+def test_a_batch_that_met_the_limit_itself_does_not_try_again(fake):
+    fake.plan("limit")
+    ask()
+    assert not ask("Another.").called and len(fake.calls) == 1
 
 
 def test_a_limit_without_a_time_pauses_for_an_hour(fake):

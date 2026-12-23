@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 
@@ -21,6 +22,9 @@ LONGEST_LIMIT_PAUSE = 8 * 86400
 SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to sign in or change something
 TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure
 RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
+
+_trying = threading.Lock()  # held during the trial call, so that the rest of a batch waits for its answer
+_tried = False              # this process has called during the limit; once is enough
 
 
 @dataclass(frozen=True)
@@ -55,7 +59,25 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
     reused unless `fresh`. On limit, auth, config and cancelled a caller should
     stop its whole batch; the other failures concern only this prompt. When
     `called` is False and `not_before` is set, nothing failed: it is too early.
+    Calls that are not automatic may come from several threads. During a usage
+    limit the first of them is made all the same, as the user may have bought more.
     """
+    global _tried
+    options = {"purpose": purpose, "session_id": session_id, "automatic": automatic, "fresh": fresh,
+               "time_limit": time_limit}
+    reply = _ask(prompt, schema, **options)
+    if automatic or reply.called or reply.outcome is not Outcome.LIMIT:
+        return reply
+    with _trying:
+        if not _tried:
+            _tried = True
+            return _ask(prompt, schema, **options, trial=True)
+    return _ask(prompt, schema, **options)
+
+
+def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, automatic: bool, fresh: bool,
+         time_limit: float, trial: bool = False) -> Reply:
+    global _tried
     config = settings.load()
     call = {
         "key": _key(prompt, schema, config["model"], config["effort"]), "purpose": purpose, "session_id": session_id,
@@ -63,15 +85,16 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
         "settings": _settings(config)}
     reply = None
     while True:
-        taken = _reserve(call, time_limit, config["daily_cap"], fresh, repeat=reply is not None)
+        taken = _reserve(call, time_limit, config["daily_cap"], fresh, repeat=reply is not None, trial=trial)
         if isinstance(taken, Reply):
             return reply or taken
         result = Result(Outcome.CANCELLED, message="stopped")
         try:
             result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
                                  api_key_billing=config["api_key_billing"], time_limit=time_limit)
+            _tried = _tried or result.outcome is Outcome.LIMIT
         finally:
-            _finish(taken, call["settings"], result)
+            _finish(taken, call["settings"], result, trial)
         if reply or not result.bad_answer:
             return Reply(**vars(result))
         reply = Reply(**vars(result))
@@ -89,8 +112,11 @@ def status() -> Status:
 def blocked(automatic: bool = False) -> Reply | None:
     """Why no call could be made now, so that a batch can stop before preparing one."""
     config = settings.load()
-    with db.connect() as conn:
-        return _stopped_by(conn, time.time(), automatic, _settings(config), config["daily_cap"])
+    with _trying:
+        if not automatic and not _tried:
+            return None
+        with db.connect() as conn:
+            return _stopped_by(conn, time.time(), automatic, _settings(config), config["daily_cap"])
 
 
 def resume() -> None:
@@ -110,7 +136,7 @@ def _key(prompt: str, schema: dict, model: str, effort: str) -> str:
 
 # --- Before the call ---
 
-def _reserve(call: dict, time_limit: float, daily_cap: int, fresh: bool, repeat: bool) -> int | Reply:
+def _reserve(call: dict, time_limit: float, daily_cap: int, fresh: bool, repeat: bool, trial: bool) -> int | Reply:
     """The id of a new row in `calls`, or the reply that makes a call unnecessary or impossible."""
     now = time.time()
     with db.connect() as conn, db.writing(conn):
@@ -123,7 +149,7 @@ def _reserve(call: dict, time_limit: float, daily_cap: int, fresh: bool, repeat:
         if any(row["outcome"] is None for row in history):
             return _no_call(Outcome.TRANSIENT, "another Chronicle process is asking the same thing right now")
         stopped = _stopped_by(conn, now, call["automatic"], call["settings"], daily_cap)
-        if stopped:
+        if stopped and not trial:
             return stopped
         if call["automatic"] and not repeat and (settled := _not_again(history, now)):
             return settled
@@ -191,7 +217,7 @@ def _today() -> str:
 
 # --- After the call ---
 
-def _finish(call_id: int, settings_used: str, result: Result) -> None:
+def _finish(call_id: int, settings_used: str, result: Result, trial: bool) -> None:
     """Write the result down, and the pause it calls for."""
     now = time.time()
     try:
@@ -204,6 +230,9 @@ def _finish(call_id: int, settings_used: str, result: Result) -> None:
                  json.dumps(result.answer) if result.answer else None, call_id))
             if result.outcome is Outcome.OK:
                 conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
+            if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
+                # Claude answered, or named another time: what was known of the limit is out of date.
+                conn.execute("DELETE FROM pauses WHERE kind = 'limit'")
             for pause in _pauses_after(result, settings_used, now):
                 conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
                              "until = max(until, excluded.until), settings = excluded.settings, "
