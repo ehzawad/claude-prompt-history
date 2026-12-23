@@ -27,15 +27,6 @@ def run(main, command, output="", *, error=False, structured=None, **given):
     main.result(made, output, error=error, structured=structured)
 
 
-def shell(home, out, *runs):
-    """Facts of a session in which these (command, output[, error]) ran."""
-    main = home.session().main
-    main.prompt("Go")
-    for command, output, *error in runs:
-        run(main, command, output, error=bool(error))
-    return facts.compute(derive(home, out))
-
-
 def test_usage_counts_each_reply_once(home, out):
     main = home.session().main
     main.prompt("Plant")
@@ -125,6 +116,18 @@ def test_files_that_were_changed(home, out):
     assert files["/new"]["calls"] == [one["id"] for one in calls(session)][:2]
 
 
+def test_changes_of_a_command_that_claude_code_could_not_tell(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    run(main, "./rake", structured={"bashEditDiff": {"files": [], "moreFiles": 0, "unavailable": True}})
+    run(main, "./dig", structured={"bashEditDiff": {"changedFiles": [None], "files": [
+        {"filePath": "/new", "created": True, "hunks": [{"lines": ["+a"]}]}, {"filePath": "/odd"}, None]}})
+    found = facts.compute(derive(home, out))
+    assert [(one["path"], one["state"], one["added"], one["exact"]) for one in found["files"]] == [
+        ("/new", "created", 1, True), ("/odd", "changed", 0, False)]
+    assert found["missing"] == {"commands whose changes to files are not known": 1}
+
+
 def test_lines_that_claude_code_added_to_a_new_file_count(home, out):
     main = home.session().main
     main.prompt("Go")
@@ -134,57 +137,6 @@ def test_lines_that_claude_code_added_to_a_new_file_count(home, out):
         "originalFile": None, "memdirStamped": True})
     file, = facts.compute(derive(home, out))["files"]
     assert (file["state"], file["added"], file["removed"], file["exact"]) == ("created", 5, 0, True)
-
-
-def test_commits_and_pushes(home, out):
-    found = shell(
-        home, out,
-        ("git add . && git commit -m 'Plant beans'", "[main 1a2b3c4] Plant beans\n 1 file changed"),
-        ("git -C /work commit -m x", "[main (root-commit) 2b3c4d5] First"),
-        ("git log", "[main 9999999] not a commit"),
-        ("git commit -qm \"$(cat <<'EOF'\nWater peas\n\nLong story\nEOF\n)\"", ""),
-        ("git commit -q -m \"Weed\"", "nothing to commit", "error"),
-        ("cat > go.sh <<EOF\ngit commit -q -m \"Only text\"\nEOF", ""),
-        ("git push", "To host\n   1a2b3c4..2b3c4d5  main -> main\n * [new branch]      peas -> peas"),
-    )
-    assert [(one["hash"], one["branch"], one["subject"]) for one in found["commits"]] == [
-        ("1a2b3c4", "main", "Plant beans"), ("2b3c4d5", "main", "First"), (None, None, "Water peas")]
-    assert [one["ref"] for one in found["pushes"]] == ["main", "peas"]
-
-
-def test_a_push_that_only_claude_code_noted(home, out):
-    main = home.session().main
-    main.prompt("Go")
-    run(main, "git push -q", structured={"gitOperation": {"push": {"branch": "main"}}})
-    main.note("pr-link", prNumber=3, prUrl="https://example.test/pull/3", prRepository="garden")
-    found = facts.compute(derive(home, out))
-    assert [one["ref"] for one in found["pushes"]] == ["main"]
-    assert [one["number"] for one in found["pull_requests"]] == [3]
-
-
-@pytest.mark.parametrize("command, output, passed, told", [
-    ("pytest -q", "3 passed in 0.1s", True, "3 passed in 0.1s"),
-    ("cd beds && python3 -m pytest | tail -1", "1 failed, 2 passed in 1s", False, "1 failed, 2 passed in 1s"),
-    ("npm test | cat", "nothing said", None, None),
-    ("go test ./...", "ok  \tgarden/beds\t0.1s", True, "ok  \tgarden/beds\t0.1s"),
-    ("CI=1 cargo test", "test result: FAILED. 1 passed; 2 failed; 0 ignored", False,
-     "test result: FAILED. 1 passed; 2 failed; 0 ignored"),
-    ("uv run pytest", "0 failed, 4 passed", True, "0 failed, 4 passed"),
-])
-def test_test_runs(home, out, command, output, passed, told):
-    run, = shell(home, out, (command, output))["tests"]
-    assert (run["passed"], run["said"]) == (passed, told)
-
-
-@pytest.mark.parametrize("command", ["ls tests", "echo pytest", "cat pytest.ini", "git commit -m 'npm test'",
-                                     "cat > run.sh <<'EOF'\npytest\nEOF"])
-def test_other_commands_are_no_test_runs(home, out, command):
-    assert shell(home, out, (command, "3 passed"))["tests"] == []
-
-
-def test_a_failed_test_command(home, out):
-    run, = shell(home, out, ("make test", "Error", "error"))["tests"]
-    assert run["passed"] is False
 
 
 def test_agents_workflows_and_everything_else(home, out):

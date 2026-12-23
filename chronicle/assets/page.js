@@ -251,7 +251,7 @@ function notice(node) {
   const text = (node.body ?? []).map(part => part.text ?? "").join("\n");
   const bad = node.kind === "API error";
   return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " "), 200) || filesSaid(node.body)), badge(node)],
-    () => [...body(node.body), foot(node)]), node);
+    () => [...body(node.body), node.unsent ? fold("plain", ["The long form, which was not sent"], () => body(node.unsent)) : null, foot(node)]), node);
 }
 
 function filesSaid(parts) {
@@ -389,6 +389,7 @@ async function callDetails(call, row) {
     call.workflow ? card(call.workflow, about, row) : null,
     h("p", {class: "label"}, "Result"),
     ...result(call),
+    ...beside(call.result ?? {}),
     foot({id: call.id, src: call.result?.src}, call.ms === null ? "time taken not recorded" : `took ${duration(call.ms)}`,
       `permission: ${permission || "not recorded"}`, call.tool?.startsWith("mcp__") ? call.tool : null),
   ];
@@ -406,6 +407,28 @@ function result(call) {
   else if (saved.file) parts.push(fold("plain", name, async () => body((await find(saved.file))?.body)));
   else parts.push(h("p", {class: "quiet"}, `The whole output${saved.bytes ? ` (${size(saved.bytes)})` : ""} went to a file that was not kept.`));
   return parts;
+}
+
+const REMARKS = {
+  hiddenRunFailure: what => `a run failed although the exit code does not say so (${what})`,
+  bashEditDiff: () => "which files this command changed is not known",
+};
+
+// What Claude Code recorded beside the result: its remarks, and the changes in files that the call does not show.
+function beside({notes, changes}) {
+  const remarks = Object.entries(notes ?? {}).map(([name, text]) => (REMARKS[name] ?? String)(text));
+  return [
+    remarks.length ? h("p", {class: "quiet"}, `Claude Code noted: ${remarks.join("; ")}`) : null,
+    ...(changes ?? []).flatMap(({path, state, text}) => [
+      h("p", {class: "label"}, "File ", state, ": ", h("bdi", {}, path), text ? null : ", without its lines"), text ? patch(text) : null]),
+  ];
+}
+
+function patch(text) {
+  return h("pre", {class: "difference"}, text.split("\n").map(line => {
+    const tag = {"+": "ins", "-": "del", " ": "span"}[line[0]];
+    return tag ? h(tag, {}, line.slice(1) + "\n") : h("span", {class: "place"}, line + "\n");
+  }));
 }
 
 function input(tool, given) {
@@ -659,7 +682,7 @@ async function reveal(id, seek) {
   if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();
   if (seek && seek.part) {
     const hidden = target.matches(".step") ? target : target.querySelector({
-      sent: ":scope > .fold", report: ":scope > .returned > .report", ran: ":scope > .returned > .ran"}[seek.part] ?? ":scope > .work");
+      sent: ":scope > .fold", unsent: ":scope > .inside > .fold", report: ":scope > .returned > .report", ran: ":scope > .returned > .ran"}[seek.part] ?? ":scope > .work");
     if (hidden) await folds.get(hidden)?.open();
   }
   document.querySelectorAll(".here").forEach(one => one.classList.remove("here"));
@@ -745,15 +768,18 @@ function* spoken(node) {
     yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
     // The words of the body are in there again.
     yield [node.id, ["as sent"], texts(node.sent).map(text => texts(node.body).reduce((rest, said) => rest.replace(said, () => "…"), text)), "sent"];
-  } else if (node.t === "notice") yield [node.id, node.kind === "API error" ? ["error"] : ["note"], [...texts(node.body), kindOf(node)]];
-  else if (node.t === "shape") yield [node.id, ["system prompt"], [...leaves(node.system), ...leaves(node.tools)]];
+  } else if (node.t === "notice") {
+    yield [node.id, node.kind === "API error" ? ["error"] : ["note"], [...texts(node.body), kindOf(node)]];
+    yield [node.id, ["note"], texts(node.unsent), "unsent"];
+  } else if (node.t === "shape") yield [node.id, ["system prompt"], [...leaves(node.system), ...leaves(node.tools)]];
   else if (node.t === "step") {
     yield [node.id, ["reply"], texts(node.blocks.filter(block => block.t === "text"))];
     yield [node.id, ["thinking"], texts(node.blocks.filter(block => block.t === "note")), "note"];
     for (const call of everyCall(node)) {
       const isBad = ["failed", "denied"].includes(stateOf(call)), about = gist(call).join(" ");
       yield [call.id, isBad ? ["call", "error"] : ["call"],
-        [isBad ? `${short(about, 80)} → ${first(call.result?.body)}` : about, call.tool ?? "", ...leaves(call.input), ...leaves(call.wire), ...texts(call.result?.body)], null, call];
+        [isBad ? `${short(about, 80)} → ${first(call.result?.body)}` : about, call.tool ?? "", ...leaves(call.input), ...leaves(call.wire), ...texts(call.result?.body),
+          ...leaves(call.result?.notes), ...leaves(call.result?.changes)], null, call];
     }
     yield [node.id, ["request"], [...texts(node.request.added), node.request.why ?? ""], "request"];
   }

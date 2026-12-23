@@ -281,6 +281,31 @@ def test_a_result_that_was_sent_in_another_form_says_so(home, made):
     assert log == []
 
 
+def test_what_claude_code_noted_beside_a_result_is_shown_and_found(home, made):
+    main = home.session().main
+    main.prompt("Rake")
+    main.reminder("Skills:\n- rake: Rake…", "skill_listing", contentWithoutServedSkills="- rake: Rake slowly")
+    raked, = main.reply(call("Bash", command="./rake"))
+    main.result(raked, "", structured={"exitMeaning": "no_match", "hiddenRunFailure": "tests", "bashEditDiff": {
+        "changedFiles": ["/bed", "/far"], "files": [{"filePath": "/bed", "hunks": [
+            {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": [f"-dry {HOSTILE}", "+wet row"]}]}]}})
+    session, address = made()
+    done, = calls(session)
+    skills, = of(session, "notice", kind="skill_listing")
+    results, log = drive(
+        {"view": {"width": 1400}}, {"open": address}, *search("wet row"), {"click": "#found a"},
+        {"until": shown(done["id"], "wet row")}, {"run": "[...CSS.highlights.get('found')].map(String)"},
+        {"run": "document.querySelector('.here').textContent"},
+        {"run": "[...document.querySelectorAll('.here .difference > *')].map(one => one.className || one.tagName)"},
+        {"press": "Escape"}, *search("Rake slowly"), {"click": "#found a"}, {"until": shown(skills["id"], "Rake slowly")})
+    assert results[4] == "1 result" and results[7] == ["wet row"]
+    assert all(said in results[8] for said in (
+        "Claude Code noted: no_match; a run failed although the exit code does not say so (tests)", "File changed: /bed",
+        "File changed: /far, without its lines", "@@ -1,1 +1,1 @@", f"dry {HOSTILE}"))
+    assert results[9] == ["place", "DEL", "INS"]
+    assert log == []
+
+
 def test_a_search_can_be_stopped_and_lists_a_kind(home, made, monkeypatch):
     monkeypatch.setattr(page, "SEGMENT_BYTES", 2000)
     main = home.session(requests=False).main

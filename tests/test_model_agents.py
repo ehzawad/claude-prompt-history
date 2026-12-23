@@ -5,7 +5,7 @@ import pytest
 
 from tests.support import sessions
 from tests.support.models import calls, derive, named, of, said
-from tests.support.sessions import call
+from tests.support.sessions import MODEL, call
 
 
 @pytest.fixture
@@ -163,11 +163,27 @@ def test_an_agent_without_a_transcript_is_still_listed(home, out):
     session = home.session()
     session.main.prompt("Go")
     made = launch(session)
-    session.main.result(made, "Launched", structured={"status": "remote_launched", "taskId": "r1"})
+    session.main.result(made, "Launched", structured={"status": "remote_launched", "taskId": "r1", "resolvedModel": "claude-far"})
     model = derive(home, out)
     agent, = model.agents
-    assert (agent.id, agent.recorded, agent.outcome) == ("a-r1", False, "unknown")
+    assert (agent.id, agent.recorded, agent.outcome, agent.model) == ("a-r1", False, "unknown", "claude-far")
     assert (agent.description, agent.call) == ("Count pots", next(calls(model))["id"])
+
+
+def test_an_agent_shows_the_model_that_ran(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    for asked in ("inherit", "short-name"):
+        made = launch(session)
+        child = session.agent(made, fork=asked == "inherit")
+        meta = child.path.with_suffix(".meta.json")
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), "model": asked, "pickedEffortModel": "claude-other"}))
+        child.reply("Twelve.")
+    started = launch(session)
+    waiting = session.agent(started)
+    meta = waiting.path.with_suffix(".meta.json")
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "model": "short-name"}))
+    assert [agent.model for agent in derive(home, out).agents] == [MODEL, MODEL, "short-name"]
 
 
 def test_a_fork_shows_its_prefix_as_inherited(home, out):

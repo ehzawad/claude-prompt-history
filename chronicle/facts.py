@@ -7,32 +7,18 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 
+from . import noted, ran
 from .bodies import dig, fields, string
 from .model import MAIN, Session, every_call
+from .ran import failed, output
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PROMPTS = ("typed", "midturn", "command", "sdk")
 
-_START = r"(?:^|[;&|(\n]|\bthen\b|\bdo\b)\s*(?:\w+=\S*\s+|(?:time|sudo|env|command|timeout(?:\s+-\S+)*\s+\S+)\s+)*"
-_COMMIT = re.compile(_START + r"git(?:\s+-[cC]\s+\S+|\s+--\S+)*\s+commit\b(?!\s+--help)")
-_PUSH = re.compile(_START + r"git(?:\s+-[cC]\s+\S+|\s+--\S+)*\s+push\b")
-_HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n(.*?)\n\s*\3(?=\W|$)", re.S)  # its text is data
-_COMMITTED = re.compile(r"^\[(.+?) (?:\(root-commit\) )?([0-9a-f]{7,40})\] (.*)$", re.M)
-_PUSHED = re.compile(r"^ ?[ *+]\s*(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new (?:branch|tag|reference)\])\s+\S+ -> (\S+)", re.M)
-_SUBJECT = re.compile(r"""\s-[a-zA-Z]*m\s*(?:"\$\(cat <<-?\s*['"]?\w+['"]?\n\s*([^\n]+)|"([^"\n]+)|'([^'\n]+))""")
-_TESTS = re.compile(_START + r"""(?:
-    (?:\S*/)?(?:pytest|py\.test|jest|vitest|tox|nox|ctest|rspec|phpunit|mocha)\b
-    | (?:\S*/)?python[\d.]*\s+(?:-\w\s+)*-m\s*(?:pytest|unittest)\b
-    | (?:uv|poetry|pipenv|bundle|npx|pnpm|yarn|bunx?)\s+(?:run\s+|exec\s+)?(?:pytest|jest|vitest|mocha|rspec|test)\b
-    | npm\s+(?:t|test|run\s+test\S*)\b
-    | (?:go|cargo|swift|deno|dotnet|mvn|gradle|\./gradlew|make|mix)\s+(?:\S+\s+)*?test\b
-    | xcodebuild\s[^\n;|&]*\btest\b
-    )""", re.X)
-_FAILED = re.compile(r"\b([1-9]\d*) (?:failed|failures?|errors?)\b")
-_COUNTED = re.compile(r"\b\d+ (?:passed|failed|failures?)\b|^test result: |^(?:OK|FAILED)\b|^(?:ok|FAIL)\s")
+_PULL = r"https?://[^\s\"'<>]+/([\w.-]+/[\w.-]+)/pull/{0}\b|\b([\w.-]+/[\w.-]+)#{0}\b"
 
 
 def compute(session: Session) -> dict:
@@ -55,10 +41,11 @@ def compute(session: Session) -> dict:
         "agent_usage": _usage(step for step in steps if step["thread"] != MAIN), "models": _models(steps),
         "not_counted": _not_counted(session), "own_requests": _own_requests(state.model_calls),
         "recorded_cost_usd": state.cost.get("totalCostUSD"),
-        "calls": len(calls), "failed_calls": sum(map(_failed, calls)),
+        "calls": len(calls), "failed_calls": sum(map(failed, calls)),
         "denied_calls": sum(bool(dig(call, "permission", "denial")) for call in calls), "tools": _tools(calls),
-        "files": _files(session, calls), "commits": _commits(calls), "pushes": _pushes(session, calls),
-        "pull_requests": state.pull_requests, "tests": _tests(calls),
+        "files": _files(session, calls), "commits": ran.commits(calls),
+        "pushes": ran.pushes(calls, session.details), "pull_requests": _pull_requests(session, calls),
+        "tests": ran.tests(calls, session.details),
         "agents": {"count": len(session.agents), "in_workflows": sum(bool(one.workflow) for one in session.agents),
                    "outcomes": dict(Counter(one.outcome for one in session.agents).most_common())},
         "workflows": {"count": len(session.workflows),
@@ -66,11 +53,6 @@ def compute(session: Session) -> dict:
         "requests": dict(Counter(step["request"]["status"] for step in steps).most_common()),
         "missing": _missing(session, steps, calls), "redactions": session.redactions,
     }
-
-
-def output(call: dict) -> str:
-    """The text of a call's result, as the model saw it."""
-    return "\n".join(string(part.get("text")) for part in dig(call, "result", "body") or ())
 
 
 # --- Tokens ---
@@ -114,14 +96,10 @@ def _own_requests(calls: list[dict]) -> dict:
 
 # --- Tools and what they changed ---
 
-def _failed(call: dict) -> bool:
-    return bool(dig(call, "result", "error"))
-
-
 def _tools(calls: list[dict]) -> list[dict]:
-    names, failed = Counter(call["tool"] or "without a name" for call in calls), Counter()
-    failed.update(call["tool"] or "without a name" for call in calls if _failed(call))
-    return [{"tool": name, "calls": count, "failed": failed[name]} for name, count in names.most_common()]
+    names = Counter(call["tool"] or "without a name" for call in calls)
+    bad = Counter(call["tool"] or "without a name" for call in calls if failed(call))
+    return [{"tool": name, "calls": count, "failed": bad[name]} for name, count in names.most_common()]
 
 
 def _files(session: Session, calls: list[dict]) -> list[dict]:
@@ -146,17 +124,12 @@ def _files(session: Session, calls: list[dict]) -> list[dict]:
 
     for call in calls:
         details, given = session.details.get(call["id"], {}), call["input"]
-        if call["tool"] in ("Edit", "MultiEdit", "Write", "NotebookEdit") and call["result"] and not _failed(call):
+        if call["tool"] in ("Edit", "MultiEdit", "Write", "NotebookEdit") and call["result"] and not failed(call):
             created = details.get("type") == "create" or call["tool"] == "Write" and "created" in output(call)[:200]
             change(details.get("filePath") or dig(given, "file_path") or dig(given, "notebook_path"), call,
                    _changed_lines(call, details, created), "created" if created else "changed")
-        shell = fields(details.get("bashEditDiff"))
-        states = {path: state for name, state in (("changedFiles", "changed"), ("createdFiles", "created"),
-                                                  ("deletedFiles", "deleted"))
-                  for path in shell.get(name) or () if isinstance(path, str)}
-        hunks = {file.get("filePath"): file.get("hunks") for file in shell.get("files") or () if isinstance(file, dict)}
-        for path in dict.fromkeys((*states, *hunks)):
-            change(path, call, _hunk_lines(hunks[path]) if path in hunks else None, states.get(path, "changed"))
+        for path, state, hunks in noted.shell_files(details):
+            change(path, call, None if hunks is None else _hunk_lines(hunks), state)
     return list(files.values())
 
 
@@ -186,55 +159,22 @@ def _hunk_lines(hunks: object) -> tuple[int, int]:
     return signs["+"], signs["-"]
 
 
-# --- What was run in a shell ---
-
-def _shell(calls: list[dict]) -> Iterator[tuple[str, dict]]:
+def _pull_requests(session: Session, calls: list[dict]) -> list[dict]:
+    """Those that Claude Code linked to the session, and those it noted beside a call by their number alone."""
+    found = [{**linked, "action": None, "calls": []} for linked in session.state.pull_requests]
     for call in calls:
-        command = string(dig(call["input"], "command"))
-        if command and call["result"]:
-            yield command, call
-
-
-def _runs(pattern: re.Pattern, command: str) -> re.Match | None:
-    """Where a command line runs something; what a heredoc holds is text, not a command."""
-    return pattern.search(_HEREDOC.sub(r"\1", command))
-
-
-def _commits(calls: list[dict]) -> list[dict]:
-    """Commits made. A quiet commit prints nothing, so its hash is not known."""
-    found: dict[str, dict] = {}
-    for command, call in _shell(calls):
-        if not _runs(_COMMIT, command):
+        pull = dig(session.details.get(call["id"]), "gitOperation", "pr")
+        number = dig(pull, "number")
+        if not isinstance(number, int):
             continue
-        made = _COMMITTED.findall(output(call))
-        for branch, name, subject in made:
-            found.setdefault(name, {"hash": name, "branch": branch, "subject": subject, "call": call["id"]})
-        if not made and not _failed(call) and re.search(r"\s(?:-\w*q\w*|--quiet)\b", command):
-            subject = next((next(filter(None, groups), None) for groups in _SUBJECT.findall(command)), None)
-            found[call["id"]] = {"hash": None, "branch": None, "subject": subject, "call": call["id"]}
-    return list(found.values())
-
-
-def _pushes(session: Session, calls: list[dict]) -> list[dict]:
-    found = []
-    for command, call in _shell(calls):
-        noted = dig(session.details.get(call["id"]), "gitOperation", "push", "branch")
-        refs = _PUSHED.findall(output(call)) if _runs(_PUSH, command) else []
-        found += [{"ref": ref, "call": call["id"]} for ref in refs or filter(None, [string(noted)])]
-    return found
-
-
-def _tests(calls: list[dict]) -> list[dict]:
-    """Test runs. `passed` is None when neither the exit code nor the output can tell."""
-    found = []
-    for command, call in _shell(calls):
-        if match := _runs(_TESTS, command):
-            lines = [line.strip() for line in output(call).splitlines()]
-            told = next((line for line in reversed(lines) if _COUNTED.search(line)), None)
-            failed = _failed(call) or bool(told and (_FAILED.search(told) or told.startswith("FAIL")))
-            piped = "|" in match.string[match.end():] or dig(call, "input", "run_in_background")
-            found.append({"call": call["id"], "passed": False if failed else None if piped and not told else True,
-                          "said": told[:200] if told else None})
+        entry = next((one for one in found if one["number"] == number), None)
+        if not entry:
+            named = re.search(_PULL.format(number), f"{dig(call['input'], 'command')}\n{output(call)}")
+            entry = {"url": named[0] if named else f"#{number}", "number": number,
+                     "repository": (named[1] or named[2]) if named else None, "at": None, "action": None, "calls": []}
+            found.append(entry)
+        entry["action"] = string(pull.get("action")) or entry["action"]
+        entry["calls"].append(call["id"])
     return found
 
 
@@ -251,6 +191,8 @@ def _missing(session: Session, steps: list[dict], calls: list[dict]) -> dict:
         "queued texts of unknown fate": sum(node.get("kind") == "queued, delivery unknown" for node in session.nodes),
         "agents without a transcript": sum(not agent.recorded for agent in session.agents),
         "source files that are gone": sum(source["state"] == "gone" for source in session.sources),
+        "commands whose changes to files are not known": sum(
+            dig(call, "result", "notes", "bashEditDiff") == "unavailable" for call in calls),
         "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources),
     }
     return {name: count for name, count in counts.items() if count}

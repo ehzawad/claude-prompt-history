@@ -482,18 +482,21 @@ def _header(session: Session, facts: dict) -> str:
 
 def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
     """(name, how many, a table) for facts that are lists."""
-    files = facts["files"]
+    files, unknown = facts["files"], facts["missing"].get("commands whose changes to files are not known")
     yield "Files changed", len(files), _table(("File", "Lines", "Calls"), [(
         f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else ""),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
-        _links(one["calls"])) for one in files])
+        _links(one["calls"])) for one in files]) + (
+            f'<p class="quiet">Files may be missing here: Claude Code could not tell what {_many(unknown, "command")} '
+            'changed.</p>\n' if unknown else "")
     yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "Call"), [(
-        f'<code>{_text(one["hash"] or "not printed")}</code>', _text(one["subject"]), _links([one["call"]]))
-        for one in facts["commits"]])
+        f'<code>{_text(one["hash"] or "not printed")}</code>', _text(one["subject"] or "not known"),
+        _links([one["call"]])) for one in facts["commits"]])
     yield "Pushes", len(facts["pushes"]), _table(("To", "Call"), [
         (_text(one["ref"]), _links([one["call"]])) for one in facts["pushes"]])
-    yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository"), [
-        (_link(one["url"]), _text(one["repository"])) for one in facts["pull_requests"]])
+    yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "Calls"), [
+        (_link(one["url"]) + (f" ({_text(one['action'])})" if one["action"] else ""), _text(one["repository"]),
+         _links(one["calls"])) for one in facts["pull_requests"]])
     passed = {True: "passed", False: '<span class="bad">failed</span>', None: "result not known"}
     yield "Test runs", len(facts["tests"]), _table(("Result", "Last line", "Call"), [
         (passed[one["passed"]], _text(one["said"]), _links([one["call"]])) for one in facts["tests"]])

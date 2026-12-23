@@ -181,6 +181,7 @@ summary::-webkit-details-marker { display: none; }
 .difference del::before { content: "− "; }
 .difference ins::before { content: "+ "; }
 .difference span::before { content: "  "; }
+.difference .place { color: var(--soft); }
 .values > div + div, .facts > div + div { margin-top: .35rem; }
 .values dt { color: var(--soft); font-size: .8125rem; }
 .values .small { display: flex; gap: .6rem; }

@@ -4,22 +4,26 @@
 
     turn    t id thread origin at branch src body [sent]
     step    t id turn thread at model effort stop usage branch src request blocks
-    notice  t id thread kind at branch src body
+    notice  t id thread kind at branch src body [unsent]
     shape   t id system tools
 
 `src` is a list of [source path, row], rows counted from 1. `branch` is live, rewound,
 old (no longer in its source) or inherited (a copy of another thread's row). A step
 without usage, stop reason and blocks is a request that got no answer. `sent` is what Claude
-was given for a turn when that was more than the words in its body.
+was given for a turn when that was more than the words in its body, `unsent` what Claude Code
+kept beside a notice and sent only in a shorter form.
 
     request  status shape params added removed reset [why]
     block    {"t": "text" | "note" | "reasoning", "text"} or a call
     call     t id tool_use_id tool input wire ms permission agent workflow result [calls]
-    result   src error body saved
+    result   src error body saved [notes changes]
     saved    file bytes complete
+    change   path state text
 
 `saved.file` is "files/..." or the id of the notice that holds the text, `calls` are those
 that the code of a REPL call made, and None stands for what the transcript does not say.
+`notes` and `changes` are what Claude Code recorded beside a result (`noted`): its remarks by
+name, and diffs of files that the call itself does not show.
 """
 from __future__ import annotations
 

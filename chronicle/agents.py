@@ -41,7 +41,7 @@ class Agent:
     id: str  # "a-<agent id>", which is also its thread
     type: str | None = None
     description: str | None = None
-    model: str | None = None
+    model: str | None = None  # the one that ran; as asked for when no step of it is recorded
     task: list[dict] = field(default_factory=list)  # body parts
     parent: str | None = None  # the thread that started it
     call: Ref = None
@@ -242,6 +242,8 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
 
     nodes = [node for one in own for node in one.nodes if node["branch"] != "inherited"]
     agent.task = body(dig(launch.block["input"], "prompt")) if launch else _task(nodes)
+    ran = dict.fromkeys(node["model"] for node in nodes if node["t"] == "step" and node["blocks"] and node["model"])
+    agent.model = ", ".join(ran) or string(launch and launch.details.get("resolvedModel")) or agent.model
     times = sorted(at for one in own for at in one.times)
     if agent.workflow and not launch:
         # The first row may repeat the user's own prompt, with the time of that.

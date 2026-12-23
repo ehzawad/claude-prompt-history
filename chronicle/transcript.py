@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from . import speaker
+from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
 from .branches import Link, rewound
 from .record import Event, File, Record
@@ -221,6 +221,8 @@ class Transcript:
             if isinstance(rendered, list) else blocks(said.content)
         if said.what == "turn" and rendered and unwrapped(plain(sent)).strip() != plain(said.content).strip():
             node["sent"] = body(sent)
+        if unsent := _unsent(attachment, plain(sent)):
+            node["unsent"] = body(unsent)
         self._show(event, node)
         if said.what == "turn":
             self._turn = node
@@ -453,8 +455,9 @@ class Transcript:
         call.block["permission"] = decision
         call.block["ms"] = self._duration(call, row)
         parts = body(call.given)
+        beside = {"notes": noted.remarks(call.details), "changes": noted.changes(call.block["input"], call.details)}
         call.block["result"] = {"src": [[self.path, event.n]], "error": bool(block.get("is_error")), "body": parts,
-                                "saved": self._saved(event, call, parts)}
+                                "saved": self._saved(event, call, parts), **{name: said for name, said in beside.items() if said}}
 
     def take(self, call: Call, event: Event, block: dict, notice: dict) -> None:
         """Move a stray result to its call, which another file of the session holds."""
@@ -519,6 +522,12 @@ def _results(row: object) -> list[dict]:
     if dig(row, "type") != "user":
         return []
     return [block for block in blocks(dig(row, "message", "content")) if block.get("type") == "tool_result"]
+
+
+def _unsent(attachment: object, sent: str) -> str:
+    """Descriptions of skills that were sent in a shorter form, as Claude Code kept them."""
+    known = set(sent.split("\n"))
+    return "\n".join(line for line in string(dig(attachment, "contentWithoutServedSkills")).split("\n") if line not in known)
 
 
 def _time(row: object) -> str | None:

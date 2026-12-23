@@ -248,6 +248,21 @@ def test_facts_that_are_lists_link_to_their_calls(home, out):
     assert "1 failed, 2 passed in 0.1s" in text
 
 
+def test_facts_say_what_is_not_known(home, out):
+    main = home.session().main
+    main.prompt("Plant and send")
+    made, lost, sent, merged = main.reply(*(call("Bash", command=command) for command in (
+        "./plant", "./dig", "git commit -q -m \"$WHAT\" && git push -q", "gh pr merge 7")))
+    main.result(made, "", structured={"bashEditDiff": {"files": [{"filePath": "/bed", "hunks": [{"lines": ["+wet"]}]}]}})
+    main.result(lost, "", structured={"bashEditDiff": {"files": [], "unavailable": True}})
+    main.result(sent, "")
+    main.result(merged, "", structured={"gitOperation": {"pr": {"number": 7, "action": "merged"}}})
+    text = Static(render(derive(home, out), out)).text
+    assert "Files may be missing here: Claude Code could not tell what 1 command changed." in text
+    assert "1 commands whose changes to files are not known" in text
+    assert all(said in text for said in ("not printed", "not known", "branch not printed", "#7 (merged)"))
+
+
 def test_text_from_the_session_never_becomes_markup(home, out):
     session = home.session()
     main = session.main

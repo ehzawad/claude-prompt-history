@@ -128,6 +128,17 @@ def test_text_that_no_one_said_is_a_notice(home, out):
     assert of(session, "turn") == []
 
 
+def test_the_long_form_of_what_was_sent_shorter_is_kept(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    whole = "- dig: Dig a bed.\n- rake: Rake a bed, slowly and in rows"
+    main.reminder("Skills:\n- dig: Dig a bed.\n- rake: Rake a bed…", "skill_listing", contentWithoutServedSkills=whole)
+    main.reminder("Skills:\n- dig: Dig a bed.", "skill_listing", contentWithoutServedSkills="- dig: Dig a bed.")
+    shorter, same = of(derive(home, out), "notice", kind="skill_listing")
+    assert "slowly" not in said(shorter) and shorter["unsent"] == [{"text": "- rake: Rake a bed, slowly and in rows"}]
+    assert "unsent" not in same
+
+
 def test_the_tools_that_a_command_allowed_are_a_notice(home, out):
     main = home.session().main
     main.command("/water")
@@ -240,6 +251,38 @@ def test_time_of_a_call_from_its_start(home, out):
     session = derive(home, out)
     assert [one["ms"] for one in calls(session)] == [2000]
     assert session.rows["start of a call"] == 1
+
+
+def test_what_claude_code_noted_beside_a_result(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    hunk = {"oldStart": 4, "oldLines": 2, "newStart": 4, "newLines": 2, "lines": [" bed", "-dry", "+wet"]}
+
+    def result(made, **structured):
+        main.result(made, "done", structured=structured)
+
+    looked, raked, lost, plain, moved, stamped, copied = main.reply(
+        call("Bash", command="grep -c wet bed"), call("Bash", command="./rake"), call("Bash", command="./dig"),
+        call("Edit", file_path="/bed", old_string="dry\nold", new_string="wet\nnew"),
+        call("Edit", file_path="/bed", old_string="dry", new_string="wet", replace_all=True),
+        call("Write", file_path="/note", content="Plant beans\n"), call("Write", file_path="/copy", content="Plant beans\n"))
+    result(looked, returnCodeInterpretation="No matches found", exitMeaning="no_match", stdout="", interrupted=False)
+    result(raked, hiddenRunFailure="other", bashEditDiff={
+        "files": [{"filePath": "/bed", "hunks": [hunk]}], "changedFiles": ["/bed", "/far"], "createdFiles": ["/far"], "moreFiles": 1})
+    result(lost, bashEditDiff={"files": [], "moreFiles": 0, "unavailable": True})
+    result(plain, filePath="/bed", structuredPatch=[hunk])
+    result(moved, filePath="/bed", structuredPatch=[{**hunk, "lines": ["-a dry row", "+a wet row"]}])
+    result(stamped, type="create", filePath="/note", content="kept: yes\nPlant beans\n", structuredPatch=[])
+    result(copied, type="create", filePath="/copy", content="Plant beans\n", structuredPatch=[])
+    results = [one["result"] for one in calls(derive(home, out))]
+    assert [one.get("notes") for one in results] == [
+        {"returnCodeInterpretation": "No matches found", "exitMeaning": "no_match"}, {"hiddenRunFailure": "other"},
+        {"bashEditDiff": "unavailable"}, None, None, None, None]
+    assert [one.get("changes") for one in results] == [
+        None, [{"path": "/bed", "state": "changed", "text": "@@ -4,2 +4,2 @@\n bed\n-dry\n+wet"},
+               {"path": "/far", "state": "created", "text": ""}],
+        None, None, [{"path": "/bed", "state": "changed", "text": "@@ -4,2 +4,2 @@\n-a dry row\n+a wet row"}],
+        [{"path": "/note", "state": "created", "text": "+kept: yes\n+Plant beans"}], None]
 
 
 def test_a_result_without_a_call_and_a_second_result_are_notices(home, out):
