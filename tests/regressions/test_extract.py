@@ -1,0 +1,663 @@
+"""Sessions that Chronicle once read wrongly: secrets that stayed, text that was lost, and words put into the wrong mouth.
+
+Each test makes a whole session, captures it, and looks at what the user keeps (the record and the page) and at what
+Claude is told of it for a summary.
+"""
+import gzip
+import json
+import re
+from dataclasses import dataclass
+from uuid import UUID
+
+import pytest
+
+from chronicle import db, digest, facts, library, model, page, paths, record
+from tests.scenarios.checks import unpacked
+from tests.support import sessions
+from tests.support.library import home, rows, stored  # noqa: F401
+from tests.support.models import calls, derive, of, said
+from tests.support.sessions import MODEL, call, image, text
+from tests.support.shell import Shell
+
+SECRET = "q8Zt4Lw9Xv2K"
+NAMELIKE = "Zebra-Quartz-77"  # a password as people choose them
+LETTERS = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
+HEX = "0123456789abcdef" * 4
+KEY = (LETTERS + LETTERS[:24] + "\n") * 5
+PADDING = "\n" + "The beds were dug and the rows were counted. " * 20
+
+
+@dataclass
+class Told:
+    """A captured session: its model, the text of its record and page, and what Claude is told."""
+    session: model.Session
+    facts: dict
+    record: str
+    page: str
+    digest: str
+
+
+@pytest.fixture
+def tell(home, tmp_path):  # noqa: F811
+    def tell() -> Told:
+        out = tmp_path / "out"
+        session = derive(home, out)
+        counted = facts.compute(session)
+        page.write(session, counted, "ab" * 32, out / paths.DETAIL_NAME)
+        kept = gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+        return Told(session, counted, kept, unpacked((out / paths.DETAIL_NAME).read_text()),
+                    digest.build(session, counted).text)
+    return tell
+
+
+@pytest.fixture
+def main(home):  # noqa: F811
+    return home.session().main
+
+
+@pytest.fixture
+def shell(tmp_path):
+    (tmp_path / "computer").mkdir()
+    return Shell(tmp_path / "computer")
+
+
+def everywhere(main, *texts: str) -> None:
+    """The user pastes the text, Claude writes it into a file and runs it, and a command prints it."""
+    for one in texts:
+        main.prompt(one)
+        write, run = main.reply(one, call("Write", file_path="/work/garden/notes.md", content=one), call("Bash", command=one))
+        main.result(write, "File created")
+        main.result(run, one)
+    main.reply("Done.")
+
+
+@pytest.fixture
+def leaks(main, tell):
+    """Where a secret is still to be read after a session held it in short and in long texts."""
+    def leaks(form: str, secret: str = SECRET) -> list[str]:
+        one = form.replace("{}", secret)
+        everywhere(main, one, one + PADDING, PADDING + "\n" + one)
+        told = tell()
+        return [place for place in ("record", "page", "digest") if secret in getattr(told, place)]
+    return leaks
+
+
+def forms(**named: str):
+    return pytest.mark.parametrize("form", [pytest.param(form, id=name) for name, form in named.items()])
+
+
+# --- Secrets that were kept and sent in clear ---
+
+@forms(json='{"password": "{}"}', json_in_a_command="""curl -d '{"client_secret":"{}"}' https://api.example/login""",
+       json_with_a_prefix='{"db_password": "{}"}', aws='{"aws_secret_access_key": "{}"}',
+       settings_of_a_server='"env": {"GITHUB_TOKEN": "{}"}', python="{'password': '{}'}", escaped=r'"{\"password\": \"{}\"}"')
+def test_a_secret_under_a_quoted_name_is_masked(leaks, form):
+    assert leaks(form, NAMELIKE) == []
+
+
+@forms(assignment="password\t=\t'{}'", option="deploy --token\t{}", header="Authorization:\tBearer {}")
+def test_a_secret_beside_a_tab_is_masked_in_short_texts_too(leaks, form):
+    assert leaks(form) == []
+
+
+@forms(names='PASSWORD="Violet harbor {}"', words_of_a_sentence='PASSWORD="walk to the {} barn"')
+def test_a_passphrase_with_spaces_is_masked_to_its_end(leaks, form):
+    assert leaks(form, "Lanternfish") == []
+
+
+@forms(mongodb="mongodb://app:{}@db.example/garden", rediss="rediss://:{}@cache.example:6380",
+       git="git clone https://deploy:{}@git.example/garden.git")
+def test_a_password_in_an_address_is_masked_whatever_the_scheme(leaks, form):
+    assert leaks(form, NAMELIKE) == []
+
+
+@pytest.mark.parametrize("prefix, rest", [("ghs_", LETTERS[:36]), ("ghu_", LETTERS[:36]), ("ASIA", "ABCDEFGH12345678"),
+                                          ("glpat-", LETTERS[:20])])
+def test_a_token_without_a_name_is_masked_by_its_form(leaks, prefix, rest):
+    assert leaks("use {} for this", prefix + rest) == []
+
+
+@forms(pgp="-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n{}=ab1C\n-----END PGP PRIVATE KEY BLOCK-----",
+       cut_pgp="-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n{}",
+       cut_pgp_with_a_version="-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n{}",
+       cut_openssh="-----BEGIN OPENSSH PRIVATE KEY-----\n{}",
+       cut_with_a_passphrase="-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n{}")
+def test_a_private_key_is_masked_also_when_it_is_cut_off(main, tell, form):
+    everywhere(main, form.replace("{}", KEY), form.replace("{}", KEY) + "\nplain words follow")
+    told = tell()
+    assert [place for place in ("record", "page", "digest") if LETTERS in getattr(told, place)] == []
+
+
+@forms(go='token := "{}"', ruby=':password => "{}"', python='API_KEY: str = "{}"', typescript='const password: string = "{}"',
+       yaml="password: |\n  {}\nuser: dana")
+def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form):
+    assert leaks(form, NAMELIKE) == []
+
+
+@forms(password="docker login -u ci --password {} registry.example", token="deploy --token {}", user="curl -u admin:{} https://api.example",
+       mysql="mysql -u root -p{} garden")
+def test_a_secret_given_as_an_option_is_masked(leaks, form):
+    assert leaks(form, NAMELIKE) == []
+
+
+@forms(camel_case='apiKey: "{}"', access_key='accessKey: "{}"', in_one_word="apikey={}", header='curl -H "api-key: {}" https://api.example')
+def test_a_secret_under_a_name_in_camel_case_or_with_a_hyphen_is_masked(leaks, form):
+    assert leaks(form) == []
+
+
+@pytest.mark.parametrize("form, secret", [
+    pytest.param('{"x-api-key": "{}"}', NAMELIKE, id="key"), pytest.param('{"Authorization": "Basic {}"}', "ZGFuYTp0dWxpcHM=", id="basic"),
+    pytest.param("Authorization: Basic {}", "ZGFuYTpaZWJyYQ==", id="basic_without_a_digit"),
+    pytest.param('{"Cookie": "session={}"}', LETTERS, id="cookie"), pytest.param("curl -H 'Cookie: session={}'", LETTERS, id="cookie_of_curl")])
+def test_a_header_that_signs_in_is_masked(leaks, form, secret):
+    assert leaks(form, secret) == []
+
+
+@forms(mysql="MYSQL_PWD={}", encryption="ENCRYPTION_KEY={}", passphrase="SSH_PASSPHRASE={}", database="DB_PASS={}", stripe="STRIPE_KEY={}",
+       digit="TOKEN_2={}", version="SECRET_V2={}", docker='{"auths": {"registry.example": {"auth": "{}"}}}',
+       kubernetes="client-key-data: {}", coloured="\x1b[33mTOKEN={}\x1b[0m")
+def test_a_secret_under_another_common_name_is_masked(leaks, form):
+    assert leaks(form) == []
+
+
+@forms(maven="<server><password>{}</password></server>", element="<apiKey>{}</apiKey>", attribute='<add key="ApiKey" value="{}"/>',
+       netrc="machine git.example login dana password {}")
+def test_a_secret_in_xml_or_netrc_is_masked(leaks, form):
+    assert leaks(form) == []
+
+
+@forms(aws="https://b.s3.example/beds.csv?X-Amz-Expires=600&X-Amz-Signature={}", google="https://s.example/beds.csv?X-Goog-Signature={}",
+       azure="https://b.blob.example/beds.csv?sv=2031-01-01&sig={}")
+def test_the_signature_of_an_address_is_masked(leaks, form):
+    assert leaks(form, HEX) == []
+
+
+@forms(kubernetes="env:\n- name: DB_PASSWORD\n  value: {}\n", ecs='{"name": "API_KEY", "value": "{}"}')
+def test_a_secret_whose_name_stands_in_a_field_of_its_own_is_masked(leaks, form):
+    assert leaks(form) == []
+
+
+@forms(sql="CREATE ROLE app PASSWORD '{}'", mysql="CREATE USER app IDENTIFIED BY '{}'", python='os.environ["DB_PASSWORD"] = "{}"',
+       pytest='monkeypatch.setenv("API_KEY", "{}")', docker="ENV API_KEY {}", aws="aws configure set aws_secret_access_key {}",
+       table="Key         Value\npassword    {}\nusername    dana", psql="password | {}")
+def test_a_secret_is_masked_without_an_equals_sign_after_its_name(leaks, form):
+    assert leaks(form) == []
+
+
+@forms(python='SECRET_KEY = os.environ.get("SECRET_KEY", "{}")', javascript='const token = process.env.API_TOKEN || "{}"',
+       list='API_KEYS = ["first", "{}"]', pair='requests.get(url, auth=("dana", "{}"))')
+def test_a_secret_is_masked_where_it_is_not_the_first_word(leaks, form):
+    assert leaks(form) == []
+
+
+@pytest.mark.parametrize("form, secret", [
+    pytest.param("https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{}", LETTERS[:24], id="slack"),
+    pytest.param("https://discord.com/api/webhooks/123456789012345678/{}", LETTERS + LETTERS[:28], id="discord"),
+    pytest.param("https://api.telegram.org/bot123456789:{}/sendMessage", LETTERS[:35], id="telegram")])
+def test_an_address_that_is_a_secret_itself_is_masked(leaks, form, secret):
+    assert leaks(form, secret) == []
+
+
+ENV = "DB_PASS=tulips\nSTRIPE_KEY=marigold\nSMTP_PWD=crocus\n"
+
+
+@pytest.mark.parametrize("made", [
+    pytest.param(call("Read", file_path="/work/garden/.env"), id="read"), pytest.param(call("Bash", command="cat .env"), id="cat")])
+def test_what_claude_reads_from_a_file_of_secrets_is_masked(main, tell, made):
+    main.prompt("Which settings are there?")
+    main.reply(made)
+    main.result(made, ENV)
+    main.reply("The password of the database is tulips.")
+    told = tell()
+    assert [word for word in ("marigold", "crocus") if word in told.record + told.page + told.digest] == []
+
+
+@pytest.mark.parametrize("made", [
+    pytest.param(call("Bash", command=f"cat > .env <<'EOF'\n{ENV}EOF\nmake"), id="here_document"),
+    pytest.param(call("Bash", command=f"tee deploy/.env <<EOF\n{ENV}EOF"), id="tee"),
+    pytest.param(call("Bash", command="echo 'STRIPE_KEY=marigold' >> .env"), id="quoted_echo"),
+    pytest.param(call("Bash", command="echo STRIPE_KEY=marigold >> .env"), id="echo"),
+    pytest.param(call("Bash", command="sed -i 's/^STRIPE_KEY=.*/STRIPE_KEY=marigold/' .env"), id="sed"),
+    pytest.param(call("mcp__files__write_file", path="/work/garden/.env", content=ENV), id="tool_of_a_server"),
+    pytest.param(call("mcp__files__edit_file", path="/work/garden/.env", edits=[{"oldText": "A=1", "newText": ENV}]), id="edits_of_a_server")])
+def test_what_claude_writes_into_a_file_of_secrets_is_masked(main, tell, made):
+    main.prompt("Add the keys")
+    main.reply(made)
+    main.result(made, "ok")
+    main.reply("Added.")
+    told = tell()
+    assert "marigold" not in told.record + told.page + told.digest
+
+
+# --- Ordinary text that was taken for a secret ---
+
+def is_kept(main, tell, content: str) -> None:
+    """Word for word, in a short text and in a long one."""
+    everywhere(main, content, content + PADDING)
+    told = tell()
+    assert [said(turn) for turn in of(told.session, "turn")] == [content, content + PADDING]
+    for one in calls(told.session):
+        assert one["input"] in ({"file_path": "/work/garden/notes.md", "content": content}, {"command": content},
+                                {"file_path": "/work/garden/notes.md", "content": content + PADDING}, {"command": content + PADDING})
+    assert "[redacted" not in told.record + told.digest
+
+
+@forms(words_with_sk="git mv src/task-queue/worker.py src/task-queue/runner.py # disk-usage, risk-based, ask-the-team-2031-04-first",
+       author="commit 3f2a91c\nAuthor: Jane Doe <jane@garden.example>\nDate: today", tokens="input tokens: 1523, output tokens: 88, token_count=15230",
+       types="def login(user: str, password: str, remember: bool = False) -> Session:", heading_of_tokens="## Tokens:\n\nEach reply costs some.",
+       access_rules="Authorization: we chose RBAC because roles are stable", cookies="Cookie: the crumbs stay in the jar",
+       bearer="We dropped cookies and use Bearer tokens because mobile clients cannot share a jar.", ticket="the bearer of the ticket",
+       empty_values="API_TOKEN=\nDEBUG=true\nLOG_LEVEL=warn\nPORT=8080", schema="password:\n  minLength: 12\n  type: string",
+       heading_of_secrets="## Secrets:\n\nRotate them each spring.", npm="process.env.npm_package_version, $npm_config_registry",
+       akia="Slovakian and Slovakia, VAT 23%",
+       addresses="postgres://localhost:5432/shop, redis://cache:6379/2 and amqp://broker:5672/jobs, not postgres://app@db.example:5433/shop")
+def test_ordinary_text_is_kept_word_for_word(main, tell, form):
+    is_kept(main, tell, form)
+
+
+@forms(bytes_of_a_header='authorization = base64.b64encode(f"{user}:{word}".encode())', decoded="authorization = base64.decodebytes(value)")
+def test_code_that_makes_a_header_is_kept(main, tell, form):
+    is_kept(main, tell, form)
+
+
+CODE = "\n".join(f"def step_{number}(row):\n    return row[{number}]\n" for number in range(150))
+
+
+@forms(nothing_long="", divider="# " + "=" * 60, checksum=f'SHA = "{HEX}"', long_path='BROKEN = "tests/fixtures/certificates/invented/broken"',
+       long_name="class PrivateKeyInformationSyntaxDecoderFactory: pass")
+def test_code_between_the_marks_of_a_private_key_is_kept(main, tell, form):
+    source = f'BEGIN = "-----BEGIN PRIVATE KEY-----"\n{CODE}{form}\n{CODE}END = "-----END PRIVATE KEY-----"\n'
+    main.prompt("Read the parser")
+    read, = main.reply(call("Bash", command="cat pem.py"))
+    main.result(read, source)
+    main.reply("Read.")
+    shown, = calls(tell().session)
+    assert said(shown) == source
+
+
+@pytest.mark.parametrize("path", ["/work/secret-santa/src/draw.py", "/work/credentials-page/index.ts", "/work/garden/app.keymap.ts",
+                                  "/work/garden/src/.environment/beds.py"])
+def test_code_in_a_file_that_is_only_named_like_a_secret_is_kept(main, tell, path):
+    main.prompt("Draw the names")
+    made, = main.reply(call("Write", file_path=path, content="def draw(names):\n    return shuffle(names)\n"))
+    main.result(made, "File created")
+    main.reply("Drawn.")
+    told = tell()
+    written, = calls(told.session)
+    assert written["input"]["content"] == "def draw(names):\n    return shuffle(names)\n" and "def draw(names):" in told.digest
+
+
+@pytest.mark.parametrize("form, secret, rest", [
+    pytest.param('curl -H "Authorization: Bearer {}" https://api.example/x && terraform destroy -auto-approve', LETTERS,
+                 "https://api.example/x && terraform destroy -auto-approve", id="command_after_a_header"),
+    pytest.param('curl -H "X-Vault-Token: {}" https://api.example/x && terraform destroy', SECRET, "terraform destroy", id="command_after_a_token"),
+    pytest.param("cat > app.txt <<EOF\nAPI_TOKEN={}\nDEBUG=true\nEOF\nrestart-billing --now", SECRET, "\nDEBUG=true\nEOF\nrestart-billing --now",
+                 id="lines_after_a_setting"),
+    pytest.param('{"key":"sk-proj-{}","error":{"code":"quota_exceeded","message":"none left"}}', LETTERS,
+                 '"error":{"code":"quota_exceeded","message":"none left"}}', id="fields_after_a_key"),
+    pytest.param('{"url":"postgres://app:{}@db.example/shop","code":"refused","port":5432}', SECRET,
+                 '@db.example/shop","code":"refused","port":5432}', id="fields_after_an_address"),
+    pytest.param('{"token":"{}","code":"refused"}', SECRET, '"code":"refused"}', id="fields_after_a_named_secret")])
+def test_what_follows_a_secret_is_kept(main, tell, form, secret, rest):
+    everywhere(main, form.replace("{}", secret))
+    told = tell()
+    assert secret not in told.record + told.page + told.digest
+    assert said(of(told.session, "turn")[0]).endswith(rest)
+    write, run = calls(told.session)
+    assert write["input"]["content"].endswith(rest) and run["input"]["command"].endswith(rest) and said(run).endswith(rest)
+    assert rest.split("\n")[-1] in told.digest
+
+
+# --- Who said what, and once ---
+
+def test_what_claude_code_logs_of_its_requests_is_not_told_as_conversation(main, tell):
+    main.prompt("Rename the bed")
+    made, = main.reply("On it.", call("Bash", command="mv north south"))
+    main.result(made, "moved")
+    main.reminder("The beds changed on disk")
+    main.reply("The bed is called south now.")
+    assert [row["type"] for row in main.rows].count("api-request-blob") > 0
+    told = tell()
+    assert (told.facts["prompts"], len(of(told.session, "turn")), len(of(told.session, "step"))) == (1, 1, 2)
+    assert told.digest.count("The bed is called south now.") == told.digest.count("Rename the bed") == 1
+    assert sessions.SYSTEM[0] not in told.digest and len(told.digest) < 500
+
+
+INTERRUPTED = {"rowSource": "harness", "interruptedMessageId": "msg_1"}  # an older Claude Code does not say so
+
+
+@pytest.mark.parametrize("content, fields", [
+    pytest.param("This session continues an earlier one.", {"isCompactSummary": True}, id="compaction"),
+    pytest.param("<bash-stdout>north south</bash-stdout><bash-stderr></bash-stderr>", {"rowSource": "local"}, id="output_of_a_command"),
+    pytest.param([text("[Request interrupted by user for tool use]")], INTERRUPTED, id="interrupted_call"),
+    pytest.param([text("[Request interrupted by user for tool use]")], {}, id="interrupted_call_of_an_older_claude_code"),
+    pytest.param([text("[Request interrupted by user]")], {}, id="interrupted_reply_of_an_older_claude_code")])
+def test_only_what_the_user_wrote_is_a_prompt(main, tell, content, fields):
+    main.prompt("Dig the north bed")
+    main.reply("Digging.")
+    main.linked("user", message={"role": "user", "content": content}, **fields)
+    main.reply("Dug.")
+    told = tell()
+    assert told.facts["prompts"] == 1 and len(re.findall(r"USER, 2031", told.digest)) == 1
+
+
+@pytest.mark.parametrize("words", [
+    "Why does <system-reminder> show up in the page?", "What is an unclosed <system-reminder good for? 3 > 2",
+    "<system-reminder>\nis how these begin</system-reminder> and I want them gone", "[Request interrupted by user] is what I see. Why?",
+    "<task-notification> is a tag as well", "<command-name> tags stay in the text", "<local-command-stdout>beans</local-command-stdout> came out"])
+def test_a_prompt_that_names_the_tags_of_claude_code_is_kept_word_for_word(main, tell, words):
+    main.prompt(words)
+    main.reply("I see.")
+    told = tell()
+    assert told.facts["prompts"] == 1 and said(of(told.session, "turn")[0]) == words
+    assert all(f"| {line}" in told.digest for line in words.splitlines())
+
+
+def test_what_is_written_again_after_a_compaction_happened_once(main, tell):
+    main.prompt("Count the beds")
+    main.reply("Counting.")
+    main.prompt("And water them")
+    made, = main.reply(call("Bash", command="water --all"))
+    main.result(made, "seven beds watered")
+    main.reply("All seven are wet.")
+    main.compact("The beds were counted.", preserve=4)
+    main.reply("What next?")
+    told = tell()
+    assert told.facts["calls"] == 1 and len(list(calls(told.session))) == 1
+    for words in ("water --all", "seven beds watered", "All seven are wet.", "And water them"):
+        assert told.digest.count(words) == 1, words
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["an_agent_of_this_session", "a_task_of_which_only_the_report_is_here"])
+def test_the_report_of_work_in_the_background_is_told(main, tell, known):
+    main.prompt("Audit the uploader")
+    if known:
+        made, = main.reply(call("Agent", description="Audit", prompt="Audit the retry loop"))
+        child = main.session.agent(made)
+        child.reply("The loop charges twice after a 504.")
+        main.notification(child.agent_id, result="The loop charges twice after a 504.", tool_use_id=made.id)
+    else:  # it was started before /clear, and Claude Code reports to the session that is open
+        main.reply("Nothing is running here.")
+        main.notification("a1b2c3", result="The loop charges twice after a 504.")
+    main.reply("Noted.")
+    told = tell()
+    assert "charges twice" in told.page and "charges twice" in told.digest
+
+
+def test_what_an_agent_changed_and_decided_is_part_of_the_session(main, tell):
+    main.prompt("Fix the rounding")
+    made, = main.reply(call("Agent", description="Fix the rounding", prompt="Fix it"))
+    child = main.session.agent(made)
+    edit, = child.reply("I rejected Decimal because it is slow.",
+                        call("Edit", file_path="/work/garden/round.py", old_string="int(x)", new_string="round(x)"))
+    child.result(edit, "The file has been updated")
+    child.reply("Rounded.")
+    main.notification(child.agent_id, result="Rounded.", tool_use_id=made.id)
+    main.reply("Fixed.")
+    told = tell()
+    assert [file["path"] for file in told.facts["files"]] == ["/work/garden/round.py"] and "round.py" in told.digest
+    assert "I rejected Decimal because it is slow." in told.page and "round(x)" in told.page
+
+
+def test_why_claude_went_on_is_told(main, tell):
+    """A report handed back, feedback of a Stop hook and the text behind a command of the user: all are rows with isMeta."""
+    def meta(content, **fields):
+        main.linked("user", message={"role": "user", "content": content}, isMeta=True, **fields)
+
+    main.prompt("Audit the uploader")
+    main.reply("Started.")
+    meta("[Subagent hand-back] The cause is a double charge", origin={"kind": "peer", "from": "a1", "senderTaskId": "a1"})
+    main.reply("Noted.")
+    meta("Stop hook feedback:\n[make lint]: undefined name retry_budget")
+    main.reply("Fixed.")
+    main.command("/review", "the diff")
+    meta("Review the staged diff for lock ordering mistakes")
+    main.reply("No mistakes.")
+    told = tell()
+    causes = ("a double charge", "undefined name retry_budget", "lock ordering mistakes")
+    assert [cause for cause in causes if cause not in told.page] == []
+    assert [cause for cause in causes if cause not in told.digest] == []
+
+
+def test_attached_files_and_changes_by_the_user_are_told(main, tell):
+    path = "/work/garden/config/limits.yaml"
+    main.prompt("Check @config/limits.yaml")
+    main.linked("attachment", attachment={"type": "file", "filename": path, "displayPath": "config/limits.yaml", "content": {
+        "type": "text", "file": {"filePath": path, "content": "pool_size: 7\n", "numLines": 1, "startLine": 1, "totalLines": 1}}})
+    main.reply("Seven is too small.")
+    main.linked("attachment", attachment={"type": "edited_text_file", "filename": path, "snippet": "1\tpool_size: 64"})
+    main.prompt("Better now?")
+    main.reply("Yes.")
+    told = tell()
+    assert "pool_size: 7" in told.page and "pool_size: 64" in told.page
+    assert "pool_size: 7" in told.digest and "pool_size: 64" in told.digest
+
+
+# --- What tools gave back ---
+
+def test_the_end_of_an_output_that_was_saved_to_a_file_is_told(main, tell):
+    main.prompt("Migrate the tables")
+    made, = main.reply(call("Bash", command="make migrate"))
+    main.persisted(made, "".join(f"step {number} of the migration\n" for number in range(3000)) + "FATAL: table orders is locked\n")
+    main.reply("It failed.")
+    told = tell()
+    assert "FATAL: table orders is locked" in told.page
+    assert "FATAL: table orders is locked" in told.digest
+
+
+def test_an_image_without_text_leaves_a_trace(main, tell):
+    main.prompt([image()])
+    made, = main.reply(call("mcp__browser__screenshot", target="page"))
+    main.result(made, [image(sessions.png(3))])
+    main.reply("A red button.")
+    told = tell()
+    prompt, = of(told.session, "turn")
+    shot, = calls(told.session)
+    assert told.facts["prompts"] == 1 and "file" in prompt["body"][0] and "file" in shot["result"]["body"][0]
+    assert re.search(r"USER, .*:\n\| .*image", told.digest)
+    assert re.search(r"screenshot.*image", told.digest)
+
+
+@pytest.mark.parametrize("kind, answer, words", [
+    pytest.param("advisor", {"type": "advisor_result", "text": "Use flock, because process ids are used again."}, "process ids are used again",
+                 id="advice"),
+    pytest.param("web_search", {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}, "max_uses_exceeded", id="failed_search"),
+    pytest.param("web_search", [{"type": "web_search_result", "title": "Locks explained", "url": "https://locks.example"}], "Locks explained",
+                 id="search")])
+def test_the_answer_of_a_tool_that_runs_at_the_server_is_kept(main, tell, kind, answer, words):
+    main.prompt("Which lock?")
+    main.reply({"type": "server_tool_use", "id": "srvtoolu_01", "name": kind, "input": {"query": "locks"}},
+               {"type": f"{kind}_tool_result", "tool_use_id": "srvtoolu_01", "content": answer}, "I will use flock.")
+    told = tell()
+    assert words in told.page
+    assert words in told.digest
+
+
+def test_a_change_that_the_user_corrected_shows_what_was_written(main, tell):
+    path = "/work/garden/retry.py"
+    main.prompt("Raise the retries")
+    made, = main.reply(call("Edit", file_path=path, old_string="RETRIES = 3", new_string="RETRIES = 10"))
+    main.result(made, "The user modified your proposed changes before accepting them.", structured={
+        "filePath": path, "oldString": "RETRIES = 3", "newString": "RETRIES = 5", "originalFile": "RETRIES = 3\n", "replaceAll": False,
+        "userModified": True, "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
+                                                   "lines": ["-RETRIES = 3", "+RETRIES = 5"]}]})
+    main.reply("Raised.")
+    told = tell()
+    assert "RETRIES = 5" in told.page
+    assert "RETRIES = 5" in told.digest
+
+
+def test_the_first_line_keeps_its_indentation(main, tell):
+    code = "    if wet:\n        stop()"
+    main.prompt(code)
+    made, = main.reply(code, call("Bash", command="sed -n 40,41p water.py"))
+    main.result(made, code)
+    main.reply("Seen.")
+    told = tell()
+    shown, = calls(told.session)
+    assert said(of(told.session, "turn")[0]) == said(of(told.session, "step")[0]["blocks"][:1]) == said(shown) == code
+    assert told.digest.count("|     if wet:\n|         stop()") == 2
+
+
+# --- Where the work was done ---
+
+def test_every_git_branch_of_the_work_is_named(main, tell):
+    main.prompt("Start the ledger")
+    main.reply("On main.")
+    for role, words in (("user", "Go on"), ("assistant", "On the branch.")):
+        main.row({"parentUuid": main.parent, "isSidechain": False, "type": role, "uuid": main.session.uuid(), "timestamp": main.session.now(),
+                  "cwd": "/work/garden", "sessionId": main.session.id, "version": main.session.version, "gitBranch": "feature/ledger",
+                  **({"origin": {"kind": "human"}, "message": {"role": role, "content": words}} if role == "user" else {
+                      "message": {"model": MODEL, "id": "msg_branch", "type": "message", "role": role, "content": [text(words)],
+                                  "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}}})})
+    told = tell()
+    assert told.facts["git_branches"] == ["main", "feature/ledger"] and "Git branches: main, feature/ledger" in told.digest
+    assert "feature/ledger" in told.page.partition("application/x-chronicle")[0]
+
+
+def test_a_branch_of_a_conversation_is_not_told_as_other_work(home):  # noqa: F811
+    parent, branch = home.session(requests=False), home.session(requests=False)
+    parent.main.prompt("Move the queue to the database")
+    parent.main.reply("Moved.")
+    parent.main.prompt("Add a limit")
+    parent.main.reply("Five attempts.")
+    for row in parent.main.rows:
+        branch.main.row({**row, "sessionId": branch.id, "forkedFrom": {"sessionId": parent.id, "messageUuid": row["uuid"]}})
+    branch.main.parent = parent.main.parent
+    branch.main.prompt("Try streams instead")
+    branch.main.reply("Streams work too.")
+    library.scan()
+    told = (stored(branch.id) / paths.DETAIL_NAME).read_text()
+    assert library.index(db.get_session, branch.id).prompts == 1 or parent.id in told
+
+
+def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
+    session = shell.home.session(project="-work-orchard")
+    session.main.prompt("Plant the beans")
+    session.main.reply("Planted.")
+    shell.settle(session, "/work/shed")
+    with session.main.path.open("a") as out:
+        for role, words in (("user", "Now the apples"), ("assistant", "Picked.")):
+            message = {"role": role, "content": words} if role == "user" else {
+                "model": MODEL, "id": "msg_moved", "type": "message", "role": role, "content": [text(words)], "stop_reason": "end_turn"}
+            out.write(json.dumps({"parentUuid": session.main.parent, "type": role, "message": message, "uuid": session.uuid(), "sessionId": session.id,
+                                  "timestamp": session.now(), "cwd": "/work/orchard", **({"origin": {"kind": "human"}} if role == "user" else {})}) + "\n")
+    assert shell("process", "--no-summaries").code == 0
+    assert "orchard" in shell("list").out
+    assert "orchard" in shell("show", "beans").out.partition("Session  ")[0]
+    shell("story", "orchard")
+    story = (shell.chronicle / "stories/-work-orchard/story.md").read_text()
+    assert "orchard" in story.splitlines()[0]
+
+
+# --- Transcripts that are not as they should be ---
+
+def test_a_row_that_was_joined_to_a_torn_one_is_shown_and_reported(main, tell):
+    main.prompt("Dig the north bed")
+    main.reply("Dug.")
+    main.raw(b'{"type":"user","message":{"role":"user","content":"Now the so', newline=False)
+    main.prompt("Now the east bed")
+    main.reply("Dug as well.")
+    told = tell()
+    assert "Now the east bed" in told.page and "Dug as well." in told.digest
+    assert told.facts["missing"]["unreadable rows"] == 1 and "unreadable" in told.page.partition("application/x-chronicle")[0]
+
+
+@pytest.mark.parametrize("line", [b"null", b"[1, 2]", b"17", b'"beans"', b"true", b'{"type":"user","sessionId":17,"uuid":5,"message":{"content":3}}'])
+def test_a_line_that_is_no_object_stops_no_other_session(home, line):  # noqa: F811
+    odd, good = home.session(), home.session(project="-work-shed")
+    odd.main.raw(line)
+    odd.main.prompt("Plant beans")
+    odd.main.raw(line)
+    good.main.prompt("Paint the shed")
+    (odd.main.path.parent / "rows.jsonl").write_bytes(line + b"\n")
+    (odd.main.path.parent / f"{UUID(int=7, version=4)}.jsonl").write_bytes(line + b"\n" + line + b"\n")
+    scan = library.scan(wait_for_quiet=True)
+    assert [result.error for result in scan.results if result.error] == [] and not library.index(db.asides)
+    assert {row.title for row in rows()} >= {"Plant beans", "Paint the shed"}
+
+
+def test_every_command_works_beside_lines_that_are_no_objects(shell):
+    odd = shell.home.session()
+    for line in (b"null", b"[1, 2]", b"17", b'{"type":"user","sessionId":17}'):
+        odd.main.raw(line)
+    odd.main.prompt("Plant beans")
+    shell.settle(odd)
+    shell.session("/work/shed", "Paint the shed", "Painted.")
+    (odd.main.path.parent / "rows.jsonl").write_text("[1, 2]\n")
+    for words in (["process"], ["list"], ["doctor"], ["show", "shed"], ["search", "beans"]):
+        done = shell(*words)
+        assert (done.code, done.err) == (0, ""), words
+    assert "Plant beans" in shell("list").out and "Paint the shed" in shell("list").out
+
+
+@pytest.mark.parametrize("damage", [b"\xf0\x9f", rb"\ud83d"], ids=["bytes", "escape"])
+def test_half_a_character_costs_only_itself(home, damage):  # noqa: F811
+    session = home.session()
+    row = json.dumps({"type": "user", "uuid": "0a", "parentUuid": None, "sessionId": session.id, "timestamp": session.now(),
+                      "origin": {"kind": "human"}, "message": {"role": "user", "content": "Plant HALF beans"}})
+    session.main.raw(row.encode().replace(b"HALF", damage))
+    session.main.parent = "0a"
+    session.main.reply("Planted.")
+    scan = library.scan()
+    assert [(result.status, result.error) for result in scan.results] == [("new", "")]
+    stood = model.derive(record.load(stored(session.id) / paths.RECORD_NAME))
+    assert re.search("\\| Plant \ufffd+ beans", digest.build(stood, facts.compute(stood)).text.encode().decode())
+    assert library.index(db.search, "beans") and library.index(db.search, "Planted")
+
+
+@pytest.mark.parametrize("made", [
+    pytest.param(call("Bash", command=["ls", "-l"]), id="list_for_text"),
+    pytest.param(call("Edit", file_path="/work/garden/a.py", old_string=7, new_string="beans"), id="number_for_text"),
+    pytest.param(call("Write", file_path=["a"], content=None), id="list_for_path"), pytest.param({"type": "text", "text": None}, id="no_text"),
+    pytest.param({"type": "tool_use", "id": None, "name": 3, "input": "ls"}, id="nothing_right")])
+def test_a_malformed_call_costs_only_itself(home, made):  # noqa: F811
+    session = home.session(requests=False)
+    session.main.prompt("Look around")
+    session.main.reply("I will look.", made)
+    if isinstance(made, sessions.Call):
+        session.main.result(made, "InputValidationError", error=True)
+    session.main.reply("That was no valid call.")
+    scan = library.scan()
+    assert [(result.status, result.error) for result in scan.results] == [("new", "")]
+    stood = model.derive(record.load(stored(session.id) / paths.RECORD_NAME))
+    told = digest.build(stood, facts.compute(stood)).text
+    assert "| Look around" in told and "| I will look." in told and "| That was no valid call." in told
+
+
+@pytest.mark.parametrize("name", ["ja_JP.eucJP", "ja_JP.SJIS", "zh_CN.GBK", "fr_FR.ISO8859-1", "C"])
+def test_a_transcript_is_read_as_utf_8_in_every_locale(shell, name):
+    words = "Le café est à côté du thé, 茶馆"
+    session = shell.session("/work/garden", words, "D'accord, à bientôt.")
+    done = shell("process", env={"LC_ALL": name, "LANG": name})
+    assert done.code == 0 and "Recorded 1 session" in done.out
+    directory, = shell.chronicle.glob(f"sessions/*/{session.id}")
+    assert words in (directory / paths.DETAIL_NAME).read_text("utf-8")
+    asked, = shell.claude.calls
+    assert f"| {words}" in asked["prompt"] and "| D'accord, à bientôt." in asked["prompt"]
+
+
+@pytest.mark.parametrize("where", ["output", "prompt"])  # a prompt can come out of a pipe
+def test_a_page_with_nul_characters_is_still_text(main, tell, tmp_path, where):
+    main.prompt("Count these: " + ("beans.txt\0peas.txt\0" if where == "prompt" else "all files"))
+    made, = main.reply(call("Bash", command="find . -print0"))
+    main.result(made, "beans.txt\0peas.txt\0")
+    main.reply("Two.")
+    told = tell()
+    assert "beans.txt" in told.page and "peas.txt" in told.page
+    assert b"\0" not in (tmp_path / "out" / paths.DETAIL_NAME).read_bytes() and "\0" not in told.digest
+
+
+# --- Search ---
+
+@pytest.mark.parametrize("words", ['print("grand total", total)', r're.sub(r"\d+", "", name)', "print('it is')", "sum(rows)\nprint"])
+def test_a_command_is_found_by_text_with_quotes_and_backslashes(home, words):  # noqa: F811
+    command = "python3 - <<'EOF'\n" + "# " + "count the beds " * 20 + "\nrows = load()\ntotal = sum(rows)\nprint(\"grand total\", total)\n" \
+        "name = re.sub(r\"\\d+\", \"\", name)\nprint('it is')\nEOF"
+    session = home.session()
+    session.main.prompt("Add it up")
+    session.main.result(session.main.reply(call("Bash", command=command))[0], "ok")
+    session.main.reply("Done.")
+    library.scan()
+    hit, = library.index(db.search, words)
+    assert (hit.kind, hit.session_id) == ("command", session.id)
