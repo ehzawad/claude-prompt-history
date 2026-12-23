@@ -1,0 +1,226 @@
+"""The one way to call Claude. Every call is written down before it starts.
+
+So a call that a crash cut off still counts, a usage limit found by one process
+stops all of them, and an answer already paid for is not bought twice.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+
+from . import db, locks, settings
+from .claude_cli import TIME_LIMIT, Outcome, Result, call_claude
+
+DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
+LONGEST_LIMIT_PAUSE = 8 * 86400
+SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to sign in or change something
+TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure
+RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
+
+
+@dataclass(frozen=True)
+class Reply(Result):
+    """A result, or the reason no call was made (`called` is False then)."""
+    called: bool = True
+    not_before: float | None = None  # when to try again, if that can be known
+
+
+@dataclass(frozen=True)
+class Pause:
+    kind: str
+    until: float
+    automatic_only: bool
+    message: str
+    hint: str
+
+
+@dataclass(frozen=True)
+class Status:
+    automatic_today: int
+    daily_cap: int
+    pauses: list[Pause]
+
+
+def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = None,
+        automatic: bool = False, fresh: bool = False, time_limit: float = TIME_LIMIT) -> Reply:
+    """Claude's answer to `prompt`, matching `schema`, using the model and effort from the settings.
+
+    `automatic` marks a call nobody asked for just now: it obeys the daily cap
+    and does not repeat what failed. An answer to the very same question is
+    reused unless `fresh`. On limit, auth, config and cancelled a caller should
+    stop its whole batch; the other failures concern only this prompt.
+    """
+    config = settings.load()
+    call = {
+        "key": _key(prompt, schema, config["model"], config["effort"]), "purpose": purpose, "session_id": session_id,
+        "automatic": automatic, "asked_model": config["model"], "effort": config["effort"],
+        "settings": _settings(config)}
+    reply = None
+    while True:
+        taken = _reserve(call, time_limit, config["daily_cap"], fresh, repeat=reply is not None)
+        if isinstance(taken, Reply):
+            return reply or taken
+        result = Result(Outcome.CANCELLED, message="stopped")
+        try:
+            result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
+                                 api_key_billing=config["api_key_billing"], time_limit=time_limit)
+        finally:
+            _finish(taken, call["settings"], result)
+        if reply or not result.bad_answer:
+            return Reply(**vars(result))
+        reply = Reply(**vars(result))
+
+
+def status() -> Status:
+    """For `service status` and `doctor`."""
+    now = time.time()
+    with db.connect() as conn:
+        return Status(_automatic_today(conn), settings.load()["daily_cap"],
+                      [Pause(row["kind"], row["until"], bool(row["automatic_only"]), row["message"], row["hint"])
+                       for row in _pauses(conn, now, automatic=True)])
+
+
+def blocked(automatic: bool = False) -> Reply | None:
+    """Why no call could be made now, so that a batch can stop before preparing one."""
+    config = settings.load()
+    with db.connect() as conn:
+        return _stopped_by(conn, time.time(), automatic, _settings(config), config["daily_cap"])
+
+
+def resume() -> None:
+    """Forget every pause, because the user says calls work again."""
+    with db.connect() as conn:
+        conn.execute("DELETE FROM pauses")
+
+
+def _settings(config: dict) -> str:
+    return json.dumps([config["model"], config["effort"], config["api_key_billing"]])
+
+
+def _key(prompt: str, schema: dict, model: str, effort: str) -> str:
+    sent = json.dumps([model, effort, schema, prompt], sort_keys=True)
+    return hashlib.sha256(sent.encode()).hexdigest()
+
+
+# --- Before the call ---
+
+def _reserve(call: dict, time_limit: float, daily_cap: int, fresh: bool, repeat: bool) -> int | Reply:
+    """The id of a new row in `calls`, or the reply that makes a call unnecessary or impossible."""
+    now = time.time()
+    with db.connect() as conn, db.writing(conn):
+        _settle_lost(conn, now)
+        history = conn.execute("SELECT * FROM calls WHERE key = ? ORDER BY id DESC", (call["key"],)).fetchall()
+        if not fresh:
+            for row in history:
+                if row["outcome"] == "ok" and row["answer"]:
+                    return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False)
+        if any(row["outcome"] is None for row in history):
+            return _no_call(Outcome.TRANSIENT, "another Chronicle process is asking the same thing right now")
+        stopped = _stopped_by(conn, now, call["automatic"], call["settings"], daily_cap)
+        if stopped:
+            return stopped
+        if call["automatic"] and not repeat and (settled := _not_again(history, now)):
+            return settled
+        return conn.execute(
+            "INSERT INTO calls (key, purpose, session_id, automatic, day, reserved_at, deadline, pid, asked_model, effort) "
+            "VALUES (:key, :purpose, :session_id, :automatic, :day, :now, :deadline, :pid, :asked_model, :effort)",
+            call | {"day": _today(), "now": now, "deadline": now + time_limit + 60, "pid": os.getpid()}).lastrowid
+
+
+def _settle_lost(conn: sqlite3.Connection, now: float) -> None:
+    """Close the calls whose process died before it could write a result."""
+    for row in conn.execute("SELECT id, pid, deadline FROM calls WHERE outcome IS NULL").fetchall():
+        if now > row["deadline"] or not locks.is_alive(row["pid"]):
+            conn.execute("UPDATE calls SET outcome = 'lost', ended_at = ?, message = 'Chronicle stopped during this call' "
+                         "WHERE id = ?", (now, row["id"]))
+
+
+def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, settings_now: str, daily_cap: int) -> Reply | None:
+    for row in _pauses(conn, now, automatic, settings_now):
+        outcome = Outcome(row["kind"]) if row["kind"] in ("auth", "config", "transient") else Outcome.LIMIT
+        return _no_call(outcome, row["message"], hint=row["hint"], not_before=row["until"])
+    if automatic and _automatic_today(conn) >= daily_cap:
+        return _no_call(Outcome.LIMIT, f"the daily cap of {daily_cap} automatic calls is reached",
+                        hint="Raise it with `chronicle config daily_cap N`.", not_before=db.tomorrow())
+    return None
+
+
+def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now: str | None = None) -> list[sqlite3.Row]:
+    """The pauses that apply, the longest first. Without `settings_now`, also those for other settings."""
+    return conn.execute(
+        "SELECT * FROM pauses WHERE until > ? AND (? OR NOT automatic_only) "
+        "AND (settings = '' OR ? IS NULL OR settings = ?) ORDER BY until DESC",
+        (now, automatic, settings_now, settings_now)).fetchall()
+
+
+def _automatic_today(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT count(*) FROM calls WHERE day = ? AND automatic AND spent", (_today(),)).fetchone()[0]
+
+
+def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
+    """Why an automatic call must not repeat this question, judging by how it went before."""
+    if not history:
+        return None
+    if history[0]["outcome"] == "lost":
+        return _no_call(Outcome.TRANSIENT, "Chronicle stopped during this call before; it is not repeated automatically")
+    if history[0]["outcome"] in ("refused", "too_long"):
+        return _no_call(Outcome(history[0]["outcome"]), history[0]["message"])
+    failed = [row for row in history if row["outcome"] == "transient"]
+    if sum(row["spent"] for row in failed) > len(RETRY_DELAYS):
+        return _no_call(Outcome.TRANSIENT, f"failed {len(failed)} times: {failed[0]['message']}")
+    if failed:
+        again = failed[0]["ended_at"] + RETRY_DELAYS[min(len(failed), len(RETRY_DELAYS)) - 1]
+        if now < again:
+            return _no_call(Outcome.TRANSIENT, failed[0]["message"], not_before=again)
+    return None
+
+
+def _no_call(outcome: Outcome, message: str, hint: str = "", not_before: float | None = None) -> Reply:
+    return Reply(outcome, message=message, hint=hint, not_before=not_before, spent=False, called=False)
+
+
+def _today() -> str:
+    return datetime.date.today().isoformat()
+
+
+# --- After the call ---
+
+def _finish(call_id: int, settings_used: str, result: Result) -> None:
+    """Write the result down, and the pause it calls for."""
+    now = time.time()
+    try:
+        with db.connect() as conn, db.writing(conn):
+            conn.execute(
+                "UPDATE calls SET ended_at = ?, outcome = ?, spent = ?, message = ?, model = ?, input_tokens = ?, "
+                "output_tokens = ?, cost_estimate = ?, answer = ? WHERE id = ?",
+                (now, result.outcome, result.spent, result.message, result.model, result.input_tokens,
+                 result.output_tokens, result.cost_estimate,
+                 json.dumps(result.answer) if result.answer else None, call_id))
+            if result.outcome is Outcome.OK:
+                conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
+            for pause in _pauses_after(result, settings_used, now):
+                conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
+                             "until = max(until, excluded.until), settings = excluded.settings, "
+                             "message = excluded.message, hint = excluded.hint", pause)
+    except (sqlite3.Error, OSError):
+        # The answer is worth more than its bookkeeping. The open row later counts as a lost call.
+        pass
+
+
+def _pauses_after(result: Result, settings_used: str, now: float) -> list[tuple]:
+    if result.outcome in (Outcome.AUTH, Outcome.CONFIG):
+        only_for = settings_used if result.outcome is Outcome.CONFIG else ""
+        return [(result.outcome, True, now + SETUP_PAUSE, only_for, result.message, result.hint)]
+    if result.outcome is Outcome.TRANSIENT and not result.spent:
+        return [("transient", True, now + TROUBLE_PAUSE, "", result.message, "")]
+    if result.limit_reached:
+        until = min(max(result.resets_at or now + DEFAULT_LIMIT_PAUSE, now + 60), now + LONGEST_LIMIT_PAUSE)
+        if result.outcome is Outcome.OK:
+            return [("extra", True, until, "", "your plan's usage is used up; more calls would be billed as extra usage", "")]
+        return [("limit", False, until, "", result.message, "")]
+    return []

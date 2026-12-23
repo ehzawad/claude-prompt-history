@@ -1,0 +1,497 @@
+"""chronicle.db: the index of stored sessions, the search text and the history of Claude calls.
+
+Only the call history exists nowhere else. Everything else is rebuilt from
+`sessions/` when the file is missing or damaged. Open the database for one piece
+of work and close it again, so that a replaced file is noticed.
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime
+import json
+import os
+import re
+import sqlite3
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from . import locks, paths
+
+VERSION = 1
+BUSY_SECONDS = 20
+
+_SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,          -- directory under sessions/
+  cwd TEXT NOT NULL,
+  title TEXT NOT NULL,
+  started_at TEXT NOT NULL,       -- ISO 8601 UTC, '' when unknown
+  ended_at TEXT NOT NULL,
+  captured_at TEXT NOT NULL,
+  open INTEGER NOT NULL,
+  prompts INTEGER NOT NULL,
+  replies INTEGER NOT NULL,
+  tool_calls INTEGER NOT NULL,
+  errors INTEGER NOT NULL,
+  agents INTEGER NOT NULL,
+  workflows INTEGER NOT NULL,
+  facts TEXT NOT NULL,            -- JSON object: models, tokens, files and so on
+  fingerprint TEXT NOT NULL,
+  record_sha256 TEXT NOT NULL,
+  summary_state TEXT NOT NULL DEFAULT 'none',
+  summary_hash TEXT NOT NULL DEFAULT '',
+  summary_at TEXT NOT NULL DEFAULT '',
+  summary_note TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE INDEX sessions_by_time ON sessions (ended_at);
+
+CREATE TABLE calls (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL,              -- hash of everything sent
+  purpose TEXT NOT NULL,
+  session_id TEXT,
+  automatic INTEGER NOT NULL,
+  day TEXT NOT NULL,              -- local date, for the daily cap
+  reserved_at REAL NOT NULL,
+  deadline REAL NOT NULL,
+  pid INTEGER NOT NULL,
+  ended_at REAL,
+  outcome TEXT,                   -- NULL while reserved, 'lost' if its process died
+  spent INTEGER NOT NULL DEFAULT 1,
+  message TEXT NOT NULL DEFAULT '',
+  asked_model TEXT NOT NULL,
+  effort TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_estimate REAL NOT NULL DEFAULT 0,
+  answer TEXT
+);
+CREATE INDEX calls_by_key ON calls (key);
+CREATE INDEX calls_by_day ON calls (day);
+
+CREATE TABLE pauses (
+  kind TEXT PRIMARY KEY,
+  automatic_only INTEGER NOT NULL,
+  until REAL NOT NULL,
+  settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all
+  message TEXT NOT NULL,
+  hint TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE entries (
+  id INTEGER PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  at TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX entries_by_session ON entries (session_id, kind);
+
+-- Trigrams find any part of a word, in any language.
+CREATE VIRTUAL TABLE search USING fts5(text, content='entries', content_rowid='id', tokenize='trigram');
+INSERT INTO search (search, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER entries_added AFTER INSERT ON entries BEGIN
+  INSERT INTO search (rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER entries_removed AFTER DELETE ON entries BEGIN
+  INSERT INTO search (search, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+"""
+
+
+class DatabaseTooNew(RuntimeError):
+    """The file was made by a newer Chronicle and is left alone."""
+
+
+class _Damaged(sqlite3.DatabaseError):
+    pass
+
+
+class _Connection(sqlite3.Connection):
+    inode = 0
+
+
+@dataclass
+class Session:
+    """What the index holds about one captured session."""
+    id: str
+    project: str
+    cwd: str = ""
+    title: str = ""
+    started_at: str = ""
+    ended_at: str = ""
+    captured_at: str = ""
+    open: bool = False
+    prompts: int = 0
+    replies: int = 0
+    tool_calls: int = 0
+    errors: int = 0
+    agents: int = 0
+    workflows: int = 0
+    facts: dict = field(default_factory=dict)
+    fingerprint: str = ""
+    record_sha256: str = ""
+
+
+@dataclass
+class Summary:
+    """`state`: none, stale (the session changed since), ok, or why there is no summary."""
+    state: str = "none"
+    hash: str = ""
+    at: str = ""
+    note: str = ""
+
+
+@dataclass
+class Stored(Session):
+    summary: Summary = field(default_factory=Summary)
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One searchable text. `ref` is its id in detail.html."""
+    kind: str  # prompt, reply, command, file, error, title or summary
+    text: str
+    ref: str = ""
+    at: str = ""
+
+
+@dataclass(frozen=True)
+class Hit:
+    session_id: str
+    project: str
+    title: str
+    kind: str
+    ref: str
+    at: str
+    snippet: str
+    in_session: int  # how many entries of the session match
+
+
+# --- Opening ---
+
+@contextlib.contextmanager
+def connect() -> Iterator[sqlite3.Connection]:
+    """The database, created if missing. A damaged file is replaced by an empty one.
+
+    Damage found later, while the connection is used, is raised to the caller;
+    the next connect() then gets a new file. Ask needs_rebuild() after connecting.
+    """
+    paths.make_dir(paths.home())
+    try:
+        conn = _open()
+    except FileNotFoundError:
+        _create()
+        conn = _open()
+    except sqlite3.DatabaseError as error:
+        if not _is_damage(error):
+            raise
+        _create(replacing=error.inode)
+        conn = _open()
+    try:
+        yield conn
+    except sqlite3.DatabaseError as error:
+        if _is_damage(error):
+            conn.close()
+            _create(replacing=conn.inode)
+        raise
+    finally:
+        conn.close()
+
+
+@contextlib.contextmanager
+def writing(conn: sqlite3.Connection) -> Iterator[None]:
+    """One transaction that holds the write lock from the start."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
+
+def _open() -> _Connection:
+    path = paths.database()
+    # The shared lock keeps _create() from swapping files between opening the
+    # database and opening its write-ahead log.
+    with locks.directory_lock(path.parent, shared=True):
+        inode = path.stat().st_ino
+        for file in _files(path):
+            _make_private(file)
+        conn = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None, factory=_Connection)
+        conn.inode = inode
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA synchronous = FULL")
+            conn.execute("PRAGMA secure_delete = ON")
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                raise _Damaged("the database is empty")
+        except sqlite3.DatabaseError as error:
+            conn.close()
+            error.inode = inode
+            raise
+    if version != VERSION:
+        conn.close()
+        raise DatabaseTooNew(
+            f"{path} was made by a newer Chronicle. Update Chronicle, or delete the file to build it again.")
+    return conn
+
+
+def _create(replacing: int | None = None) -> None:
+    """Put a complete, empty database in place, unless another process already did."""
+    path = paths.database()
+    with locks.directory_lock(path.parent):
+        try:
+            if path.stat().st_ino != replacing:
+                return
+            os.replace(path, _damaged_copy())
+        except FileNotFoundError:
+            pass
+        new = paths.temp_name(path)
+        os.close(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            conn = sqlite3.connect(new, isolation_level=None)
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.executescript(f"BEGIN; {_SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;")
+                if replacing or any(paths.sessions_dir().glob("*/*")):
+                    _expect_rebuild(conn)
+            finally:
+                conn.close()
+            # A log left behind by a deleted database would be replayed into this one.
+            for log in _files(path)[1:]:
+                log.unlink(missing_ok=True)
+            os.replace(new, path)
+        finally:
+            for file in _files(new):
+                file.unlink(missing_ok=True)
+        paths.sync_dir(path.parent)
+
+
+def _expect_rebuild(conn: sqlite3.Connection) -> None:
+    set_meta(conn, "rebuild", "1")
+    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, '', ?, '')",
+                 (tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
+
+
+def tomorrow() -> float:
+    """When the next local day starts."""
+    return datetime.datetime.combine(datetime.date.today() + datetime.timedelta(days=1), datetime.time()).timestamp()
+
+
+def _files(path: Path) -> list[Path]:
+    return [path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")]
+
+
+def _damaged_copy() -> Path:
+    return paths.database().with_suffix(".damaged")
+
+
+def _make_private(file: Path) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        if file.stat().st_mode & 0o077:
+            file.chmod(0o600)
+
+
+def _is_damage(error: sqlite3.DatabaseError) -> bool:
+    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+    return isinstance(error, _Damaged) or code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def problems(conn: sqlite3.Connection) -> list[str]:
+    """A full check of the file, for `doctor`. Empty when all is well."""
+    try:
+        found = [row[0] for row in conn.execute("PRAGMA integrity_check(5)") if row[0] != "ok"]
+        conn.execute("INSERT INTO search (search, rank) VALUES ('integrity-check', 1)")
+    except sqlite3.DatabaseError as error:
+        found = [str(error)]
+    return found
+
+
+# --- Rebuilding ---
+
+def needs_rebuild(conn: sqlite3.Connection) -> bool:
+    return get_meta(conn, "rebuild") is not None
+
+
+def rebuild(conn: sqlite3.Connection, describe: Callable[[Path], tuple[Session, Summary, Iterable[Entry]]]) -> list[tuple[Path, Exception]]:
+    """Fill the index from `sessions/`, which `describe` reads one directory at a time.
+
+    Rows that exist are newer than what a rebuild reads and are kept. Returns
+    the directories that could not be read, each with its error.
+    """
+    failed = []
+    for directory in sorted(paths.sessions_dir().glob("*/*")):
+        if not (paths.is_session_id(directory.name) and (directory / paths.RECORD_NAME).is_file()):
+            continue
+        if paths.deleted_marker(directory.name).exists() or get_session(conn, directory.name):
+            continue
+        try:
+            session, summary, entries = describe(directory)
+            save_session(conn, session, entries, summary, replace=False)
+        except sqlite3.Error:
+            raise
+        except Exception as error:
+            failed.append((directory, error))
+    conn.execute("DELETE FROM meta WHERE key = 'rebuild'")
+    return failed
+
+
+# --- Sessions ---
+
+_COLUMNS = [f.name for f in fields(Session)]
+
+
+def save_session(conn: sqlite3.Connection, session: Session, entries: Iterable[Entry],
+                 summary: Summary | None = None, replace: bool = True) -> None:
+    """Store a captured session and its search text, except the text of its summary.
+
+    A summary made from an earlier record becomes stale. `summary` is for a
+    rebuild, which reads it from disk; its entry then comes with the others.
+    """
+    values = asdict(session) | {"facts": json.dumps(session.facts, ensure_ascii=False)}
+    rows = [(session.id, e.kind, e.ref, e.at, _clean(e.text)) for e in entries if e.text.strip()]
+    changes = ", ".join(f"{name} = excluded.{name}" for name in _COLUMNS if name != "id")
+    with writing(conn):
+        if not replace and get_session(conn, session.id):
+            return
+        conn.execute(
+            f"INSERT INTO sessions ({', '.join(_COLUMNS)}) VALUES ({', '.join('?' * len(_COLUMNS))}) "
+            f"ON CONFLICT (id) DO UPDATE SET {changes}, summary_state = CASE "
+            "WHEN summary_state != 'none' AND record_sha256 != excluded.record_sha256 THEN 'stale' "
+            "ELSE summary_state END",
+            [_clean(v) if isinstance(v, str) else v for v in (values[name] for name in _COLUMNS)])
+        conn.execute("DELETE FROM entries WHERE session_id = ? AND kind != 'summary'", (session.id,))
+        conn.executemany("INSERT INTO entries (session_id, kind, ref, at, text) VALUES (?, ?, ?, ?, ?)", rows)
+        if summary:
+            _set_summary(conn, session.id, summary)
+
+
+def save_summary(conn: sqlite3.Connection, session_id: str, summary: Summary, text: str | None = None) -> None:
+    """Store how summarizing went. `text`, when given, replaces the searchable summary."""
+    with writing(conn):
+        _set_summary(conn, session_id, summary)
+        if text is not None:
+            conn.execute("DELETE FROM entries WHERE session_id = ? AND kind = 'summary'", (session_id,))
+            conn.execute("INSERT INTO entries (session_id, kind, ref, at, text) VALUES (?, 'summary', '', ?, ?)",
+                         (session_id, summary.at, _clean(text)))
+
+
+def _set_summary(conn: sqlite3.Connection, session_id: str, summary: Summary) -> None:
+    conn.execute("UPDATE sessions SET summary_state = ?, summary_hash = ?, summary_at = ?, summary_note = ? WHERE id = ?",
+                 (summary.state, summary.hash, summary.at, _clean(summary.note), session_id))
+
+
+def get_session(conn: sqlite3.Connection, session_id: str) -> Stored | None:
+    row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    return _stored(row) if row else None
+
+
+def list_sessions(conn: sqlite3.Connection, project: str | None = None, states: Iterable[str] | None = None,
+                  limit: int | None = None) -> list[Stored]:
+    """Newest first. `states` keeps only those summary states: ("none", "stale") still need one."""
+    states = list(states) if states is not None else None
+    where, values = ["1"], []
+    if project is not None:
+        where.append("project = ?")
+        values.append(project)
+    if states is not None:
+        where.append(f"summary_state IN ({', '.join('?' * len(states))})")
+        values += states
+    rows = conn.execute(f"SELECT * FROM sessions WHERE {' AND '.join(where)} ORDER BY ended_at DESC, id LIMIT ?",
+                        [*values, -1 if limit is None else limit])
+    return [_stored(row) for row in rows]
+
+
+def find_sessions(conn: sqlite3.Connection, text: str) -> list[Stored]:
+    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title."""
+    prefix = text.strip().lower()
+    if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
+        rows = conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (prefix + "*",)).fetchall()
+        if rows:
+            return [_stored(row) for row in rows]
+    words = _clean(text).casefold().split()
+    return [s for s in list_sessions(conn) if words and all(word in s.title.casefold() for word in words)]
+
+
+def forget_session(conn: sqlite3.Connection, session_id: str) -> None:
+    """Remove a session and every text that may come from it, also from the file's free space."""
+    with writing(conn):
+        conn.execute("DELETE FROM entries WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        # Calls without a session are stories and the like: they may quote any session.
+        conn.execute("UPDATE calls SET answer = NULL, message = '' WHERE session_id = ? OR session_id IS NULL", (session_id,))
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    _damaged_copy().unlink(missing_ok=True)
+
+
+def _stored(row: sqlite3.Row) -> Stored:
+    values = {name: row[name] for name in _COLUMNS}
+    values |= {"facts": json.loads(row["facts"]), "open": bool(row["open"])}
+    return Stored(**values, summary=Summary(row["summary_state"], row["summary_hash"], row["summary_at"], row["summary_note"]))
+
+
+def _clean(text: str) -> str:
+    """Text SQLite can store, with accents written the one way a search will use."""
+    return unicodedata.normalize("NFC", text.encode("utf-8", "replace").decode())
+
+
+# --- Search ---
+
+def search(conn: sqlite3.Connection, text: str, project: str | None = None,
+           limit: int = 50, per_session: int = 5) -> list[Hit]:
+    """Entries that hold every word of `text`, newest session first. "Quoted words" stay together."""
+    terms = [_clean(quoted or word).strip() for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text)]
+    terms = [term for term in terms if term]
+    if not terms:
+        return []
+    long = [term for term in terms if len(term) >= 3]  # the index cannot look up less than a trigram
+    where, values = [], []
+    if long:
+        where.append("e.id IN (SELECT rowid FROM search WHERE search MATCH ?)")
+        values.append(" AND ".join('"' + term.replace('"', '""') + '"' for term in long))
+    conn.create_function("folded_in", 2, lambda term, body: term in body.casefold(), deterministic=True)
+    for term in terms:
+        if term not in long:
+            where.append("folded_in(?, e.text)")
+            values.append(term.casefold())
+    if project is not None:
+        where.append("s.project = ?")
+        values.append(project)
+    rows = conn.execute(
+        "SELECT * FROM (SELECT e.*, s.project, s.title, s.ended_at, count(*) OVER session AS in_session, "
+        "row_number() OVER (session ORDER BY e.id) AS place FROM entries e JOIN sessions s ON s.id = e.session_id "
+        f"WHERE {' AND '.join(where)} WINDOW session AS (PARTITION BY s.id)) "
+        "WHERE place <= ? ORDER BY ended_at DESC, session_id, id LIMIT ?", [*values, per_session, limit])
+    return [Hit(row["session_id"], row["project"], row["title"], row["kind"], row["ref"], row["at"],
+                _snippet(row["text"], terms[0]), row["in_session"]) for row in rows]
+
+
+def _snippet(text: str, term: str, around: int = 60) -> str:
+    found = re.search(re.escape(term), text, re.IGNORECASE)
+    start = max(0, (found.start() if found else 0) - around)
+    end = (found.end() if found else 0) + around
+    part = " ".join(text[start:end].split())
+    return ("…" if start else "") + part + ("…" if end < len(text) else "")
+
+
+# --- Small values ---
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Keep a small value, such as the numbering of the last `list`."""
+    conn.execute("INSERT INTO meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))

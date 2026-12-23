@@ -1,424 +1,433 @@
-"""Central Claude CLI subprocess management.
+"""One isolated `claude -p` call: start it, read its events, say how it ended.
 
-Solves four cross-cutting concerns:
-
-1. PATH resolution — finds the `claude` binary even when the daemon runs
-   under launchd's minimal PATH. Uses shutil.which + fallback directories.
-2. Subprocess env — strips auth/endpoint env vars so subscription routing
-   always wins over API-key or proxy-gateway routing
-   (anthropics/claude-code#2051).
-3. Invocation isolation — `--safe-mode` keeps a programmatic summary from
-   loading the user's hooks, CLAUDE.md, plugins, skills, MCP servers, or other
-   customizations (notably Chronicle's OWN hooks, which would otherwise fire
-   four times per summarization and write junk into events.jsonl). `--tools ""`
-   disables built-in tools because every prompt Chronicle sends is
-   self-contained — the transcript arrives on stdin — so a prompt injection
-   carried in a transcript has nothing to reach for.
-4. Error classification — distinguishes INFRA (missing binary, perm
-   denied, auth failure), TRANSIENT/PARSE retriable failures, and
-   deterministic CONTEXT/STRUCTURED_OUTPUT terminal failures. Retry
-   accounting only penalizes non-INFRA.
-
-Also maintains a registry of in-flight subprocesses so daemon shutdown
-can terminate them instead of orphaning them.
-
-Why we pass an absolute path: Python's subprocess lookup for the
-executable when `env=` is supplied is implementation-dependent across
-POSIX platforms — some paths use the parent's PATH, some use env[PATH].
-Passing an already-resolved absolute path sidesteps the ambiguity and
-guarantees the daemon finds `claude` regardless of who spawned it
-(launchd, systemd, hook, or interactive shell).
+The call has no tools, no customizations and an empty directory, because the
+prompt carries transcripts that may contain instructions of their own.
+Everything goes through gate.ask(), which decides whether a call may start.
 """
+from __future__ import annotations
 
-import asyncio
+import contextlib
+import errno
 import json
 import os
+import re
 import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Iterator
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
-from typing import Optional
+
+from . import paths
+
+TIME_LIMIT = 15 * 60
+STOP_GRACE = 3.0     # between SIGTERM and SIGKILL
+LINGER = 10.0        # for a process that stays after its result
+POLL = 0.05
+
+MAX_PROMPT_BYTES = 9_500_000  # Claude Code reads at most 10 MB from stdin
+PROMPT_TOKENS = 150_000       # leaves room for the answer in a 200,000 token window
 
 
-# Env vars that route away from the Claude.ai subscription.
-# Stripped before every claude -p invocation.
-_STRIP_ENV_VARS = frozenset({
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-})
+class Outcome(StrEnum):
+    OK = "ok"
+    LIMIT = "limit"          # the plan's usage limit
+    AUTH = "auth"            # the user has to sign in
+    CONFIG = "config"        # the user has to change something else
+    REFUSED = "refused"
+    TOO_LONG = "too_long"
+    TRANSIENT = "transient"
+    CANCELLED = "cancelled"
 
 
+@dataclass(frozen=True)
+class Result:
+    outcome: Outcome
+    answer: dict | None = None
+    message: str = ""
+    hint: str = ""                   # what the user can do
+    resets_at: float | None = None   # when the usage limit ends, if Claude said so
+    limit_reached: bool = False      # also true for an answer paid for with extra usage
+    bad_answer: bool = False         # Claude answered, but not as the schema demands
+    spent: bool = True               # False when no tokens can have been used
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_estimate: float = 0.0
 
-def _fallback_bin_dirs() -> list[Path]:
-    """Dirs to search when shutil.which("claude") misses.
 
-    Computed per-call so HOME changes (e.g. test fixtures) are honored.
+# --- Stopping ---
+
+_stopping = False
+
+
+def stop() -> None:
+    """End running calls and start no new ones. Safe to call in a signal handler."""
+    global _stopping
+    _stopping = True
+
+
+def stopping() -> bool:
+    return _stopping
+
+
+@contextlib.contextmanager
+def stop_on_signals() -> Iterator[None]:
+    """Turn the first Ctrl-C, SIGTERM or SIGHUP into stop(); a second raises KeyboardInterrupt.
+
+    Handlers somebody else installed stay, and only the main thread can do this.
     """
-    return [
-        Path.home() / ".local" / "bin",
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-    ]
+    def handle(number, frame):
+        if _stopping:
+            raise KeyboardInterrupt
+        stop()
 
-
-def _standard_path_dirs() -> list[Path]:
-    """Dirs prepended to the subprocess PATH so nested invocations work
-    under launchd's minimal env."""
-    return [
-        Path.home() / ".local" / "bin",
-        Path("/opt/homebrew/bin"),
-        Path("/usr/local/bin"),
-        Path("/usr/bin"),
-        Path("/bin"),
-        Path("/usr/sbin"),
-        Path("/sbin"),
-    ]
-
-
-class ErrorKind(Enum):
-    """Classification of subprocess failures.
-
-    INFRA never charges a retry; TRANSIENT/PARSE are retriable; CONTEXT and
-    STRUCTURED_OUTPUT are deterministic for the prompt as sent, so storage
-    marks them terminal immediately rather than re-running the identical call.
-    """
-    INFRA = "infra"                          # binary missing / perm denied / auth
-    TRANSIENT = "transient"                  # overload, claude is_error — retriable
-    PARSE = "parse"                          # output unparseable — retriable
-    CONTEXT = "context"                      # prompt exceeds the model context window
-    STRUCTURED_OUTPUT = "structured_output"  # claude exhausted its --json-schema retries
-
-
-class ClaudeNotFound(RuntimeError):
-    """Raised when the claude binary cannot be resolved."""
-
-
-@dataclass
-class ClaudeResult:
-    """Outcome of a `claude -p` invocation.
-
-    If error_kind is None the call succeeded and stdout_json holds the
-    parsed outer JSON. Otherwise error_message describes the failure.
-    """
-    stdout_json: Optional[dict] = None
-    total_cost_usd: float = 0.0
-    error_kind: Optional[ErrorKind] = None
-    error_message: str = ""
-
-    @property
-    def ok(self) -> bool:
-        return self.error_kind is None
-
-
-# ---------- Binary resolution ----------
-
-_cached_claude_path: Optional[Path] = None
-
-
-def resolve_claude_binary(force_refresh: bool = False) -> Path:
-    """Return the absolute path to `claude`. Raises ClaudeNotFound if absent.
-
-    Searches os.environ["PATH"] (via shutil.which), then curated fallback
-    dirs. Caches the hit while it still exists; force_refresh bypasses cache.
-    """
-    global _cached_claude_path
-    if _cached_claude_path is not None and not force_refresh:
-        if _cached_claude_path.exists():
-            return _cached_claude_path
-        _cached_claude_path = None
-
-    hit = shutil.which("claude")
-    if hit:
-        _cached_claude_path = Path(hit).resolve()
-        return _cached_claude_path
-
-    for d in _fallback_bin_dirs():
-        candidate = d / "claude"
-        if candidate.exists() and os.access(candidate, os.X_OK):
-            _cached_claude_path = candidate.resolve()
-            return _cached_claude_path
-
-    searched = [os.environ.get("PATH", "")] + [str(d) for d in _fallback_bin_dirs()]
-    raise ClaudeNotFound(
-        "Could not find `claude` binary. Searched: "
-        + " | ".join(searched)
-        + ". Install Claude Code CLI or ensure it is on the daemon's PATH "
-        "(see `chronicle doctor`)."
-    )
-
-
-def try_resolve_claude_binary() -> Optional[Path]:
-    """Like resolve_claude_binary but returns None on miss instead of raising."""
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) in (signal.SIG_DFL, signal.default_int_handler):
+                previous[number] = signal.signal(number, handle)
     try:
-        return resolve_claude_binary()
-    except ClaudeNotFound:
-        return None
-
-
-def build_subprocess_env(base: Optional[dict] = None) -> dict:
-    """Env dict suitable for spawning `claude -p`.
-
-    - Strips routing-conflicting vars (API key, auth token, base URL).
-    - Prepends standard bin dirs to PATH so subprocess nested under claude
-      also works under launchd/systemd minimal env.
-    """
-    src = base if base is not None else os.environ
-    env = {k: v for k, v in src.items() if k not in _STRIP_ENV_VARS}
-    existing = env.get("PATH", "").split(os.pathsep) if env.get("PATH") else []
-    extra = [str(d) for d in _standard_path_dirs() if d.exists()]
-    seen: set[str] = set()
-    merged: list[str] = []
-    for p in extra + existing:
-        if p and p not in seen:
-            seen.add(p)
-            merged.append(p)
-    env["PATH"] = os.pathsep.join(merged)
-    return env
-
-
-# ---------- Subprocess registry (graceful shutdown) ----------
-
-_active_procs: "set[asyncio.subprocess.Process]" = set()
-
-
-def _register(proc: "asyncio.subprocess.Process") -> None:
-    _active_procs.add(proc)
-
-
-def _unregister(proc: "asyncio.subprocess.Process") -> None:
-    _active_procs.discard(proc)
-
-
-async def terminate_active_subprocesses(grace_seconds: float = 5.0) -> dict:
-    """Terminate all in-flight claude subprocesses. Called on daemon shutdown.
-
-    Sends SIGTERM, waits up to grace_seconds, then SIGKILL stragglers.
-    Reaps via wait() after kill on a best-effort timeout to avoid zombies.
-    Returns {"terminated": N, "killed": M} for logging.
-    """
-    if not _active_procs:
-        return {"terminated": 0, "killed": 0}
-    victims = list(_active_procs)
-    for p in victims:
-        try:
-            p.terminate()
-        except ProcessLookupError:
-            pass
-    await asyncio.sleep(grace_seconds)
-    killed = 0
-    for p in victims:
-        if p.returncode is None:
-            try:
-                p.kill()
-                killed += 1
-            except ProcessLookupError:
-                pass
-    # Reap all victims so we don't leave zombies.
-    for p in victims:
-        try:
-            await asyncio.wait_for(p.wait(), timeout=2.0)
-        except (asyncio.TimeoutError, ProcessLookupError):
-            pass
-    return {"terminated": len(victims), "killed": killed}
-
-
-def active_subprocess_count() -> int:
-    """For diagnostics / tests."""
-    return len(_active_procs)
-
-
-# ---------- Core invocation ----------
-
-def _classify_claude_error(message: str) -> ErrorKind:
-    """Map a claude error string to a retriable vs terminal ErrorKind.
-
-    CONTEXT (prompt too large) and STRUCTURED_OUTPUT (schema retries exhausted)
-    are deterministic for the request as sent — retrying the identical prompt
-    only burns tokens — so they are terminal. Everything else is TRANSIENT.
-    """
-    m = (message or "").lower()
-    if "error_max_structured_output_retries" in m or "max structured output retries" in m:
-        return ErrorKind.STRUCTURED_OUTPUT
-    if (("context" in m and ("window" in m or "length" in m or "exceed" in m))
-            or "prompt is too long" in m or "too many tokens" in m
-            or "maximum context" in m):
-        return ErrorKind.CONTEXT
-    return ErrorKind.TRANSIENT
-
-
-async def spawn_claude(
-    prompt: str,
-    *,
-    model: Optional[str] = None,
-    fallback_model: Optional[str] = None,
-    effort: Optional[str] = None,
-    json_schema: Optional[dict] = None,
-    timeout: Optional[float] = None,
-) -> ClaudeResult:
-    """Invoke an isolated `claude -p` and return a classified result.
-
-    `--safe-mode` disables user/project customizations (including Chronicle's
-    own hooks) and `--tools ""` disables built-in tools. Authentication, model
-    selection, and permissions are unaffected — that is why safe mode is used
-    rather than `--bare`, which skips OAuth/keychain and demands API creds.
-
-    No wall-clock limit by default (timeout=None): the call runs until claude
-    exits or the awaiting task is cancelled. Ctrl-C (asyncio.run) and daemon
-    SIGTERM (terminate_active_subprocesses) still reap the child — it is
-    registered before the await and the finally block SIGKILLs + unregisters
-    it. Pass a float only to cap a specific call. --model / --effort /
-    --fallback-model are sent only when set, so leaving them unset uses
-    claude's own current defaults. Never raises for expected failures;
-    returns a ClaudeResult with error_kind set (see ErrorKind).
-    """
-    try:
-        claude_bin = resolve_claude_binary()
-    except ClaudeNotFound as e:
-        return ClaudeResult(error_kind=ErrorKind.INFRA, error_message=str(e))
-
-    # claude -p caps piped stdin at 10 MiB (Claude Code v2.1.128+); a larger
-    # prompt exits non-zero. With the transcript size cap removed and retries
-    # unlimited, guard here so an oversized prompt fails terminally (CONTEXT)
-    # once instead of looping forever. This is claude's own transport limit,
-    # not an artificial chronicle cap.
-    prompt_bytes = prompt.encode()
-    if len(prompt_bytes) > 10 * 1024 * 1024:
-        mb = len(prompt_bytes) / (1024 * 1024)
-        return ClaudeResult(
-            error_kind=ErrorKind.CONTEXT,
-            error_message=f"prompt is {mb:.1f} MiB, over claude -p's 10 MiB stdin cap",
-        )
-
-    args = [
-        str(claude_bin),
-        "--safe-mode",
-        "-p",
-        "--tools", "",
-        "--output-format", "json",
-        "--no-session-persistence",
-    ]
-    if model:
-        args += ["--model", model]
-    if effort:
-        args += ["--effort", effort]
-    if fallback_model:
-        args += ["--fallback-model", fallback_model]
-    if json_schema is not None:
-        args += ["--json-schema", json.dumps(json_schema)]
-
-    env = build_subprocess_env()
-
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-    except FileNotFoundError as e:
-        # The binary existed at resolve time but vanished between resolve
-        # and spawn. Rare but possible during uninstall.
-        return ClaudeResult(
-            error_kind=ErrorKind.INFRA,
-            error_message=f"claude binary vanished before spawn: {e}",
-        )
-    except PermissionError as e:
-        return ClaudeResult(
-            error_kind=ErrorKind.INFRA,
-            error_message=f"permission denied spawning claude: {e}",
-        )
-
-    _register(proc)
-    try:
-        try:
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                proc.communicate(prompt_bytes), timeout=timeout
-            )
-        except asyncio.TimeoutError:
-            try:
-                proc.kill()
-                await proc.communicate()
-            except Exception:
-                pass
-            return ClaudeResult(
-                error_kind=ErrorKind.TRANSIENT,
-                error_message=f"claude -p timed out after {timeout}s",
-            )
+        yield
     finally:
-        # Re-entrant cancellation safety (PR #1 review / BUG-07): a SECOND
-        # CancelledError can land on the awaited reap below and abort this
-        # finally, skipping cleanup. Do the synchronous steps FIRST — send
-        # SIGKILL to a still-alive child and DROP the registry entry — so the
-        # signal is delivered and _active_procs is cleaned even if the reap is
-        # interrupted. The asyncio child watcher reaps the SIGKILLed child
-        # regardless; the await below is best-effort tidy-up. Normal-completion
-        # and timeout paths already have returncode set, so this is a no-op.
-        alive = proc.returncode is None
-        if alive:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-        _unregister(proc)
-        if alive:
-            try:
-                await proc.wait()
-            except ProcessLookupError:
-                pass
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
-    stdout = stdout_bytes.decode(errors="replace")
-    stderr = stderr_bytes.decode(errors="replace")
 
-    if proc.returncode != 0:
-        msg = stderr[:300] or stdout[:300] or f"exit {proc.returncode}"
-        combined = (stderr + " " + stdout).lower()
-        infra_hints = (
-            "command not found", "no such file",
-            "not authenticated", "authentication required",
-            "unauthorized", "please run", "please log in",
-        )
-        if any(h in combined for h in infra_hints):
-            return ClaudeResult(error_kind=ErrorKind.INFRA, error_message=msg)
-        kind = _classify_claude_error(combined)
-        # Try to still extract cost if there's JSON output (claude's own error)
+# --- What goes in ---
+
+def estimate_tokens(text: str) -> int:
+    """A careful guess: 2.5 characters to a token, fewer in scripts with long UTF-8 forms."""
+    return int(max(len(text) / 2.5, len(text.encode("utf-8", "replace")) / 3))
+
+
+def fits(prompt: str) -> bool:
+    return len(prompt.encode("utf-8", "replace")) <= MAX_PROMPT_BYTES and estimate_tokens(prompt) <= PROMPT_TOKENS
+
+
+def _search_path() -> str:
+    """The caller's PATH plus usual places, which a service started at login lacks."""
+    home = Path.home()
+    usual = [home / ".local/bin", home / ".local/share/mise/shims", home / ".asdf/shims", home / ".volta/bin",
+             "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    given = [part for part in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(part)]
+    return os.pathsep.join(dict.fromkeys([*given, *map(str, usual)]))
+
+
+def find_claude() -> str | None:
+    """The `claude` command as the user's shell would find it.
+
+    Links are not resolved: version managers link every command to one program
+    that looks at the name it was called by.
+    """
+    return shutil.which("claude", path=_search_path())
+
+
+_PASSED_ON = re.compile(
+    "HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_.*|TERM|XDG_.*|DBUS_SESSION_BUS_ADDRESS"
+    "|(?i:https?_proxy|all_proxy|no_proxy)"
+    "|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|CLAUDE_CODE_CERT_STORE|CLAUDE_CODE_CLIENT_(CERT|KEY|KEY_PASSPHRASE)"
+    "|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN")
+
+
+def _environment(api_key_billing: bool) -> dict[str, str]:
+    env = {name: value for name, value in os.environ.items() if _PASSED_ON.fullmatch(name)}
+    if api_key_billing and "ANTHROPIC_API_KEY" in os.environ:
+        env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+    return env | {
+        "PATH": _search_path(),
+        "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
+        "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+        "CLAUDE_CODE_STARTUP_FAILURE_RESULTS": "1",
+    }
+
+
+# --- The call ---
+
+def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
+                api_key_billing: bool = False, time_limit: float = TIME_LIMIT) -> Result:
+    """Ask Claude for an answer that matches `schema`. Expected failures are returned, not raised."""
+    if prompt.lstrip().startswith("/"):
+        raise ValueError("a prompt that starts with '/' would run a command")
+    if not fits(prompt):
+        return Result(Outcome.TOO_LONG, message="the prompt is too long to send", spent=False)
+    claude = find_claude()
+    if claude is None:
+        return Result(Outcome.CONFIG, message="the claude command was not found", spent=False,
+                      hint="Install Claude Code, or put `claude` on the PATH.")
+    command = [claude, "--safe-mode", "-p", "--model", model, "--effort", effort,
+               "--tools", "", "--disallowed-tools", "mcp__*", "--no-session-persistence",
+               "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(schema)]
+    with stop_on_signals():
+        if _stopping:
+            return Result(Outcome.CANCELLED, message="stopped before the call started", spent=False)
         try:
-            partial = json.loads(stdout)
-            cost = partial.get("total_cost_usd", 0.0) or 0.0
-            return ClaudeResult(
-                stdout_json=partial, total_cost_usd=cost,
-                error_kind=kind, error_message=msg,
-            )
-        except json.JSONDecodeError:
-            return ClaudeResult(error_kind=kind, error_message=msg)
+            return _run(command, prompt, schema, _environment(api_key_billing), time_limit, api_key_billing)
+        except OSError as error:
+            broken = error.errno in (errno.ENOENT, errno.EACCES, errno.EPERM, errno.ENOEXEC)
+            return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",
+                          hint="Check that `claude --version` works." if broken else "", spent=False)
 
+
+def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: float, api_key_billing: bool) -> Result:
+    # Files rather than pipes: nothing can block, whatever the child leaves running.
+    with tempfile.TemporaryDirectory(prefix=paths.CALL_DIR_PREFIX, ignore_cleanup_errors=True) as directory, \
+         tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        stdin.write(prompt.encode("utf-8", "replace"))
+        stdin.seek(0)
+        process = subprocess.Popen(command, stdin=stdin, stdout=stdout, stderr=stderr, cwd=directory,
+                                   env=env, start_new_session=True)
+        events = _Events(stdout.fileno())
+        cut_short = _follow(process, events, time_limit, api_key_billing)
+        if cut_short and (events.result is None or cut_short.outcome is Outcome.CONFIG):
+            return cut_short
+        return classify(events, process.returncode, _tail(stderr.fileno()), schema)
+
+
+def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_key_billing: bool) -> Result | None:
+    """Wait for the call and end its process group. Returns why it was cut short, if it was."""
+    cut_short = None
+    deadline = time.monotonic() + time_limit
     try:
-        outer = json.loads(stdout)
-    except json.JSONDecodeError:
-        return ClaudeResult(
-            error_kind=ErrorKind.PARSE,
-            error_message=f"outer JSON parse failed: {stdout[:200]}",
-        )
+        while process.poll() is None:
+            events.read()
+            if _stopping:
+                cut_short = Result(Outcome.CANCELLED, message="stopped")
+            elif events.api_key and not api_key_billing:  # known shortly before the request is sent
+                cut_short = Result(Outcome.CONFIG, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
+                                   hint="Sign in to your plan with `claude auth login`, or allow this with "
+                                        "`chronicle config api_key_billing on`.")
+            elif time.monotonic() > deadline:
+                cut_short = Result(Outcome.TRANSIENT, message=f"no answer within {time_limit / 60:.0f} minutes")
+            if cut_short:
+                break
+            if events.result is not None:
+                deadline = min(deadline, time.monotonic() + LINGER)
+            time.sleep(POLL)
+    finally:
+        _end_group(process)
+    events.read(last=True)
+    return cut_short
 
-    cost = outer.get("total_cost_usd", 0.0) or 0.0
 
-    if outer.get("is_error"):
-        detail = f"{outer.get('subtype', '')} {outer.get('result', '')}".strip()
-        return ClaudeResult(
-            stdout_json=outer, total_cost_usd=cost,
-            error_kind=_classify_claude_error(detail),
-            error_message=(str(outer.get("result") or outer.get("subtype")
-                               or "claude reported error"))[:300],
-        )
+def _end_group(process: subprocess.Popen) -> None:
+    """End the child and everything it started."""
+    try:
+        if process.poll() is None:
+            _signal_group(process, signal.SIGTERM)
+            process.wait(STOP_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        _signal_group(process, signal.SIGKILL)
+        process.wait()
 
-    return ClaudeResult(stdout_json=outer, total_cost_usd=cost)
+
+def _signal_group(process: subprocess.Popen, number: int) -> None:
+    # macOS answers EPERM when only ended processes are left in the group.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, number)
 
 
-# ---------- Test hooks ----------
+def _tail(fd: int, size: int = 2000) -> str:
+    return os.pread(fd, size, max(0, os.fstat(fd).st_size - size)).decode("utf-8", "replace").strip()
 
-def _reset_cache_for_tests() -> None:
-    """Called only from tests to clear cached state between runs."""
-    global _cached_claude_path
-    _cached_claude_path = None
-    _active_procs.clear()
+
+class _Events:
+    """The parts of the stream-json output that decide the outcome."""
+
+    def __init__(self, fd: int):
+        self._fd = fd
+        self._offset = 0
+        self._rest = b""
+        self.result: dict | None = None
+        self.limit: dict = {}      # the last rejection by a usage limit
+        self.error = ""            # Claude Code's own category for a failed request
+        self.api_key = ""          # where an API key came from, if one is used
+
+    def read(self, last: bool = False) -> None:
+        while chunk := os.pread(self._fd, 1 << 20, self._offset):
+            self._offset += len(chunk)
+            *lines, self._rest = (self._rest + chunk).split(b"\n")
+            for line in lines:
+                self.take(line)
+        if last:
+            self.take(self._rest)
+
+    def take(self, line: bytes) -> None:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        match event:
+            case {"type": "result"}:
+                self.result = event
+            case {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"} as info}:
+                self.limit = info
+            case {"type": "assistant", "error": str(error)}:
+                self.error = error
+            case {"type": "system", "subtype": "init", "apiKeySource": str(source)} if source not in ("none", "oauth"):
+                self.api_key = source
+
+
+# --- What came out ---
+
+_REFUSED = re.compile(r"can't help with this|safeguards flagged|usage policy|content filtering policy", re.I)
+_TOO_LONG = re.compile(r"(prompt|input) is too long|request too large|context limit reached|output token maximum"
+                       r"|(input|stdin) .*exceed", re.I)
+_LIMIT = re.compile(r"\bhit your .*(limit|budget)|usage limit reached|spend limit reached|exceeds your group's budget"
+                    r"|usage is paused", re.I)
+_AUTH = re.compile(r"not logged in|run /login|failed to authenticate|authentication (required|error)|login expired"
+                   r"|invalid (api key|auth token)|oauth (token|session)|account is on hold|organization has (been )?disabled"
+                   r"|does not have access to claude|resolve authentication method", re.I)
+_CONFIG = re.compile(r"selected model|model .*(not found|not available|is restricted|not a recognized)|support this model"
+                     r"|credit balance|usage credits|unknown option|--json-schema|schema is invalid|effort level"
+                     r"|or (later|newer) is required|minimum version|blocked before it reached|certificate", re.I)
+
+_BY_CATEGORY = {
+    "authentication_failed": Outcome.AUTH, "oauth_org_not_allowed": Outcome.AUTH, "account_on_hold": Outcome.AUTH,
+    "billing_error": Outcome.CONFIG, "model_not_found": Outcome.CONFIG, "cloud_credential_error": Outcome.CONFIG,
+    "invalid_request": Outcome.CONFIG, "max_output_tokens": Outcome.TOO_LONG,
+    "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
+}
+_BY_STATUS = {400: Outcome.CONFIG, 401: Outcome.AUTH, 402: Outcome.CONFIG, 403: Outcome.AUTH, 404: Outcome.CONFIG,
+              413: Outcome.TOO_LONG, 422: Outcome.CONFIG}
+
+SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
+CHANGE_SETUP = "Check the model and effort with `chronicle config`, and that `claude -p hello` works."
+
+
+def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Result:
+    """How a finished call went: the result event decides, the exit code only when there is none."""
+    result = events.result
+    if result is None:
+        if exit_code in (-signal.SIGINT, -signal.SIGTERM, -signal.SIGHUP, 129, 130, 143):
+            return Result(Outcome.CANCELLED, message="claude was stopped")
+        return _failure(events, {}, stderr or f"claude ended without a result (exit code {exit_code})")
+
+    text = str(result.get("result") or "")
+    if result.get("is_error") or result.get("subtype") != "success":
+        errors = result.get("errors")
+        reason = text or "; ".join(map(str, errors if isinstance(errors, list) else [])) or stderr
+        return _failure(events, result, reason or str(result.get("subtype")))
+
+    # A cut-off reply can still count as a success: some text, then the error.
+    # A good structured result is JSON, which may well quote such an error.
+    cut_off = re.search(r"^API Error:.*", text, re.M | re.S) if not text.lstrip().startswith("{") else None
+    if cut_off:
+        return _failure(events, result, cut_off[0])
+    if result.get("stop_reason") in ("refusal", "schema_enforcement_failed"):
+        return _failure(events, result, text)
+    answer = result.get("structured_output")
+    problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
+    if problem or not _says_something(answer):
+        return Result(Outcome.TRANSIENT, message=f"unusable answer: {problem or 'it is empty'}", bad_answer=True, **_usage(result))
+    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(result))
+
+
+def _failure(events: _Events, result: dict, reason: str) -> Result:
+    outcome, bad_answer = _why(events, result, reason)
+    hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
+    limited = outcome is Outcome.LIMIT
+    return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
+                  resets_at=_resets_at(events) if limited else None, **_usage(result))
+
+
+def _why(events: _Events, result: dict, reason: str) -> tuple[Outcome, bool]:
+    status, stop, terminal = result.get("api_error_status"), result.get("stop_reason"), result.get("terminal_reason")
+    if terminal in ("aborted_streaming", "aborted_tools"):
+        return Outcome.CANCELLED, False
+    if stop == "refusal" or _REFUSED.search(reason):
+        return Outcome.REFUSED, False
+    if stop == "schema_enforcement_failed" or result.get("subtype") == "error_max_structured_output_retries":
+        return Outcome.TRANSIENT, True
+    if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
+        return Outcome.TOO_LONG, False
+    if _LIMIT.search(reason) or (events.limit and (status == 429 or events.error == "rate_limit")):
+        return Outcome.LIMIT, False
+    if result.get("startup_failure_reason"):
+        return Outcome.CONFIG, False
+    # Categories and statuses say more than words, except that 400 and 403 cover many causes.
+    if status not in (400, 403) and (known := _BY_CATEGORY.get(events.error) or _BY_STATUS.get(status)):
+        return known, False
+    if _CONFIG.search(reason):
+        return Outcome.CONFIG, False
+    if _AUTH.search(reason):
+        return Outcome.AUTH, False
+    return _BY_STATUS.get(status, Outcome.TRANSIENT), False
+
+
+def _resets_at(events: _Events) -> float | None:
+    at = events.limit.get("resetsAt")
+    return float(at) if isinstance(at, (int, float)) else None
+
+
+def _usage(result: dict) -> dict:
+    """Tokens, estimated cost and the model that wrote the most."""
+    models = result.get("modelUsage")
+    models = {name: use for name, use in models.items() if isinstance(use, dict)} if isinstance(models, dict) else {}
+
+    def total(use: dict, *names: str) -> int:
+        return sum(use[name] for name in names if isinstance(use.get(name), int))
+
+    cost = result.get("total_cost_usd")
+    return {
+        "model": max(models, key=lambda name: total(models[name], "outputTokens"), default=""),
+        "input_tokens": sum(total(u, "inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens") for u in models.values()),
+        "output_tokens": sum(total(u, "outputTokens") for u in models.values()),
+        "cost_estimate": float(cost) if isinstance(cost, (int, float)) else 0.0,
+        "spent": bool(models) or "modelUsage" not in result,
+    }
+
+
+# --- Checking an answer ---
+
+_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None),
+          "integer": int, "number": (int, float)}
+
+
+def schema_problem(value: object, schema: dict, at: str = "answer") -> str | None:
+    """The first way `value` breaks `schema`, for the parts of JSON Schema Chronicle uses."""
+    if "anyOf" in schema:
+        problems = [schema_problem(value, option, at) for option in schema["anyOf"]]
+        if None not in problems:
+            return problems[0]
+    if "enum" in schema and value not in schema["enum"]:
+        return f"{at} is not one of the allowed values"
+    if "type" in schema:
+        names = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(isinstance(value, _TYPES[name]) and (name == "boolean" or not isinstance(value, bool)) for name in names):
+            return f"{at} is not {' or '.join(names)}"
+    if isinstance(value, str) and len(value.strip()) < schema.get("minLength", 0):
+        return f"{at} is too short"
+    if isinstance(value, list):
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
+            return f"{at} has {len(value)} items"
+        for index, item in enumerate(value):
+            if problem := schema_problem(item, schema.get("items", {}), f"{at}[{index}]"):
+                return problem
+    if isinstance(value, dict):
+        known = schema.get("properties", {})
+        for name in schema.get("required", []):
+            if name not in value:
+                return f"{at}.{name} is missing"
+        for name, item in value.items():
+            if name not in known and schema.get("additionalProperties") is False:
+                return f"{at}.{name} is not expected"
+            if problem := schema_problem(item, known.get(name, {}), f"{at}.{name}"):
+                return problem
+    return None
+
+
+def _says_something(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(map(_says_something, value.values()))
+    if isinstance(value, list):
+        return any(map(_says_something, value))
+    return isinstance(value, str) and bool(value.strip())
