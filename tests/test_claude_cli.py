@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -70,6 +71,14 @@ def test_failures(fake, mode, outcome):
     assert result.answer is None and not result.bad_answer
     assert result.message or outcome is Outcome.REFUSED
     assert bool(result.hint) == (outcome in (Outcome.AUTH, Outcome.CONFIG))
+
+
+@pytest.mark.parametrize("mode, spent", [
+    ("offline", False), ("signed_out", False), ("bad_schema", False), ("startup_failure", False),
+    ("overloaded", True), ("crash", True), ("no_answer", True), ("refusal", True)])
+def test_whether_a_failed_call_can_have_cost_anything(fake, mode, spent):
+    fake.plan(mode)
+    assert call().spent == spent
 
 
 @pytest.mark.parametrize("mode", ["empty", "blank", "invalid", "no_answer", "schema_enforcement", "schema_retries"])
@@ -192,6 +201,8 @@ def test_a_key_from_claudes_own_settings_is_noticed(fake):
 def test_unpaired_surrogates_do_not_crash(fake):
     assert call("Broken \ud83d emoji, whole \U0001f600 one").outcome is Outcome.OK
     assert fake.calls[0]["prompt"] == "Broken ? emoji, whole \U0001f600 one"
+    fake.answer = {"title": "half \ud83d pair \U0001f600", "open_items": []}
+    assert call().answer["title"] == "half \ufffd pair \U0001f600"
 
 
 def test_a_prompt_cannot_be_a_command(fake):
@@ -290,7 +301,7 @@ print(result.outcome, claude_cli.stopping(), flush=True)
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_signals_to_chronicle_reach_the_child(fake, number):
     fake.plan("stubborn")
-    process = subprocess.Popen([sys.executable, "-c", SCRIPT], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([sys.executable, "-c", SCRIPT], cwd=Path(__file__).parents[1], stdout=subprocess.PIPE, text=True)
     child = fake.state / "child"
     while not (child.exists() and child.read_text()):
         assert process.poll() is None

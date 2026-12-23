@@ -1,0 +1,335 @@
+import json
+import multiprocessing
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from chronicle import claude_cli, db, gate, paths, settings
+from chronicle.claude_cli import Outcome
+from tests.support.fake_claude import RESETS_IN, FakeClaude
+
+SCHEMA = {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}
+SESSION = "11111111-1111-4111-8111-111111111111"
+HOUR = 3600
+spawn = multiprocessing.get_context("spawn")
+
+
+@pytest.fixture(autouse=True)
+def fake(tmp_path, monkeypatch):
+    fake = FakeClaude(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
+    monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
+    monkeypatch.setattr(claude_cli, "_stopping", False)
+    monkeypatch.setattr(claude_cli, "STOP_GRACE", 0.3)
+    return fake
+
+
+def ask(prompt="Summarize: a function was renamed.", **options):
+    return gate.ask(prompt, SCHEMA, **{"purpose": "summary", "session_id": SESSION} | options)
+
+
+def auto(prompt="Summarize: a function was renamed.", **options):
+    return ask(prompt, automatic=True, **options)
+
+
+def rows():
+    with db.connect() as conn:
+        return [dict(row) for row in conn.execute("SELECT * FROM calls ORDER BY id")]
+
+
+def pauses():
+    return {pause.kind: pause for pause in gate.status().pauses}
+
+
+def pass_time(seconds):
+    """Move everything written down into the past."""
+    with db.connect() as conn:
+        conn.execute("UPDATE pauses SET until = until - ?", (seconds,))
+        conn.execute("UPDATE calls SET ended_at = ended_at - ?, deadline = deadline - ?", (seconds, seconds))
+
+
+# --- the ordinary call ---
+
+def test_a_call_is_written_down(fake):
+    fake.answer = {"title": "Renamed"}
+    settings.save("model", "opus")
+    settings.save("effort", "high")
+    reply = ask()
+    assert (reply.outcome, reply.answer, reply.called) == (Outcome.OK, {"title": "Renamed"}, True)
+    args = fake.calls[0]["args"]
+    assert args[args.index("--model") + 1] == "opus" and args[args.index("--effort") + 1] == "high"
+    row, = rows()
+    assert (row["outcome"], row["session_id"], row["purpose"], row["automatic"], row["asked_model"], row["model"]) == (
+        "ok", SESSION, "summary", 0, "opus", "claude-example-5")
+    assert row["cost_estimate"] == 0.021 and row["input_tokens"] and row["output_tokens"] and row["ended_at"] >= row["reserved_at"]
+
+
+def test_the_same_question_is_paid_once(fake):
+    first = ask()
+    again = auto()
+    assert again.answer == first.answer and not again.called and again.model == first.model
+    assert ask(fresh=True).called and ask("Summarize: something else.").called
+    settings.save("effort", "low")
+    assert ask().called
+    assert len(fake.calls) == 4
+
+
+def test_an_answer_survives_trouble_with_the_database(fake, monkeypatch):
+    connect, opened = db.connect, []
+
+    def fail_after_reserving():
+        opened.append(1)
+        if len(opened) > 1:
+            raise db.sqlite3.OperationalError("database or disk is full")
+        return connect()
+
+    monkeypatch.setattr(db, "connect", fail_after_reserving)
+    assert ask().outcome is Outcome.OK
+
+
+# --- failures and repeats ---
+
+def test_a_bad_answer_is_tried_once_more(fake):
+    fake.plan("schema_enforcement", "ok")
+    assert ask().outcome is Outcome.OK
+    fake.plan("empty")
+    reply = ask("Summarize: something else.")
+    assert reply.outcome is Outcome.TRANSIENT and reply.answer is None
+    assert len(fake.calls) == 4
+    assert [row["answer"] is None for row in rows()] == [True, False, True, True]
+
+
+@pytest.mark.parametrize("mode", ["overloaded", "refusal", "crash", "limit"])
+def test_other_failures_are_not_repeated_at_once(fake, mode):
+    fake.plan(mode)
+    ask()
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize("mode", ["refusal", "too_long"])
+def test_what_claude_will_refuse_again_is_not_repeated_automatically(fake, mode):
+    fake.plan(mode)
+    first = auto()
+    pass_time(100 * HOUR)
+    second = auto()
+    assert second.outcome is first.outcome and not second.called
+    assert len(fake.calls) == 1
+    ask()
+    assert len(fake.calls) == 2
+
+
+def test_a_failed_call_is_repeated_later_and_less_and_less(fake):
+    fake.plan("crash")
+    waits = []
+    while auto().called:
+        reply = auto()
+        assert not reply.called and reply.outcome is Outcome.TRANSIENT
+        if reply.not_before is None:
+            break
+        waits.append(round(reply.not_before - time.time(), -1))
+        pass_time(waits[-1] - 60)
+        assert not auto().called
+        pass_time(120)
+    assert waits == list(gate.RETRY_DELAYS)
+    pass_time(100 * HOUR)
+    assert not auto().called and ask().called
+
+
+def test_being_offline_never_gives_up(fake):
+    fake.plan("offline")
+    for _ in range(8):
+        assert auto().called
+        assert "transient" in pauses()
+        assert not auto("Summarize: something else.").called
+        pass_time(7 * HOUR)
+    assert gate.status().automatic_today == 0
+    fake.plan("ok")
+    assert auto().outcome is Outcome.OK
+
+
+def test_a_cancelled_call_is_not_a_failure(fake, monkeypatch):
+    claude_cli.stop()
+    assert auto().outcome is Outcome.CANCELLED
+    monkeypatch.setattr(claude_cli, "_stopping", False)
+    fake.plan("terminated", "ok")
+    assert auto().outcome is Outcome.CANCELLED
+    assert auto().outcome is Outcome.OK
+    assert [row["outcome"] for row in rows()] == ["cancelled", "cancelled", "ok"]
+
+
+# --- pauses ---
+
+def test_a_limit_stops_every_call_until_it_ends(fake):
+    fake.plan("limit", "ok")
+    reply = auto()
+    assert reply.outcome is Outcome.LIMIT and reply.called
+    for blocked in (ask("Another."), auto("Another."), gate.blocked(), gate.blocked(automatic=True)):
+        assert blocked.outcome is Outcome.LIMIT and not blocked.called
+        assert abs(blocked.not_before - time.time() - RESETS_IN) < 30
+        assert "session limit" in blocked.message
+    assert len(fake.calls) == 1
+    pass_time(RESETS_IN + 60)
+    assert gate.blocked(automatic=True) is None
+    assert auto("Another.").outcome is Outcome.OK
+
+
+def test_a_limit_without_a_time_pauses_for_an_hour(fake):
+    fake.plan("limit_without_time")
+    ask()
+    assert abs(pauses()["limit"].until - time.time() - HOUR) < 30
+
+
+def test_a_warning_does_not_pause(fake):
+    fake.plan("warning")
+    assert auto().outcome is Outcome.OK and pauses() == {}
+
+
+def test_extra_usage_is_never_spent_automatically(fake):
+    fake.plan("extra_usage")
+    assert auto().outcome is Outcome.OK
+    assert auto("Another.").outcome is Outcome.LIMIT
+    assert ask("Another.").outcome is Outcome.OK
+
+
+@pytest.mark.parametrize("mode, outcome", [("signed_out", Outcome.AUTH), ("bad_model", Outcome.CONFIG)])
+def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outcome):
+    fake.plan(mode, mode, "ok")
+    first = auto()
+    assert first.outcome is outcome and first.hint
+    waiting = auto("Another.")
+    assert (waiting.outcome, waiting.hint, waiting.called) == (outcome, first.hint, False)
+    assert ask("Another.").called
+    assert not auto("Another.").called
+    assert ask("Another.").outcome is Outcome.OK
+    assert auto("A third.").called
+    assert gate.status().automatic_today == 1  # a call that never reached the model is not counted
+
+
+def test_changing_the_model_lifts_the_pause_it_caused(fake):
+    fake.plan("bad_model", "ok")
+    auto()
+    settings.save("model", "haiku")
+    assert auto().outcome is Outcome.OK
+
+
+def test_resume(fake):
+    fake.plan("limit", "ok")
+    ask()
+    gate.resume()
+    assert ask().outcome is Outcome.OK
+
+
+# --- the daily cap ---
+
+def test_daily_cap_counts_automatic_calls_only(fake):
+    settings.save("daily_cap", 2)
+    ask("Asked for.")
+    assert auto("One.").called and auto("Two.").called
+    reply = auto("Three.")
+    assert reply.outcome is Outcome.LIMIT and not reply.called and "daily_cap" in reply.hint
+    assert reply.not_before == db.tomorrow()
+    assert auto("One.").outcome is Outcome.OK  # its answer is known
+    assert ask("Three.").called
+    with db.connect() as conn:
+        conn.execute("UPDATE calls SET day = '2020-01-01'")
+    assert auto("Four.").called
+
+
+def test_a_rebuilt_database_waits_a_day(fake):
+    ask()
+    paths.make_dir(paths.sessions_dir() / "-work-demo" / SESSION)
+    paths.database().unlink()
+    reply = auto()
+    assert reply.outcome is Outcome.LIMIT and reply.not_before == db.tomorrow()
+    assert ask().called
+    assert "rebuilt" in pauses()
+
+
+# --- several processes ---
+
+def _ask_when_told(start, prompt, results):
+    start.wait()
+    reply = gate.ask(prompt, SCHEMA, purpose="summary", automatic=True)
+    results.put((str(reply.outcome), reply.called))
+
+
+def _together(prompts):
+    start, results = spawn.Event(), spawn.Queue()
+    workers = [spawn.Process(target=_ask_when_told, args=(start, prompt, results)) for prompt in prompts]
+    for worker in workers:
+        worker.start()
+    start.set()
+    answers = [results.get(timeout=60) for _ in workers]
+    for worker in workers:
+        worker.join(20)
+    return answers
+
+
+def test_processes_share_the_daily_cap(fake):
+    settings.save("daily_cap", 3)
+    answers = _together([f"Question {n}." for n in range(8)])
+    assert sorted(answers) == [("limit", False)] * 5 + [("ok", True)] * 3
+    assert len(fake.calls) == 3
+
+
+def test_processes_do_not_ask_the_same_thing_twice(fake):
+    fake.plan("slow")
+    answers = _together(["The same question."] * 5)
+    assert len(fake.calls) == 1
+    assert [called for _, called in answers].count(True) == 1
+
+
+ASK = """
+from chronicle import gate
+gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary", automatic=True)
+"""
+
+
+def _killed_during_a_call(fake):
+    fake.plan("hangs")
+    process = subprocess.Popen([sys.executable, "-c", ASK], cwd=Path(__file__).parents[1])
+    while not fake.calls:
+        assert process.poll() is None
+        time.sleep(0.02)
+    assert [row["outcome"] for row in rows()] == [None]
+    process.send_signal(signal.SIGKILL)
+    process.wait()
+    os.kill(fake.calls[0]["pid"], signal.SIGKILL)
+    fake.plan("ok")
+
+
+def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
+    _killed_during_a_call(fake)
+    settings.save("daily_cap", 2)
+    question = {"schema": {"type": "object"}, "purpose": "summary"}
+    reply = gate.ask("Summarize: a function was renamed.", automatic=True, **question)
+    assert not reply.called and "not repeated automatically" in reply.message
+    row, = rows()
+    assert (row["outcome"], row["spent"]) == ("lost", 1)
+    assert gate.status().automatic_today == 1
+    assert auto("Another.").called and not auto("A third.").called
+    fake.answer = {"title": "Renamed"}
+    assert gate.ask("Summarize: a function was renamed.", **question).outcome is Outcome.OK
+
+
+def test_a_reused_process_id_does_not_hold_a_call_for_ever(fake):
+    _killed_during_a_call(fake)
+    with db.connect() as conn:
+        conn.execute("UPDATE calls SET pid = ?", (os.getpid(),))
+    question = {"schema": {"type": "object"}, "purpose": "summary"}
+    assert "right now" in gate.ask("Summarize: a function was renamed.", **question).message
+    pass_time(HOUR)
+    fake.answer = {"title": "Renamed"}
+    assert gate.ask("Summarize: a function was renamed.", **question).called
+
+
+def test_what_is_kept_of_a_question(fake):
+    """The database holds a hash of the prompt, not the prompt."""
+    ask("An unmistakable prompt.")
+    assert all("unmistakable" not in json.dumps(row) for row in rows())

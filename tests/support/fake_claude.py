@@ -152,7 +152,8 @@ class _Run:
         self.finish(structured_output={}, result="{}")
 
     def blank(self) -> None:
-        self.finish(structured_output={name: "" for name in self.schema.get("properties", {})}, result="{}")
+        parts = self.schema.get("properties", {})
+        self.finish(structured_output={name: [] if part.get("type") == "array" else " " for name, part in parts.items()}, result="{}")
 
     def invalid(self) -> None:
         self.finish(structured_output={"unexpected": 1}, result='{"unexpected": 1}')

@@ -6,6 +6,7 @@ of work and close it again, so that a replaced file is noticed.
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import datetime
 import json
@@ -96,7 +97,6 @@ CREATE INDEX entries_by_session ON entries (session_id, kind);
 
 -- Trigrams find any part of a word, in any language.
 CREATE VIRTUAL TABLE search USING fts5(text, content='entries', content_rowid='id', tokenize='trigram');
-INSERT INTO search (search, rank) VALUES ('secure-delete', 1);
 CREATE TRIGGER entries_added AFTER INSERT ON entries BEGIN
   INSERT INTO search (rowid, text) VALUES (new.id, new.text);
 END;
@@ -371,8 +371,13 @@ def save_session(conn: sqlite3.Connection, session: Session, entries: Iterable[E
             "WHEN summary_state != 'none' AND record_sha256 != excluded.record_sha256 THEN 'stale' "
             "ELSE summary_state END",
             [_clean(v) if isinstance(v, str) else v for v in (values[name] for name in _COLUMNS)])
-        conn.execute("DELETE FROM entries WHERE session_id = ? AND kind != 'summary'", (session.id,))
-        conn.executemany("INSERT INTO entries (session_id, kind, ref, at, text) VALUES (?, ?, ?, ?, ?)", rows)
+        # Most of a session is unchanged when it is captured again, and indexing is the slow part.
+        gone = collections.defaultdict(list)
+        for old in conn.execute("SELECT * FROM entries WHERE session_id = ? AND kind != 'summary'", (session.id,)):
+            gone[tuple(old)[1:]].append(old["id"])
+        new = [row for row in rows if not (gone[row] and gone[row].pop())]
+        conn.executemany("DELETE FROM entries WHERE id = ?", [(number,) for left in gone.values() for number in left])
+        conn.executemany("INSERT INTO entries (session_id, kind, ref, at, text) VALUES (?, ?, ?, ?, ?)", new)
         if summary:
             _set_summary(conn, session.id, summary)
 
@@ -431,6 +436,8 @@ def forget_session(conn: sqlite3.Connection, session_id: str) -> None:
         conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         # Calls without a session are stories and the like: they may quote any session.
         conn.execute("UPDATE calls SET answer = NULL, message = '' WHERE session_id = ? OR session_id IS NULL", (session_id,))
+    # Until its parts are merged, the search index keeps deleted text.
+    conn.execute("INSERT INTO search (search) VALUES ('optimize')")
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     _damaged_copy().unlink(missing_ok=True)
 

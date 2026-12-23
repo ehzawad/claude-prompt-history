@@ -53,7 +53,8 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
     `automatic` marks a call nobody asked for just now: it obeys the daily cap
     and does not repeat what failed. An answer to the very same question is
     reused unless `fresh`. On limit, auth, config and cancelled a caller should
-    stop its whole batch; the other failures concern only this prompt.
+    stop its whole batch; the other failures concern only this prompt. When
+    `called` is False and `not_before` is set, nothing failed: it is too early.
     """
     config = settings.load()
     call = {

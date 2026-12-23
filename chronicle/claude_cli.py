@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from . import paths
+from . import paths, rows
 
 TIME_LIMIT = 15 * 60
 STOP_GRACE = 3.0     # between SIGTERM and SIGKILL
@@ -204,7 +204,7 @@ def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_k
                                    hint="Sign in to your plan with `claude auth login`, or allow this with "
                                         "`chronicle config api_key_billing on`.")
             elif time.monotonic() > deadline:
-                cut_short = Result(Outcome.TRANSIENT, message=f"no answer within {time_limit / 60:.0f} minutes")
+                cut_short = Result(Outcome.TRANSIENT, message=f"no answer within {time_limit:.0f} seconds")
             if cut_short:
                 break
             if events.result is not None:
@@ -249,6 +249,7 @@ class _Events:
         self.result: dict | None = None
         self.limit: dict = {}      # the last rejection by a usage limit
         self.error = ""            # Claude Code's own category for a failed request
+        self.started = False       # False after a bad option or schema: nothing was sent
         self.api_key = ""          # where an API key came from, if one is used
 
     def read(self, last: bool = False) -> None:
@@ -262,7 +263,7 @@ class _Events:
 
     def take(self, line: bytes) -> None:
         try:
-            event = json.loads(line)
+            event = rows.without_surrogates(json.loads(line))
         except ValueError:
             return
         match event:
@@ -272,8 +273,10 @@ class _Events:
                 self.limit = info
             case {"type": "assistant", "error": str(error)}:
                 self.error = error
-            case {"type": "system", "subtype": "init", "apiKeySource": str(source)} if source not in ("none", "oauth"):
-                self.api_key = source
+            case {"type": "system", "subtype": "init"}:
+                self.started = True
+                source = event.get("apiKeySource")
+                self.api_key = "" if source in (None, "none", "oauth") else str(source)
 
 
 # --- What came out ---
@@ -309,37 +312,39 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     if result is None:
         if exit_code in (-signal.SIGINT, -signal.SIGTERM, -signal.SIGHUP, 129, 130, 143):
             return Result(Outcome.CANCELLED, message="claude was stopped")
-        return _failure(events, {}, stderr or f"claude ended without a result (exit code {exit_code})")
+        return _failure(events, stderr or f"claude ended without a result (exit code {exit_code})")
 
     text = str(result.get("result") or "")
     if result.get("is_error") or result.get("subtype") != "success":
         errors = result.get("errors")
         reason = text or "; ".join(map(str, errors if isinstance(errors, list) else [])) or stderr
-        return _failure(events, result, reason or str(result.get("subtype")))
+        return _failure(events, reason or str(result.get("subtype")))
 
     # A cut-off reply can still count as a success: some text, then the error.
     # A good structured result is JSON, which may well quote such an error.
     cut_off = re.search(r"^API Error:.*", text, re.M | re.S) if not text.lstrip().startswith("{") else None
     if cut_off:
-        return _failure(events, result, cut_off[0])
+        return _failure(events, cut_off[0])
     if result.get("stop_reason") in ("refusal", "schema_enforcement_failed"):
-        return _failure(events, result, text)
+        return _failure(events, text)
     answer = result.get("structured_output")
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
-        return Result(Outcome.TRANSIENT, message=f"unusable answer: {problem or 'it is empty'}", bad_answer=True, **_usage(result))
-    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(result))
+        return Result(Outcome.TRANSIENT, message=f"unusable answer: {problem or 'it is empty'}", bad_answer=True, **_usage(events))
+    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(events))
 
 
-def _failure(events: _Events, result: dict, reason: str) -> Result:
-    outcome, bad_answer = _why(events, result, reason)
+def _failure(events: _Events, reason: str) -> Result:
+    outcome, bad_answer = _why(events, reason)
     hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
     limited = outcome is Outcome.LIMIT
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
-                  resets_at=_resets_at(events) if limited else None, **_usage(result))
+                  resets_at=_resets_at(events) if limited else None, **_usage(events))
 
 
-def _why(events: _Events, result: dict, reason: str) -> tuple[Outcome, bool]:
+def _why(events: _Events, reason: str) -> tuple[Outcome, bool]:
+    """The outcome of a failure, and whether it was a bad answer rather than none."""
+    result = events.result or {}
     status, stop, terminal = result.get("api_error_status"), result.get("stop_reason"), result.get("terminal_reason")
     if terminal in ("aborted_streaming", "aborted_tools"):
         return Outcome.CANCELLED, False
@@ -368,8 +373,9 @@ def _resets_at(events: _Events) -> float | None:
     return float(at) if isinstance(at, (int, float)) else None
 
 
-def _usage(result: dict) -> dict:
+def _usage(events: _Events) -> dict:
     """Tokens, estimated cost and the model that wrote the most."""
+    result = events.result or {}
     models = result.get("modelUsage")
     models = {name: use for name, use in models.items() if isinstance(use, dict)} if isinstance(models, dict) else {}
 
@@ -382,7 +388,7 @@ def _usage(result: dict) -> dict:
         "input_tokens": sum(total(u, "inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens") for u in models.values()),
         "output_tokens": sum(total(u, "outputTokens") for u in models.values()),
         "cost_estimate": float(cost) if isinstance(cost, (int, float)) else 0.0,
-        "spent": bool(models) or "modelUsage" not in result,
+        "spent": bool(models) if "modelUsage" in result else events.started,
     }
 
 
