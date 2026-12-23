@@ -14,8 +14,8 @@ VERSION = 1
 
 # --- Keys that are recognisable by their own form ---
 
-# A key may follow an escaped line break inside a string that is itself JSON.
-_START = r"(?:(?<![A-Za-z0-9_\-])|(?<=\\[nrt]))"
+# A letter or digit before a key may belong to an escape in JSON text or to a terminal colour.
+_START = r"(?:(?<![A-Za-z0-9_\-])|(?<=\\[nrtbf])|(?<=\\u00[01][0-9a-f])|(?<=[0-9\[]m))"
 _END = r"(?![A-Za-z0-9_\-])"
 
 # (rule, how each key starts, the whole key)
@@ -74,9 +74,13 @@ _PLACEHOLDER = re.compile(
     r"(?i)[$%<*\[]|.*(?:\{[a-z_][^{}]*\}|\{\{|<[a-z_ -]+>|\.\.\.|\u2026|\*\*\*|xxxx|\[redacted|\[[a-z0-9]-)"
     r"|(?:none|null|undefined|string|optional|required|changeme|change-me|example|placeholder|redacted)$"
     r"|(?:your|my)[_-]")
+_OPENING = ("{", "[", "(", "")
+_SHORTEST = 6
 _PROSE = re.compile(r"(?i)\b(?:the|your|its|an?|is|are|for|to|of|and|or|not|no|must|enter|user|password|with|in)\b")
 _DOTTED = re.compile(r"[A-Za-z_]\w*(?:[?!]?\.[A-Za-z_]\w*)+")
 _NAME = re.compile(r"(?:[A-Za-z]{2,}\d{0,3}|\d{1,4})(?:[_\-./](?:[A-Za-z]+\d{0,3}|\d{1,4}))*")
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
 def _entropy(text: str) -> float:
@@ -118,6 +122,16 @@ def is_secret_value(kind: str, value: str, literal: bool) -> bool:
     return looks_random(value) and not _NAME.fullmatch(value)
 
 
+def is_unmistakable(name: str, value: str) -> bool:
+    """Whether a value from a sensitive file is safe to mask on sight, without its name beside it."""
+    kind = secret_kind(name)
+    if len(value) < 8 or value.isalpha() or _UUID.fullmatch(value) and not kind:
+        return False
+    if kind == "password":
+        return is_secret_value(kind, value, literal=True)
+    return is_secret_value("key", value, literal=bool(kind)) and not _NAME.fullmatch(value)
+
+
 def _path_like(value: str) -> bool:
     return value.startswith(("/", "~", "./", "../", "http://", "https://")) or value.count("/") > 1 and "=" not in value
 
@@ -134,32 +148,22 @@ class Redactor:
         self._texts = sorted(set(texts), key=len, reverse=True)
 
     def suspicious(self, text: str) -> bool:
-        """A quick check that may be wrong only by saying yes."""
-        if any(start in text for start, _, _ in _FORM_STARTS) or "PRIVATE KEY" in text:
-            return True
+        """Whether JSON text may hold a secret; wrong only by saying yes."""
         lower = _lower(text)
-        return ("bearer " in lower or "authorization" in lower or "://" in text and "@" in text
+        return ("PRIVATE KEY" in text or next(_spans(text, lower), None) is not None
                 or next(_secret_names(text, lower), None) is not None or any(part in text for part in self._texts))
 
     def text(self, text: str) -> str:
+        if len(text) < _SHORTEST:
+            return text
         for part in self._texts:
             if part in text:
                 self.counts["sensitive-file"] += text.count(part)
                 text = text.replace(part, "[redacted:sensitive-file]")
         if "PRIVATE KEY" in text:
             text = self._pem(text)
-        spans = [(*match.span(), rule) for start, rule, pattern in _FORM_STARTS if start in text
-                 for match in _matches(pattern, text, text, start)]
-        if "://" in text and "@" in text:
-            spans += [(*match.span(1), "url-password") for match in _matches(_URL_LOGIN, text, text, "://")
-                      if not _PLACEHOLDER.match(match[1])]
         lower = _lower(text)
-        for match in _matches(_AUTH_HEADER, text, lower, "authorization"):
-            if _credential(match[2]) if match[1] else looks_random(match[2]):
-                spans.append((*match.span(2), "authorization"))
-        spans += [(*match.span(1), "authorization") for match in _matches(_BEARER, text, lower, "bearer ")
-                  if _credential(match[1])]
-        spans += [(*span, "named-secret") for span in _assigned(text, lower)]
+        spans = [*_spans(text, lower), *((*span, "named-secret") for span in _assigned(text, lower))]
         return self._cut(text, spans) if spans else text
 
     def value(self, name: str, value: str) -> str:
@@ -209,6 +213,24 @@ def _matches(pattern: re.Pattern, text: str, haystack: str, mark: str) -> Iterat
         at = haystack.find(mark, match.end() if match else at + len(mark))
 
 
+def _spans(text: str, lower: str) -> Iterator[tuple[int, int, str]]:
+    """(start, end, rule) of every secret that its form or its place gives away."""
+    for start, rule, pattern in _FORM_STARTS:
+        if start in text:
+            for match in _matches(pattern, text, text, start):
+                yield *match.span(), rule
+    if "://" in text and "@" in text:
+        for match in _matches(_URL_LOGIN, text, text, "://"):
+            if not _PLACEHOLDER.match(match[1]):
+                yield *match.span(1), "url-password"
+    for match in _matches(_AUTH_HEADER, text, lower, "authorization"):
+        if _credential(match[2]) if match[1] else looks_random(match[2]):
+            yield *match.span(2), "authorization"
+    for match in _matches(_BEARER, text, lower, "bearer "):
+        if _credential(match[1]):
+            yield *match.span(1), "authorization"
+
+
 def _credential(value: str) -> bool:
     return any(c.isdigit() for c in value) and not _DOTTED.fullmatch(value) and _entropy(value) > 2.5
 
@@ -229,7 +251,7 @@ def _secret_names(text: str, lower: str) -> Iterator[tuple[str, str, re.Match]]:
             if operator:
                 name = _name_before(text, at) + text[at:end]
                 kind = secret_kind(name)
-                if kind and (operator.re is _OPERATOR or name.startswith("--")):
+                if kind and (operator.re is _OPERATOR or name.startswith("--")) and text[operator.end():operator.end() + 1] not in _OPENING:
                     yield kind, name, operator
             at = lower.find(stem, end)
 

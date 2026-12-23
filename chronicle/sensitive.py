@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable
 
 from . import rows, sources
-from .redact import QUOTED, looks_random, secret_kind
+from .redact import QUOTED, is_unmistakable
 
 _SENSITIVE_NAME = re.compile(
     r"(?i)\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)$)[\w.-]+)?|.+\.env"
@@ -23,15 +23,14 @@ _SENSITIVE_NAME = re.compile(
 _SENSITIVE_PATH = re.compile(
     r"/\.ssh/(?!(?:config|known_hosts|authorized_keys)|.*\.pub$)[^/]+$|/\.docker/config\.json$|/\.kube/config$")
 
-_TOKEN = re.compile(r"[^\s\"'`=<>();,]+")
-_READERS = frozenset("cat bat head tail less more tac nl strings xxd od hexdump base64 cut sort uniq column diff "
-                     "python python3 node ruby perl".split())
+_WORD = re.compile(r"(?:[^\s\"'<>]|\"[^\"]*\"|'[^']*')+|<")
+_READERS = frozenset("cat bat head tail less more tac nl strings xxd od hexdump base64 cut sort uniq".split())
 _PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
 _QUIET = frozenset("cd set export source . true sleep".split())
 _WRITES_TO = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*[\"']?([^\s\"'<>|;&]+)")
-_HEREDOC = re.compile(r"<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*\n(.*?)\n[ \t]*\1\b", re.S)
-_LINE_NUMBER = re.compile(r"^\s*\d+[\t\u2192:-]", re.M)
-_NAME_VALUE = re.compile(r"^[\s+\-]*(?:export\s+)?[\"']?([A-Za-z_][\w.-]*)[\"']?\s*[=:]\s*[\"']?([^\s\"',]+)", re.M)
+_HEREDOC = re.compile(r"^([^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*)\n(.*?)\n[ \t]*\2\b", re.S | re.M)
+_LINE_NUMBER = re.compile(r"^\s*\d+[\t\u2192:]", re.M)
+_NAME_VALUE = re.compile(r"^[ \t+\-]*(?:export\s+)?[\"']?([A-Za-z_][\w.-]*)[\"']?\s*[=:]\s*[\"']?([^\s\"',]+)", re.M)
 _PATH_KEYS = ("file_path", "filePath", "notebook_path", "filename", "path")
 _WRITTEN_KEYS = ("content", "old_string", "new_string", "new_source")
 _NOT_CONTENT = frozenset((*_PATH_KEYS, "type", "tool_use_id", "role", "data", "base64", "media_type", "status"))
@@ -44,58 +43,71 @@ def is_sensitive_path(path: str) -> bool:
 
 
 def sensitive_call(tool_input: object) -> str | None:
-    """Whether a call shows a sensitive file: "whole" result, only some "lines", or no."""
+    """Whether a call shows a sensitive file: as its "whole" result, "mixed" with other output, or not."""
     if not isinstance(tool_input, dict):
         return None
-    if any(isinstance(tool_input.get(key), str) and is_sensitive_path(tool_input[key]) for key in _PATH_KEYS):
+    if _sensitive_target(tool_input):
         return "whole"
     command = tool_input.get("command")
     if not isinstance(command, str):
         return None
-    result, piped = None, False
-    for part, end in re.findall(r"([^|;&\n]*)([|;&\n]*)", command):
-        words = _TOKEN.findall(part)
-        if _reads(words):
-            result = result or "whole"
+    shown, other, piped = False, False, False
+    for part, end in re.findall(r"([^|;&\n]+)([|;&\n]*)", command):
+        words = [word.strip("\"'") for word in _WORD.findall(part)]
+        only = _shows_only_sensitive(words)
+        if only is not None:
+            shown, other = True, other or not only
         elif words and words[0] not in _QUIET and not piped:
-            result = "lines" if result else None if not _reads(_TOKEN.findall(command)) else "lines"
-        piped = end == "|" and (piped or _reads(words))
-    return result
+            other = True
+        piped = end == "|" and (piped or only is not None)
+    return ("mixed" if other else "whole") if shown else None
 
 
-def _reads(words: list[str]) -> bool:
+def _sensitive_target(tool_input: dict) -> bool:
+    return any(isinstance(tool_input.get(key), str) and is_sensitive_path(tool_input[key]) for key in _PATH_KEYS)
+
+
+def _shows_only_sensitive(words: list[str]) -> bool | None:
+    """None when a command prints no sensitive file, else whether it prints nothing but such files."""
     for at, word in enumerate(words):
         name = word.rsplit("/", 1)[-1]
         if name in _READERS or name in _PATTERN_FIRST:
-            rest = [w for w in words[at + 1:] if not w.startswith("-")]
-            return any(map(is_sensitive_path, rest[1:] if name in _PATTERN_FIRST else rest))
-    return False
+            files = [w for w in words[at + 1:] if not w.startswith("-") and not w.isdigit() and w != "<"]
+            files = files[1:] if name in _PATTERN_FIRST else files
+            sensitive = [is_sensitive_path(file) for file in files]
+            return all(sensitive) if any(sensitive) else None
+    return None
 
 
 def written_texts(tool_input: object) -> list[str]:
     """What a call writes to a sensitive file."""
     if not isinstance(tool_input, dict):
         return []
-    if sensitive_call(tool_input) and "command" not in tool_input:
+    if _sensitive_target(tool_input):
         edits = tool_input.get("edits")
         parts = [tool_input, *(edits if isinstance(edits, list) else ())]
         return [part[key] for part in parts if isinstance(part, dict)
                 for key in _WRITTEN_KEYS if isinstance(part.get(key), str)]
     command = tool_input.get("command")
-    if not isinstance(command, str) or not any(map(is_sensitive_path, _WRITES_TO.findall(command))):
+    if not isinstance(command, str) or not _writes_sensitive(command):
         return []
-    bodies = [match[2] for match in _HEREDOC.finditer(command)]
-    return bodies or [text for match in QUOTED.finditer(command) if "=" in (text := match[2] or match[4] or "")]
+    texts = [match[3] for match in _HEREDOC.finditer(command) if _writes_sensitive(match[1])]
+    for line in _HEREDOC.sub("", command).splitlines():
+        if _writes_sensitive(line):
+            quoted = [match[2] or match[4] or "" for match in QUOTED.finditer(line)]
+            texts += [text for text in quoted if "=" in text and "$" not in text and "%s" not in text]
+    return texts
+
+
+def _writes_sensitive(command: str) -> bool:
+    return any(map(is_sensitive_path, _WRITES_TO.findall(command)))
 
 
 def pieces(text: str, how: str = "whole") -> set[str]:
-    """The pieces of a sensitive file's text to mask wherever they occur."""
+    """The parts of a sensitive file's text to mask wherever they occur."""
     plain = _LINE_NUMBER.sub("", text)
     found = {text.strip(), plain.strip()} if how == "whole" else set()
-    for match in _NAME_VALUE.finditer(plain):
-        name, value = match.groups()
-        if looks_random(value) or secret_kind(name) and len(value) >= 8 and not value.isalpha():
-            found.add(value)
+    found |= {value for name, value in _NAME_VALUE.findall(plain) if is_unmistakable(name, value)}
     found |= {json.dumps(part, ensure_ascii=False)[1:-1] for part in found}
     return {part for part in found if len("".join(part.split())) >= _SHORTEST}
 

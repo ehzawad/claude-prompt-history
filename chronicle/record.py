@@ -13,6 +13,7 @@ import time
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -523,31 +524,42 @@ class _Capture:
 
 
 class _Writer:
-    """Lines into a gzip file."""
+    """Lines into a gzip file, compressed on a second thread while the next lines are made."""
 
     def __init__(self, path: Path):
         self._file = open(path, "xb", opener=paths.private)
         self._zip = zlib.compressobj(_COMPRESSION, wbits=31)
-        self._waiting: list[bytes] = []
+        self._pool = ThreadPoolExecutor(1)
+        self._job: Future | None = None
+        self._lines: list[bytes] = []
         self._size = 0
 
     def write(self, line: bytes) -> None:
-        self._waiting += line, b"\n"
+        self._lines += line, b"\n"
         self._size += len(line)
         if self._size > 1 << 20:
             self._flush()
 
     def _flush(self) -> None:
-        self._file.write(self._zip.compress(b"".join(self._waiting)))
-        self._waiting.clear()
-        self._size = 0
+        self._wait()
+        self._job = self._pool.submit(self._store, self._lines)
+        self._lines, self._size = [], 0
+
+    def _store(self, lines: list[bytes]) -> None:
+        self._file.write(self._zip.compress(b"".join(lines)))
+
+    def _wait(self) -> None:
+        if self._job:
+            self._job.result()
 
     def close(self) -> None:
-        with self._file:
-            self._flush()
-            self._file.write(self._zip.flush())
+        self._flush()
+        self._wait()
+        self._file.write(self._zip.flush())
+        self.abandon()
 
     def abandon(self) -> None:
+        self._pool.shutdown()
         self._file.close()
 
 
