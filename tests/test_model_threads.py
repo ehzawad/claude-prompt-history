@@ -460,6 +460,30 @@ def test_rows_that_left_the_transcript_are_old(home, out):
     assert planted["id"] == of(before, "step")[0]["id"]
 
 
+def test_a_vanished_transcript_counts_as_it_did(home, out):
+    """Claude Code deletes old files one by one."""
+    session = home.session()
+    main = session.main
+    main.prompt("Plant")
+    dead_end = main.prompt("Paint it red")
+    main.reply("Red.")
+    main.rewind(dead_end)
+    main.prompt("Weed")
+    agent = session.agent(main.reply(call("Agent", prompt="Weed.", description="Weed"))[0])
+    agent.reply("Weeded.")
+    main.prompt("Never mind")
+    derive(home, out)
+    main.path.write_bytes(b"".join(main.path.read_bytes().splitlines(keepends=True)[:-1]))
+    before = derive(home, out)
+    assert {node["branch"] for node in before.nodes} == {"live", "rewound", "old"}
+    for path in (agent.path, main.path):
+        kept = path.read_bytes()
+        path.unlink()
+        after = derive(home, out)
+        assert [source["state"] for source in after.sources].count("gone") == 1 and list(after.nodes) == list(before.nodes)
+        path.write_bytes(kept)
+
+
 def test_the_same_reply_old_and_live_is_two_steps(home, out):
     main = home.session().main
     main.prompt("Plant")

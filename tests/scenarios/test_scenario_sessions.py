@@ -180,11 +180,16 @@ def test_only_the_main_transcript_is_deleted(person):
     sent = session.main.reply(call("Agent", prompt="Weed the beds.", description="Weed beds"))[0]
     session.agent(sent).reply("Beds are weeded.")
     person.settle(session)
-    person("process", "--no-summaries")
+    person("process")
+    known, changing = facts(person, session), {"captured", "missing"}
+    assert (known["prompts"], known["steps"], len(person.claude.calls)) == (1, 3, 1)
     session.main.path.unlink()
-    assert person("process", "--no-summaries").code == 0
-    assert row(person, session)["prompts"] == 1 and "1 prompt, 2 steps" in person("show", "Weed").out
-    assert "Weed the beds" in listed(person, session)
+    done = person("process")
+    assert done.code == 0 and "Recorded 1 session: 1 changed." in done.out
+    now = facts(person, session)
+    assert {name for name in known if now[name] != known[name]} <= changing
+    assert "1 prompt, 3 steps" in person("show", "Weed").out and " yes " in listed(person, session)
+    assert len(person.claude.calls) == 1  # what happened is still the same
 
 
 def test_the_same_words_twice(person):

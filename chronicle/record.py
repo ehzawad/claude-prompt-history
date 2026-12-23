@@ -62,7 +62,7 @@ class Event:
     n: int  # line in the source, from 1
     h: str
     row: dict | str  # text when the line is no JSON object, or the source is no JSON
-    old: bool = False
+    old: bool = False  # no longer in its source, though the source is still there or was then
 
 
 @dataclass
@@ -105,7 +105,8 @@ def load(path: Path) -> Record:
             kind = item["k"]
             if kind == "event":
                 row = _filled(item["row"], values)
-                record.events.append(Event(item["s"], item["n"], item["h"], row, item.get("old", False)))
+                old = "old" in item and "gone" not in item
+                record.events.append(Event(item["s"], item["n"], item["h"], row, old))
             elif kind == "value":
                 text = item.get("text")
                 values[item["id"]] = File(item["file"], item["media"], item["bytes"]) if text is None else text
@@ -445,19 +446,21 @@ class _Capture:
                 moved[item["id"]] = {"$v": item["id"]}
         return moved
 
-    def _write_old(self, index: int, item: dict, moved: dict) -> None:
+    def _write_old(self, index: int, item: dict, moved: dict, gone: bool = False) -> None:
+        """Store a row again. `gone` when its source went away with the row still in it."""
         text = rows.encode(item["row"]).decode()
         self.redactor.counts.update(_MASKED.findall(text))
         lost = {"$omitted": "lost with a damaged record", "bytes": 0}
         text = _REFERENCE.sub(lambda match: rows.encode(moved.get(match[1], lost)).decode(), text)
-        self._write_event(index, item["n"], item["h"], self.packer.finish(json.loads(text)), old=True)
+        self._write_event(index, item["n"], item["h"], self.packer.finish(json.loads(text)),
+                          b',"old":true,"gone":true' if gone else b',"old":true')
 
     # --- Rows of the sources ---
 
     def _read(self, part: _Part, index: int, moved: dict) -> dict | None:
         if part.file is None:
             for _, item in part.kept:
-                self._write_old(index, item, moved)
+                self._write_old(index, item, moved, gone="gone" in item or "old" not in item)
                 if isinstance(item["row"], dict) and item["row"].get("type") == "api-request":
                     self.gone.add(str(item["row"].get("id")))
             return {**part.before, "i": index, "state": "gone"}
@@ -540,11 +543,10 @@ class _Capture:
             reason = reason or "a number is out of range"
         return self.packer.row(line.decode("utf-8", "replace")), reason
 
-    def _write_event(self, index: int, number: int, h: str, data: bytes, old: bool = False) -> None:
-        mark = b',"old":true' if old else b""
+    def _write_event(self, index: int, number: int, h: str, data: bytes, mark: bytes = b"") -> None:
         self.out.write(b'{"k":"event","s":%d,"n":%d,"h":"%s"%s,"row":%s}' % (index, number, h.encode(), mark, data))
         self.events += 1
-        self.old += old
+        self.old += bool(mark)
 
 
 class _Writer:

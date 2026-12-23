@@ -186,6 +186,22 @@ def test_a_vanished_file_stays_in_every_later_record(home, out):
     assert states.count("present") == 1 and states.count("gone") == len(states) - 1
 
 
+def test_a_vanished_file_still_tells_which_rows_were_taken_out_of_it_before(home, out):
+    made = talk(home, "one", "two", "three")
+    made.write("tool-results/x.txt", "kept words")
+    capture(home, out)
+    rewrite(made.main.path, lambda lines: lines[:1] + lines[2:])
+    capture(home, out)
+    whole = made.main.path.read_bytes()
+    made.main.path.unlink()
+    for _ in range(2):
+        assert capture(home, out, force=True).old == 3
+        assert prompts(out) == [("one", False), ("two", True), ("three", False)]
+    made.main.path.write_bytes(b"".join(whole.splitlines(keepends=True)[:1]))
+    assert capture(home, out).old == 2
+    assert prompts(out) == [("one", False), ("two", True), ("three", True)]
+
+
 def test_a_session_whose_files_are_all_gone_keeps_its_record(home, out):
     made = sessions.small(home)
     first = capture(home, out)
@@ -204,7 +220,7 @@ def test_images_of_vanished_files_stay(home, out):
     shutil.rmtree(made.dir)
     capture(home, out)
     kept = loaded(out).events[-1]
-    assert kept.old and (out / kept.row["message"]["content"][0]["source"]["data"].name).read_bytes() == png()
+    assert (out / kept.row["message"]["content"][0]["source"]["data"].name).read_bytes() == png()
 
 
 def test_a_file_that_returns_is_present_again(home, out, tmp_path):

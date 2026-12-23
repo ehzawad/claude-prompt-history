@@ -104,12 +104,11 @@ class Transcript:
         self._repeats: dict[int, str] = {}  # position -> uuid written before
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
-        gone_source = self.shared.record.sources[self.source]["state"] == "gone"
         seen: set[tuple[str, bool]] = set()
         links, linked = [], []
         for position, event in enumerate(self._events):
             row = event.row
-            if gone_source or not event.old:
+            if not event.old:
                 self._numbered[event.n] = event
             if not isinstance(row, dict):
                 continue
