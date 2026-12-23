@@ -58,7 +58,9 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
             return OK
     if due:
         then = f", then writing up to {_count(most)}, one Claude call each" if most and claude_cli.find_claude() else ""
-        say(wrap(f"Recording {many(len(due), 'session')} that {'is' if len(due) == 1 else 'are'} new or changed{then}."))
+        count = many(len(due), "session")
+        say(wrap((f"Looking into {count}, changed or not" if wanted.force else
+                  f"Recording {count} that {'is' if len(due) == 1 else 'are'} new or changed") + f"{then}."))
     with claude_cli.stop_on_signals():
         try:
             scan = _capture(len(due), wanted)
@@ -107,14 +109,19 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
     with Progress() as progress:
         done = 0
 
+        def so_far() -> str:
+            if wanted.force:  # the scan does not tell of sessions that are as they were
+                return f"Looking into {many(expected, 'session')}: {done} changed"
+            return f"Recording: {done} of {expected} done" if done < expected else "Recording: checking the rest"
+
         def tell(result: library.Result) -> None:
             nonlocal done
             done += 1
-            progress.show(_recording(done, expected))
+            progress.show(so_far())
             if not is_terminal():
                 say(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else ""))
 
-        progress.show(_recording(0, expected))
+        progress.show(so_far())
         scan = library.scan(force=wanted.force, on_result=tell)
     states = Counter(result.status for result in scan.results)
     if recorded := states.total() - states["failed"]:
@@ -122,17 +129,13 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
             f"{states[state]:,} {word}" for state, word in (("new", "new"), ("updated", "changed"), ("incomplete", "with gaps"))
             if states[state]) + ".")
     elif scan.found and not states and not scan.stopped:
-        say(f"Every session is recorded already ({scan.found:,}).")
+        say(f"Nothing new: every session is recorded already ({scan.found:,}).")
     if is_terminal():
         for result in scan.results:
             if result.error:
                 what = "Not recorded" if result.status == "failed" else "Recorded with a gap"
                 say(wrap(f"{what}: {result.project}/{result.id}: {result.error}"))
     return scan
-
-
-def _recording(done: int, expected: int) -> str:
-    return f"Recording: {done} of {expected} done" if done < expected else "Recording: checking the rest"
 
 
 # --- Summaries ---

@@ -3,6 +3,8 @@
     shell = Shell(tmp_path)              # shell.home holds invented sessions, shell.claude is the fake
     done = shell("list", "--all")        # .code, .out, .err
     screen = shell.terminal("process")   # .code, .out: all that was written, .lines: what the screen shows at the end
+
+CHRONICLE_TEST_PROGRAM names a packed program to try instead of this code.
 """
 from __future__ import annotations
 
@@ -23,11 +25,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
 from tests.support.computer import MANAGER, script
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import Home, Session
 
 REPO = Path(__file__).resolve().parents[2]
+PACKED = os.environ.get("CHRONICLE_TEST_PROGRAM")
+from_source = pytest.mark.skipif(bool(PACKED), reason="a packed program does this only where it was installed")
+PROGRAM = [PACKED] if PACKED else [sys.executable, "-m", "chronicle"]
 
 
 @dataclass(frozen=True)
@@ -98,7 +105,7 @@ class Shell:
 
     def start(self, *words: object, **options) -> subprocess.Popen:
         env = self.env | options.pop("env", {})
-        return subprocess.Popen([sys.executable, "-m", "chronicle", *map(str, words)], cwd=options.pop("cwd", self.root),
+        return subprocess.Popen([*PROGRAM, *map(str, words)], cwd=options.pop("cwd", self.root),
                                 env={name: value for name, value in env.items() if value is not None}, start_new_session=True, **options)
 
     def __call__(self, *words: object, input: str = "", **options) -> Done:

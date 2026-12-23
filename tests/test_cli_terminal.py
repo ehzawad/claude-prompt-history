@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
@@ -12,7 +13,7 @@ import pytest
 
 from chronicle import claude_cli, db, removing
 from tests.support.sessions import everything
-from tests.support.shell import REPO, Shell
+from tests.support.shell import PACKED, PROGRAM, REPO, Shell
 
 MENU = "请把茶馆的菜单翻译成英文，并检查价格是否正确，然后把结果写进文件里，谢谢你的帮助"
 
@@ -94,8 +95,7 @@ def test_closed_streams(shell, closing):
 
 
 def in_shell(shell, line, **env):
-    program = f"{os.sys.executable} -m chronicle"
-    return subprocess.run(["bash", "-c", "set -o pipefail; " + line.replace("chronicle", program)], cwd=shell.root,
+    return subprocess.run(["bash", "-c", "set -o pipefail; " + line.replace("chronicle", shlex.join(PROGRAM))], cwd=shell.root,
                           env={name: value for name, value in (shell.env | env).items() if value is not None}, capture_output=True, timeout=60)
 
 
@@ -234,6 +234,7 @@ def test_other_locales(shell, env):
     assert "tea-house" in shell("list", env=env).out
 
 
+@pytest.mark.skipif(bool(PACKED), reason="the start of a packed program refuses them itself, with exit code 255")
 def test_words_that_are_not_text(shell):
     shell("process", "--no-summaries")
     for command, code in (("search", 0), ("show", 2), ("list --project", 2), ("story", 2), ("delete", 2), ("nonsense", 2)):

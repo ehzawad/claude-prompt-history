@@ -35,7 +35,7 @@ def test_records_everything_then_summarizes_and_says_so(shell):
     assert done.out.endswith("Wrote 3 summaries with 3 Claude calls.\nSkipped 1 session in which nothing was asked or done.\n")
     assert len(shell.claude.calls) == 3
     again = shell("process")
-    assert again.code == 0 and "Every session is recorded already (4).\nEvery session has its summary.\n" in again.out
+    assert again.code == 0 and "Nothing new: every session is recorded already (4).\nEvery session has its summary.\n" in again.out
     assert len(shell.claude.calls) == 3
 
 
@@ -129,6 +129,14 @@ def test_what_goes_on_waits_unless_forced(shell):
     assert done.code == 0 and "Recorded 1 session: 1 new.\nNo summary to write.\nSkipped 1 session written to in the last 5 minutes" in done.out
     assert "`chronicle process --force --limit 1` does not wait." in said(done)
     assert "Wrote 1 summary" in shell("process", "--force", "--limit", 1).out
+
+
+def test_force_looks_into_everything_again(shell):
+    shell("process")
+    done = shell("process", "--force", "--limit", 1)
+    assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call each. "
+                                 "Nothing new: every session is recorded already (4). Writing 1 summary")
+    assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
 
 
 def test_a_changed_session_gets_a_new_summary(shell):

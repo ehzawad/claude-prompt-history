@@ -7,7 +7,7 @@ import time
 import pytest
 
 from chronicle import __version__
-from tests.support.shell import Shell
+from tests.support.shell import Shell, from_source
 
 
 @pytest.fixture
@@ -120,6 +120,7 @@ def test_sessions_that_cannot_be_read(shell):
     assert "cannot be read" in checks["sessions"]
 
 
+@from_source
 def test_service(shell):
     assert doctor(shell)["service"].startswith("note: off")
     shell("service", "on")

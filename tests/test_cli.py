@@ -9,7 +9,7 @@ import pytest
 from chronicle import __version__, commands
 from chronicle.cli import _OLD_NAMES, COMMANDS
 from tests.support.sessions import call, everything
-from tests.support.shell import Shell
+from tests.support.shell import Shell, from_source
 
 MENU = "请把茶馆的菜单翻译成英文，并检查价格是否正确"
 
@@ -365,6 +365,7 @@ def test_unusable_settings(garden):
     assert garden("config", "effort", "low").code == 0 and garden("process", "--no-summaries").code == 0
 
 
+@from_source
 def test_service(shell):
     assert shell("service", "off").out == "The background service was not on.\n"
     assert "The background service is off. `chronicle service on` turns it on." in shell("service").out
@@ -377,6 +378,7 @@ def test_service(shell):
     assert shell("service", "off").out.startswith("The background service is off.")
 
 
+@from_source
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")
@@ -388,6 +390,7 @@ def test_service_that_cannot_be_turned_on(shell):
     assert broken.code == 1 and "`chronicle service on`" in " ".join(broken.out.split())
 
 
+@from_source
 def test_update_and_uninstall_from_source(garden):
     done = garden("update")
     assert done.code == 2 and "This Chronicle runs from its source code." in done.err
@@ -434,6 +437,7 @@ def test_old_names_work_and_name_the_new_one(garden, old, new):
     assert (done.code, done.out, rest) == (now.code, now.out, now.err)
 
 
+@from_source
 def test_old_names_that_start_the_service(shell):
     for old in ("install-daemon", "daemon --bg"):
         assert re.search(r"The background service is on \(process \d+\)", shell(*old.split()).out)
