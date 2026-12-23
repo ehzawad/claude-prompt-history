@@ -54,8 +54,8 @@ class Result:
     resets_at: float | None = None   # when the usage limit ends, if Claude said so
     limit_reached: bool = False      # also true for an answer paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
-    spent: bool = True               # False when no tokens can have been used
     called: bool = True              # False when nobody tried to start claude
+    spent: bool = True               # False when no tokens can have been used
     model: str = ""
     input_tokens: int = 0
     output_tokens: int = 0

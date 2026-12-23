@@ -293,7 +293,7 @@ def test_a_finished_answer_does_not_wait_for_the_process(fake, monkeypatch):
 
 SCRIPT = """
 import sys
-from chronicle import claude_cli, paths
+from chronicle import claude_cli
 result = claude_cli.call_claude("Summarize.", {"type": "object"}, model="sonnet", effort="low")
 print(result.outcome, claude_cli.stopping(), flush=True)
 """
