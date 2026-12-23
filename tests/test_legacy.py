@@ -1,0 +1,148 @@
+"""Data of 0.12.x is read as it is, and nothing in it ever changes."""
+import subprocess
+import sys
+
+import pytest
+
+from chronicle import legacy, paths
+from tests.support.notes import Project, tree
+
+GARDEN = "-home-kim-garden"
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
+    return tmp_path / "chronicle"
+
+
+@pytest.fixture
+def garden():
+    return Project(GARDEN)
+
+
+def test_a_session_is_listed_with_what_the_file_says(garden):
+    first = garden.add_old(1)
+    second = garden.add_old(2, "Plant <beans>")
+    shed = Project("-home-kim-shed").add_old(1.5)
+    assert [old.id for old in legacy.sessions()] == [second, shed, first]
+    old = legacy.sessions(GARDEN)[-1]
+    assert (old.id, old.project, old.title, old.started, old.directory, old.turns) == (
+        first, GARDEN, "Dig a bed", "2031-03-02T10:00:00Z", "/home/kim/garden", 12)
+    assert [old.id for old in legacy.sessions(GARDEN)] == [second, first]
+    assert legacy.sessions("-home-kim") == []
+
+
+def test_no_data_at_all():
+    assert legacy.sessions() == legacy.find("beans") == legacy.search("beans") == []
+
+
+def test_what_1_0_holds_is_not_shown_twice(garden):
+    whole, short, other = garden.add_old(1), garden.add_old(2, whole_id=False), garden.add_old(3)
+    for session in (whole, short):
+        directory = paths.make_dir(paths.sessions_dir() / "-home-kim-elsewhere" / session)
+        assert len(legacy.sessions()) == 3 - (session == short)  # a directory without a record holds nothing yet
+        (directory / paths.RECORD_NAME).write_text("invented")
+    assert [old.id for old in legacy.sessions()] == [other]
+    assert [old.id for old in legacy.sessions(covered=True)] == [other, short[:8], whole]
+
+
+def test_another_session_with_the_same_first_letters_stays(garden):
+    session = garden.add_old(1)
+    paths.make_dir(paths.sessions_dir() / GARDEN / f"{session[:8]}-0000-4000-8000-000000000000")
+    (paths.sessions_dir() / GARDEN / f"{session[:8]}-0000-4000-8000-000000000000" / paths.RECORD_NAME).write_text("invented")
+    assert [old.id for old in legacy.sessions()] == [session]
+
+
+def test_what_the_user_deleted_is_never_shown(garden):
+    gone, stays = garden.add_old(1), garden.add_old(2)
+    paths.make_dir(paths.deleted_dir())
+    paths.deleted_marker(gone).touch()
+    assert [old.id for old in legacy.sessions(covered=True)] == [old.id for old in legacy.sessions()] == [stays]
+    assert legacy.search("lawn")[0].session_id == stays
+
+
+def test_find_by_id_or_by_title(garden):
+    beans, bed = garden.add_old(1, "Plant beans", whole_id=False), garden.add_old(2)
+    assert [old.title for old in legacy.find(beans[:5])] == ["Plant beans"]
+    assert [old.title for old in legacy.find(beans)] == ["Plant beans"]  # more than 0.12 noted
+    assert [old.id for old in legacy.find(bed[:13].upper())] == [bed]
+    assert [old.title for old in legacy.find("BED dig")] == ["Dig a bed"]
+    assert legacy.find("") == legacy.find(" ") == legacy.find("abc") == legacy.find("0000") == []
+
+
+def test_search_reads_the_whole_file(garden):
+    first, second = garden.add_old(1), garden.add_old(2, "Plant beans", written="## Summary\n\nNothing (yet).\n")
+    hit, = legacy.search("SPADE lawn")
+    assert (hit.session_id, hit.project, hit.title, hit.kind, hit.at) == (first, GARDEN, "Dig a bed", "0.12", "2031-03-02T10:00:00Z")
+    assert hit.in_session == 2 and "Then the spade broke." in hit.snippet and "\n" not in hit.snippet
+    assert [hit.session_id for hit in legacy.search('"dig the new bed"')] == [second, first]  # a prompt
+    assert [hit.session_id for hit in legacy.search("(yet)")] == [second]
+    assert legacy.search('"new the dig"') == legacy.search("") == legacy.search("beans", "-home-kim-shed") == []
+
+
+def test_the_text_is_the_file(garden):
+    garden.add_old(1)
+    old, = legacy.sessions()
+    assert legacy.text(old) == old.path.read_text("utf-8")
+
+
+def test_the_notes_have_the_names_of_a_summary(garden):
+    garden.add_old(1, "Dig &lt;a&gt; bed")
+    assert legacy.digest(legacy.sessions()[0]) == {
+        "title": "Dig <a> bed", "outcome": "The bed is dug. It is two metres long.",
+        "what_happened": ["First the lawn was cut away.", "Then the spade broke.", "Problem: The spade broke Solution: Borrow one"],
+        "decisions": [{"what": "Dig by hand", "why": "A digger would crush the roots.", "alternatives": ["Rent a digger"]},
+                      {"what": "Fence the bed (deferred)", "why": None, "alternatives": []}],
+        "open_items": ["Which beans?", "How deep?", "The fence"]}
+
+
+@pytest.mark.parametrize("content", ["", "\n\n\n", "# \n", "no header\n", "**Session**: x\n" * 5, "\udcff\udcfe\x00# x", "# T\n\n**Session**: "])
+def test_a_damaged_file_is_still_listed(garden, content):
+    session = garden.add_old(1)
+    path = legacy.sessions()[0].path
+    path.write_bytes(content.encode("utf-8", "surrogateescape"))
+    old, = legacy.sessions()
+    assert (old.id, old.started, old.turns) == (session, "2031-03-02T10:00:00Z", 0)
+    assert legacy.digest(old)["decisions"] == [] and isinstance(legacy.text(old), str)
+
+
+def test_a_file_without_a_date_and_files_that_are_not_sessions(garden):
+    garden.add_old(1)
+    path = legacy.sessions()[0].path
+    path.rename(path.with_name("unknown_1a2b3c4d.md"))
+    path.with_name("notes.md").write_text("mine")
+    path.with_name("unknown_1a2b3c4d.md").write_text("# T\n\n**Session**: 1a2b3c4d | **Date**: unknown | **Branch**:  | **Turns**: 0\n")
+    old, = legacy.sessions()
+    assert (old.id, old.title, old.started, old.directory) == ("1a2b3c4d", "T", "", "")
+
+
+def test_nothing_changes(garden, home):
+    for day in range(3):
+        garden.add_old(day)
+    (home / "projects" / "home-kim-garden" / "chronicle.md").write_text("# Chronicle: garden\n")
+    before = tree(home)
+    old = legacy.sessions(covered=True)[0]
+    for use in (lambda: legacy.sessions(GARDEN), lambda: legacy.find("bed"), lambda: legacy.search("bed"), lambda: legacy.text(old),
+                lambda: legacy.digest(old)):
+        use()
+        assert tree(home) == before
+
+
+def test_no_file_is_opened_for_writing(garden, home):
+    garden.add_old(1)
+    watched = """if 1:
+        import os, sys
+        def watch(event, given):
+            if event == "open" and given[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+                raise SystemExit(f"opened for writing: {given}")
+            if event.split(".")[0] in ("shutil", "tempfile") or event in ("os.remove", "os.rename", "os.mkdir", "os.utime", "os.chmod"):
+                raise SystemExit(f"{event} {given}")
+        from chronicle import legacy
+        sys.addaudithook(watch)
+        old, = legacy.sessions()
+        assert legacy.find("bed") and legacy.search("bed") and legacy.text(old) and legacy.digest(old)["outcome"]
+        """
+    done = subprocess.run([sys.executable, "-c", watched], capture_output=True, text=True)
+    assert (done.returncode, done.stderr) == (0, "")
