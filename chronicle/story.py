@@ -393,7 +393,7 @@ def _begin(passage: Passage) -> str:
 def _keep(path: Path) -> bool:
     """Whether a story by Claude is there that names no session the user deleted since."""
     try:
-        text = path.read_text("utf-8")
+        text = path.read_text("utf-8", "replace")  # an editor may have saved it in another encoding
     except FileNotFoundError:
         return False
     return text.endswith(BY_CLAUDE) and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))
