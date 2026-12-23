@@ -44,12 +44,21 @@ CREATE TABLE sessions (
   facts TEXT NOT NULL,            -- JSON object: models, tokens, files and so on
   fingerprint TEXT NOT NULL,
   record_sha256 TEXT NOT NULL,
+  look_at REAL NOT NULL,          -- epoch seconds, 0 for never
   summary_state TEXT NOT NULL DEFAULT 'none',
   summary_hash TEXT NOT NULL DEFAULT '',
   summary_at TEXT NOT NULL DEFAULT '',
-  summary_note TEXT NOT NULL DEFAULT ''
+  summary_note TEXT NOT NULL DEFAULT '',
+  summary_retry_at REAL NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE INDEX sessions_by_time ON sessions (ended_at);
+
+CREATE TABLE aside (              -- sessions that scans leave alone for a while
+  session_id TEXT PRIMARY KEY,
+  why TEXT NOT NULL,
+  tries INTEGER NOT NULL,
+  until REAL NOT NULL
+) WITHOUT ROWID;
 
 CREATE TABLE calls (
   id INTEGER PRIMARY KEY,
@@ -138,20 +147,41 @@ class Session:
     facts: dict = field(default_factory=dict)
     fingerprint: str = ""
     record_sha256: str = ""
+    look_at: float = 0.0  # when to capture it again though no file changes, 0 for never
 
 
 @dataclass
 class Summary:
-    """`state`: none, stale (the session changed since), ok, or why there is no summary."""
+    """`state`: ok, stale (the session changed since), none or empty (there is nothing to summarize)."""
     state: str = "none"
     hash: str = ""
     at: str = ""
-    note: str = ""
+    note: str = ""  # why the last attempt failed
+    retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
 
 
 @dataclass
 class Stored(Session):
     summary: Summary = field(default_factory=Summary)
+
+
+@dataclass(frozen=True)
+class State:
+    """The part of a session that tells whether it has to be captured again."""
+    project: str
+    captured_at: str
+    open: bool
+    fingerprint: str
+    record_sha256: str
+    look_at: float
+
+
+@dataclass(frozen=True)
+class Aside:
+    """A session that scans leave alone until `until`: capturing it failed `tries` times, or is not wanted (0)."""
+    why: str
+    tries: int
+    until: float
 
 
 @dataclass(frozen=True)
@@ -191,14 +221,14 @@ def connect() -> Iterator[sqlite3.Connection]:
         _create()
         conn = _open()
     except sqlite3.DatabaseError as error:
-        if not _is_damage(error):
+        if not is_damage(error):
             raise
         _create(replacing=error.inode)
         conn = _open()
     try:
         yield conn
     except sqlite3.DatabaseError as error:
-        if _is_damage(error):
+        if is_damage(error):
             conn.close()
             _create(replacing=conn.inode)
         raise
@@ -303,7 +333,8 @@ def _make_private(file: Path) -> None:
             file.chmod(0o600)
 
 
-def _is_damage(error: sqlite3.DatabaseError) -> bool:
+def is_damage(error: sqlite3.DatabaseError) -> bool:
+    """Whether the file is broken. connect() has replaced it by then, so the work can be done again."""
     code = getattr(error, "sqlite_errorcode", 0) & 0xFF
     return isinstance(error, _Damaged) or code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
@@ -354,10 +385,9 @@ _COLUMNS = [f.name for f in fields(Session)]
 
 def save_session(conn: sqlite3.Connection, session: Session, entries: Iterable[Entry],
                  summary: Summary | None = None, replace: bool = True) -> None:
-    """Store a captured session and its search text, except the text of its summary.
+    """Store a captured session, how its summary stands and everything that can be searched.
 
-    A summary made from an earlier record becomes stale. `summary` is for a
-    rebuild, which reads it from disk; its entry then comes with the others.
+    It is not set aside any longer then.
     """
     values = asdict(session) | {"facts": json.dumps(session.facts, ensure_ascii=False)}
     rows = [(session.id, e.kind, e.ref, e.at, _clean(e.text)) for e in entries if e.text.strip()]
@@ -367,19 +397,17 @@ def save_session(conn: sqlite3.Connection, session: Session, entries: Iterable[E
             return
         conn.execute(
             f"INSERT INTO sessions ({', '.join(_COLUMNS)}) VALUES ({', '.join('?' * len(_COLUMNS))}) "
-            f"ON CONFLICT (id) DO UPDATE SET {changes}, summary_state = CASE "
-            "WHEN summary_state != 'none' AND record_sha256 != excluded.record_sha256 THEN 'stale' "
-            "ELSE summary_state END",
+            f"ON CONFLICT (id) DO UPDATE SET {changes}",
             [_clean(v) if isinstance(v, str) else v for v in (values[name] for name in _COLUMNS)])
+        _set_summary(conn, session.id, summary or Summary())
+        conn.execute("DELETE FROM aside WHERE session_id = ?", (session.id,))
         # Most of a session is unchanged when it is captured again, and indexing is the slow part.
         gone = collections.defaultdict(list)
-        for old in conn.execute("SELECT * FROM entries WHERE session_id = ? AND kind != 'summary'", (session.id,)):
+        for old in conn.execute("SELECT * FROM entries WHERE session_id = ?", (session.id,)):
             gone[tuple(old)[1:]].append(old["id"])
         new = [row for row in rows if not (gone[row] and gone[row].pop())]
         conn.executemany("DELETE FROM entries WHERE id = ?", [(number,) for left in gone.values() for number in left])
         conn.executemany("INSERT INTO entries (session_id, kind, ref, at, text) VALUES (?, ?, ?, ?, ?)", new)
-        if summary:
-            _set_summary(conn, session.id, summary)
 
 
 def save_summary(conn: sqlite3.Connection, session_id: str, summary: Summary, text: str | None = None) -> None:
@@ -393,8 +421,36 @@ def save_summary(conn: sqlite3.Connection, session_id: str, summary: Summary, te
 
 
 def _set_summary(conn: sqlite3.Connection, session_id: str, summary: Summary) -> None:
-    conn.execute("UPDATE sessions SET summary_state = ?, summary_hash = ?, summary_at = ?, summary_note = ? WHERE id = ?",
-                 (summary.state, summary.hash, summary.at, _clean(summary.note), session_id))
+    conn.execute("UPDATE sessions SET summary_state = ?, summary_hash = ?, summary_at = ?, summary_note = ?, "
+                 "summary_retry_at = ? WHERE id = ?",
+                 (summary.state, summary.hash, summary.at, _clean(summary.note), summary.retry_at, session_id))
+
+
+def states(conn: sqlite3.Connection, session_id: str | None = None) -> dict[str, State]:
+    """Every stored session, or one, by its id."""
+    names = [f.name for f in fields(State)]
+    rows = conn.execute(f"SELECT id, {', '.join(names)} FROM sessions WHERE ? IS NULL OR id = ?", (session_id, session_id))
+    return {row["id"]: State(**{name: row[name] for name in names} | {"open": bool(row["open"])}) for row in rows}
+
+
+def seen_unchanged(conn: sqlite3.Connection, session_id: str, fingerprint: str, look_at: float) -> None:
+    """Like save_session, for files that have other times but the content that was captured."""
+    with writing(conn):
+        conn.execute("UPDATE sessions SET fingerprint = ?, look_at = ? WHERE id = ?", (fingerprint, look_at, session_id))
+        conn.execute("DELETE FROM aside WHERE session_id = ?", (session_id,))
+
+
+def asides(conn: sqlite3.Connection) -> dict[str, Aside]:
+    return {row["session_id"]: Aside(row["why"], row["tries"], row["until"]) for row in conn.execute("SELECT * FROM aside")}
+
+
+def set_aside(conn: sqlite3.Connection, session_id: str, aside: Aside | None) -> None:
+    """Leave a session alone for a while, or no longer."""
+    if aside is None:
+        conn.execute("DELETE FROM aside WHERE session_id = ?", (session_id,))
+    else:
+        conn.execute("INSERT OR REPLACE INTO aside VALUES (?, ?, ?, ?)",
+                     (session_id, _clean(aside.why), aside.tries, aside.until))
 
 
 def get_session(conn: sqlite3.Connection, session_id: str) -> Stored | None:
@@ -434,6 +490,7 @@ def forget_session(conn: sqlite3.Connection, session_id: str) -> None:
     with writing(conn):
         conn.execute("DELETE FROM entries WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        conn.execute("DELETE FROM aside WHERE session_id = ?", (session_id,))
         # Calls without a session are stories and the like: they may quote any session.
         conn.execute("UPDATE calls SET answer = NULL, message = '' WHERE session_id = ? OR session_id IS NULL", (session_id,))
     # Until its parts are merged, the search index keeps deleted text.
@@ -445,7 +502,7 @@ def forget_session(conn: sqlite3.Connection, session_id: str) -> None:
 def _stored(row: sqlite3.Row) -> Stored:
     values = {name: row[name] for name in _COLUMNS}
     values |= {"facts": json.loads(row["facts"]), "open": bool(row["open"])}
-    return Stored(**values, summary=Summary(row["summary_state"], row["summary_hash"], row["summary_at"], row["summary_note"]))
+    return Stored(**values, summary=Summary(**{f.name: row[f"summary_{f.name}"] for f in fields(Summary)}))
 
 
 def _clean(text: str) -> str:

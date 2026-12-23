@@ -1,3 +1,5 @@
+import dataclasses
+import math
 import multiprocessing
 import os
 import signal
@@ -11,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from chronicle import db, locks, paths
-from chronicle.db import Entry, Session, Summary
+from chronicle.db import Aside, Entry, Session, Summary
 
 ONE = "11111111-1111-4111-8111-111111111111"
 TWO = "22222222-2222-4222-8222-222222222222"
@@ -54,17 +56,34 @@ def test_a_session_is_stored_and_replaced():
         assert db.get_session(conn, TWO) is None
 
 
-def test_a_changed_record_makes_its_summary_stale():
+def test_how_a_summary_stands():
     with db.connect() as conn:
         db.save_session(conn, session(), [])
         assert [s.id for s in db.list_sessions(conn, states=["none", "stale"])] == [ONE]
         db.save_summary(conn, ONE, Summary("ok", "h1", "2026-05-01T11:00:00Z"), "The function has a new name.")
-        db.save_session(conn, session(prompts=9), [])
-        assert db.get_session(conn, ONE).summary.state == "ok"
         assert db.list_sessions(conn, states=["none", "stale"]) == []
-        db.save_session(conn, session(record_sha256="r2"), [])
-        assert db.get_session(conn, ONE).summary == Summary("stale", "h1", "2026-05-01T11:00:00Z")
+        failed = Summary("stale", "h1", "2026-05-01T11:00:00Z", "refused", math.inf)
+        db.save_summary(conn, ONE, failed)
+        assert db.get_session(conn, ONE).summary == failed
         assert db.search(conn, "new name")[0].kind == "summary"
+        db.save_session(conn, session(), [Entry("summary", "Another name.")], Summary("ok"))
+        assert db.get_session(conn, ONE).summary == Summary("ok") and db.search(conn, "new name") == []
+
+
+def test_what_a_scan_needs_to_know():
+    with db.connect() as conn:
+        db.save_session(conn, session(fingerprint="f1", captured_at="2026-05-01T10:05:00Z", open=True, look_at=5.0), [])
+        db.save_session(conn, session(TWO), [])
+        assert set(db.states(conn)) == {ONE, TWO}
+        state = db.State("-work-demo", "2026-05-01T10:05:00Z", True, "f1", "r1", 5.0)
+        assert db.states(conn, ONE) == {ONE: state}
+        db.seen_unchanged(conn, ONE, "f2", 0)
+        assert db.states(conn, ONE) == {ONE: dataclasses.replace(state, fingerprint="f2", look_at=0)}
+        for aside in (Aside("unreadable", 1, 50.0), Aside("not wanted", 0, math.inf)):
+            db.set_aside(conn, TWO, aside)
+            assert db.asides(conn) == {TWO: aside}
+        db.set_aside(conn, TWO, None)
+        assert db.asides(conn) == {}
 
 
 def test_lists_and_lookup():
