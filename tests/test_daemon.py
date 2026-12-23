@@ -1,0 +1,394 @@
+"""daemon.run as a real process, with invented sessions and a fake `claude`."""
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from chronicle import daemon, db, library, locks, page, paths, record, settings
+from tests.support import sessions
+from tests.support.fake_claude import FakeClaude
+from tests.support.library import age, home, rows, stored  # noqa: F401
+
+REPO = Path(__file__).parents[1]
+HOUR = 3600
+
+
+@pytest.fixture(autouse=True)
+def fake(tmp_path, monkeypatch):
+    fake = FakeClaude(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
+    return fake
+
+
+class Daemon:
+    def __init__(self, change=""):
+        """`change` is code to run first, for example to make it look more often."""
+        paths.make_dir(paths.home())
+        self.log = open(paths.daemon_log(), "ab")
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", f"from chronicle import daemon, library, gate\ndaemon.LOOK_SECONDS = 0.2\n{change}\n"
+                                   "raise SystemExit(daemon.run())"],
+            cwd=REPO, env=os.environ | {"PYTHONPATH": str(REPO)}, stdout=self.log, stderr=self.log)
+
+    def said(self):
+        return paths.daemon_log().read_text()
+
+    def children(self):
+        found = subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout
+        return [int(pid) for pid in found.split()]
+
+    def stop(self, number=signal.SIGTERM):
+        """How it ended and how long that took."""
+        begun = time.monotonic()
+        self.process.send_signal(number)
+        return self.process.wait(30), time.monotonic() - begun
+
+
+@pytest.fixture
+def start():
+    running = []
+
+    def begin(change=""):
+        running.append(Daemon(change))
+        return running[-1]
+
+    yield begin
+    for one in running:
+        if one.process.poll() is None:
+            for pid in [*one.children(), one.process.pid]:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+            one.process.wait()
+        one.log.close()
+
+
+def until(condition, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not (value := condition()):
+        assert time.monotonic() < deadline, paths.daemon_log().read_text()
+        time.sleep(0.03)
+    return value
+
+
+def captured(count):
+    return lambda: paths.database().exists() and len(rows()) == count
+
+
+def is_alive(pid):
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return state != "" and not state.startswith("Z")
+
+
+# --- Capturing ---
+
+def test_it_captures_what_is_there_and_what_comes(home, start):
+    first = sessions.small(home)
+    age(home, HOUR)
+    running = start()
+    until(captured(1))
+    second = sessions.small(home)
+    until(captured(2))
+    first.main.prompt("And onions?")
+    age(home, 2 * library.QUIET_SECONDS, first)
+    until(lambda: library.index(db.get_session, first.id).prompts == 2)
+    assert running.stop()[0] == 0
+    said = running.said()
+    assert f"new: -work-garden/{second.id}" in said and f"updated: -work-garden/{first.id}" in said
+    assert "seeds" not in said and said.rstrip().endswith("Stopped.")
+    assert paths.daemon_log().stat().st_mode & 0o777 == 0o600
+
+
+def test_a_change_in_an_agent_of_an_active_session_is_noticed(home, start):
+    session = home.session()
+    session.main.prompt("Count the pots")
+    made = session.main.reply(sessions.call("Agent", prompt="Count the pots."))[0]
+    agent = session.agent(made)
+    age(home, 1000)
+    start()
+    until(captured(1))
+    agent.reply("There are twelve pots.")
+    age(home, 2 * library.QUIET_SECONDS)
+    until(lambda: library.index(db.search, "twelve pots"))
+
+
+def test_it_rests_while_nothing_changes(home, start):
+    sessions.small(home)
+    age(home, 2 * HOUR)
+    running = start("real = daemon._Child\n"
+                    "daemon._Child = lambda *args: print('a child', flush=True) or real(*args)")
+    until(captured(1))
+    time.sleep(1)
+    count = running.said().count("a child")
+    time.sleep(2)  # ten looks
+    assert running.said().count("a child") == count <= 3
+
+
+def test_a_waiting_session_is_captured_when_its_time_comes(home, start):
+    session = sessions.small(home)
+    running = start("library.QUIET_SECONDS = 2")
+    until(captured(1))
+    session.main.prompt("And onions?")
+    time.sleep(1)
+    assert rows()[0].prompts == 1
+    until(lambda: rows()[0].prompts == 2)
+    assert running.said().count("updated") == 1
+
+
+def test_it_goes_on_with_a_command_at_its_side(home, start):
+    ids = {sessions.small(home).id for _ in range(12)}
+    age(home, HOUR)
+    start()
+    library.scan()
+    until(captured(12))
+    assert {row.id for row in rows()} == ids
+    for session_id in ids:
+        assert record.verify(stored(session_id)) == []
+        assert record.load(stored(session_id) / paths.RECORD_NAME).header["capture"] == 1
+
+
+# --- Starting and stopping ---
+
+def test_only_one_daemon_runs(home, start):
+    first = start()
+    until(locks.running_daemon)
+    second = start()
+    assert second.process.wait(20) == 0
+    assert "Another daemon runs already" in second.said()
+    assert locks.running_daemon() == first.process.pid
+    code, seconds = first.stop()
+    assert code == 0 and seconds < 1 and locks.running_daemon() is None
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGHUP])
+def test_other_signals_stop_it_too(start, number):
+    running = start()
+    until(locks.running_daemon)
+    until(lambda: "Started" in running.said())
+    assert running.stop(number)[0] == 0
+
+
+SLOW = ("from chronicle import pipeline; import time\nreal = pipeline.capture_session\n"
+        "def slow(*args):\n    time.sleep(0.5)\n    return real(*args)\npipeline.capture_session = slow")
+
+
+def test_a_signal_during_a_scan(home, start):
+    ids = {sessions.small(home).id for _ in range(20)}
+    running = start(SLOW)
+    until(captured(2))
+    code, seconds = running.stop()
+    assert code == 0 and seconds < 3
+    done = {row.id for row in rows()}
+    assert 2 <= len(done) < 20
+    for session_id in done:
+        row = library.index(db.get_session, session_id)
+        assert page.is_current(stored(session_id) / paths.DETAIL_NAME, row.record_sha256)
+    start()
+    until(captured(20))
+    assert {row.id for row in rows()} == ids
+
+
+def test_a_child_that_does_not_stop_is_killed(home, start):
+    sessions.small(home)
+    running = start("daemon.STOP_SECONDS = 1\nfrom chronicle import pipeline; import signal, time\n"
+                    "def stuck(*args):\n    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])\n    time.sleep(60)\n"
+                    "pipeline.capture_session = stuck")
+    child, = until(running.children)
+    time.sleep(0.5)
+    code, seconds = running.stop()
+    assert code == 0 and seconds < 5 and not is_alive(child)
+
+
+def test_after_a_kill_the_next_daemon_starts_at_once_and_finishes(home, start):
+    ids = {sessions.small(home).id for _ in range(12)}
+    age(home, HOUR)
+    first = start(SLOW)
+    until(captured(2))
+    child, = first.children()
+    first.stop(signal.SIGKILL)
+    assert is_alive(child) and locks.running_daemon() is None
+    second = start()
+    until(captured(12))
+    assert second.process.poll() is None and locks.running_daemon() == second.process.pid
+    until(lambda: not is_alive(child))
+    assert {row.id for row in rows()} == ids
+    assert library.scan().results == []
+
+
+def test_it_gives_way_when_its_lock_file_is_gone(start):
+    running = start()
+    until(locks.running_daemon)
+    paths.daemon_pid().unlink()
+    assert running.process.wait(20) == 1
+    assert "daemon.pid was removed" in running.said()
+
+
+# --- Trouble ---
+
+def test_a_session_that_kills_its_process_does_not_stop_the_others(home, start):
+    ids = [sessions.small(home).id for _ in range(3)]
+    age(home, HOUR)
+    running = start(f"daemon.TROUBLE_SECONDS = 0.2\nfrom chronicle import pipeline; import os\nreal = pipeline.capture_session\n"
+                    f"pipeline.capture_session = lambda *args: os.abort() if args[0].id == {ids[2]!r} else real(*args)")
+    until(captured(2))
+    assert running.process.poll() is None
+    assert "ended before it was done" in running.said()
+    assert {row.id for row in rows()} == set(ids[:2])
+    assert library.index(db.asides)[ids[2]].tries == 2
+
+
+def test_unusable_settings_stop_it_until_they_are_repaired(home, start):
+    paths.make_dir(paths.home())
+    paths.config_file().write_text('{"summaries": ')
+    sessions.small(home)
+    running = start()
+    until(lambda: "Nothing is captured" in running.said())
+    time.sleep(1)
+    assert running.said().count("Nothing is captured") == 1 and not paths.sessions_dir().exists()
+    paths.config_file().write_text("{}")
+    until(captured(1))
+    until(lambda: "Working again" in running.said())
+
+
+def test_a_newer_database_is_left_alone(home, start):
+    sessions.small(home)
+    library.scan()
+    with db.connect() as conn:
+        conn.execute("PRAGMA user_version = 99")
+    running = start("daemon.TROUBLE_SECONDS = 0.2")
+    until(lambda: "newer Chronicle" in running.said())
+    time.sleep(1)
+    assert running.said().count("newer Chronicle") == 1 and running.process.poll() is None
+    with pytest.raises(db.DatabaseTooNew):
+        rows()
+    for file in paths.home().glob("chronicle.db*"):
+        file.unlink()
+    until(captured(1))
+
+
+def test_a_long_log_is_cut_in_place(home, start):
+    paths.make_dir(paths.home())
+    paths.daemon_log().write_text("an old line\n" * 100_000)
+    before = paths.daemon_log().stat().st_ino
+    running = start("daemon.LOG_BYTES, daemon.LOG_KEPT = 100_000, 20_000")
+    until(lambda: paths.daemon_log().stat().st_size < 100_000)
+    sessions.small(home)
+    until(captured(1))
+    running.stop()
+    said = running.said()
+    assert paths.daemon_log().stat().st_ino == before
+    assert said.startswith("an old line\n") and "\0" not in said and said.rstrip().endswith("Stopped.")
+
+
+# --- Summaries ---
+
+def answers(fake):
+    return len(fake.calls)
+
+
+def test_without_consent_there_are_no_calls(home, start, fake):
+    sessions.small(home)
+    age(home, HOUR)
+    start()
+    until(captured(1))
+    time.sleep(1)
+    assert fake.calls == []
+
+
+def test_summaries_are_written_one_at_a_time_the_newest_first(home, start, fake):
+    settings.save("summaries", True)
+    made = [sessions.small(home) for _ in range(3)]
+    empty = home.session()
+    empty.main.note("mode", mode="default")
+    age(home, HOUR)
+    busy = sessions.small(home)
+    fake.plan("slow")
+    start()
+    until(lambda: [row.summary.state for row in rows()].count("ok") == 3)
+    time.sleep(1)
+    assert len(fake.calls) == 3
+    states = {row.id: row.summary.state for row in rows()}
+    assert states[busy.id] == states[empty.id] == "none"
+    with db.connect() as conn:
+        calls = conn.execute("SELECT session_id, automatic, reserved_at, ended_at FROM calls ORDER BY id").fetchall()
+    assert [call["session_id"] for call in calls] == [session.id for session in reversed(made)]
+    assert all(call["automatic"] for call in calls)
+    assert all(a["ended_at"] <= b["reserved_at"] for a, b in zip(calls, calls[1:]))
+    assert (stored(made[0].id) / paths.SUMMARY_DATA_NAME).exists()
+
+
+def test_switching_summaries_on_needs_no_restart(home, start, fake):
+    sessions.small(home)
+    age(home, HOUR)
+    start("daemon.SCAN_SECONDS = 1")
+    until(captured(1))
+    settings.save("summaries", True)
+    until(lambda: rows()[0].summary.state == "ok")
+
+
+def test_a_limit_stops_all_summaries_and_captures_go_on(home, start, fake):
+    settings.save("summaries", True)
+    fake.plan("limit")
+    for _ in range(3):
+        sessions.small(home)
+    age(home, HOUR)
+    start("daemon.SCAN_SECONDS = 1")
+    until(lambda: fake.calls)
+    sessions.small(home)
+    until(captured(4))
+    time.sleep(2)
+    assert len(fake.calls) == 1
+    assert {row.summary.state for row in rows()} == {"none"}
+
+
+def test_captures_go_on_during_a_claude_call(home, start, fake):
+    settings.save("summaries", True)
+    fake.plan("hangs")
+    sessions.small(home)
+    age(home, HOUR)
+    start()
+    until(lambda: fake.calls)
+    sessions.small(home)
+    until(captured(2))
+    assert is_alive(fake.calls[0]["pid"])
+
+
+@pytest.mark.parametrize("mode", ["hangs", "stubborn"])
+def test_a_signal_during_a_claude_call_ends_it(home, start, fake, mode):
+    settings.save("summaries", True)
+    fake.plan(mode)
+    sessions.small(home)
+    age(home, HOUR)
+    running = start("from chronicle import claude_cli; claude_cli.STOP_GRACE = 0.5")
+    until(lambda: fake.calls and (mode == "hangs" or (fake.state / "child").exists()))
+    code, seconds = running.stop()
+    assert code == 0 and seconds < 5
+    assert not is_alive(fake.calls[0]["pid"])
+    if mode == "stubborn":
+        assert not is_alive(int((fake.state / "child").read_text()))
+    with db.connect() as conn:
+        assert [row["outcome"] for row in conn.execute("SELECT * FROM calls")] == ["cancelled"]
+    row, = rows()
+    assert (row.summary.state, row.summary.retry_at) == ("none", 0)
+    fake.plan("ok")
+    start()
+    until(lambda: rows()[0].summary.state == "ok")
+
+
+def test_a_look_sees_what_changes(home):
+    session = sessions.small(home)
+    before = daemon._look([])
+    assert daemon._look([]) == before
+    session.main.prompt("And onions?")
+    grown = daemon._look([])
+    assert grown != before
+    session.write("notes.txt", "one")
+    active = daemon._look([session.id])
+    (session.dir / "notes.txt").write_text("one more")
+    assert daemon._look([session.id]) != active and daemon._look([]) == daemon._look([])
+    json.dumps(active)
