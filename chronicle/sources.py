@@ -136,6 +136,7 @@ def stash(session: Session, out_dir: Path) -> int:
         try:
             with open_file(file) as source, open(temp, "xb", opener=paths.private) as copy:
                 shutil.copyfileobj(source, copy)
+                copy.flush()
                 os.utime(temp, ns=(file.mtime_ns, file.mtime_ns))
                 paths.commit(copy, temp, target)
             copied += 1

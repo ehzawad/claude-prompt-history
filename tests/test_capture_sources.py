@@ -1,0 +1,177 @@
+import os
+import shutil
+
+import pytest
+
+from chronicle import paths, sources
+from tests.support import sessions
+
+
+@pytest.fixture
+def home(tmp_path):
+    return sessions.Home(tmp_path)
+
+
+def found(home):
+    return sources.discover(home.root, home.tasks)
+
+
+def kinds(session):
+    return {file.rel.split("/", 2)[-1]: file.kind for file in session.files}
+
+
+def test_every_file_of_a_session_is_found_with_its_kind(home):
+    made = sessions.everything(home)
+    session, = found(home)
+    on_disk = {p for p in home.root.rglob("*") if p.is_file()} | {p for p in home.tasks.rglob("*") if p.is_file()}
+    assert {file.path for file in session.files} == on_disk
+    assert session.id == made.id and session.project == "-work-garden"
+    counts = {}
+    for kind in kinds(session).values():
+        counts[kind] = counts.get(kind, 0) + 1
+    assert counts == {
+        "main": 1, "agent": 4, "workflow-agent": 6, "agent-meta": 10, "journal": 3, "workflow-run": 2,
+        "workflow-script": 3, "model-calls": 1, "tool-result": 1, "title": 1, "precompact": 1, "other": 1,
+        "task-output": 1}
+    assert session.files[0].kind == "main"
+
+
+def test_no_directory_at_all_is_no_sessions(tmp_path):
+    assert sources.discover(tmp_path / "missing", tmp_path) == []
+
+
+@pytest.mark.parametrize("name", ["-work-subagents", "-work-subagents-tool", "subagents", "work"])
+def test_any_project_name_is_a_normal_project(home, name):
+    sessions.small(home, project=name)
+    session, = found(home)
+    assert (session.project, len(session.files)) == (name, 1)
+
+
+def test_only_a_full_uuid_is_a_session(home):
+    project = home.projects / "-work-garden"
+    project.mkdir()
+    for name in ("notes.jsonl", "1234.jsonl", "00000000-0000-4000-8000-00000000000.jsonl",
+                 "x00000000-0000-4000-8000-000000000000.jsonl"):
+        (project / name).write_text("{}\n")
+    (project / "memory").mkdir()
+    (project / "memory" / "MEMORY.md").write_text("notes")
+    assert found(home) == []
+
+
+def test_files_set_aside_belong_to_their_session_and_are_none_themselves(home):
+    made = sessions.small(home)
+    path = made.main.path
+    shutil.copy(path, path.with_name(f"{made.id}.orphaned-1930000000000-ab12.jsonl"))
+    shutil.copy(path, path.with_name(f"{made.id}.jsonl.superseded-1930000000000"))
+    path.with_name(f"{made.id}.desktop-released.json").write_text("{}")
+    other = "00000000-0000-4000-8000-000000000000"
+    path.with_name(f"{other}.orphaned-1930000000000-ab12.jsonl").write_text("{}\n")
+    session, = found(home)
+    assert sorted(file.kind for file in session.files) == ["main", "orphaned", "other", "superseded"]
+
+
+def test_one_id_in_two_projects_is_one_session(home):
+    made = sessions.everything(home)
+    moved = home.projects / "-work-garden-shed"
+    moved.mkdir()
+    shutil.move(made.dir, moved / made.id)
+    session, = found(home)
+    assert session.project == "-work-garden"
+    assert {file.rel.split("/")[0] for file in session.files} == {"-work-garden", "-work-garden-shed", "tmp"}
+
+
+def test_a_session_without_its_transcript_is_still_found(home):
+    made = sessions.everything(home)
+    made.main.path.unlink()
+    session, = found(home)
+    assert session.mains == [] and session.files
+
+
+def test_symlinks_are_not_followed(home, tmp_path):
+    made = sessions.small(home)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("outside")
+    (made.dir / "tool-results").mkdir(parents=True)
+    (made.dir / "tool-results" / "out.txt").symlink_to(secret)
+    (made.dir / "tree").symlink_to(tmp_path)
+    (home.projects / "linked").symlink_to(home.projects / made.project)
+    agent = made.task_output("shell", "real output")
+    agent.with_name("agent.output").symlink_to(made.main.path)
+    os.mkfifo(made.dir / "pipe")
+    session, = found(home)
+    assert sorted(file.kind for file in session.files) == ["main", "task-output"]
+
+
+def test_a_file_swapped_after_the_inventory_is_refused(home, tmp_path):
+    made = sessions.small(home)
+    session, = found(home)
+    made.main.path.unlink()
+    made.main.path.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(OSError):
+        sources.open_file(session.files[0])
+    made.main.path.unlink()
+    os.mkfifo(made.main.path)
+    with pytest.raises(OSError, match="not a regular file"):
+        sources.open_file(session.files[0])
+
+
+def test_transcripts_of_chronicles_own_calls_are_left_out(home):
+    sessions.small(home, project=f"-private-tmp-{paths.CALL_DIR_PREFIX}ab12")
+    assert found(home) == []
+
+
+def test_the_fingerprint_follows_every_file(home):
+    made = sessions.everything(home)
+    session, = found(home)
+    before = sources.fingerprint(session)
+    assert sources.fingerprint(sources.refresh(session)) == before
+    seen = {before}
+    made.main.queued("one more")
+    seen.add(sources.fingerprint(sources.refresh(session)))
+    made.write("tool-results/new.txt", "new")
+    seen.add(sources.fingerprint(sources.refresh(session)))
+    made.task_output("b1", "changed")
+    seen.add(sources.fingerprint(sources.refresh(session)))
+    path = made.main.path
+    copy = path.with_suffix(".copy")
+    shutil.copy2(path, copy)
+    os.replace(copy, path)
+    seen.add(sources.fingerprint(sources.refresh(session)))
+    assert len(seen) == 5
+
+
+def test_refresh_of_a_session_that_is_gone(home):
+    made = sessions.small(home)
+    session, = found(home)
+    made.main.path.unlink()
+    assert sources.refresh(session).files == ()
+
+
+def test_background_output_is_stashed_before_it_vanishes(home, tmp_path):
+    made = sessions.small(home)
+    output = made.task_output("b7", "first\n")
+    out = tmp_path / "out"
+    session, = found(home)
+    assert sources.stash(session, out) == 1
+    assert sources.stash(session, out) == 0
+    output.write_text("first\nsecond\n")
+    assert sources.stash(sources.refresh(session), out) == 1
+    output.unlink()
+    kept = sources.with_stash(sources.refresh(session), out).files[-1]
+    assert (kept.kind, kept.path.read_text(), kept.path.stat().st_mode & 0o777) == ("task-output", "first\nsecond\n", 0o600)
+    assert kept.rel == session.files[-1].rel
+    sources.clear_stash(out, [kept])
+    assert not (out / sources.STASH_NAME).exists()
+
+
+def test_a_stashed_copy_newer_than_the_capture_stays(home, tmp_path):
+    made = sessions.small(home)
+    output = made.task_output("b7", "first\n")
+    out = tmp_path / "out"
+    captured, = found(home)
+    output.write_text("first\nsecond\n")
+    os.utime(output, ns=(1, captured.files[-1].mtime_ns + 5_000_000_000))
+    sources.stash(sources.refresh(captured), out)
+    sources.clear_stash(out, captured.files)
+    assert sources.with_stash(captured, out).files == captured.files
+    assert any((out / sources.STASH_NAME).rglob("*.output"))

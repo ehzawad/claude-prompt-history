@@ -47,7 +47,7 @@ _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
 _PEM_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _PEM_BODY = re.compile(r"[A-Za-z0-9+/=]{32,}")
 # For a key that is cut off: line breaks (maybe escaped), line numbers, quotes, base64.
-_PEM_REST = re.compile(r"(?:(?:\\[nrt]|[\s\d\u2192|\"'+>,:-]){0,24}[A-Za-z0-9+/=]{16,})*")
+_PEM_REST = re.compile(r"(?:(?:\\[nrt]|[\s\d\u2192|\"'+>,:-]){0,24}[A-Za-z0-9+/=]{16,})*(?:(?:\\n|\s)+[A-Za-z0-9+/=]+$)?")
 
 _URL_LOGIN = re.compile(r"://[^\s:/@\"'<>`\\]*:([^\s/\"'<>`\\]+)@(?=[\w\[.\-$\{])")
 _AUTH_HEADER = re.compile(
@@ -115,8 +115,10 @@ def is_secret_value(kind: str, value: str, literal: bool) -> bool:
         return literal and password and len(value) <= 64 and not _PROSE.search(value)
     if _path_like(value) or _DOTTED.fullmatch(value):
         return False
+    if value.replace(".", "").replace("-", "").isdigit():
+        return literal and password
     if literal:
-        return password or len(value) >= 8 and not value.replace(".", "").replace("-", "").isdigit()
+        return password or len(value) >= 8
     if password and len(value) >= 6 and any(c.isdigit() for c in value) and not _NAME.fullmatch(value):
         return True
     return looks_random(value) and not _NAME.fullmatch(value)
@@ -194,7 +196,8 @@ class Redactor:
             if end and _PEM_BODY.search(text, begin.end(), end.start()):
                 stop = end.end()
             else:
-                stop = _PEM_REST.match(text, begin.end()).end()
+                rest = _PEM_REST.match(text, begin.end())
+                stop = rest.end() if _PEM_BODY.search(rest[0]) else begin.end()
             if stop == begin.end():
                 out.append(text[at:stop])
             else:
