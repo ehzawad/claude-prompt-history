@@ -1,0 +1,193 @@
+"""Where Chronicle and Claude Code keep their files, and how files are written.
+
+Every function reads the environment when called, so nothing is fixed at import.
+"""
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+RECORD_NAME = "record.jsonl.gz"
+DETAIL_NAME = "detail.html"
+SUMMARY_NAME = "summary.md"
+SUMMARY_DATA_NAME = "summary.json"
+FILES_NAME = "files"
+
+# Working directories of Chronicle's own `claude -p` calls start with this, so
+# a transcript left behind by one of them is recognisable by its project name.
+CALL_DIR_PREFIX = "chronicle-call-"
+
+
+def is_session_id(text: str) -> bool:
+    return SESSION_ID.fullmatch(text) is not None
+
+
+# --- Chronicle's own files ---
+
+def home() -> Path:
+    value = os.environ.get("CHRONICLE_HOME")
+    return Path(value).expanduser().absolute() if value else Path.home() / ".chronicle"
+
+
+def config_file() -> Path:
+    return home() / "config.json"
+
+
+def database() -> Path:
+    return home() / "chronicle.db"
+
+
+def daemon_log() -> Path:
+    return home() / "daemon.log"
+
+
+def daemon_pid() -> Path:
+    return home() / "daemon.pid"
+
+
+def lock_file() -> Path:
+    return home() / "chronicle.lock"
+
+
+def runtime_dir() -> Path:
+    return home() / "runtime"
+
+
+def deleted_dir() -> Path:
+    return home() / "deleted"
+
+
+def deleted_marker(session_id: str) -> Path:
+    return deleted_dir() / _checked(session_id)
+
+
+def sessions_dir() -> Path:
+    return home() / "sessions"
+
+
+def stories_dir() -> Path:
+    return home() / "stories"
+
+
+def insight_page() -> Path:
+    return stories_dir() / "insight.html"
+
+
+def story_file(project: str) -> Path:
+    return stories_dir() / project / "story.md"
+
+
+def legacy_projects_dir() -> Path:
+    """Session folders written by 0.12.x. Never written to."""
+    return home() / "projects"
+
+
+def find_session_dir(session_id: str) -> Path | None:
+    """The directory a session is already stored in, under whichever project."""
+    _checked(session_id)
+    try:
+        projects = sorted(p for p in sessions_dir().iterdir() if p.is_dir())
+    except FileNotFoundError:
+        return None
+    return next((p / session_id for p in projects if (p / session_id).is_dir()), None)
+
+
+def session_dir(session_id: str, project: str) -> Path:
+    """Where a session is stored: its first directory, for ever."""
+    found = find_session_dir(session_id)
+    if found:
+        return found
+    if project in ("", ".", "..") or "/" in project or "\0" in project:
+        raise ValueError(f"not a project name: {project!r}")
+    return sessions_dir() / project / session_id
+
+
+def _checked(session_id: str) -> str:
+    if not is_session_id(session_id):
+        raise ValueError(f"not a session id: {session_id!r}")
+    return session_id
+
+
+# --- Claude Code's files (read only) ---
+
+def claude_root() -> Path:
+    # Claude Code does not expand "~" in this variable, so neither does this.
+    value = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(value).absolute() if value else Path.home() / ".claude"
+
+
+def task_output_root() -> Path:
+    """Holds <project>/<session>/tasks/*.output while background commands run."""
+    base = os.environ.get("CLAUDE_CODE_TMPDIR") or ("/private/tmp" if sys.platform == "darwin" else "/tmp")
+    return Path(base) / f"claude-{os.getuid()}"
+
+
+# --- Writing ---
+
+def make_dir(path: Path) -> Path:
+    """Create a directory and its missing parents, each readable by the owner only."""
+    if not path.is_dir():
+        make_dir(path.parent)
+        path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def sync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def temp_name(path: Path) -> Path:
+    return path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+
+
+def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:
+    """Replace `path` with `data` in one step that survives a crash or power cut."""
+    if isinstance(data, str):
+        data = data.encode()
+    if isinstance(data, bytes):
+        data = (data,)
+    temp = temp_name(path)
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            for part in data:
+                out.write(part)
+            commit(out, temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def commit(out, temp: Path, path: Path) -> None:
+    """Make the open file `out`, written at `temp`, become `path`."""
+    out.flush()
+    os.fsync(out.fileno())
+    os.replace(temp, path)
+    sync_dir(path.parent)
+
+
+def remove_stale_temps(directory: Path) -> None:
+    """Delete temporary files left by a process that no longer runs."""
+    for temp in directory.glob(".*.tmp"):
+        parts = temp.name.rsplit(".", 3)
+        if len(parts) == 4 and parts[1].isdigit() and not _alive(int(parts[1])):
+            temp.unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError):
+        return True
+    return True
