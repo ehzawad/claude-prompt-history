@@ -5,9 +5,11 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
+from deeds import PRINTED, Deeds, outcome
 from nodes import COUNTERS, Nodes
 from placing import instant
 from rawsession import Source, leaves, plain, result_blocks
+from shell import UNKNOWN
 from textmatch import MARK, hidden
 from worked import Change
 
@@ -19,7 +21,8 @@ CALL_TABLES = {("Commit", "Subject", "Call"): "Commits", ("To", "Call"): "Pushes
                ("Result", "Last line", "Call"): "Test runs"}
 MODEL_TABLE = ["", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"]
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
-PRINTED = re.compile(r"^\[[^\]\n]{1,200} [0-9a-f]{7,40}\] ", re.M)
+# What a shell would have replaced.
+IN_A_SHELL = re.compile(r"\$[\w({@*]|`")
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows"}
 
 
@@ -149,7 +152,6 @@ class Facts(Nodes):
         if self.record:
             self.figure("Source files", Counter(item.get("state") for item in self.record.sources.values()))
             self.figure("Masked", self.record.redactions)
-        self.check_commits()
         self.check_words()
         self.check_tables(files)
         known = {*TOKENS.values(), *self.compared}
@@ -176,15 +178,6 @@ class Facts(Nodes):
             return words
         return next((phrase for phrase in MISSING.values() if words.startswith(phrase) or words.endswith(phrase)),
                     words)
-
-    def check_commits(self) -> None:
-        """Whether a shell command made a commit is a matter of reading it, so the count has only a limit."""
-        most = sum(source.worked.commits.get(call, 0) for source, call in self.live_calls)
-        shown = amounts(self.page_figures.get("Commits", "")).get("", 0)
-        self.compared.add("Commits")
-        if shown > most or most and not shown:
-            self.fault("wrong-fact", "Commits", source=most, page=shown)
-        self.gaps["commits_in_commands_not_counted_as_commits"] += most - shown if shown <= most else 0
 
     def check_words(self) -> None:
         """Facts that are words: names, versions, folders, the cost."""
@@ -240,6 +233,7 @@ class Facts(Nodes):
     # The tables
 
     def check_tables(self, files: dict) -> None:
+        unseen = set(CALL_TABLES.values())
         for table in self.page.static.tables:
             head, rows = (table[0], table[1:]) if table else ([], [])
             if any(len(row) != len(head) for row in rows):
@@ -257,9 +251,12 @@ class Facts(Nodes):
                                {row.get("prUrl"): row.get("prRepository") for row in links})
                 self.figure("Pull requests", {"": len({row.get("prUrl") for row in links})})
             elif tuple(head) in CALL_TABLES:
+                unseen.discard(CALL_TABLES[tuple(head)])
                 self.check_call_table(CALL_TABLES[tuple(head)], rows)
             else:
                 self.gaps["table_not_compared"] += 1
+        for label in sorted(unseen):
+            self.check_call_table(label, [])
 
     def same_rows(self, table: str, shown: dict, wanted: dict) -> None:
         for name in shown.keys() | wanted.keys():
@@ -286,29 +283,69 @@ class Facts(Nodes):
         self.same_rows("Models and tokens", shown, wanted)
 
     def check_call_table(self, label: str, rows: list) -> None:
-        """Rows that each name a call: what they quote has to stand in that call or in its result."""
+        """Rows that each name a call. The call must have done what its rows say, and no call may lack its rows."""
         self.figure(label, {"": len(rows)})
         live = {call: source for source, call in self.live_calls}
-        for first, *middle, node in rows:
-            call = self.call_named.get(node)
-            source = live.get(call)
-            given, answer = self.call_and_result(source, call) if source else ("", "")
-            quoted = [(text, given if label == "Commits" else answer) for text in middle]
-            self.gaps[f"nothing_quoted:{label}"] += [first, *middle].count("")
-            if label == "Commits" and first != "not printed":
-                quoted.append((first, answer))
-            elif label == "Commits" and PRINTED.search(answer):
-                self.fault("wrong-table", label, why="its hash was printed")
+        of_call: dict[str | None, list] = defaultdict(list)
+        for *cells, node in rows:
+            of_call[self.call_named.get(node)].append(cells)
+        for source, call in self.live_calls:
+            least, most = source.worked.did(call, label)
+            # The table of test runs has one row for a call, however many it was.
+            least, shown = min(least, 1) if label == "Test runs" else least, len(of_call[call])
+            where = (source, self.calls[source.name, call] + 1)
+            if shown < least:
+                self.fault("table-row-missing", where, table=label, source=least, page=shown)
+            elif shown > most:
+                self.fault("wrong-table", label, why="the call does not say so", source=most, page=shown)
+            elif most and not shown:
+                self.gaps[f"perhaps_one_of_the_{label.lower().replace(' ', '_')}"] += 1
+            elif shown > least:
+                self.gaps[f"row_not_proven_by_the_output:{label}"] += shown - least
+        for call, found in of_call.items():
+            if call not in live:
+                for _ in found:
+                    self.fault("wrong-table", label, why="names no live call")
+            else:
+                self.check_quoted(label, found, *self.call_and_result(live[call], call),
+                                  live[call].worked.scripts.get(call, Deeds()))
+
+    def check_quoted(self, label: str, rows: list, given: str, answer: str, script: Deeds) -> None:
+        """What the rows of one call quote has to stand in that call or in its result."""
+        printed = [" ".join(words.split()) for words in PRINTED.findall(answer)] if label == "Commits" else []
+        if label == "Commits" and sum(first != "not printed" for first, *_ in rows) < min(len(printed), len(rows)):
+            self.fault("wrong-table", label, why="its hash was printed")
+        for first, *middle in rows:
+            quoted = [(text, answer) for text in middle]
+            blank = [first, *middle].count("")
+            if label == "Commits":
+                quoted = [(first, answer)] if first != "not printed" else []
+                known = printed + [words for words in script.subjects if UNKNOWN not in words]
+                subject = middle[0]
+                if subject and not any(self.quotes(subject, words) for words in known):
+                    # A shell put something in that the command does not say, and the page cannot know it either.
+                    if len(known) >= len(script.subjects) or IN_A_SHELL.search(subject):
+                        self.fault("wrong-table", label, why="not the subject")
+                    quoted.append((subject, given))
+                elif not subject and len(known) >= max(len(script.subjects), 1):
+                    self.fault("wrong-table", label, why="its subject is known")
             elif label == "Pushes":
-                quoted += [("git push", given), (first, given + answer)]
+                quoted += [(first, given + answer)]
             elif label == "Test runs":
-                self.gaps["outcome_of_a_test_run_is_a_reading"] += 1
+                ended = outcome(answer) if script.counts.get(label) == (1, 1) else None
+                self.gaps["outcome_of_a_test_run_is_a_reading"] += ended is None
                 if first not in ("passed", "failed", "result not known"):
                     self.fault("wrong-table", label, why="no outcome")
-            if source is None or label == "Commits" and call not in source.worked.commits or any(
-                    hidden(text, " ".join(whole.split())) is None and text not in " ".join(whole.split())
-                    and not MARK.search(text) for text, whole in quoted):
+                elif ended not in (None, first):
+                    self.fault("wrong-table", label, why="wrong outcome", source=ended, page=first)
+            self.gaps[f"nothing_quoted:{label}"] += blank
+            if not all(self.quotes(text, whole) for text, whole in quoted):
                 self.fault("wrong-table", label, why="the call does not say so")
+
+    @staticmethod
+    def quotes(text: str, whole: str) -> bool:
+        whole = " ".join(whole.split())
+        return text in whole or hidden(text, whole) is not None or bool(MARK.search(text))
 
     def call_and_result(self, source: Source, call: str) -> tuple[str, str]:
         content = self.session.row(source, self.calls[source.name, call])["message"]["content"]

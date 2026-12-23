@@ -20,6 +20,8 @@ def sentences(value) -> list[str]:
 class Silent(About):
     def check_silent(self) -> None:
         self.unsaid: dict[str, tuple] = {}
+        self.known = {call for _, call in self.calls}
+        self.called = {name for source in self.session.sources.values() for name in source.worked.names.values()}
         for source in self.session.sources.values():
             if source.kind == "side":
                 pieces = self.pieces_of_rows(source.run)
@@ -34,6 +36,8 @@ class Silent(About):
                     self.expect(sentences(value), (source, row.n + 1), row.type)
                     if row.type in SILENT and isinstance(value, dict):
                         judged.update((row.type, name) for name in not_judged(row.type, value))
+                        if SILENT[row.type][0] == "ledger":
+                            self.check_ledger(value, (source, row.n + 1))
             for (kind, name), times in judged.items():
                 self.gaps[f"field_not_judged:{kind}.{name}"] += times
         self.look_in([*self.shapes.values(), self.page.static.text(), (self.page.index or {}).get("about")])
@@ -41,6 +45,14 @@ class Silent(About):
             self.look_in(node for _, node in self.page.nodes())
         for text, (where, kind) in self.unsaid.items():
             self.fault("text-nowhere", where, type=kind, characters=len(text))
+
+    def check_ledger(self, value: dict, where: tuple) -> None:
+        """Only an id proves that something was called: a list of tools has names of others in it too."""
+        entries = [entry for entry in value.get("records") or [] if isinstance(entry, dict)]
+        if any(entry["tool_use_id"] not in self.known for entry in entries if entry.get("tool_use_id")):
+            self.fault("ledger-names-an-unknown-call", where)
+        self.allowed["tool_named_in_a_ledger_but_never_called"] += sum(
+            name not in self.called for name in value.get("tools") or [])
 
     def pieces_of_rows(self, run: str | None) -> set[str]:
         """Previews in a run file that really are a piece of a prompt or result, whose own row has to be shown."""

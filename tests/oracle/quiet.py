@@ -15,7 +15,8 @@ RULES = {
     "sent": "a copy of what a request sent, which the page shows with that request",
     "copy": "the start of a prompt that has its own row",
     "backup": "names of the copies Claude Code keeps to undo edits",
-    "ledger": "ids of tools and data that were used, each of which has its call on the page",
+    "ledger": "ids and names of the replies, tools and services that handled data; a call it names by id is on the "
+              "page, and a tool it only names may never have been called",
     "counter": "times, tokens and cost, which the page adds up in its facts",
     "link": "the address of a pull request, or the id of the session this one came from",
     "dropped": "how many thinking blocks the API left out, by hash",

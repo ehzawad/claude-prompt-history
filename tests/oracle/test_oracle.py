@@ -992,6 +992,90 @@ def commit_with_another_subject(nodes, out):
     static(out, "<td>Say two as a number</td>", "<td>Say three as a number</td>")
 
 
+def drop_row(out: Path, table: str, words: str) -> None:
+    """Take a row out of a table, and one from its figure, so that nothing but the row is missing."""
+    page = out / "detail.html"
+    content, rows = re.subn(rf"<tr><td>{words}</td>.*?</tr>", "", page.read_text(), count=1)
+    content, figures = re.subn(rf"(?<=<dt>{table}</dt><dd>)\d+", lambda found: str(int(found[0]) - 1), content)
+    assert (rows, figures) == (1, 1)
+    page.write_text(content)
+
+
+@fault("table-row-missing")
+def commit_not_listed(nodes, out):
+    drop_row(out, "Commits", "abc1234")
+
+
+@fault("table-row-missing")
+def quiet_commit_not_listed(nodes, out):
+    drop_row(out, "Commits", "not printed</td><td>Count in fours for \\$5")
+
+
+@fault("table-row-missing")
+def one_of_two_commits_of_a_call_not_listed(nodes, out):
+    drop_row(out, "Commits", "not printed</td><td>")
+
+
+@fault("table-row-missing")
+def push_not_listed(nodes, out):
+    drop_row(out, "Pushes", "main")
+
+
+@fault("table-row-missing")
+def quiet_push_not_listed(nodes, out):
+    drop_row(out, "Pushes", "")
+
+
+@fault("table-row-missing")
+def run_of_tests_not_listed(nodes, out):
+    drop_row(out, "Test runs", "passed")
+
+
+@fault("table-row-missing")
+def table_of_test_runs_left_out(nodes, out):
+    page = out / "detail.html"
+    content = re.sub(r"<table><tr><td>Result</td>.*?</table>", "", page.read_text())
+    page.write_text(content.replace("<div><dt>Test runs</dt><dd>2</dd></div>", ""))
+
+
+def relabel(out: Path, call_id: str, **cells: str) -> None:
+    page = out / "detail.html"
+    content = page.read_text()
+    for table, words in cells.items():
+        content, rows = re.subn(rf"<tr><td>{words.partition('=')[0]}(</td>(?:<td>[^<]*</td>)*<td>){call_id}(?=</td>)",
+                                lambda found: f"<tr><td>{words.partition('=')[2]}{found[1]}{call_id}", content)
+        assert rows, table
+    page.write_text(content)
+
+
+@fault("wrong-table")
+def failed_tests_shown_as_passed(nodes, out):
+    relabel(out, call(nodes, "$PY")["id"], tests="failed=passed")
+
+
+@fault("wrong-table")
+def outcome_that_pytest_printed_shown_as_unknown(nodes, out):
+    relabel(out, call(nodes, "$PY")["id"], tests="failed=result not known")
+
+
+@fault("wrong-table")
+def variable_shown_as_the_subject(nodes, out):
+    name = call(nodes, "commit()")["id"]
+    static(out, f"<td>not printed</td><td></td><td>{name}</td>", f"<td>not printed</td><td>$1</td><td>{name}</td>")
+
+
+@fault("wrong-table")
+def known_subject_not_shown(nodes, out):
+    static(out, "<td>Count in fours for $5</td>", "<td></td>")
+
+
+@fault("wrong-table")
+def search_for_the_word_pytest_listed_as_a_test_run(nodes, out):
+    row = f"<tr><td>passed</td><td>9 passed</td><td>{call(nodes, 'grep -rn')['id']}</td></tr>"
+    static(out, "<tr><td>passed</td><td>4 passed", row + "<tr><td>passed</td><td>4 passed")
+    static(out, "<dt>Test runs</dt><dd>2", "<dt>Test runs</dt><dd>3")
+
+
 @fault("wrong-table")
 def tokens_of_a_model_changed(nodes, out):
     static(out, "<td>868</td>", "<td>869</td>")
@@ -1017,7 +1101,7 @@ def test_correct_page_is_accepted(correct):
         "origin:typed": 13, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
         "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 25, "turn:rewound": 1, "turn:inherited": 1,
         "turn:old": 2, "step:live": 30, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
-    assert (page["call"], page["result"], page["result:error"], page["image"]) == (26, 26, 2, 2)
+    assert (page["call"], page["result"], page["result:error"], page["image"]) == (30, 30, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
     assert report["usage"]["output_tokens"] == 28 * 31
     assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 30)
@@ -1240,6 +1324,78 @@ def test_row_type_without_a_notice_may_not_hide_a_sentence(correct, tmp_path):
     faults = check(changed, tmp_path / "out")["faults"]
     assert [(found["code"], found["type"], found["characters"]) for found in faults] == [
         ("text-nowhere", "last-prompt", 29)]
+
+
+def test_list_of_tools_may_name_one_that_was_never_called(correct, tmp_path):
+    called = check(*correct)["exceptions"].get("tool_named_in_a_ledger_but_never_called", 0)
+    report = check(*with_rows(correct, tmp_path, {"type": "tools-used", "tools": ["Bash", "NeverCalled"]}))
+    assert report["faults"] == []
+    assert report["exceptions"]["tool_named_in_a_ledger_but_never_called"] == called + 1
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_ledger_may_not_name_an_unknown_call(correct, tmp_path, known):
+    name = call(read_nodes(correct[1]), "git push origin")["tool_use_id"] if known else "toolu_nowhere"
+    records = [{"tool_name": "Bash", "tool_use_id": name}, {"tool_name": "an event", "response_id": "msg_x"}]
+    report = check(*with_rows(correct, tmp_path, {"type": "data-flow-records", "records": records}))
+    assert report["faults_by_code"] == ({} if known else {"ledger-names-an-unknown-call": 1})
+
+
+def split_in_two(usage: dict) -> list[dict]:
+    """The counters of a reply as those of two requests."""
+    first = {key: value // 2 for key, value in usage.items()}
+    return [{"type": "message", **first}, {"type": "message", **{key: usage[key] - first[key] for key in usage}}]
+
+
+@pytest.mark.parametrize("change, repeated", [
+    (lambda entries: None, True), (lambda entries: entries.pop(), False),
+    (lambda entries: entries[0].update(output_tokens=entries[0]["output_tokens"] + 1), False),
+    (lambda entries: entries[0].update(type="compaction"), False),
+    (lambda entries: entries[0].update(new_field=1), False)])
+def test_iterations_are_left_out_only_if_they_repeat_the_counters(correct, tmp_path, change, repeated):
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    lines = changed.read_bytes().split(b"\n")
+    at = next(at for at, line in enumerate(lines) if b'"git push origin main"' in line and b'"assistant"' in line)
+    name = json.loads(lines[at])["message"]["id"]
+    for at, line in enumerate(lines):
+        if f'"{name}"'.encode() in line and (row := json.loads(line))["type"] == "assistant":
+            row["message"]["usage"]["iterations"] = split_in_two(row["message"]["usage"])
+            change(row["message"]["usage"]["iterations"])
+            lines[at] = json.dumps(row).encode()
+    changed.write_bytes(b"\n".join(lines))
+    (tmp_path / "out").mkdir()
+    reference.build(changed, tmp_path / "out", redact)
+    report = check(changed, tmp_path / "out")
+    assert report["faults"] == []
+    assert report["exceptions"].get("usage_iterations_repeat_the_counters", 0) == repeated
+    assert report["gaps"].get("usage_field_not_shown:iterations", 0) == (not repeated)
+
+
+@pytest.mark.parametrize("more, repeated", [(0, True), (1, False)])
+def test_copy_of_a_reply_has_its_counters_only_in_the_iterations(correct, tmp_path, more, repeated):
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    fork = next(changed.with_suffix("").rglob(f"agent-{FORK[2:]}.jsonl"))
+    names = set(re.findall(r'"msg_\w+"', changed.read_text(errors="replace")))
+    lines = fork.read_text().split("\n")
+    copies = 0
+    for at, line in enumerate(lines):
+        if names & set(re.findall(r'"msg_\w+"', line)) and (row := json.loads(line))["type"] == "assistant":
+            usage = row["message"]["usage"]
+            entry = {"type": "message", **usage, "output_tokens": usage["output_tokens"] + more}
+            row["message"]["usage"] = {**dict.fromkeys(usage, 0), "iterations": [entry]}
+            lines[at], copies = json.dumps(row), copies + 1
+    assert copies
+    fork.write_text("\n".join(lines))
+    (tmp_path / "out").mkdir()
+    reference.build(changed, tmp_path / "out", redact)
+    report = check(changed, tmp_path / "out")
+    assert report["faults"] == []
+    assert bool(report["exceptions"].get("usage_iterations_repeat_the_counters")) == repeated
+    assert bool(report["gaps"].get("usage_field_not_shown:iterations")) != repeated
 
 
 def test_output_of_a_workflow_has_to_be_linked(correct, tmp_path):

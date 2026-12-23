@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 
 from bodies import FILE_REFERENCE
 from placing import instant
@@ -16,6 +17,10 @@ from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "other"}
+
+
+def counted(usage: dict) -> Counter:
+    return Counter({key: usage.get(key) or 0 for key in COUNTERS}) + Counter(usage.get("cache_creation") or {})
 
 
 class Nodes(Requested):
@@ -166,7 +171,10 @@ class Nodes(Requested):
         shown = node.get("usage")
         shown = shown if isinstance(shown, dict) else {}
         for key in given.keys() - {*COUNTERS, *shown}:
-            self.gaps[f"usage_field_not_shown:{key}"] += given[key] is not None
+            if key == "iterations" and self.is_repeated(message["id"], given):
+                self.allowed["usage_iterations_repeat_the_counters"] += 1
+            else:
+                self.gaps[f"usage_field_not_shown:{key}"] += given[key] is not None
         for key in {*COUNTERS, *shown}:
             if (shown.get(key) or 0) != (given.get(key) or 0) or (key in given and key not in shown):
                 known = key in given or key in COUNTERS
@@ -176,6 +184,20 @@ class Nodes(Requested):
             # Claude Code writes some replies itself, without a request.
             self.sent_status[(node.get("request") or {}).get("status")] += message.get("model") != "<synthetic>"
             self.totals.update({key: value for key in COUNTERS if isinstance(value := shown.get(key), int)})
+
+    def is_repeated(self, message: str, usage: dict) -> bool:
+        """`iterations` splits the counters by request. A copy of a reply has only zeros beside it, so that nobody
+        counts it twice: there the counters of the reply itself are what it adds up to."""
+        entries = usage["iterations"] if isinstance(usage["iterations"], list) else [None]
+        if not all(isinstance(entry, dict) and entry.get("type") == "message" and
+                   entry.keys() <= {*COUNTERS, "cache_creation", "type"} for entry in entries):
+            return False
+        stated = [counted(usage)]
+        if not any(usage.get(key) for key in COUNTERS):
+            stated += [counted(self.session.row(source, position)["message"].get("usage") or {})
+                       for source in self.session.transcripts
+                       for position in self.steps.get((source.name, message), [])[-1:]]
+        return sum(map(counted, entries), Counter()) in stated
 
     def check_unanswered(self, node: dict, rows: list, where: str) -> None:
         asked = [(s, p) for s, p in rows if (s.name, p) in self.asked]

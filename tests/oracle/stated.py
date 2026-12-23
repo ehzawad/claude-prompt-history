@@ -217,10 +217,13 @@ class Stated:
         links = [row for row in self.main_rows if row["type"] == "pr-link"]
         return {
             "Files changed": files,
-            "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git commit")]],
-            "Pushes": [["To", "Call"], ["main", of("git push")]],
+            "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
+                        *[["not printed", "", of("commit()")]] * 2,
+                        ["not printed", "Count in fours for $5", of("-F -")]],
+            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["", of("commit()")]],
             "Pull requests": [["Pull request", "Repository"], *([r["prUrl"], r["prRepository"]] for r in links)],
-            "Test runs": [["Result", "Last line", "Call"], ["passed", "4 passed in 0.1s", of("pytest")]],
+            "Test runs": [["Result", "Last line", "Call"], ["passed", "4 passed in 0.1s", of("pytest -q")],
+                          ["failed", "1 failed, 3 passed in 0.2s", of("$PY")]],
             "Tools": [["Tool", "Calls", "Failed or denied"], *([name, str(n), str(bad or "")]
                                                               for name, (n, bad) in tools.items())]}
 

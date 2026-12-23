@@ -1,0 +1,143 @@
+"""Commits, pushes and test runs: what a shell command and what it printed say about them.
+
+Quiet commits and pushes print nothing and tests are often cut to their last line, so the command decides whether
+there was one, and the output whether it came to nothing.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from running import ELSEWHERE, MANY, Ran, commands
+from shell import UNKNOWN, Unreadable
+
+PRINTED = re.compile(r"^\[[^\]\n]{1,200} [0-9a-f]{7,40}\] (.*)", re.M)
+SENT = re.compile(r"^ [ *+=-] ?(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [^\]\n]+\]|\[deleted\]) +\S+(?: -> \S+)?", re.M)
+# The last line of pytest, the only one whose words are sure to be the outcome.
+SUMMARY = re.compile(r"^(?:=+ )?(\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b", re.M)
+TESTED = re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|deselected)\b|\bRan \d+ tests?\b|\bno tests ran\b"
+                    r"|^\*\* TEST |^Test (?:Suite|Case) |^(?:FAILED|PASS|FAIL)\b", re.M)
+CAME_TO_NOTHING = {
+    "Commits": re.compile(r"nothing to commit|nothing added to commit|no changes added to commit|^(?:error|fatal): ",
+                          re.M),
+    "Pushes": re.compile(r"^ ! \[|failed to push|^Everything up-to-date|^(?:error|fatal): ", re.M),
+    "Test runs": re.compile(r"No module named '?(?:pytest|unittest)|command not found|No such file or directory")}
+ONLY_ASKED = set("--dry-run --help -h --version -V --collect-only --co --fixtures --markers --list --listTests "
+                 "--list-tests --showConfig".split())
+# Programs that do nothing but run tests, and words after others that make them do it.
+TESTERS = set("pytest py.test vitest jest mocha ava tox nox ctest rspec phpunit bats nosetests nextest pest".split())
+TESTING = {"swift": "test", "go": "test", "cargo": "test nextest", "deno": "test", "bun": "test", "dotnet": "test",
+           "flutter": "test", "dart": "test", "mix": "test", "rake": "test spec", "rails": "test", "sbt": "test",
+           "make": "test tests check", "just": "test tests", "npm": "test t", "pnpm": "test t", "yarn": "test",
+           "playwright": "test", "cypress": "run", "mvn": "test verify", "gradle": "test check", "ng": "test",
+           "gradlew": "test check", "xcodebuild": "test test-without-building", "node": "--test", "manage.py": "test"}
+INTERPRETER = re.compile(r"python[\d.]*|node|bash|sh|zsh|ruby|perl|php|deno|bun|tsx")
+NAMED_LIKE_TESTS = re.compile(r"(?:^|[-_./])(?:tests?|specs?|checks?)(?=$|[-_./])|\w[Tt]ests?\b")
+GIT_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
+
+
+@dataclass(slots=True)
+class Deeds:
+    """(at least, at most) of each kind, and the first line of each commit message, with UNKNOWN in it."""
+    counts: dict[str, tuple[int, int]] = field(default_factory=dict)
+    subjects: list[str] = field(default_factory=list)
+    # The kinds of which a command certainly was one, whether it ran or not.
+    sure: set[str] = field(default_factory=set)
+
+
+def of_command(text: str) -> Deeds:
+    done = Deeds({kind: (0, 0) for kind in CAME_TO_NOTHING})
+    try:
+        found = commands(text)
+    except (Unreadable, RecursionError):
+        return Deeds({kind: (0, MANY) for kind in CAME_TO_NOTHING})
+    for ran in found:
+        kind, sure = kind_of(ran.words)
+        if kind:
+            least, most = done.counts[kind]
+            done.counts[kind] = least + ran.least * sure, min(most + ran.most, MANY)
+            done.sure |= {kind} if sure else set()
+        if kind == "Commits":
+            done.subjects.append(subject(ran))
+    return done
+
+
+def kind_of(words: list[str]) -> tuple[str, bool]:
+    """Which of the kinds a command is, and whether that is sure."""
+    name = words[0].rpartition("/")[2]
+    if ONLY_ASKED & set(words[1:]):
+        return "", False
+    if name == "git":
+        rest = words[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[2 if rest[0] in GIT_OPTIONS else 1:]
+        kind = {"commit": "Commits", "push": "Pushes", "cherry-pick": "Commits", "revert": "Commits"}.get(
+            rest[0] if rest else "", "")
+        # The last two stop at a conflict or on request, so only the line that git prints proves a commit.
+        return kind, rest[:1] in (["commit"], ["push"])
+    if runs_tests(words):
+        return "Test runs", True
+    if name in ELSEWHERE and any(runs_tests(words[at:]) for at in range(1, len(words))) \
+            or UNKNOWN in name and len(words) > 1 and runs_tests(words[1:]) \
+            or name.endswith((".sh", ".py", ".mjs", ".js", ".ts")) and NAMED_LIKE_TESTS.search(name) \
+            or INTERPRETER.fullmatch(name) and any(NAMED_LIKE_TESTS.search(word) for word in words[1:3]
+                                                   if not re.search(r"[\s;]", word)):
+        return "Test runs", False
+    return "", False
+
+
+def runs_tests(words: list[str]) -> bool:
+    name = words[0].rpartition("/")[2]
+    rest = [word for word in words[1:] if word == "--test" or not word.startswith("-")]
+    if "-m" in words and (re.fullmatch(r"python[\d.]*", name) or UNKNOWN in name):
+        module = words[words.index("-m") + 1:][:1]
+        return module in (["pytest"], ["unittest"], ["nose2"], ["tox"], ["nox"])
+    if name in TESTERS:
+        return True
+    if name in ("npm", "pnpm", "yarn", "bun") and rest[:1] in (["run"], ["run-script"]):
+        return bool(re.match(r"tests?\b", rest[1])) if len(rest) > 1 else False
+    wanted = TESTING.get(name, "").split()
+    return bool(set(wanted) & set(rest if name in ("xcodebuild", "make", "mvn", "gradle", "gradlew", "just")
+                                  else rest[:1]))
+
+
+def subject(ran: Ran) -> str:
+    """The first line of the message of a `git commit`, or UNKNOWN when it stood in a file or an editor."""
+    words = ran.words
+    for place, word in enumerate(words):
+        if word.startswith("--message="):
+            message = word.partition("=")[2]
+        elif word == "--message" or re.fullmatch(r"-[a-zA-Z]*m", word):
+            message = words[place + 1] if place + 1 < len(words) else UNKNOWN
+        elif found := re.fullmatch(r"-m(.+)", word, re.S):
+            message = found[1]
+        elif re.fullmatch(r"-[a-z]*F|--file", word) and words[place + 1:place + 2] == ["-"] or word == "--file=-":
+            message = ran.given if ran.given is not None else UNKNOWN
+        else:
+            continue
+        return next((line.strip() for line in message.splitlines() if line.strip()), UNKNOWN)
+    return UNKNOWN
+
+
+def after(done: Deeds, printed: str, failed: bool, background: bool) -> Deeds:
+    """The same once the output is known: what it proves, and what it says did not happen."""
+    counts = {}
+    for kind, (least, most) in done.counts.items():
+        # Git prints a line for each commit. The words of tests are plain English, so there a command must be sure.
+        proven = len(PRINTED.findall(printed)) if kind == "Commits" and most else int(
+            kind in done.sure and bool({"Pushes": SENT, "Test runs": TESTED}[kind].search(printed)))
+        if failed or background and kind != "Test runs" or CAME_TO_NOTHING[kind].search(printed):
+            least = 0
+        counts[kind] = max(least, proven), max(most, proven)
+    return Deeds(counts, done.subjects, done.sure)
+
+
+def outcome(printed: str) -> str | None:
+    """How the only test run of a call ended, when pytest itself says it."""
+    found = SUMMARY.findall(printed)
+    if len(found) != 1:
+        return None
+    if re.search(r"\b[1-9]\d* (?:failed|errors?)\b", found[0]):
+        return "failed"
+    return "passed" if " passed" in found[0] else None

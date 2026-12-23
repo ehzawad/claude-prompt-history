@@ -5,12 +5,11 @@ The facts of a page add these up, and nothing in its nodes does, so they need a 
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
+from deeds import Deeds, after, of_command
+
 EDITORS = {"Edit", "MultiEdit", "NotebookEdit", "Write"}
-# `git commit` as a command: at the start of a line or after an operator, with options of git itself between.
-COMMIT = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S+\s+)*git(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b")
 
 
 @dataclass(slots=True)
@@ -26,7 +25,9 @@ class Worked:
     names: dict[str, str] = field(default_factory=dict)
     inputs: dict[str, dict] = field(default_factory=dict)
     changes: dict[str, list[Change]] = field(default_factory=dict)
-    commits: dict[str, int] = field(default_factory=dict)
+    # What each shell command says it does, and what it did once there is a result.
+    scripts: dict[str, Deeds] = field(default_factory=dict)
+    deeds: dict[str, Deeds] = field(default_factory=dict)
     bad: dict[str, str] = field(default_factory=dict)
     # Result rows that tell of an agent or a workflow.
     told: list[int] = field(default_factory=list)
@@ -37,8 +38,16 @@ class Worked:
     def called(self, block: dict) -> None:
         name, given = block.get("name"), block.get("input")
         self.names[block.get("id")] = name or ""
-        if name in EDITORS | {"Bash"} and isinstance(given, dict):
+        if name in EDITORS and isinstance(given, dict):
             self.inputs[block.get("id")] = given
+        elif name == "Bash" and isinstance(given, dict):
+            self.scripts[block.get("id")] = of_command(str(given.get("command") or ""))
+
+    def did(self, call: str, kind: str) -> tuple[int, int]:
+        """(at least, at most) how many commits, pushes or test runs a call was. Without a result nothing is sure."""
+        if call in self.deeds:
+            return self.deeds[call].counts.get(kind, (0, 0))
+        return 0, self.scripts[call].counts[kind][1] if call in self.scripts else 0
 
     def said(self, position: int, kind: str, text: str) -> None:
         if not text.strip():
@@ -58,10 +67,12 @@ class Worked:
         if any(details.get(key) for key in ("agentId", "resumedAgentId", "runId")):
             self.told.append(position)
         given = self.inputs.pop(call, {})
+        if call in self.scripts:
+            # A call that was turned down did nothing at all.
+            self.deeds[call] = Deeds() if self.bad.get(call) == "denied" else after(
+                self.scripts[call], text, bool(block.get("is_error")), bool(details.get("backgroundTaskId")))
         if block.get("is_error"):
             return
-        if commits := len(COMMIT.findall(str(given.get("command") or ""))):
-            self.commits[call] = commits
         if found := [*edited(self.names.get(call, ""), given, details, text), *edited_by_command(details)]:
             self.changes[call] = found
 

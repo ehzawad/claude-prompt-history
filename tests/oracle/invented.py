@@ -452,7 +452,12 @@ def write_and_ship(main: Transcript) -> None:
     denied = main.call("Bash", {"command": "rm -r everything"})
     lost = main.call("Bash", {"command": "sleep 9", "run_in_background": True})
     watched = main.call("Monitor", {"command": "tail -f log"})
-    main.reply(trying, noting, sending, denied, lost, watched, stop="tool_use")
+    twice = main.call("Bash", {"command": 'commit() { for n in 1 2 3; do git commit -q -m "$1" && return; done; }\n'
+                                          'commit "Count in twos"; commit "Count in threes" && git push -q'})
+    quiet = main.call("Bash", {"command": "git commit -q -F - <<'E'\nCount in fours for $5\n\nAnd why.\nE"})
+    failing = main.call("Bash", {"command": "cd tests; timeout 60 $PY -m pytest -q 2>&1 | tail -1"})
+    looking = main.call("Bash", {"command": "grep -rn 'git push' notes | grep pytest  # git commit"})
+    main.reply(trying, noting, sending, denied, lost, watched, twice, quiet, failing, looking, stop="tool_use")
     main.result(trying["id"], "....\n4 passed in 0.1s")
     main.result(noting["id"], "[main abc1234] Say two as a number\n 1 file changed")
     main.result(sending["id"], "To example.invalid\n   1..2  main -> main")
@@ -461,6 +466,10 @@ def write_and_ship(main: Transcript) -> None:
     main.result(lost["id"], "Command running in background with ID: b55. Output is being written to: "
                             "/tmp/x/tasks/b55.output. Wait.", toolUseResult={"backgroundTaskId": "b55"})
     main.result(watched["id"], "Monitor started (task b56, timeout 300000ms). Wait for its events.")
+    main.result(twice["id"], "")
+    main.result(quiet["id"], "")
+    main.result(failing["id"], "1 failed, 3 passed in 0.2s")
+    main.result(looking["id"], "notes: git push after pytest, 9 passed")
     main.reply(text("All of it is done."))
 
 

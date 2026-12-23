@@ -1,0 +1,145 @@
+"""The oracle's reading of shell commands: what is a commit, a push or a test run, and how many there were."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from deeds import after, of_command, outcome
+from running import MANY, commands
+from shell import UNKNOWN, Unreadable
+
+SURE = {
+    "git commit -m one": (1, 0, 0),
+    "cd place && git -C . -c user.name=x commit -qm one && git push -q": (1, 1, 0),
+    "A=1 git commit -q -m one; git push origin main; git push --tags": (1, 2, 0),
+    "for n in 1 2; do git commit -q -m \"$n\"; done": (2, 0, 0),
+    "for n in {1..3} x; do git commit -q -m \"$n\"; done; pytest -q": (4, 0, 1),
+    "for n in $(seq 1 3); do pytest -q; done": (0, 0, 3),
+    "for n in 1 2 3; do git commit -q -m one && break; sleep 0; done": (1, 0, 0),
+    "for n in 1 2 3; do git commit -q -F - <<'E' && break || sleep 0; done\nsubject\nE": (1, 0, 0),
+    "c() { git commit -q -m \"$1\" && git push -q; }\nc one\nc two": (2, 2, 0),
+    "function c { for n in 1 2; do git commit -q -m \"$1\" && return; done; }; c one; c two; c three": (3, 0, 0),
+    "if true; then :; fi; if git commit -q -m one; then echo done; fi": (1, 0, 0),
+    "bash -c 'git commit -m \"in quotes\"; pytest -q'": (1, 0, 1),
+    "bash <<'E'\ngit commit -m one\nE": (1, 0, 0),
+    "eval \"git push\"; (git push); { git push; }": (0, 3, 0),
+    "out=$(git push 2>&1) || echo no; echo `pytest -q | tail -1`": (0, 1, 1),
+    "timeout 60 env X=1 pytest -q | tail -3 &": (0, 0, 1),
+    "git add . \\\n  && git commit -m 'a; git push' # git push": (1, 0, 0),
+    "git commit -m \"$(cat <<'E'\nA subject (one)\n\ngit push\nE\n)\"": (1, 0, 0),
+    "echo 'git commit' \"git push\"; cat > f <<E\npytest -q\ngit push\nE": (0, 0, 0),
+    "grep pytest f; git log --grep commit; echo pytest; ls tests": (0, 0, 0),
+    "git commit --dry-run; pytest --collect-only -q; pytest --version": (0, 0, 0),
+    "case x in a|b) git push;; x) git commit -m one;; esac": None,
+    "[ -f nothing ] && git commit -m one; false || git push; while false; do pytest; done": None,
+    "case $# in 0) x=$((1+(2*3))) y=${x:-$(git push)} ;; esac; a=(1 2); [[ a == a* && 1 ]]; git push": (0, 1, 0),
+}
+
+
+def bounds(text: str) -> list[tuple[int, int]]:
+    return [of_command(text).counts[kind] for kind in ("Commits", "Pushes", "Test runs")]
+
+
+@pytest.mark.parametrize("script", SURE)
+def test_reading_a_script(script):
+    expected, found = SURE[script], bounds(script)
+    if expected is None:
+        assert any(least < most for least, most in found)
+    else:
+        assert found == [(times, times) for times in expected]
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+@pytest.mark.parametrize("script", SURE)
+def test_bash_agrees(script, tmp_path):
+    """The same scripts in a real shell, with programs in place of git and pytest that only write down their names."""
+    for name in ("git", "pytest"):
+        stub = tmp_path / "bin" / name
+        stub.parent.mkdir(exist_ok=True)
+        stub.write_text(f"""#!/bin/sh
+for word in {name} "$@"; do
+  case $word in commit|push|pytest) first=$word; break;; log) exit;; esac
+done
+case " $* " in *" --dry-run "*|*" --collect-only "*|*" --version "*) exit;; esac
+echo "$first" >> "{tmp_path}/log"
+""")
+        stub.chmod(0o755)
+    for name in ("timeout", "seq"):
+        if not shutil.which(name):
+            (tmp_path / "bin" / name).write_text('#!/bin/sh\nshift; exec "$@"\n')
+            (tmp_path / "bin" / name).chmod(0o755)
+    (tmp_path / "work/place").mkdir(parents=True)
+    subprocess.run(["bash", "-c", f"{script}\nwait"], cwd=tmp_path / "work", timeout=20, capture_output=True,
+                   env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path)})
+    ran = Path(tmp_path / "log").read_text().split() if (tmp_path / "log").exists() else []
+    for word, (least, most) in zip(("commit", "push", "pytest"), bounds(script)):
+        assert least <= ran.count(word) <= most, word
+
+
+@pytest.mark.parametrize("command, sure", [
+    ("$PY -W error -m pytest -q", True), ("/x/bin/python3.14 -m unittest", True), ("npx -y vitest run a", True),
+    ("uv run --with pytest --python 3.13 pytest -q", True), ("npm run test:unit", True), ("swift test", True),
+    ("xcodebuild -scheme A test", True), ("go test ./...", True), ("node --test", True), ("make check", True),
+    ("docker exec box pytest -q", False), ("./test-all.sh", False), ("python tests/test_all.py", False),
+    ("./box.sh bash -lc 'cd x && pytest -q'", False)])
+def test_what_runs_tests(command, sure):
+    assert bounds(command)[2] == (int(sure), 1)
+
+
+@pytest.mark.parametrize("command", [
+    "uv pip install pytest", "npm run build", "npm install", "make", "swift build", "python -m venv x", "cat test_a.py",
+    "python -c 'import pytest; print(1)'", "ps | grep 'pytest-of'", "git checkout test", "rm -r tests"])
+def test_what_does_not(command):
+    assert bounds(command)[2] == (0, 0)
+
+
+def test_cut_and_strange_scripts_are_unreadable_at_worst():
+    for script in [*SURE, "f() { f; f; }; f", "eval eval eval eval git push", "((", "$(" * 5000, "case", "`"]:
+        for end in range(0, len(script), 1 if len(script) < 500 else 4999):
+            assert all(least <= most for least, most in bounds(script[:end]))
+
+
+def test_loops_of_unknown_length_and_scripts_nobody_can_read():
+    assert bounds("for f in *.txt; do git commit -m \"$f\"; done")[0] == (0, MANY)
+    assert bounds('for f in "$a" "$b"; do git push; done')[1] == (2, 2)
+    assert bounds("git commit -m 'an open quote") == [(0, MANY)] * 3
+    with pytest.raises(Unreadable):
+        commands("if git push; then")
+
+
+@pytest.mark.parametrize("command, subject", [
+    ("git commit -am 'One line' -m 'More'", "One line"), ("git commit --message='One line'", "One line"),
+    ("git commit -m \"cost \\$5\"", "cost $5"), ("git commit -m \"$words\"", UNKNOWN), ("git commit --amend", UNKNOWN),
+    ("git commit -m \"$(cat <<'E'\nDon't lose `this` and $that\n\nBody\nE\n)\"", "Don't lose `this` and $that"),
+    ("git commit -F - <<E\nFor $that\nE", f"For {UNKNOWN}"), ("git commit -F message.txt", UNKNOWN)])
+def test_subjects(command, subject):
+    assert of_command(command).subjects == [subject]
+
+
+@pytest.mark.parametrize("command, printed, how, expected", [
+    ("git commit -q -m a", "", "", [(1, 1), (0, 0), (0, 0)]),
+    ("git commit -q -m a; git push -q", "nothing to commit, working tree clean", "", [(0, 1), (1, 1), (0, 0)]),
+    ("git push 2>&1 | tail -1", "Everything up-to-date", "", [(0, 0), (0, 1), (0, 0)]),
+    ("git push 2>&1 | tail -4", " ! [rejected]   main -> main (fetch first)", "", [(0, 0), (0, 1), (0, 0)]),
+    ("git commit -m a && git push && pytest", "[main (root-commit) abc1234] a\n1 failed in 0.1s", "failed",
+     [(1, 1), (0, 1), (1, 1)]),
+    ("cd nowhere && pytest -q", "cd: no such file or directory: nowhere", "failed", [(0, 0), (0, 0), (0, 1)]),
+    ("git cherry-pick abc", "[main abc1234] a", "", [(1, 1), (0, 0), (0, 0)]),
+    ("git log", "[main abc1234] a", "", [(0, 0)] * 3), ("cat log", "3 passed", "", [(0, 0)] * 3),
+    ("python -m pytest", "No module named pytest", "", [(0, 0), (0, 0), (0, 1)]),
+    ("pytest -q; git push", "Command running in background", "background", [(0, 0), (0, 1), (1, 1)])])
+def test_what_the_output_says(command, printed, how, expected):
+    done = after(of_command(command), printed, how == "failed", how == "background")
+    assert [done.counts[kind] for kind in ("Commits", "Pushes", "Test runs")] == expected
+
+
+@pytest.mark.parametrize("printed, expected", [
+    ("....\n4 passed in 0.10s", "passed"), ("== 1 failed, 3 passed, 2 warnings in 61.02s (0:01:01) ==", "failed"),
+    ("1 error in 0.2s", "failed"), ("5 passed, 0 failed in 1s", "passed"), ("2 skipped in 0.1s", None),
+    ("1 failed in 0.1s\n1 passed in 0.1s", None), ("It said 4 passed in 0.1s", None), ("ok", None)])
+def test_outcome_that_pytest_states(printed, expected):
+    assert outcome(printed) == expected
