@@ -24,7 +24,7 @@ TARGETS = {"darwin": "darwin-arm64", "linux": "linux-x86_64"}
 UNAMES = {"darwin": ("Darwin", "arm64"), "linux": ("Linux", "x86_64")}
 
 MANAGER = r'''
-import json, os, plistlib, shlex, signal, subprocess, sys, time
+import json, os, plistlib, re, shlex, signal, subprocess, sys, time
 from pathlib import Path
 
 state = Path(os.environ["FAKE_STATE"])
@@ -92,8 +92,11 @@ def launchctl(verb, *rest):
     elif verb != "enable":
         say(64, "unexpected: " + verb)
 
+def expand(text):
+    return re.sub("%(.)", lambda found: "%" if found[1] == "%" else "<specifier>", text)
+
 def unit_words(text, key):
-    return [w.replace("%%", "%") for line in text.splitlines() if line.startswith(key + "=")
+    return [expand(w) for line in text.splitlines() if line.startswith(key + "=")
             for w in shlex.split(line.split("=", 1)[1])]
 
 def systemctl(user, verb, *rest):
@@ -121,7 +124,7 @@ def systemctl(user, verb, *rest):
         text = unit_cache.read_text()
         program, *arguments = unit_words(text, "ExecStart")
         env = {"HOME": os.environ["HOME"], **dict(w.split("=", 1) for w in unit_words(text, "Environment"))}
-        path = [l.split("=", 1)[1].replace("%%", "%") for l in text.splitlines() if l.startswith("StandardOutput=append:")]
+        path = [expand(l.split("=", 1)[1]) for l in text.splitlines() if l.startswith("StandardOutput=append:")]
         launch([program, *(a.replace("$$", "$") for a in arguments)], env, env["HOME"],
                path[0].removeprefix("append:") if path else os.devnull)
     elif verb != "reset-failed":
@@ -311,6 +314,8 @@ class Computer:
         script(self.chronicle / "runtime/chronicle", OLD_PROGRAM)
         (self.chronicle / "runtime/_internal").mkdir()
         (self.chronicle / "runtime/_internal/library").write_text("old library")
+        for name in ("chronicle", "_internal"):
+            os.utime(self.chronicle / "runtime" / name, (0, 0))
         self.command.parent.mkdir(parents=True)
         self.command.symlink_to(self.chronicle / "runtime/chronicle")
         self.hook.symlink_to("chronicle")

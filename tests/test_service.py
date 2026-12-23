@@ -219,8 +219,8 @@ def test_unit_as_another_parser_reads_it(tmp_path, monkeypatch):
     monkeypatch.delenv("CHRONICLE_HOME", raising=False)
     text = service._Systemd.render(["/a b/$x/chronicle", "$y", "daemon"], {"P": 'a"b\\c %d $e'}).decode()
     values = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
-    assert [w.replace("%%", "%") for w in shlex.split(values["ExecStart"])] == ["/a b/$x/chronicle", "$$y", "daemon"]
-    assert [w.replace("%%", "%") for w in shlex.split(values["Environment"])] == ['P=a"b\\c %d $e']
+    assert shlex.split(values["ExecStart"]) == ["/a b/$x/chronicle", "$$y", "daemon"]
+    assert shlex.split(values["Environment"]) == ['P=a"b\\c %%d $e']
     assert values["WorkingDirectory"] == f"{tmp_path}/a b%%c"
     assert values["StandardOutput"] == f"append:{tmp_path}/a b%%c/.chronicle/daemon.log"
 

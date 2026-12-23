@@ -1,4 +1,5 @@
 import fcntl
+import json
 import os
 import subprocess
 
@@ -49,6 +50,16 @@ def test_keeps_every_record(pc):
     result = uninstall(pc)
     assert result.returncode == 0 and program_is_gone(pc) and data_left(pc) and pc.hashes() == before
     assert "chronicle-hook\"" not in pc.settings.read_text() and "Type yes" not in result.stdout
+
+
+def test_takes_its_hooks_along(pc):
+    install(pc, old=False)
+    entry = {"type": "command", "command": str(pc.hook), "args": []}
+    pc.settings.write_text(json.dumps({"model": "x", "hooks": {"SessionStart": [{"hooks": [entry]}], "Stop": [
+        {"hooks": [entry, {"type": "command", "command": "say done"}]}]}}))
+    assert "2 hooks" in uninstall(pc).stdout
+    assert json.loads(pc.settings.read_text()) == {"model": "x", "hooks": {"Stop": [
+        {"hooks": [{"type": "command", "command": "say done"}]}]}}
 
 
 @pytest.mark.parametrize("answers, new, old", [("yes\nyes\n", False, False), ("yes\nno\n", False, True),

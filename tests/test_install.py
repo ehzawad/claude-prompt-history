@@ -194,8 +194,6 @@ def test_upgrade_from_old_version(computers, platform):
 
     # A command of the old version may still run, so its files stay until the next update.
     assert (pc.chronicle / "runtime/_internal/library").exists()
-    os.utime(pc.chronicle / "runtime/_internal", (0, 0))
-    os.utime(pc.chronicle / "runtime/chronicle", (0, 0))
     pc.release("1.0.1")
     ok(pc.run(pc.command, "update"))
     assert not (pc.chronicle / "runtime/_internal").exists() and not (pc.chronicle / "runtime/chronicle").exists()
@@ -222,14 +220,15 @@ def test_upgrade_from_old_foreground_mode(computers):
     assert pc.service_pid() == pc.holder() is not None and pc.hashes() == before
 
 
-def test_daemon_that_no_service_manager_started_is_replaced(computers):
+@pytest.mark.parametrize("options", [[], ["--no-service"]])
+def test_daemon_that_no_service_manager_started_is_replaced(computers, options):
     pc = computers()
     pc.release("1.0.0")
     pc.old_install(service=False)
     stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
     wait_for(lambda: pc.holder() == stray.pid)
-    ok(pc.install())
-    assert stray.wait(5) == 0 and pc.holder() == pc.service_pid() != stray.pid
+    ok(pc.install(*options))
+    assert stray.wait(5) == 0 and (options or pc.holder() == pc.service_pid() != stray.pid)
 
 
 @pytest.mark.parametrize("spoil", ["invalid", "read-only"])

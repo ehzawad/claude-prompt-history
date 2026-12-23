@@ -78,8 +78,7 @@ def install(new: Path, with_service: bool = True) -> None:
         was_running = service.status().loaded
         if had_service or wanted:
             undo.append(lambda: _restore_service(saved, was_running))
-        if had_service:
-            service.stop()
+        service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
         _switch(command_link(), str(paths.runtime_dir() / "current/chronicle"), undo)
         _switch(hook_link(), "chronicle", undo)
@@ -154,10 +153,11 @@ def check_links() -> None:
 def _only_installer() -> Iterator[None]:
     fd = os.open(paths.runtime_dir(), os.O_RDONLY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InstallError("Another installation is running. Try again when it is done.") from None
         yield
-    except BlockingIOError:
-        raise InstallError("Another installation is running. Try again when it is done.") from None
     finally:
         os.close(fd)
 

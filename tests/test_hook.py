@@ -99,10 +99,15 @@ def test_waits_for_nobody(home):
     writer = sqlite3.connect(paths.database(), isolation_level=None)
     writer.execute("BEGIN IMMEDIATE")
     writer.execute("UPDATE sessions SET title = 'later'")
+    assert "Rename a function" in run().stdout
+    writer.close()
+    owner = sqlite3.connect(paths.database(), isolation_level=None)
+    owner.execute("PRAGMA locking_mode = EXCLUSIVE")
+    owner.execute("UPDATE sessions SET title = 'later'")
     started = time.monotonic()
     result = run()
-    assert "Rename a function" in result.stdout and time.monotonic() - started < 5
-    writer.close()
+    assert (result.returncode, result.stdout) == (0, "") and time.monotonic() - started < 3
+    owner.close()
 
 
 def test_closed_output_never_fails():
