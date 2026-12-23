@@ -408,7 +408,8 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
         raise
     except Exception as error:
         outcome = summary.Outcome("failed", message=said(error))
-    with _working():
+    # Two threads that a signal stopped may come here together. What the index misses then is still in the files.
+    with contextlib.suppress(Stopped), _working():
         stored = index(db.get_session, directory.name)
         if outcome.state == "deleted" or stored is None:
             return outcome

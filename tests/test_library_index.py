@@ -386,6 +386,14 @@ def test_a_signal_ends_the_wait_for_the_lock(home):
     assert rows() == []
 
 
+def test_after_a_signal_how_a_summary_went_is_still_known(home, monkeypatch):
+    session = sessions.small(home)
+    library.scan()
+    monkeypatch.setattr(summary, "write", lambda directory, **_: claude_cli.stop() or summary.Outcome("cancelled", calls=1))
+    with locks.work_lock():
+        assert library.summarize(stored(session.id)).calls == 1
+
+
 def test_a_signal_ends_a_scan_between_two_sessions(home, monkeypatch):
     for _ in range(3):
         sessions.small(home)
