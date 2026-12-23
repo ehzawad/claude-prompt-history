@@ -1,0 +1,965 @@
+"use strict";
+// Opens the nodes packed into this page. Text from the session only ever becomes text nodes;
+// the few attributes made from it are ids, checked file names and http(s) links.
+(() => {
+const CHUNK = 100;          // nodes shown at once when a run of work is long
+const CLIP_LINES = 30;
+const CLIP_CHARACTERS = 2500;
+const KEPT_SEGMENTS = 8;
+const PROMPTS = new Set(["typed", "midturn", "command"]);
+const SPEAKERS = {
+  typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
+  peer: "Message from another session", coordinator: "Message to this agent", schedule: "Scheduled prompt",
+  compaction: "Conversation compacted", other: "Message",
+};
+const BRANCHES = {rewound: "rewound", old: "no longer in the transcript", inherited: "copied from its parent"};
+const PROOFS = {
+  verified: "verified: put together again, it matches the recorded hash",
+  mismatch: "mismatch: put together again, it differs from the recorded hash",
+  unresolved: "unresolved: it could not be put together again",
+  "not recorded": "not recorded",
+};
+
+// --- Elements ---
+
+function h(tag, attributes, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes ?? {})) {
+    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
+    else if (value !== null && value !== undefined && value !== false) element.setAttribute(name, value === true ? "" : value);
+  }
+  element.append(...children.flat().filter(child => child !== null && child !== undefined && child !== ""));
+  return element;
+}
+
+const span = (kind, ...children) => h("span", {class: kind}, ...children);
+const many = (count, what) => `${count.toLocaleString("en")} ${what}${count === 1 ? "" : "s"}`;
+const isText = value => typeof value === "string";
+const fileName = name => isText(name) && /^files\/[0-9a-f]{64}\.\w{1,8}$/.test(name) ? name : null;
+
+function short(text, limit) {
+  const line = text.slice(0, limit * 4).replace(/\s+/g, " ").trim();
+  return line.length > limit ? line.slice(0, limit - 1).trimEnd() + "…" : line;
+}
+
+function size(bytes) {
+  if (typeof bytes !== "number") return "";
+  if (bytes < 1000) return `${bytes} bytes`;
+  return bytes < 1e6 ? `${Math.round(bytes / 1000).toLocaleString("en")} kB` : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+
+function duration(ms) {
+  const rest = Math.round(ms / 1000);
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 10000) return `${(ms / 1000).toFixed(1)} s`;
+  if (rest < 60) return `${rest} s`;
+  if (rest < 3600) return `${Math.floor(rest / 60)} min`;
+  return `${Math.floor(rest / 3600)} h ${String(Math.floor(rest % 3600 / 60)).padStart(2, "0")} min`;
+}
+
+const clocks = {
+  short: new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}),
+  full: new Intl.DateTimeFormat(undefined, {dateStyle: "long", timeStyle: "medium"}),
+  second: new Intl.DateTimeFormat(undefined, {timeStyle: "medium"}),
+};
+
+function clock(at, form) {
+  const time = new Date(at ?? NaN);
+  return Number.isNaN(time.getTime()) ? "" : clocks[form].format(time);
+}
+
+// --- The packed data ---
+
+const ready = new Promise(done => addEventListener("DOMContentLoaded", done, {once: true}));
+const cache = new Map();
+let segments = null;        // thread -> its script elements in order
+let index = null;
+
+async function unpack(script) {
+  const packed = script.textContent.trim();
+  const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(packed)
+    : Uint8Array.from(atob(packed), character => character.charCodeAt(0));
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+}
+
+const parse = text => text.split("\n").map(line => JSON.parse(line));
+
+function nodesOf(script) {
+  const nodes = cache.get(script) ?? unpack(script).then(parse);
+  cache.delete(script);
+  cache.set(script, nodes);
+  if (cache.size > KEPT_SEGMENTS) cache.delete(cache.keys().next().value);
+  return nodes;
+}
+
+async function allSegments() {
+  await ready;
+  segments ??= Map.groupBy(document.querySelectorAll("script[data-seg]"), script => script.dataset.thread);
+  return segments;
+}
+
+async function load(thread, from, to) {
+  const nodes = [];
+  const scripts = (await allSegments()).get(thread) ?? [];
+  for (const [number, script] of scripts.entries()) {
+    const first = Number(script.dataset.first);
+    const next = Number(scripts[number + 1]?.dataset.first ?? Infinity);
+    if (first <= to && next > from) nodes.push(...(await nodesOf(script)).slice(Math.max(0, from - first), to - first + 1));
+  }
+  return nodes;
+}
+
+function theIndex() {
+  index ??= ready.then(() => unpack(document.getElementById("index"))).then(text => {
+    const {places, about, directories} = JSON.parse(text);
+    const where = new Map();
+    for (const [thread, lines] of Object.entries(places)) {
+      lines.forEach((line, place) => line.split(" ").forEach(id => where.set(id, {thread, place, node: line.split(" ")[0]})));
+    }
+    return {where, about, directories};
+  });
+  return index;
+}
+
+async function find(id) {
+  const at = (await theIndex()).where.get(id);
+  if (!at) return null;
+  const [node] = await load(at.thread, at.place, at.place);
+  return id === at.node ? node : everyCall(node).find(call => call.id === id);
+}
+
+const everyCall = node => (node.blocks ?? node.calls ?? []).filter(block => block.t === "call")
+  .flatMap(call => [call, ...everyCall({calls: call.calls})]);
+
+// --- Things that open and close ---
+
+const folds = new WeakMap();
+
+// `fill` returns the content each time the element opens; closing it drops the content again.
+function foldable(box, button, fill) {
+  let inside = null, filled = null;
+  const state = {
+    open() {
+      if (inside) return filled;
+      const content = inside = h("div", {class: "inside", "aria-busy": "true"});
+      button.setAttribute("aria-expanded", "true");
+      box.append(inside);
+      filled = Promise.resolve().then(fill).then(
+        parts => content.append(...parts.flat().filter(Boolean)),
+        () => content.append(h("p", {class: "bad"}, "This part of the page is damaged and cannot be shown.")),
+      ).finally(() => content.removeAttribute("aria-busy"));
+      return filled;
+    },
+    close() {
+      inside?.remove();
+      inside = filled = null;
+      button.setAttribute("aria-expanded", "false");
+      if (button.getBoundingClientRect().top < barHeight()) button.scrollIntoView({block: "start"});
+    },
+    get isOpen() { return inside !== null; },
+  };
+  button.setAttribute("aria-expanded", "false");
+  button.addEventListener("click", () => state.isOpen ? state.close() : state.open());
+  folds.set(box, state);
+  return box;
+}
+
+function fold(kind, label, fill) {
+  const button = h("button", {type: "button", class: "opener"}, label);
+  return foldable(h("div", {class: `fold ${kind}`}, button), button, fill);
+}
+
+const barHeight = () => document.getElementById("tools").offsetHeight;
+
+// --- Runs of work ---
+
+// Gives a `work` element its button. The ones in the page have it only as text.
+function work(element) {
+  const button = h("button", {type: "button", class: "opener"}, ...element.childNodes);
+  element.append(button);
+  return foldable(element, button, () => fillWork(element));
+}
+
+function newWork(thread, from, to, kind, ...label) {
+  return work(h("div", {class: `work ${kind}`, "data-thread": thread, "data-from": from, "data-to": to}, ...label));
+}
+
+async function fillWork(element) {
+  const {thread} = element.dataset, from = Number(element.dataset.from);
+  const nodes = await load(thread, from, Number(element.dataset.to));
+  if (element.classList.contains("about")) return [aboutReply(nodes[0])];
+  if (element.classList.contains("notes")) return nodes.map(notice);
+  if (nodes.length <= CHUNK * 1.5) return shown(nodes, thread, from, element.parentElement.matches(".aside"));
+  const parts = [];
+  for (let at = 0; at < nodes.length; at += CHUNK) {
+    const some = nodes.slice(at, at + CHUNK);
+    parts.push(newWork(thread, from + at, from + at + some.length - 1, "part", ...done(some, at + 1, nodes.length)));
+  }
+  return parts;
+}
+
+function done(nodes, first, all) {
+  const states = nodes.flatMap(everyCall).map(stateOf);
+  const times = nodes.map(node => node.at).filter(Boolean);
+  const count = name => states.filter(state => state === name).length;
+  return [
+    span("", `${first}–${first + nodes.length - 1} of ${all.toLocaleString("en")}`),
+    times.length ? span("", `${clock(times[0], "short")} – ${clock(times.at(-1), "short")}`) : null,
+    span("", many(states.length, "tool call")),
+    ...["failed", "denied"].map(name => count(name) ? span("bad", `${count(name)} ${name}`) : null),
+  ].filter(Boolean);
+}
+
+// Notes of Claude Code often come many at a time; such a row of them opens as one.
+// The first message of an `aside` stands under its name already.
+function shown(nodes, thread, from, isAside) {
+  const isNamed = isAside && nodes[0].t === "turn", parts = isNamed ? [turn(nodes[0], false)] : [];
+  for (let at = isNamed ? 1 : 0; at < nodes.length;) {
+    let end = at;
+    while (end < nodes.length && nodes[end].t === "notice" && nodes[end].kind !== "API error") end++;
+    if (end - at < 4) {
+      parts.push(render(nodes[at++]));
+      continue;
+    }
+    const kinds = [...new Set(nodes.slice(at, end).map(kindOf))].join(", ");
+    parts.push(newWork(thread, from + at, from + end - 1, "notes", span("tool", many(end - at, "note")), span("gist", kinds)));
+    at = end;
+  }
+  return parts;
+}
+
+const render = node => ({turn, step, shape}[node.t] ?? notice)(node);
+
+function named(element, node) {
+  element.dataset.id = node.id;
+  element.tabIndex = -1;
+  return element;
+}
+
+const badge = node => BRANCHES[node.branch] ? span("state warn", BRANCHES[node.branch]) : null;
+
+function turn(node, isNamed = true) {
+  return named(h("div", {class: PROMPTS.has(node.origin) ? "message prompt" : "message"},
+    isNamed ? h("p", {class: "label"}, SPEAKERS[node.origin] ?? node.origin, " ", time(node.at), badge(node)) : null, body(node.body, plainText)), node);
+}
+
+const time = (at, form = "short") => at ? h("time", {datetime: at, title: clock(at, "full")}, clock(at, form)) : null;
+const kindOf = node => String(node.kind).replaceAll("_", " ");
+
+function notice(node) {
+  const text = (node.body ?? []).map(part => part.text ?? "").join("\n");
+  const bad = node.kind === "API error";
+  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " "), 200) || filesSaid(node.body)), badge(node)],
+    () => [...body(node.body), foot(node)]), node);
+}
+
+const filesSaid = parts => many((parts ?? []).filter(part => part.file).length, "file");
+
+// --- Steps ---
+
+function step(node) {
+  const button = h("button", {type: "button", class: "when", title: "Model, tokens and prompt of this step"},
+    clock(node.at, "second") || "step");
+  const blocks = node.blocks.map(block => ({
+    text: () => h("div", {class: "text"}, prose(block.text)),
+    note: () => h("div", {class: "text thought"}, prose(block.text)),
+    call: () => callRow(block),
+  })[block.t]?.()).filter(Boolean);
+  if (!blocks.length) {
+    blocks.push(h("p", {class: "quiet"}, node.blocks.length ? "Thinking only; its text is not recorded." : "This request got no answer."));
+  }
+  const element = h("div", {class: "step"}, button, h("div", {class: "blocks"}, badge(node), ...blocks));
+  return named(foldable(element, button, () => [aboutStep(node)]), node);
+}
+
+// The words of a final reply are in the page already; this is the rest of its step.
+function aboutReply(node) {
+  return h("div", {}, node.blocks.map(block => block.t === "note" ? h("div", {class: "text thought"}, prose(block.text))
+    : block.t === "call" ? callRow(block) : null), aboutStep(node));
+}
+
+function aboutStep(node) {
+  const {request, usage} = node;
+  const cached = [["cache_creation_input_tokens", "written to the cache"], ["cache_read_input_tokens", "read from it"]]
+    .filter(([name]) => usage?.[name]).map(([name, what]) => `${usage[name].toLocaleString("en")} ${what}`);
+  const thought = usage?.output_tokens_details?.thinking_tokens;
+  const tokens = usage ? [`${(usage.input_tokens ?? 0).toLocaleString("en")} in`,
+    `${(usage.output_tokens ?? 0).toLocaleString("en")} out${thought ? ` (${thought.toLocaleString("en")} thinking)` : ""}`, ...cached].join(", ") : null;
+  const added = request.added ?? [];
+  return h("div", {class: "panel"},
+    facts([
+      ["Time", clock(node.at, "full")], ["Model", node.model], ["Effort", node.effort], ["Stopped because", node.stop], ["Tokens", tokens],
+      ["Thinking", node.blocks.some(block => block.t === "reasoning") ? "took place; its text is not recorded" : null],
+      ["Prompt", PROOFS[request.status] + (request.why ? ` (${request.why})` : "")],
+      ["System prompt", request.shape ? link(request.shape, "system prompt and tools of this request") : null],
+      ["Left out", request.removed ? `${many(request.removed, "message")} of the request before` : null],
+    ]),
+    request.params ? fold("plain", ["Parameters"], () => [values(request.params)]) : null,
+    added.length ? h("div", {}, h("p", {class: "label"}, request.reset ? "The whole prompt" : "Added to the prompt since the request before"),
+      h("ol", {class: "added"}, added.map(part => h("li", {}, part.ref ? reference(part.ref) : body([part]))))) : null,
+    foot(node));
+}
+
+function facts(rows) {
+  return h("dl", {class: "facts"}, rows.filter(([, value]) => value).map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))));
+}
+
+const link = (id, text) => h("a", {href: `#${encodeURIComponent(id)}`}, text ?? id);
+
+// A link that says what it leads to as soon as that is known.
+function reference(id) {
+  const made = link(id);
+  find(id).then(node => {
+    if (!node) return;
+    const said = {
+      call: () => ["Result of ", toolName(node.tool), ": ", gist(node).join(" ")], step: () => [node.blocks.some(block => block.t === "call")
+        ? "Claude called " + everyCall(node).map(call => toolName(call.tool)).join(", ") : "Claude: " + first(node.blocks)],
+      turn: () => [`${SPEAKERS[node.origin]}: ${first(node.body)}`], notice: () => [`${kindOf(node)}: ${first(node.body)}`],
+    }[node.t];
+    if (said) made.replaceChildren(short(said().join(""), 140));
+  }, () => {});
+  return made;
+}
+
+const first = parts => (parts ?? []).find(part => part.text)?.text ?? filesSaid(parts);
+
+function foot(node, ...said) {
+  const rows = (node.src ?? []).map(([path, row]) => `${path.split("/").slice(-1)[0]}:${row}`);
+  return h("p", {class: "foot"}, said.filter(Boolean).map(text => h("span", {}, text)), rows.length ? h("span", {title: (node.src ?? []).map(place => place.join(":")).join("\n")},
+    "from ", short(rows.join(", "), 90)) : null, copier("Copy link", () => location.href.split("#")[0] + "#" + encodeURIComponent(node.id)));
+}
+
+// --- Tool calls ---
+
+const stateOf = call => call.permission?.denial ? "denied" : call.result?.error ? "failed" : call.result ? "" : "no result";
+const toolName = tool => tool ? tool.replace(/^mcp__.+?__(?=.)/, "") : "call without a name";
+const serverOf = tool => /^mcp__(.+?)__./.exec(tool ?? "")?.[1];
+
+const MAIN_INPUTS = ["command", "file_path", "notebook_path", "pattern", "query", "url", "skill", "message", "to", "prompt",
+  "description", "path", "code", "script", "text", "task_id"];
+let directories = [];
+
+// What a call is about: the description Claude gave and the input that matters most.
+function gist(call) {
+  const input = call.input, flow = call.workflow && document.getElementById(call.workflow);
+  if (flow) return [flow.querySelector("strong").textContent];
+  if (!input || typeof input !== "object") return [short(String(input ?? ""), 200)];
+  const name = MAIN_INPUTS.find(name => isText(input[name]) && input[name]);
+  let value = name ? input[name] : Object.entries(input).map(([name, value]) => `${name}: ${isText(value) ? value : JSON.stringify(value)}`).join(", ");
+  const home = directories.find(directory => value.startsWith(directory + "/"));
+  if (home && /path$/.test(name)) value = value.slice(home.length + 1);
+  const said = isText(input.description) && name !== "description" ? short(input.description, 160) : "";
+  return [said, short(value, 240)].filter(Boolean);
+}
+
+function callRow(call) {
+  const state = stateOf(call), [said, value] = gist(call).length > 1 ? gist(call) : ["", gist(call)[0] ?? ""];
+  const row = fold("call", [
+    span("tool", toolName(call.tool), serverOf(call.tool) ? h("small", {}, ` ${serverOf(call.tool)}`) : null), span("gist", said ? h("bdi", {}, said) : null, said && value ? " " : null, h("bdi", {class: "value"}, value)),
+    document.getElementById(call.agent ?? call.workflow ?? "")?.querySelector(".state").cloneNode(true),
+    state ? span(state === "no result" ? "state warn" : "state bad", state) : null,
+    call.ms >= 1000 ? span("took", duration(call.ms)) : null,
+  ], () => callDetails(call));
+  if (state === "failed" || state === "denied") {
+    row.append(h("p", {class: "why"}, short(first(call.result?.body), 200)));
+  }
+  return named(row, call);
+}
+
+async function callDetails(call) {
+  const {about} = await theIndex();
+  const permission = call.permission && Object.entries(call.permission).map(([name, value]) => name === "decision" ? value : `${name}: ${value}`).join(", ");
+  return [
+    input(call.tool, call.input),
+    call.wire ? fold("plain", ["The input as Claude wrote it, before Claude Code changed it"], () => [values(call.wire)]) : null,
+    call.calls?.length ? h("div", {class: "nested"}, h("p", {class: "label"}, "Calls its code made"), call.calls.map(callRow)) : null,
+    call.agent ? card(call.agent, about) : null,
+    call.workflow ? card(call.workflow, about) : null,
+    h("p", {class: "label"}, "Result"),
+    ...result(call),
+    foot({id: call.id, src: call.result?.src}, call.ms === null ? "time taken not recorded" : `took ${duration(call.ms)}`,
+      `permission: ${permission || "not recorded"}`, call.tool?.startsWith("mcp__") ? call.tool : null),
+  ];
+}
+
+function result(call) {
+  if (!call.result) return [h("p", {class: "quiet"}, "No result was recorded.")];
+  const {saved} = call.result;
+  const parts = body(call.result.body, call.agent ? undefined : block);
+  if (call.result.error) parts.forEach(part => part.classList.add("failed"));
+  if (!parts.length) parts.push(h("p", {class: "quiet"}, "The result is empty."));
+  if (!saved) return parts;
+  const name = ["The whole output", saved.bytes ? `, ${size(saved.bytes)}` : "", saved.complete ? "" : ", not complete"];
+  if (fileName(saved.file)) parts.push(h("p", {}, h("a", {href: saved.file}, name.join(""))));
+  else if (saved.file) parts.push(fold("plain", name, async () => body((await find(saved.file))?.body)));
+  else parts.push(h("p", {class: "quiet"}, `The whole output${saved.bytes ? ` (${size(saved.bytes)})` : ""} went to a file that was not kept.`));
+  return parts;
+}
+
+function input(tool, given) {
+  if (!given || typeof given !== "object") return block(String(given ?? ""));
+  const edits = Array.isArray(given.edits) ? given.edits : [given];
+  if (!/Edit$/.test(tool ?? "") || !edits.every(edit => isText(edit?.old_string) && isText(edit?.new_string))) return values(given);
+  const rest = Object.fromEntries(Object.entries(given).filter(([name]) => !["old_string", "new_string", "edits"].includes(name)));
+  return h("div", {}, values(rest), edits.map(edit => difference(edit.old_string, edit.new_string)));
+}
+
+// An object with its strings readable: short ones beside their name, long ones below it.
+function values(given) {
+  if (Array.isArray(given) || typeof given !== "object") return block(isText(given) ? given : JSON.stringify(given, null, 2));
+  return h("dl", {class: "values"}, Object.entries(given).map(([name, value]) => {
+    const text = isText(value) ? value : JSON.stringify(value, null, 2);
+    const small = name !== "command" && text.length <= 120 && !text.includes("\n");
+    return h("div", {class: small ? "small" : ""}, h("dt", {}, name), h("dd", {}, small ? h("bdi", {}, text) : block(text)));
+  }));
+}
+
+function difference(before, after) {
+  const [old, now] = [before.split("\n"), after.split("\n")];
+  let start = 0, end = 0;
+  while (start < Math.min(old.length, now.length) && old[start] === now[start]) start++;
+  while (end < Math.min(old.length, now.length) - start && old.at(-1 - end) === now.at(-1 - end)) end++;
+  const lines = (tag, some) => some.map(line => h(tag, {}, line + "\n"));
+  return h("pre", {class: "difference"}, lines("span", old.slice(0, start)), lines("del", old.slice(start, old.length - end)),
+    lines("ins", now.slice(start, now.length - end)), lines("span", end ? old.slice(-end) : []));
+}
+
+// --- Bodies ---
+
+function body(parts, show = plainText) {
+  return (parts ?? []).map(part => {
+    if (isText(part.text)) return show(part.text);
+    const name = fileName(part.file);
+    if (!name) return null;
+    if (String(part.media).startsWith("image/")) return h("a", {href: name}, h("img", {src: name, alt: "Image, opens on its own", loading: "lazy"}));
+    return h("p", {}, h("a", {href: name}, `${part.media} file, ${size(part.bytes)}`));
+  }).filter(Boolean);
+}
+
+const plainText = text => clipped(text, "text");
+const block = text => clipped(text, "block");
+
+// Long text shows its start and a button for the rest.
+function clipped(text, kind) {
+  let end = -1;
+  for (let lines = 0; lines < CLIP_LINES && (end = text.indexOf("\n", end + 1)) >= 0;) lines++;
+  if (end < 0 || end > CLIP_CHARACTERS) end = CLIP_CHARACTERS;
+  const content = h("pre", {}, text.length > end * 1.2 ? text.slice(0, end) : text);
+  const box = h("div", {class: kind}, content, copier("Copy", () => text));
+  if (text.length > end * 1.2) {
+    const more = h("button", {type: "button", class: "more", onclick: () => { content.textContent = text; more.remove(); }},
+      `Show all ${many(text.split("\n").length, "line")}, ${size(text.length)}`);
+    box.append(more);
+  }
+  return box;
+}
+
+function copier(label, text) {
+  const button = h("button", {type: "button", class: "copy", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(text());
+    } catch {
+      const area = h("textarea", {"aria-hidden": "true", class: "away"});
+      area.value = text();
+      document.body.append(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+      button.focus();
+    }
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = label; }, 1500);
+  }}, label);
+  return button;
+}
+
+// --- Agents and workflows ---
+
+// The card from the list of agents, shown where the agent was started.
+function card(id, about) {
+  const entry = document.getElementById(id);
+  if (!entry) return null;
+  const own = entry.querySelector(":scope > .work");
+  const copy = entry.querySelector(".card").cloneNode(true);
+  copy.querySelector(".started")?.remove();
+  return h("div", {class: "agent"}, copy,
+    own ? newWork(own.dataset.thread, own.dataset.from, own.dataset.to, "", ...[...own.querySelector(".opener").childNodes].map(node => node.cloneNode(true))) : null,
+    aboutAgent(id, about[id] ?? {}), entry.querySelector(":scope .agents") ? h("p", {}, link(id, "Its agents")) : null);
+}
+
+function aboutAgent(id, about) {
+  const runs = about.runs ?? [];
+  const reports = runs.filter(run => run.report?.length);
+  const parts = [reports.length ? fold("plain", [runs.length > 1 ? "What each run returned" : "What it returned"], () => reports.flatMap((run, number) => [
+    runs.length > 1 ? h("p", {class: "label"}, `Run ${runs.indexOf(run) + 1}: ${run.outcome} `, time(run.ended)) : null,
+    ...body(run.report, text => h("div", {class: "text"}, prose(text))),
+  ])) : null];
+  if (id.startsWith("w-")) {
+    parts.push(about.result ? fold("plain", ["What it returned"], () => [isText(about.result) ? plainText(about.result) : values(about.result)]) : null);
+    const said = {summary: about.summary, error: about.error, phases: about.phases, arguments: about.arguments, logs: about.logs,
+      tokens: about.tokens, tool_calls: about.tool_calls};
+    const kept = Object.fromEntries(Object.entries(said).filter(([, value]) => Array.isArray(value) ? value.length : value));
+    if (Object.keys(kept).length || about.script) {
+      parts.push(fold("plain", ["Phases, input and log"], () => [values(kept), about.script ? h("p", {}, link(about.script, "Its script")) : null]));
+    }
+  }
+  return h("div", {class: "returned"}, parts);
+}
+
+function shape(node) {
+  const system = (Array.isArray(node.system) ? node.system : [node.system]).map(part => isText(part) ? part : part?.text ?? JSON.stringify(part));
+  const tools = Array.isArray(node.tools) ? node.tools : [];
+  const words = system.reduce((sum, text) => sum + (text?.length ?? 0), 0);
+  return named(fold("note", [span("tool", `System prompt, ${size(words)}`), span("gist", `${many(tools.length, "tool")}: ${tools.map(tool => tool?.name).join(", ")}`)], () => [
+    ...system.filter(Boolean).map(plainText),
+    h("p", {class: "label"}, many(tools.length, "tool")),
+    ...tools.map(tool => fold("plain", [span("tool", tool?.name ?? "tool"), span("gist", short(String(tool?.description ?? ""), 160))], () => [values(tool)])),
+  ]), node);
+}
+
+// --- Markdown ---
+
+const INLINE = /(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|https?:\/\/[^\s<>"'`()\[\]]+[^\s<>"'`()\[\].,;:!?]|(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])/g;
+
+const sign = text => span("sign", text);
+const outside = (url, ...children) => h("a", {href: url, rel: "noreferrer noopener", target: "_blank"}, ...children);
+
+// Styles Markdown in place: every character stays in the text, and only the marks are hidden.
+function prose(text) {
+  const parts = document.createDocumentFragment();
+  const lines = text.split("\n").map((line, number, all) => number < all.length - 1 ? line + "\n" : line);
+  for (let at = 0; at < lines.length;) {
+    const line = lines[at], fence = /^\s*(`{3,}|~{3,})[\w+#.-]{0,20}\s*$/.exec(line);
+    if (fence) {
+      let end = at + 1;
+      while (end < lines.length && lines[end].trim() !== fence[1]) end++;
+      parts.append(h("div", {class: "code"}, sign(line), h("code", {}, lines.slice(at + 1, end).join("")), end < lines.length ? sign(lines[end]) : null));
+      at = end + 1;
+    } else if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s|:-]+\|\s*$/.test(lines[at + 1] ?? "")) {
+      let end = at + 2;
+      while (end < lines.length && /^\s*\|.*\|\s*$/.test(lines[end])) end++;
+      parts.append(table(lines.slice(at, end)));
+      at = end;
+    } else {
+      parts.append(proseLine(line));
+      at++;
+    }
+  }
+  return parts;
+}
+
+function proseLine(line) {
+  if (!line.trim()) return h("div", {class: "gap"}, line);
+  const heading = /^#{1,6} +/.exec(line);
+  if (heading) return h("div", {class: "heading", role: "heading", "aria-level": Math.min(6, heading[0].trim().length + 4)}, sign(heading[0]), ...inline(line.slice(heading[0].length)));
+  if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) return h("div", {class: "rule"}, sign(line));
+  const quote = /^\s*> ?/.exec(line);
+  if (quote) return h("div", {class: "quote"}, sign(quote[0]), ...inline(line.slice(quote[0].length)));
+  const item = /^(\s*)([-*+]|\d{1,4}[.)]) +/.exec(line);
+  if (item) {
+    const made = h("div", {class: /\d/.test(item[2]) ? "item numbered" : "item"}, sign(item[1]), span("point", item[0].slice(item[1].length)), ...inline(line.slice(item[0].length)));
+    made.style.marginLeft = `${Math.min(item[1].replaceAll("\t", "    ").length, 12) * .6}em`;
+    return made;
+  }
+  return h("div", {}, ...inline(line));
+}
+
+function table(lines) {
+  const row = (line, cell) => {
+    const cells = line.split(/(?<!\\)\|/);
+    return h("tr", {}, cells.slice(1, -1).map((text, number) => h(cell, {}, sign(number ? "|" : cells[0] + "|"), ...inline(text),
+      number === cells.length - 3 ? sign("|" + cells.at(-1)) : null)));
+  };
+  return h("div", {class: "wide"}, h("table", {}, h("thead", {}, row(lines[0], "th")),
+    h("tbody", {}, h("tr", {class: "sign"}, h("td", {}, lines[1])), lines.slice(2).map(line => row(line, "td")))));
+}
+
+function inline(text) {
+  if (text.length > 5000) return [text];
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(INLINE)) {
+    const [whole, ticks, code, bold, label, url, slanted] = match;
+    parts.push(text.slice(last, match.index));
+    if (ticks) parts.push(sign(ticks), h("code", {}, code), sign(ticks));
+    else if (bold) parts.push(sign("**"), h("strong", {}, ...inline(bold)), sign("**"));
+    else if (label) parts.push(sign("["), outside(url, label), sign("]"), span("url", `(${url})`));
+    else if (slanted) parts.push(sign("*"), h("em", {}, slanted), sign("*"));
+    else parts.push(outside(whole, whole));
+    last = match.index + whole.length;
+  }
+  parts.push(text.slice(last));
+  return parts.filter(Boolean);
+}
+
+// --- Going to a place ---
+
+function idIn(hash) {
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return hash.slice(1);
+  }
+}
+
+const covers = ({dataset}, at) => dataset.thread === at.thread && Number(dataset.from) <= at.place && at.place <= Number(dataset.to);
+const inside = (element, id) => element.querySelector(`[data-id="${CSS.escape(id)}"]`);
+
+async function unfold(id) {
+  const at = (await theIndex()).where.get(id);
+  let area = at && works.find(one => covers(one, at)), found = null;
+  while (area && !found) {
+    openAround(area);
+    await folds.get(area).open();
+    found = inside(area, id);
+    const holder = found ? null : inside(area, at.node);
+    // A call that code made is inside the call that ran the code.
+    for (const row of holder ? holder.querySelectorAll(".call") : []) {
+      await folds.get(row).open();
+      if ((found = inside(row, id))) break;
+      folds.get(row).close();
+    }
+    area = [...area.querySelectorAll(".work")].find(one => covers(one, at));
+  }
+  return found;
+}
+
+function openAround(element) {
+  for (let outer = element.closest("details"); outer; outer = outer.parentElement.closest("details")) outer.open = true;
+}
+
+// Shows the node, call, agent or section with this id; `seek` is what was searched for and where it was found.
+async function reveal(id, seek) {
+  const target = document.getElementById(id) ?? await unfold(id);
+  if (!target) return say(`Nothing on this page has the id ${id}.`);
+  openAround(target);
+  if (target.matches(".fold")) await folds.get(target).open();
+  if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();
+  if (seek && seek.part) {
+    const hidden = target.matches(".step") ? target : target.querySelector(":scope > .work, :scope > .returned .fold");
+    if (hidden) await folds.get(hidden)?.open();
+  }
+  document.querySelectorAll(".here").forEach(one => one.classList.remove("here"));
+  target.classList.add("here");
+  target.focus({preventScroll: true});
+  const range = seek?.pattern ? await highlight(target, seek.pattern) : null;
+  scrollTo(range ?? target, Boolean(range));
+  // Images and closed parts above may still change the place.
+  requestAnimationFrame(() => scrollTo(range ?? target, Boolean(range)));
+}
+
+function scrollTo(place, centered) {
+  const box = place.getBoundingClientRect(), bar = barHeight();
+  const room = innerHeight - bar;
+  window.scrollBy({top: box.top - bar - (centered ? room / 3 : 12), behavior: "instant"});
+}
+
+async function highlight(element, pattern) {
+  let ranges = matches(element, pattern);
+  if (!ranges.length) {
+    for (const more of element.querySelectorAll(".more")) more.click();
+    for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
+    ranges = matches(element, pattern);
+  }
+  if (globalThis.Highlight) CSS.highlights.set("found", new Highlight(...ranges));
+  return ranges[0];
+}
+
+function matches(element, pattern) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), places = [];
+  let text = "";
+  while (walker.nextNode()) {
+    places.push([text.length, walker.currentNode]);
+    text += walker.currentNode.data;
+  }
+  const at = position => {
+    let low = 0, high = places.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (places[middle][0] <= position) low = middle; else high = middle - 1;
+    }
+    return [places[low][1], position - places[low][0]];
+  };
+  const ranges = [];
+  pattern.lastIndex = 0;
+  for (const match of text.matchAll(pattern)) {
+    const range = new Range();
+    range.setStart(...at(match.index));
+    const [node, offset] = at(match.index + match[0].length - 1);
+    range.setEnd(node, offset + 1);
+    if (range.getClientRects().length) ranges.push(range);
+    if (ranges.length === 500) break;
+  }
+  return ranges;
+}
+
+// --- Search ---
+
+const KINDS = {prompt: "Prompts", reply: "Replies", call: "Tool calls", error: "Errors", agent: "Agents"};
+const chosen = new Set();
+let search = null, hits = [], listed = 100, current = -1;
+const tools = {};
+
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+
+function patterns(query) {
+  const words = query.trim().split(/\s+/);
+  // The second one looks at packed lines, where line breaks and quotes are escaped.
+  return {pattern: new RegExp(words.map(escaped).join("\\s+"), "giu"),
+    raw: new RegExp(words.map(word => escaped(JSON.stringify(word).slice(1, -1))).join("(?:\\s|\\\\[nrt])+"), "iu")};
+}
+
+function* leaves(value) {
+  if (isText(value)) yield value;
+  else if (typeof value === "number") yield String(value);
+  else if (value && typeof value === "object") for (const item of Object.values(value)) yield* leaves(item);
+}
+
+// Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened].
+function* spoken(node) {
+  const texts = parts => (parts ?? []).filter(part => isText(part.text)).map(part => part.text);
+  if (node.t === "turn") yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
+  else if (node.t === "notice") yield [node.id, node.kind === "API error" ? ["error"] : ["note"], [...texts(node.body), kindOf(node)]];
+  else if (node.t === "shape") yield [node.id, ["system prompt"], [...leaves(node.system), ...leaves(node.tools)]];
+  else if (node.t === "step") {
+    yield [node.id, ["reply"], texts(node.blocks.filter(block => block.t === "text"))];
+    yield [node.id, ["thinking"], texts(node.blocks.filter(block => block.t === "note")), "note"];
+    for (const call of everyCall(node)) {
+      const isBad = ["failed", "denied"].includes(stateOf(call)), about = gist(call).join(" ");
+      yield [call.id, isBad ? ["call", "error"] : ["call"],
+        [isBad ? `${short(about, 80)} → ${first(call.result?.body)}` : about, call.tool ?? "", ...leaves(call.input), ...leaves(call.wire), ...texts(call.result?.body)], null, call];
+    }
+    yield [node.id, ["request"], [...texts(node.request.added), node.request.why ?? ""], "request"];
+  }
+}
+
+async function* hitsIn(script, query) {
+  const text = await unpack(script);
+  if (query && !query.raw.test(text)) return;
+  for (const line of text.split("\n")) {
+    if (query && !query.raw.test(line)) continue;
+    const node = JSON.parse(line);
+    for (const [id, kinds, texts, part, call] of spoken(node)) {
+      const hit = match(texts, kinds, query);
+      if (hit) yield {...hit, id, kinds, part, at: node.at, thread: script.dataset.thread, name: call ? toolName(call.tool) : null};
+    }
+  }
+}
+
+function match(texts, kinds, query) {
+  if (chosen.size && !kinds.some(kind => chosen.has(kind))) return null;
+  if (!query) return texts.some(text => text.trim()) ? {text: texts.find(text => text.trim()), from: 0, to: 0} : null;
+  for (const text of texts) {
+    query.pattern.lastIndex = 0;
+    const found = query.pattern.exec(text);
+    if (found) return {text, from: found.index, to: found.index + found[0].length};
+  }
+  return null;
+}
+
+async function agentHits(query) {
+  const {about} = await theIndex();
+  return [...document.querySelectorAll("#agents li[id]")].flatMap(entry => {
+    const card = entry.querySelector(".card"), {runs, result, summary} = about[entry.id] ?? {};
+    const reports = (runs ?? []).flatMap(run => (run.report ?? []).map(part => part.text ?? ""));
+    const kinds = card.querySelector(".state.bad") ? ["agent", "error"] : ["agent"];
+    const own = match([[...card.children].slice(0, 3).map(part => part.textContent).join(" ")], kinds, query);
+    const hit = own ?? match([...reports, summary ?? "", ...leaves(result)], kinds, query);
+    return hit ? [{...hit, id: entry.id, kinds, part: own ? null : "report", at: null, thread: entry.id}] : [];
+  });
+}
+
+// Reads the segments one after the other, with the next few already being unpacked by the browser.
+async function runSearch() {
+  search?.stop();
+  const typed = tools.query.value.trim(), query = typed ? patterns(typed) : null;
+  hits = [];
+  current = -1;
+  CSS.highlights?.clear();
+  if (!query && !chosen.size) return closeSearch();
+  const run = search = {stopped: false, stop() { this.stopped = true; }, pattern: query?.pattern};
+  document.body.classList.add("finding");
+  tools.found.hidden = false;
+  tools.cancel.hidden = tools.progress.hidden = false;
+  tools.list.replaceChildren();
+  tools.more.hidden = true;
+  listed = 100;
+  say("Searching…");
+  const scripts = [...(await allSegments()).values()].flat();
+  tools.progress.max = scripts.length;
+  for (const [number, script] of scripts.entries()) {
+    if (run.stopped) break;
+    tools.progress.value = number;
+    try {
+      for await (const hit of hitsIn(script, query)) hits.push(hit);
+    } catch {
+      run.damaged = true;
+    }
+    showHits();
+  }
+  if (!run.stopped) hits.push(...await agentHits(query));
+  if (run !== search) return;
+  showHits();
+  tools.cancel.hidden = tools.progress.hidden = true;
+  tellCount(run);
+}
+
+function tellCount(run) {
+  const count = hits.length ? many(hits.length, "result") : "Nothing found";
+  say(count + (run.stopped ? " so far; the search was stopped" : "") + (run.damaged ? "; a damaged part was left out" : ""));
+  tools.steps.hidden = !hits.length;
+}
+
+function showHits(limit) {
+  listed = limit ?? listed;
+  const from = tools.list.childElementCount;
+  tools.list.append(...hits.slice(from, listed).map((hit, number) => h("li", {}, hitLink(hit, from + number))));
+  tools.more.hidden = hits.length <= listed;
+  tools.more.textContent = `Show more, ${(hits.length - listed).toLocaleString("en")} left`;
+}
+
+function hitLink(hit, number) {
+  const start = Math.max(0, hit.from - 50), end = hit.to + 130;
+  const near = (from, to) => hit.text.slice(from, to).replace(/\s+/g, " ");
+  const entry = hit.thread !== "main" && !hit.kinds.includes("agent") ? document.getElementById(hit.thread) : null;
+  return h("a", {href: `#${encodeURIComponent(hit.id)}`, onclick: event => { event.preventDefault(); goTo(number); }},
+    h("span", {class: "about"}, span(hit.kinds.includes("error") ? "tool bad" : "tool", hit.name ?? hit.kinds[0]), " ",
+      entry ? entry.querySelector("strong").textContent + " " : "", hit.at ? time(hit.at) : null),
+    h("bdi", {}, start ? "…" : "", near(start, hit.from), hit.to > hit.from ? h("mark", {}, near(hit.from, hit.to)) : null, near(hit.to, end), end < hit.text.length ? "…" : ""));
+}
+
+async function goTo(number) {
+  if (!hits[number]) return;
+  current = number;
+  if (tools.list.childElementCount <= number) showHits(number + 100);
+  tools.list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  const link = tools.list.children[number].firstChild;
+  link.setAttribute("aria-current", "true");
+  if (narrow.matches) tools.found.hidden = true;
+  else link.scrollIntoView({block: "nearest"});
+  say(`Result ${number + 1} of ${hits.length.toLocaleString("en")}`);
+  const hit = hits[number];
+  history.pushState(null, "", `#${encodeURIComponent(hit.id)}`);
+  await reveal(hit.id, {pattern: search.pattern, part: hit.part});
+}
+
+function closeSearch() {
+  search?.stop();
+  search = null;
+  hits = [];
+  tools.query.value = "";
+  chosen.clear();
+  tools.kinds.querySelectorAll("button").forEach(button => button.setAttribute("aria-pressed", "false"));
+  document.body.classList.remove("finding");
+  tools.found.hidden = tools.cancel.hidden = tools.progress.hidden = tools.steps.hidden = true;
+  CSS.highlights?.clear();
+  say("");
+}
+
+const say = text => { tools.said.textContent = text; };
+
+// --- The bar ---
+
+const narrow = matchMedia("(max-width: 68rem)");
+const works = [];
+
+function buildBar() {
+  tools.query = h("input", {type: "search", placeholder: "Search this session", "aria-label": "Search this session", autocomplete: "off", spellcheck: "false"});
+  tools.kinds = h("div", {class: "kinds", role: "group", "aria-label": "List only"}, span("label", "List"), Object.entries(KINDS).map(([kind, name]) =>
+    h("button", {type: "button", "aria-pressed": "false", onclick: event => {
+      chosen.has(kind) ? chosen.delete(kind) : chosen.add(kind);
+      event.currentTarget.setAttribute("aria-pressed", chosen.has(kind));
+      runSearch();
+    }}, name)));
+  tools.said = h("span", {role: "status"});
+  tools.progress = h("progress", {hidden: true, "aria-label": "Search progress"});
+  tools.cancel = h("button", {type: "button", hidden: true, onclick: () => search?.stop()}, "Stop");
+  tools.steps = h("span", {class: "steps", hidden: true},
+    h("button", {type: "button", "aria-label": "Previous result", onclick: () => goTo(current - 1)}, "↑"),
+    h("button", {type: "button", "aria-label": "Next result", onclick: () => goTo(current + 1)}, "↓"),
+    h("button", {type: "button", class: "list", onclick: () => { tools.found.hidden = !tools.found.hidden; }}, "Results"),
+    h("button", {type: "button", onclick: closeSearch}, "Close"));
+  tools.all = h("button", {type: "button", class: "all", onclick: toggleAll}, "Open all steps");
+  tools.list = h("ol");
+  tools.found = document.getElementById("found");
+  tools.more = h("button", {type: "button", class: "more", hidden: true, onclick: () => showHits(listed + 200)});
+  tools.found.append(tools.list, tools.more);
+  const bar = document.getElementById("tools");
+  bar.append(h("form", {onsubmit: event => { event.preventDefault(); runSearch(); }}, tools.query, h("button", {}, "Search")), tools.kinds,
+    h("div", {class: "answer"}, tools.progress, tools.said, tools.cancel, tools.steps), tools.all);
+  bar.hidden = false;
+}
+
+async function toggleAll() {
+  const runs = works.filter(one => one.closest("#conversation") && !one.classList.contains("about"));
+  const opening = tools.all.textContent.startsWith("Open");
+  tools.all.textContent = opening ? "Close all" : "Open all steps";
+  for (const run of runs) opening ? await folds.get(run).open() : folds.get(run).close();
+}
+
+function keyboard() {
+  const box = h("input", {type: "checkbox", checked: true});
+  document.querySelector("nav").append(h("p", {class: "keys"}, h("label", {}, box, " Keys: "), h("kbd", {}, "/"), " search, ", h("kbd", {}, "j"), " ", h("kbd", {}, "k"),
+    " next and previous prompt, ", h("kbd", {}, "Esc"), " close the search"));
+  addEventListener("keydown", event => {
+    if (event.key === "Escape" && search) return closeSearch();
+    if (!box.checked || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, textarea")) return;
+    if (event.key === "/") {
+      event.preventDefault();
+      tools.query.focus();
+    } else if (event.key === "j" || event.key === "k") nextPrompt(event.key === "j" ? 1 : -1);
+  });
+}
+
+function nextPrompt(direction) {
+  const prompts = [...document.querySelectorAll("#conversation > .prompt")], line = barHeight() + 14;
+  const tops = prompts.map(prompt => prompt.getBoundingClientRect().top);
+  const next = direction > 0 ? tops.findIndex(top => top > line) : tops.findLastIndex(top => top < line - 4);
+  if (next < 0) return;
+  prompts[next].focus({preventScroll: true});
+  scrollTo(prompts[next]);
+}
+
+// --- Start ---
+
+function start() {
+  if (!globalThis.DecompressionStream || !Map.groupBy) {
+    document.getElementById("found").replaceChildren("This browser is too old to open the steps on this page.");
+    document.getElementById("found").hidden = false;
+    return;
+  }
+  for (const at of document.querySelectorAll("time")) {
+    at.textContent = clock(at.dateTime, "full" in at.dataset ? "full" : "short");
+    at.title = clock(at.dateTime, "full");
+  }
+  buildBar();
+  keyboard();
+  for (const text of document.querySelectorAll(".prose")) text.replaceChildren(prose(text.textContent));
+  for (const text of document.querySelectorAll(".said > .text")) {
+    if (text.offsetHeight < 420) continue;
+    text.classList.add("tall");
+    const more = h("button", {type: "button", class: "more", onclick: () => { text.classList.remove("tall"); more.remove(); }}, "Show all of this prompt");
+    text.after(more);
+  }
+  for (const element of document.querySelectorAll(".work")) works.push(work(element));
+  if (narrow.matches) document.querySelector("nav > details").open = false;
+  document.querySelectorAll("#agents li[id]").forEach(entry => {
+    theIndex().then(({about}) => {
+      const card = entry.querySelector(".card"), said = about[entry.id] ?? {};
+      card.querySelector(".notes").append(startedBy(said));
+      (entry.querySelector(":scope > .work") ?? card).after(aboutAgent(entry.id, said));
+    });
+  });
+  theIndex().then(known => { directories = known.directories; });
+  const follow = () => location.hash.length > 1 && reveal(idIn(location.hash));
+  addEventListener("hashchange", follow);
+  follow();
+}
+
+function startedBy(about) {
+  const [call] = about.calls ?? [about.call];
+  return span("started", call ? link(call, "where it was started") : "the call that started it was not found");
+}
+
+start();
+})();

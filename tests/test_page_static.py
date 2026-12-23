@@ -1,0 +1,314 @@
+"""detail.html as a file: what stands in it without scripts, and the data packed into it."""
+import base64
+import gzip
+import hashlib
+import json
+import re
+from html.parser import HTMLParser
+
+import pytest
+
+from chronicle import facts, page
+from chronicle.model import every_call
+from tests.support import sessions
+from tests.support.models import derive, of
+from tests.support.sessions import MODEL, PDF, call, image
+
+RECORD = "ab" * 32
+HOSTILE = '</script></title><img src=x onerror="alert(1)">\'"><svg/onload=alert(2)><!-- '
+TAGS = set("""html head meta title style body a div form nav details summary small ol ul li section main header h1 h2 h3
+    h4 p noscript article span time dl dt dd table thead tbody tr th td code br strong img script""".split())
+
+
+class Static(HTMLParser):
+    """The page without its scripts."""
+
+    def __init__(self, text: str):
+        super().__init__(convert_charrefs=True)
+        self.tags: list[tuple[str, dict]] = []
+        self.pieces: list[str] = []
+        self.inside: list[str] = []
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+        self.inside.append(tag)
+
+    def handle_endtag(self, tag):
+        self.inside.append("")
+
+    def handle_data(self, data):
+        if not self.inside or self.inside[-1] not in ("script", "style"):
+            self.pieces.append(data)
+
+    @property
+    def text(self) -> str:
+        return "".join(self.pieces)
+
+    def all(self, tag: str, kind: str | None = None) -> list[dict]:
+        return [attrs for name, attrs in self.tags
+                if name == tag and (kind is None or kind in (attrs.get("class") or "").split())]
+
+
+@pytest.fixture
+def home(tmp_path):
+    return sessions.Home(tmp_path)
+
+
+@pytest.fixture
+def out(tmp_path):
+    return tmp_path / "out"
+
+
+def render(session, out) -> str:
+    page.write(session, facts.compute(session), RECORD, out / "detail.html")
+    return (out / "detail.html").read_text("utf-8")
+
+
+def packed(text: str) -> list[tuple[dict, list[dict]]]:
+    """(attributes, nodes) of each segment."""
+    found = []
+    for attributes, data in re.findall(r'<script type="application/x-chronicle"([^>]*)>([^<]*)</script>', text):
+        lines = gzip.decompress(base64.b64decode(data, validate=True)).split(b"\n")
+        found.append((dict(re.findall(r'data-(\w+)="([^"]*)"', attributes)), [json.loads(line) for line in lines]))
+    return found
+
+
+def index(text: str) -> dict:
+    data = re.search(r'<script type="application/gzip" id="index">([^<]*)</script>', text)[1]
+    return json.loads(gzip.decompress(base64.b64decode(data, validate=True)))
+
+
+# --- The head ---
+
+def test_policy_comes_first_and_allows_only_this_style_and_script(home, out):
+    sessions.small(home)
+    text = render(derive(home, out), out)
+    policy = re.search(r"<meta [^>]*>", text)[0]
+    assert policy.startswith('<meta http-equiv="Content-Security-Policy"')
+    assert "default-src 'none'" in policy and "base-uri 'none'" in policy and "form-action 'none'" in policy
+    for tag, name in (("script", "script-src"), ("style", "style-src")):
+        content = re.search(rf"<{tag}>(.*?)</{tag}>", text, re.S)[1]
+        assert f"{name} 'sha256-{base64.b64encode(hashlib.sha256(content.encode()).digest()).decode()}'" in policy
+    assert "http" not in policy.replace("http-equiv", "")
+
+
+def test_a_page_is_current_only_for_its_record_and_its_version(home, out, monkeypatch):
+    sessions.small(home)
+    detail = out / "detail.html"
+    assert not page.is_current(detail, RECORD)
+    session = derive(home, out)
+    render(session, out)
+    assert page.is_current(detail, RECORD)
+    assert not page.is_current(detail, "cd" * 32)
+    monkeypatch.setattr(page, "__version__", "9.9.9")
+    assert not page.is_current(detail, RECORD)
+    monkeypatch.undo()
+    asset = page._asset
+    monkeypatch.setattr(page, "_asset", lambda name: asset(name) + "\n")
+    assert not page.is_current(detail, RECORD)
+
+
+def test_the_same_session_gives_the_same_bytes(home, out):
+    sessions.everything(home)
+    session = derive(home, out)
+    assert render(session, out) == render(session, out)
+
+
+# --- Without scripts ---
+
+def test_the_outline_holds_every_prompt_reply_agent_and_total(home, out):
+    sessions.everything(home)
+    session = derive(home, out)
+    found = facts.compute(session)
+    static = Static(render(session, out))
+    said = [part["text"] for node in of(session, "turn") if node["origin"] in facts.PROMPTS
+            for part in node["body"] if "text" in part]
+    said += [block["text"] for step in of(session, "step", stop="end_turn") for block in step["blocks"]
+             if block["t"] == "text"]
+    assert len(said) > 10
+    assert [text for text in said if text not in static.text] == []
+    ids = {attrs.get("id") for _, attrs in static.tags}
+    assert {one.id for one in (*session.agents, *session.workflows)} <= ids
+    assert {node["id"] for node in of(session, "turn")} <= ids
+    for value in (*[found["usage"][name] for name in facts.TOKENS], found["steps"], found["calls"]):
+        assert f"{value:,}" in static.text
+    assert "Garden work" in static.text and "1 failed" in static.text and "1 denied" in static.text
+    assert "running when captured" in static.text
+
+
+def test_every_node_of_every_thread_can_be_opened(home, out):
+    sessions.everything(home)
+    session = derive(home, out)
+    static = Static(render(session, out))
+    opened: dict[str, list[int]] = {}
+    for one in static.all("div", "work"):
+        opened.setdefault(one["data-thread"], []).extend(range(int(one["data-from"]), int(one["data-to"]) + 1))
+    for thread in session.threads:
+        shown = [place for place, node in enumerate(thread.nodes)
+                 if thread.id == "main" and node["t"] == "turn" and node["origin"] in facts.PROMPTS]
+        assert sorted(opened[thread.id] + shown) == list(range(len(thread.nodes)))
+    assert opened[page.SHAPES] == list(range(len(session.shapes)))
+
+
+def test_agents_stand_below_what_started_them(home, out):
+    sessions.everything(home)
+    session = derive(home, out)
+    text = render(session, out)
+    parent = next(agent for agent in session.agents if agent.description == "Weed beds")
+    child = next(agent for agent in session.agents if agent.parent == parent.id)
+    entry = text[text.index(f'<li id="{parent.id}"'):]
+    assert child.id in entry[:entry.index("</li>\n</ul>")]
+    for flow in session.workflows:
+        entry = text[text.index(f'<li id="{flow.id}"'):]
+        assert all(name in entry[:entry.index("</ul>")] for name in flow.agents)
+
+
+def test_a_command_reads_as_typed_and_keeps_what_was_recorded(home, out):
+    main = home.session().main
+    main.command("/review", "beds & rows")
+    main.prompt("<bash-input>ls beds</bash-input>")
+    text = render(derive(home, out), out)
+    assert '<div class="text typed">/review beds &amp; rows</div>' in text
+    assert "&lt;command-name&gt;/review&lt;/command-name&gt;" in text
+    assert '<div class="text typed">! ls beds</div>' in text
+
+
+def test_images_and_files_of_a_prompt(home, out):
+    main = home.session().main
+    main.prompt([image()])
+    main.prompt([{"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                 "data": base64.b64encode(PDF).decode()}}])
+    static = Static(render(derive(home, out), out))
+    shown, = static.all("img")
+    assert (out / shown["src"]).is_file() and shown["alt"] and shown["loading"] == "lazy"
+    linked = [attrs["href"] for attrs in static.all("a") if attrs["href"].startswith("files/")]
+    assert [(out / name).read_bytes() for name in linked] == [PDF]
+    assert "1 image" in static.text and "1 file" in static.text
+
+
+def test_only_stored_files_are_loaded_or_linked():
+    for name in ("../secret.png", "files/../x.png", "https://example.invalid/x.png", "files/" + "0" * 64, None, 3):
+        assert page._file({"file": name, "media": "image/png", "bytes": 1}) == ""
+
+
+def test_rewound_and_lost_parts_are_set_apart(home, out):
+    main = home.session().main
+    dead = main.prompt("Paint it red")
+    main.reply("It is red.")
+    main.rewind(dead)
+    main.prompt("Paint it green")
+    main.reply("It is green.")
+    text = render(derive(home, out), out)
+    apart = re.search(r'<details class="apart">.*?</details>', text, re.S)[0]
+    assert "Rewound" in apart and "Paint it red" in apart and "It is red." in apart and "green" not in apart
+
+
+def test_a_cut_reply_is_shown_and_says_why(home, out):
+    main = home.session().main
+    main.prompt("Tell me everything")
+    main.reply("Everything starts", stop="max_tokens")
+    text = render(derive(home, out), out)
+    assert "Everything starts" in Static(text).text and "stopped: max_tokens" in text
+
+
+def test_facts_that_are_lists_link_to_their_calls(home, out):
+    main = home.session().main
+    main.prompt("Plant and commit")
+    made, committed, tested = main.reply(
+        call("Write", file_path="/work/garden/a & b.txt", content="one\ntwo\n"), call("Bash", command="git commit -m 'Plant'"),
+        call("Bash", command="pytest -q"))
+    main.result(made, "File created successfully at: /work/garden/a & b.txt", structured={
+        "type": "create", "filePath": "/work/garden/a & b.txt", "structuredPatch": []})
+    main.result(committed, "[main 1234567] Plant <beans>\n")
+    main.result(tested, "1 failed, 2 passed in 0.1s", error=True)
+    session = derive(home, out)
+    text = render(session, out)
+    ids = [block["id"] for step in of(session, "step") for block in every_call(step)]
+    assert all(f'<a href="#{name}">' in text for name in ids)
+    assert "/work/garden/a &amp; b.txt" in text and "+2 −0" in text and "Plant &lt;beans&gt;" in text
+    assert "1 failed, 2 passed in 0.1s" in text
+
+
+def test_text_from_the_session_never_becomes_markup(home, out):
+    session = home.session()
+    main = session.main
+    main.prompt(HOSTILE + "prompt")
+    main.command("/" + HOSTILE, HOSTILE + "args")
+    first, helper = main.reply(HOSTILE + "text", call("Bash", command="git commit -m x"),
+                               call("Agent", prompt="x", description=HOSTILE + "agent", subagent_type=HOSTILE))
+    main.result(first, f"[{HOSTILE}branch 1234567] {HOSTILE}subject\n")
+    session.agent(helper).reply("Done")
+    main.notification("t1" + HOSTILE)
+    run = session.workflow(HOSTILE.replace("/", "") + "flow", ["one"])
+    main.reply(HOSTILE + "reply", stop=HOSTILE)
+    main.note("pr-link", prUrl="javascript:alert(3)", prNumber=1, prRepository=HOSTILE)
+    main.note("custom-title", customTitle=HOSTILE + "title")
+    main.linked("user", message={"role": "user", "content": "x"}, cwd=HOSTILE)
+    static = Static(render(derive(home, out), out))
+    assert run.agents
+    assert {tag for tag, _ in static.tags} <= TAGS
+    assert not [name for _, attrs in static.tags for name in attrs if name.startswith("on")]
+    assert all(re.match(r"#|https?://|files/", attrs["href"]) for attrs in static.all("a"))
+    assert not static.all("img")
+    for name in ("prompt", "args", "agent", "subject", "reply", "title"):
+        assert HOSTILE + name in static.text
+    assert "javascript:alert(3)" in static.text
+
+
+@pytest.mark.parametrize("rows", [[], sessions.damaged_rows()], ids=["empty", "damaged"])
+def test_a_session_without_a_conversation_still_has_a_page(home, out, rows):
+    main = home.session(requests=False).main
+    main.note("mode", mode="default")
+    for line in rows:
+        main.raw(line)
+    session = derive(home, out)
+    text = render(session, out)
+    assert "<h1>" in text and "About this record" in text
+    assert sum(len(nodes) for _, nodes in packed(text)) == sum(len(thread.nodes) for thread in session.threads) + len(session.shapes)
+
+
+# --- The data ---
+
+def test_the_data_is_the_model_in_order(home, out):
+    sessions.everything(home)
+    session = derive(home, out)
+    text = render(session, out)
+    threads: dict[str, list] = {}
+    for number, (attributes, nodes) in enumerate(packed(text)):
+        assert attributes["seg"] == str(number)
+        assert int(attributes["first"]) == len(threads.setdefault(attributes["thread"], []))
+        threads[attributes["thread"]] += nodes
+    expected = {thread.id: thread.nodes for thread in session.threads} | {page.SHAPES: session.shapes}
+    assert threads == expected == json.loads(json.dumps(expected))
+
+
+def test_long_threads_are_split_between_nodes(home, out, monkeypatch):
+    monkeypatch.setattr(page, "SEGMENT_BYTES", 5000)
+    main = home.session(requests=False).main
+    main.prompt("Start")
+    for number in range(20):
+        main.reply(f"Reply {number} " + "x" * (30_000 if number == 7 else 400))
+    session = derive(home, out)
+    segments = [(attributes, nodes) for attributes, nodes in packed(render(session, out)) if attributes["thread"] == "main"]
+    assert [node for _, nodes in segments for node in nodes] == session.threads[0].nodes
+    sizes = [sum(len(json.dumps(node, separators=(",", ":"))) for node in nodes) for _, nodes in segments]
+    assert len(segments) > 3 and sorted(sizes)[-2] <= 5000 < sizes[sizes.index(max(sizes))]
+    assert len(segments[sizes.index(max(sizes))][1]) == 1
+
+
+def test_the_index_knows_every_id(home, out):
+    sessions.everything(home)
+    session = derive(home, out)
+    known = index(render(session, out))
+    for thread in session.threads:
+        assert [line.split(" ") for line in known["places"][thread.id]] == \
+            [[node["id"], *(one["id"] for one in every_call(node))] for node in thread.nodes]
+    assert known["about"].keys() == {one.id for one in (*session.agents, *session.workflows)}
+    twice = next(agent for agent in session.agents if len(agent.runs) == 2)
+    assert [run["report"][0]["text"] for run in known["about"][twice.id]["runs"]] == ["Beds are weeded.", "Path weeded."]
+
+
+def test_models_are_named_in_the_facts(home, out):
+    sessions.small(home)
+    assert MODEL in Static(render(derive(home, out), out)).text

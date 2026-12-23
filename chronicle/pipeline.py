@@ -1,0 +1,62 @@
+"""One session from Claude Code's files to a stored record and its page."""
+from __future__ import annotations
+
+import hashlib
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import facts, model, page, paths, record
+from .agents import IDLE_SECONDS
+from .sources import Session
+
+
+@dataclass(frozen=True)
+class Captured:
+    # That of record.Result, or "skipped" (by the skip_projects setting) or "deleted" (by the user).
+    status: str
+    directory: Path
+    # Of the record as it is now, "" when there is none. Whoever keeps an index compares it with
+    # this, because a crash can come between the page and the index.
+    record_sha256: str = ""
+    result: record.Result | None = None
+    session: model.Session | None = None  # only when the page was rendered
+    facts: dict | None = None
+
+
+def capture_session(session: Session, home: Path, settings: dict) -> Captured:
+    """Bring a session's record, then its page up to date; the caller holds the work lock and indexes last.
+
+    Every step can be repeated: after a crash at any point the next call finishes the work.
+    """
+    # A session stays in the directory it was first stored in, also when its transcript moves.
+    stored = sorted((home / "sessions").glob(f"*/{session.id}"))
+    directory = stored[0] if stored else home / "sessions" / session.project / session.id
+    if (home / "deleted" / session.id).exists():
+        return Captured("deleted", directory)
+    if any(part and part in session.project for part in settings["skip_projects"]):
+        return Captured("skipped", directory)
+
+    result = record.capture(session, directory)
+    detail = directory / paths.DETAIL_NAME
+    if result.status == "unchanged" and _ran_out(session, detail):
+        result = record.capture(session, directory, force=True)
+    if not (directory / paths.RECORD_NAME).exists():
+        return Captured(result.status, directory, result=result)
+    with open(directory / paths.RECORD_NAME, "rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    if page.is_current(detail, digest):
+        return Captured(result.status, directory, digest, result)
+    derived = model.derive(record.load(directory / paths.RECORD_NAME))
+    counted = facts.compute(derived)
+    page.write(derived, counted, digest, detail)
+    return Captured(result.status, directory, digest, result, derived, counted)
+
+
+def _ran_out(session: Session, detail: Path) -> bool:
+    """Whether the page shows an agent or workflow as running that has written nothing for too long since.
+
+    Only a new capture time turns it into an interrupted one.
+    """
+    limit = session.last_write_ns / 1e9 + IDLE_SECONDS
+    return page.shows_running(detail) and detail.stat().st_mtime < limit <= time.time()

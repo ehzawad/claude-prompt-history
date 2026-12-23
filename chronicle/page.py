@@ -1,0 +1,564 @@
+"""detail.html: one session as one file that needs no network and no server.
+
+The conversation, the facts and the list of agents are plain HTML. Every node of the
+model is also in the page as data: `<script type="application/x-chronicle">` blocks of
+base64 gzip JSON lines, one thread per block, which page.js opens on demand.
+
+A `work` element stands for a run of nodes of one thread: data-from and data-to are
+their places in that thread. Without scripts it is a line that says how much was done.
+"""
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import html
+import itertools
+import json
+import re
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+
+from . import __version__, facts as counted, paths
+from .agents import Agent, Workflow
+from .bodies import dig, iso, seconds, string
+from .model import FILES, MAIN, MODEL_CALLS, Session, every_call
+from .speaker import as_typed
+
+SEGMENT_BYTES = 2_000_000
+SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
+
+_RUNNING = '<meta name="chronicle-running" content="yes">\n'
+_ASSETS = Path(__file__).with_name("assets")
+_FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
+_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
+_TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
+_SPEAKERS = {
+    "typed": "You", "midturn": "You, while Claude was working", "command": "You",
+    "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
+    "schedule": "Scheduled prompt", "compaction": "Conversation compacted", "other": "Message",
+}
+_APART = {
+    "rewound": "Rewound: the session went back to before this, so it was no part of how it ended",
+    "old": "No longer in the transcript: Claude Code removed or rewrote these rows after an earlier capture",
+    "inherited": "Copied from another transcript",
+}
+
+
+def write(session: Session, facts: dict, record_sha256: str, path: Path) -> None:
+    """Render the page. The same session gives the same bytes."""
+    paths.write_atomic(path, _page(session, facts, record_sha256))
+
+
+def is_current(path: Path, record_sha256: str) -> bool:
+    """Whether the page was made from this record, by this version of Chronicle and with its styles and scripts."""
+    head = _head(record_sha256).encode()
+    return _start(path, len(head)) == head
+
+
+def shows_running(path: Path) -> bool:
+    """Whether the page shows an agent or workflow that had not ended when the session was captured."""
+    return _RUNNING.encode() in _start(path, 2000)
+
+
+def _start(path: Path, size: int) -> bytes:
+    try:
+        with open(path, "rb") as page:
+            return page.read(size)
+    except FileNotFoundError:
+        return b""
+
+
+def _page(session: Session, facts: dict, record_sha256: str) -> Iterator[bytes]:
+    static = "".join((
+        _head(record_sha256), _RUNNING if _is_running(session) else "", f"<title>{_text(_title(session, facts))}</title>\n",
+        f"<style>{_asset('page.css')}</style>\n</head>\n<body>\n", _body(session, facts, record_sha256),
+        f"<script>{_asset('page.js')}</script>\n"))
+    yield static.encode("utf-8", "replace")
+    yield b'<script type="application/gzip" id="index">' + _packed([_json(_index(session))]) + b"</script>\n"
+    with ThreadPoolExecutor(4) as pool:
+        packing = pool.map(lambda segment: (*segment[:2], _packed(segment[2])), _segments(session), buffersize=4)
+        for number, (thread, first, data) in enumerate(packing):
+            yield (f'<script type="application/x-chronicle" data-seg="{number}" data-thread="{_text(thread)}" '
+                   f'data-first="{first}">').encode() + data + b"</script>\n"
+    yield b"</body>\n</html>\n"
+
+
+def _head(record_sha256: str) -> str:
+    """Everything that tells one version of a page from another, so it comes first."""
+    script, style = (base64.b64encode(hashlib.sha256(_asset(name).encode()).digest()).decode()
+                     for name in ("page.js", "page.css"))
+    return (
+        '<!doctype html>\n<html lang="en">\n<head>\n<meta http-equiv="Content-Security-Policy" content="'
+        f"default-src 'none'; script-src 'sha256-{script}'; style-src 'sha256-{style}'; img-src file: data:; "
+        "base-uri 'none'; form-action 'none'\">\n"
+        '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="color-scheme" content="light dark">\n<meta name="referrer" content="no-referrer">\n'
+        f'<meta name="generator" content="Chronicle {__version__}">\n'
+        f'<meta name="chronicle-record" content="{record_sha256}">\n')
+
+
+def _is_running(session: Session) -> bool:
+    return any(run.outcome == "running" for agent in session.agents for run in agent.runs) \
+        or any(flow.status == "running" for flow in session.workflows)
+
+
+def _asset(name: str) -> str:
+    return (_ASSETS / name).read_text("utf-8")
+
+
+# --- Data ---
+
+def _segments(session: Session) -> Iterator[tuple[str, int, list[bytes]]]:
+    """(thread, place of the first node, one line for each node), split between nodes."""
+    for thread, nodes in (*((thread.id, thread.nodes) for thread in session.threads), (SHAPES, session.shapes)):
+        lines, size, first = [], 0, 0
+        for place, node in enumerate(nodes):
+            line = _json(node)
+            if lines and size + len(line) > SEGMENT_BYTES:
+                yield thread, first, lines
+                lines, size, first = [], 0, place
+            lines.append(line)
+            size += len(line)
+        if lines:
+            yield thread, first, lines
+
+
+def _index(session: Session) -> dict:
+    """Where every id is, and what the lists of agents and workflows do not say."""
+    places = {thread.id: [" ".join((node["id"], *(call["id"] for call in every_call(node)))) for node in thread.nodes]
+              for thread in session.threads}
+    places[SHAPES] = [shape["id"] for shape in session.shapes]
+    return {"places": places, "directories": session.state.directories,
+            "about": {one.id: _about(one) for one in (*session.agents, *session.workflows)}}
+
+
+def _about(one: Agent | Workflow) -> dict:
+    # The task is the first message of the agent's own thread.
+    said = asdict(one)
+    return {name: value for name, value in said.items() if name not in ("id", "task", "agents") and value}
+
+
+def _json(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
+def _packed(lines: list[bytes]) -> bytes:
+    return base64.b64encode(gzip.compress(b"\n".join(lines), 6, mtime=0))
+
+
+# --- The part that needs no script ---
+
+def _body(session: Session, facts: dict, record_sha256: str) -> str:
+    main = session.threads[0].nodes
+    prompts = [node for node in main if node["t"] == "turn" and node["origin"] in counted.PROMPTS
+               and node["branch"] == "live"]
+    agents = _agents(session)
+    more = _more(session)
+    contents = "".join(f'<li><a href="#{_text(node["id"])}">{_text(_short(_typed(node), 90) or _files_said(node))}</a></li>\n'
+                       for node in prompts)
+    sections = [("agents", "Agents and workflows", agents), ("more", "Also in the record", more)]
+    links = "".join(f'<li><a href="#{name}">{title}</a></li>' for name, title, content in sections if content)
+    return (
+        '<a class="skip" href="#conversation">Skip to the conversation</a>\n'
+        '<div id="tools" role="search" hidden></div>\n<div class="columns">\n<div class="side">\n'
+        f'<nav aria-label="Contents"><details open><summary>Prompts <small>{len(prompts)}</small></summary>\n'
+        f'<ol>\n{contents}</ol>\n<ul>{links}<li><a href="#record">About this record</a></li></ul></details></nav>\n'
+        f'<section id="found" aria-label="Search results" hidden></section>\n</div>\n<main>\n<header>\n'
+        f'{_header(session, facts)}</header>\n'
+        '<noscript><p class="notice">Scripts are off, so this page shows only the outline: prompts, replies, agents '
+        'and facts. Steps, tool calls and search need scripts. Times are UTC.</p></noscript>\n'
+        f'<section id="conversation">\n<h2 class="skip">Conversation</h2>\n{_conversation(main)}</section>\n'
+        + "".join(f'<section id="{name}"><h2>{title}</h2>\n{content}</section>\n'
+                  for name, title, content in sections if content)
+        + f'<section id="record"><h2>About this record</h2>\n{_record(session, facts, record_sha256)}</section>\n'
+        '</main>\n</div>\n')
+
+
+def _title(session: Session, facts: dict) -> str:
+    first = next((_typed(node) for node in session.threads[0].nodes
+                  if node["t"] == "turn" and node["origin"] in counted.PROMPTS), "")
+    return facts["title"] or _short(first, 90) or f"Session {session.id[:8]}"
+
+
+def _conversation(nodes: list[dict]) -> str:
+    """The main thread by turns: what was said, and for the work in between a line that opens it."""
+    parts = []
+    turns = [list(group) for _, group in itertools.groupby(enumerate(nodes), _Counter())]
+    for branch, group in itertools.groupby(turns, lambda turn: turn[0][1]["branch"]):
+        shown = "".join(map(_turn, group))
+        if branch == "live":
+            parts.append(shown)
+        else:
+            parts.append(f'<details class="apart"><summary>{_text(_APART[branch])}</summary>\n{shown}</details>\n')
+    return "".join(parts) or '<p class="quiet">Nothing was said in this session.</p>\n'
+
+
+class _Counter:
+    """Numbers the turns: each turn node starts the next one."""
+
+    def __init__(self) -> None:
+        self.number = 0
+
+    def __call__(self, item: tuple[int, dict]) -> int:
+        self.number += item[1]["t"] == "turn"
+        return self.number
+
+
+def _turn(turn: list[tuple[int, dict]]) -> str:
+    head = turn[0][1]
+    is_prompt = head["t"] == "turn" and head["origin"] in counted.PROMPTS
+    parts = [f'<div class="said">{_prompt(head)}</div>\n'] if is_prompt else []
+    waiting: list[tuple[int, dict]] = []
+    begun = head["at"]
+    for item in turn[is_prompt:]:
+        if not _is_reply(item[1]):
+            waiting.append(item)
+            continue
+        if waiting:
+            parts.append(_work(waiting, begun, item[1]["at"]))
+        parts.append(_reply(item))
+        begun, waiting = item[1]["at"], []
+    if waiting:
+        parts.append(_work(waiting, begun))
+    if head["t"] != "turn":
+        return f'<div class="turn start">\n{"".join(parts)}</div>\n'
+    kind = "prompt" if is_prompt else "aside"
+    told = "" if is_prompt else f' <span class="told">{_text(_told(head))}</span>'
+    return (f'<article class="turn {kind}" id="{_text(head["id"])}" tabindex="-1">\n<h3>{_SPEAKERS[head["origin"]]} '
+            f'{_time(head["at"])}</h3>{told}\n{"".join(parts)}</article>\n')
+
+
+def _is_reply(node: dict) -> bool:
+    """A step that ends with words to the user, not with another tool call."""
+    return node["t"] == "step" and node["stop"] != "tool_use" and any(block["t"] == "text" for block in node["blocks"])
+
+
+def _reply(item: tuple[int, dict]) -> str:
+    place, step = item
+    said = "".join(f'<div class="text prose">{_text(block["text"])}</div>\n'
+                   for block in step["blocks"] if block["t"] == "text")
+    ended = "" if step["stop"] in ("end_turn", None) else f' <span class="state bad">stopped: {_text(step["stop"])}</span>'
+    calls = sum(1 for _ in every_call(step))
+    label = f'<span>{"thinking and " if any(b["t"] == "note" for b in step["blocks"]) else ""}details</span>'
+    label += f'<span>{_many(calls, "tool call")}</span>' if calls else ""
+    return (f'<div class="reply" id="{_text(step["id"])}" tabindex="-1">\n<h4>Claude {_time(step["at"])}{ended}</h4>\n'
+            f'{said}{_opener(MAIN, place, place, label, "about")}</div>\n')
+
+
+def _prompt(node: dict) -> str:
+    parts = []
+    typed = _typed(node)
+    text = "\n".join(string(part.get("text")) for part in node["body"])
+    if typed != text:
+        parts.append(f'<div class="text typed">{_text(typed)}</div>\n<details class="raw"><summary>As recorded</summary>'
+                     f'<div class="text">{_text(text)}</div></details>\n')
+    else:
+        parts += [f'<div class="text">{_text(part["text"])}</div>\n' for part in node["body"] if "text" in part]
+    return "".join(parts) + "".join(_file(part) for part in node["body"] if "file" in part)
+
+
+def _typed(node: dict) -> str:
+    """A prompt as the user typed it: commands are recorded in tags."""
+    text = "\n".join(string(part.get("text")) for part in node["body"])
+    if node["origin"] == "command":
+        shell = _TYPED_SHELL.search(text)
+        return as_typed(text) or (f"! {shell[1]}" if shell else text)
+    return text
+
+
+def _told(node: dict) -> str:
+    """One line for a turn that no person started."""
+    if node["origin"] == "compaction":
+        return "Claude went on from a summary of everything before."
+    text = "\n".join(string(part.get("text")) for part in node["body"])
+    summaries = _SUMMARY.findall(text) if node["origin"] == "notification" else []
+    return _short(" · ".join(summaries) or text, 280) or _files_said(node)
+
+
+def _file(part: dict) -> str:
+    name = string(part.get("file"))
+    if not _FILE.fullmatch(name):
+        return ""
+    if string(part.get("media")).startswith("image/"):
+        return f'<img src="{name}" alt="Image sent with this message" loading="lazy">\n'
+    return f'<p><a href="{name}">{_text(part.get("media"))} file</a>, {_size(part.get("bytes"))}</p>\n'
+
+
+def _files_said(node: dict) -> str:
+    kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file"
+                    for part in node["body"] if "file" in part)
+    return ", ".join(_many(count, kind) for kind, count in kinds.items()) or "(empty)"
+
+
+def _work(items: list[tuple[int, dict]], begun: str | None, ended: str | None = None) -> str:
+    nodes = [node for _, node in items]
+    label = _done(nodes)
+    times = [at for at in (seconds(begun), *(seconds(node["at"]) for node in nodes), seconds(ended)) if at]
+    if any(node["t"] == "step" for node in nodes) and times and max(times) - min(times) >= 1:
+        label += f"<span>{_duration(max(times) - min(times))}</span>"
+    return _opener(MAIN, items[0][0], items[-1][0], label)
+
+
+def _opener(thread: str, first: int, last: int, label: str, kind: str = "") -> str:
+    return (f'<div class="work {kind}" data-thread="{_text(thread)}" data-from="{first}" data-to="{last}">'
+            f'{label}</div>\n')
+
+
+def _done(nodes: list[dict]) -> str:
+    """What was done in these nodes, in a few words."""
+    calls = [call for node in nodes for call in every_call(node)]
+    states = Counter(map(_state, calls))
+    steps = sum(node["t"] == "step" for node in nodes)
+    errors = sum(node.get("kind") == "API error" for node in nodes)
+    messages = sum(node["t"] == "turn" for node in nodes)
+    counts = [
+        ("", messages, "message"), ("", steps, "step"), ("", len(calls), "tool call"),
+        ("bad", states["failed"], "failed"), ("bad", states["denied"], "denied"), ("bad", errors, "API error"),
+        ("", sum(bool(call["agent"]) for call in calls), "agent"),
+        ("", sum(bool(call["workflow"]) for call in calls), "workflow")]
+    if not steps and not messages:
+        counts.append(("", sum(node["t"] == "notice" for node in nodes) - errors, "note"))
+    return "".join(f'<span class="{kind}">{f"{count:,} {what}" if what in ("failed", "denied") else _many(count, what)}</span>'
+                   for kind, count, what in counts if count)
+
+
+def _state(call: dict) -> str:
+    if dig(call, "permission", "denial"):
+        return "denied"
+    return "failed" if dig(call, "result", "error") else ""
+
+
+# --- Agents and workflows ---
+
+def _agents(session: Session) -> str:
+    """Workflows with their agents, and other agents below the one that started them."""
+    nodes = {thread.id: thread.nodes for thread in session.threads}
+    below: dict[str, list[Agent]] = {}
+    known = {agent.id for agent in session.agents}
+    for agent in session.agents:
+        if not agent.workflow:
+            below.setdefault(agent.parent if agent.parent in known and agent.parent != agent.id else "", []).append(agent)
+    placed: set[str] = set()
+
+    def entry(agent: Agent) -> str:
+        if agent.id in placed:
+            return ""
+        placed.add(agent.id)
+        return _agent(agent, nodes.get(agent.id, []), listed(below.get(agent.id, [])))
+
+    def listed(agents: Iterable[Agent]) -> str:
+        items = "".join(map(entry, agents))
+        return f'<ul class="agents">\n{items}</ul>\n' if items else ""
+
+    by_id = {agent.id: agent for agent in session.agents}
+    flows = "".join(_workflow(flow, listed(by_id[name] for name in flow.agents if name in by_id))
+                    for flow in session.workflows)
+    loose = "".join(map(entry, below.get("", [])))
+    # What is left can only be a ring of agents that name each other as parents.
+    rest = "".join(map(entry, session.agents))
+    return f'<ul class="agents">\n{flows}{loose}{rest}</ul>\n' if flows or loose or rest else ""
+
+
+def _agent(agent: Agent, nodes: list[dict], inner: str) -> str:
+    begun, ended = agent.runs[0].started, agent.runs[-1].ended
+    work = _opener(agent.id, 0, len(nodes) - 1, _done(nodes)) if nodes else '<p class="quiet">Its transcript was not kept.</p>\n'
+    notes = [agent.type, agent.model, "fork" if agent.fork else None,
+             f"{len(agent.runs)} runs" if len(agent.runs) > 1 else None]
+    return _entry(agent.id, "Agent", agent.description or agent.id, agent.outcome, notes, begun, ended, work + inner)
+
+
+def _workflow(flow: Workflow, inner: str) -> str:
+    notes = [_many(len(flow.agents), "agent")]
+    if len(flow.agents) > 8:
+        inner = f"<details><summary>{notes[0]}</summary>\n{inner}</details>\n"
+    return _entry(flow.id, "Workflow", flow.name or flow.id, flow.status, notes, flow.started, flow.ended, inner)
+
+
+def _entry(name: str, what: str, title: str, outcome: str, notes: list, begun: str | None, ended: str | None,
+           inner: str) -> str:
+    start, end = seconds(begun), seconds(ended)
+    took = _duration(end - start) if start and end and end - start >= 1 else None
+    state = "running when captured" if outcome == "running" else outcome
+    kind = {"completed": "good", "running": "", "interrupted": "warn", "unknown": "warn"}.get(outcome, "bad")
+    said = "".join(f"<span>{_text(note)}</span>" for note in (*notes, took) if note)
+    return (f'<li id="{_text(name)}" tabindex="-1"><div class="card"><span class="what">{what}</span> '
+            f'<strong>{_text(_short(title, 200))}</strong> <span class="state {kind}">{_text(state)}</span> '
+            f'<span class="notes">{said}{_time(begun)}</span></div>\n{inner}</li>\n')
+
+
+# --- Facts ---
+
+def _header(session: Session, facts: dict) -> str:
+    usage, places = facts["usage"], facts["directories"]
+    # A denied call also counts as failed there; here each is said once.
+    states = Counter(_state(call) for node in session.nodes if node["branch"] == "live" for call in every_call(node))
+    troubles = "".join(f' <span class="bad">{states[state]:,} {state}</span>' for state in ("failed", "denied")
+                       if states[state])
+    lines = sum(one["added"] for one in facts["files"]), sum(one["removed"] for one in facts["files"])
+    figures = [
+        ("Prompts", _number(facts["prompts"])), ("Steps", _number(facts["steps"])),
+        ("Tool calls", _number(facts["calls"]) + troubles),
+        ("Agents", _number(facts["agents"]["count"])), ("Workflows", _number(facts["workflows"]["count"])),
+        ("Files changed", _number(len(facts["files"])) + (f" <small>+{lines[0]:,} −{lines[1]:,}</small>" if any(lines) else "")),
+        ("Commits", _number(len(facts["commits"]))),
+    ]
+    tokens = [("Tokens in", usage["input_tokens"]), ("Tokens out", usage["output_tokens"]),
+              ("Cache written", usage["cache_creation_input_tokens"]), ("Cache read", usage["cache_read_input_tokens"])]
+    shown = [(name, value) for name, value in figures if value != "0"]
+    spent = [(name, _number(value)) for name, value in tokens if value]
+    start, end = seconds(facts["started"]), seconds(facts["ended"])
+    when = [_time(facts["started"], full=True)] if start else []
+    if start and end and end - start >= 60:
+        when.append(f"over {_duration(end - start)}")
+    if facts["worked_ms"]:
+        when.append(f"Claude worked {_duration(facts['worked_ms'] / 1000)}")
+    where = f"<code>{_text(places[0])}</code>" if places else ""
+    if len(places) > 1:
+        where += f" and {len(places) - 1} more"
+    lines_said = [", ".join(when), where]
+    if facts["open"]:
+        lines_said.append('<strong class="warn">The session was still being written when this was captured.</strong>')
+    lists = [(name, _details(name, count, table)) for name, count, table in _fact_lists(facts) if count]
+    names = ", ".join(name for name, _ in lists)
+    details = "".join(table for _, table in lists)
+    return (f'<h1>{_text(_title(session, facts))}</h1>\n<p class="when">'
+            + "<br>\n".join(line for line in lines_said if line) + '</p>\n'
+            + "".join('<dl class="figures">' + "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in row)
+                      + "</dl>\n" for row in (shown, spent) if row)
+            + (f'<details class="lists"><summary>{names.capitalize()}</summary>\n{details}</details>\n' if lists else ""))
+
+
+def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
+    """(name, how many, a table) for facts that are lists."""
+    files = facts["files"]
+    yield "Files changed", len(files), _table(("File", "Lines", "Calls"), [(
+        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else ""),
+        f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
+        _links(one["calls"])) for one in files])
+    yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "Call"), [(
+        f'<code>{_text(one["hash"] or "not printed")}</code>', _text(one["subject"]), _links([one["call"]]))
+        for one in facts["commits"]])
+    yield "Pushes", len(facts["pushes"]), _table(("To", "Call"), [
+        (_text(one["ref"]), _links([one["call"]])) for one in facts["pushes"]])
+    yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository"), [
+        (_link(one["url"]), _text(one["repository"])) for one in facts["pull_requests"]])
+    passed = {True: "passed", False: '<span class="bad">failed</span>', None: "result not known"}
+    yield "Test runs", len(facts["tests"]), _table(("Result", "Last line", "Call"), [
+        (passed[one["passed"]], _text(one["said"]), _links([one["call"]])) for one in facts["tests"]])
+    yield "Tools", len(facts["tools"]), _table(("Tool", "Calls", "Failed or denied"), [
+        (_text(one["tool"]), _number(one["calls"]), _number(one["failed"]) if one["failed"] else "")
+        for one in facts["tools"]])
+    tokens = (*counted.TOKENS, "thinking_tokens")
+    rows = [(_text(one["model"]), one) for one in facts["models"]]
+    rows += [("All agents", facts["agent_usage"])] if facts["agents"]["count"] else []
+    rows += [(f"Not counted: {branch}", usage) for branch, usage in facts["not_counted"].items()]
+    rows += [("Claude Code's own requests", facts["own_requests"])] if facts["own_requests"]["count"] else []
+    yield "Models and tokens", len(facts["models"]), _table(
+        ("", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"),
+        [(name, _number(one["steps"]) if "steps" in one else "", *(_number(one.get(key, 0)) for key in tokens))
+         for name, one in rows])
+
+
+def _record(session: Session, facts: dict, record_sha256: str) -> str:
+    states = Counter(source["state"] for source in session.sources)
+    cost = facts["recorded_cost_usd"]
+    rows = [
+        ("Session", f"<code>{_text(session.id)}</code>"),
+        ("Project folder", f"<code>{_text(session.project)}</code>"),
+        ("Captured", f'{_time(facts["captured"], full=True)}, capture {session.capture}'),
+        ("Directories", "<br>".join(f"<code>{_text(place)}</code>" for place in facts["directories"])),
+        ("Claude Code", _text(", ".join(facts["versions"]))),
+        ("Git branches", _text(", ".join(facts["git_branches"]))),
+        ("Cost", f"${cost:,.2f}, Claude Code's own estimate" if isinstance(cost, (int, float)) else ""),
+        ("Source files", ", ".join(f"{count} {state}" for state, count in states.items())),
+        ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
+        ("Not there", "<br>".join(f"{count:,} {_text(what)}" for what, count in facts["missing"].items())),
+        ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),
+        ("Record", f"<code>{record_sha256}</code>"),
+    ]
+    return ('<dl class="facts">' + "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>\n" for name, value in rows if value)
+            + "</dl>\n<p class=\"quiet\">“Verified” means that the whole prompt of a request was put together again and "
+            "matches the hash Claude Code kept. Text in the form <code>[redacted:…]</code> was masked by "
+            "Chronicle.</p>\n")
+
+
+def _more(session: Session) -> str:
+    """Everything outside the conversation and the agents."""
+    shown = {thread.id: list(enumerate(thread.nodes)) for thread in session.threads}
+    shown[SHAPES] = list(enumerate(session.shapes))
+    names = {SHAPES: ("System prompts and tools", "set"), MODEL_CALLS: ("Claude Code’s own requests", "item"),
+             FILES: ("Other files of the session", "file")}
+    rows = []
+    for thread, (title, one) in names.items():
+        if items := shown.get(thread):
+            rows.append(_opener(thread, 0, len(items) - 1, f"<span>{title}</span><span>{_many(len(items), one)}</span>"))
+    return "".join(rows)
+
+
+# --- Small pieces ---
+
+def _text(value: object) -> str:
+    return html.escape("" if value is None else str(value))
+
+
+def _short(text: str, limit: int) -> str:
+    text = " ".join(text[:limit * 4].split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _many(count: int, what: str) -> str:
+    return f"{count:,} {what}{'' if count == 1 else 's'}"
+
+
+def _number(value: object) -> str:
+    return f"{value:,}" if isinstance(value, int) else _text(value)
+
+
+def _size(count: object) -> str:
+    if not isinstance(count, int):
+        return ""
+    return f"{count} bytes" if count < 1000 else f"{count / 1000:,.0f} kB" if count < 1e6 else f"{count / 1e6:,.1f} MB"
+
+
+def _duration(time: float) -> str:
+    rest = round(time)
+    if rest < 60:
+        return f"{rest} s"
+    if rest < 3600:
+        return f"{rest // 60} min"
+    if rest < 86400:
+        return f"{rest // 3600} h {rest % 3600 // 60:02} min"
+    return f"{rest // 86400} d {rest % 86400 // 3600} h"
+
+
+def _time(at: str | None, full: bool = False) -> str:
+    """A time in UTC, which page.js turns into the reader's own."""
+    if seconds(at) is None:
+        return ""
+    at = iso(seconds(at))
+    return f'<time datetime="{at}"{" data-full" if full else ""}>{at[:10]} {at[11:16]}</time>'
+
+
+def _links(names: list[str]) -> str:
+    shown = " ".join(f'<a href="#{_text(name)}">{_text(name)}</a>' for name in names[:12])
+    return shown + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+
+
+def _link(url: str) -> str:
+    if not re.match(r"https?://", url):
+        return _text(url)
+    return f'<a href="{_text(url)}" rel="noreferrer noopener">{_text(url)}</a>'
+
+
+def _table(names: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    head = "".join(f'<th scope="col">{name}</th>' for name in names)
+    return f"<table><thead><tr>{head}</tr></thead>\n<tbody>" + "".join(
+        "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>\n" for row in rows) + "</tbody></table>\n"
+
+
+def _details(name: str, count: int, content: str) -> str:
+    return f'<details><summary>{name} <small>{count:,}</small></summary>\n<div class="wide">{content}</div></details>\n'
