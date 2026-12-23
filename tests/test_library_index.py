@@ -274,12 +274,14 @@ def test_a_summary_reaches_the_index(home, monkeypatch):
 
 
 @pytest.mark.parametrize("state, options, retry", [
-    ("transient", {"calls": 1}, gate.RETRY_DELAYS[0]), ("transient", {"calls": 0, "not_before": time.time() + 50}, 50),
+    ("transient", {"calls": 1}, gate.RETRY_DELAYS[0]), ("transient", {"calls": 0, "not_before": 50}, 50),
     ("transient", {"calls": 0}, math.inf), ("refused", {"calls": 1}, math.inf), ("too_long", {"calls": 1}, math.inf),
-    ("limit", {"not_before": time.time() + 50}, None), ("cancelled", {"calls": 1}, None)])
+    ("limit", {"not_before": 50}, None), ("cancelled", {"calls": 1}, None)])
 def test_a_failed_summary_says_why_and_when_to_try_again(home, monkeypatch, state, options, retry):
     session = sessions.small(home)
     library.scan()
+    if "not_before" in options:
+        options = options | {"not_before": time.time() + options["not_before"]}
     told = summarized(monkeypatch, state, message="it did not work", **options)
     assert (told.state, told.note) == ("none", "it did not work")
     if retry is None:
