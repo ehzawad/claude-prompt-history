@@ -152,7 +152,8 @@ def test_kill_9_while_deleting(person):
     person("process", "--no-summaries")
     gone = [session.id for session in sessions[:25]]
     process = person.start("delete", *gone, "--yes", stdout=subprocess.DEVNULL)
-    person.wait_for(lambda: len(list(person.chronicle.glob("deleted/*"))) >= 5)
+    while len(list(person.chronicle.glob("deleted/*"))) < 5 and process.poll() is None:
+        pass
     os.kill(process.pid, signal.SIGKILL)
     process.wait()
     marked = {path.name for path in person.chronicle.glob("deleted/[0-9a-f]*")}

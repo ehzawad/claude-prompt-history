@@ -1,6 +1,8 @@
 """What must be true of Chronicle's files whatever happened before, read without Chronicle's own index."""
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import json
 import re
@@ -70,6 +72,18 @@ def is_quiet_failure(done) -> bool:
 def facts(person: Person, session: Session) -> dict:
     """The figures that the index holds of a session."""
     return json.loads(row(person, session)["facts"])
+
+
+def unpacked(page: str) -> str:
+    """A page whose packed parts stand in it as text."""
+    return re.sub(r"(<script[^>]*data-seg[^>]*>)([^<]*)(</script>)",
+                  lambda found: found[1] + gzip.decompress(base64.b64decode(found[2])).decode() + found[3], page)
+
+
+def nodes(person: Person, session: Session) -> list[dict]:
+    """What the page holds in its packed parts, in order."""
+    parts = re.findall(r"<script[^>]*data-seg[^>]*>(.*?)</script>", unpacked(person.page(session)), re.S)
+    return [json.loads(line) for part in parts for line in part.splitlines()]
 
 
 def listed(person: Person, session: Session) -> str:

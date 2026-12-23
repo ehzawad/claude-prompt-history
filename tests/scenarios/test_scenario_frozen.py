@@ -1,5 +1,4 @@
 """The packed program and the source code read the same sessions: they must write and print the same."""
-import base64
 import gzip
 import os
 import re
@@ -8,6 +7,7 @@ import sys
 
 import pytest
 
+from tests.scenarios.checks import unpacked
 from tests.scenarios.person import RELEASE
 from tests.support import sessions
 from tests.support.computer import REPO
@@ -42,7 +42,8 @@ def source_program(person, home):
     env = person.env | {"CHRONICLE_HOME": str(home), "PYTHONPATH": str(REPO), "PYTHONDONTWRITEBYTECODE": "1"}
 
     def run(*words: str):
-        return subprocess.run([sys.executable, "-W", "ignore", "-m", "chronicle", *words], env=env, cwd=person.root, input="", capture_output=True, text=True)
+        return subprocess.run([sys.executable, "-W", "ignore", "-m", "chronicle", *words], env=env, cwd=person.root, input="",
+                              capture_output=True, text=True)
     return run
 
 
@@ -59,12 +60,6 @@ def files(home) -> dict[str, object]:
             for path in ([home / top] if (home / top).is_file() else sorted((home / top).rglob("*"))) if path.is_file()}
 
 
-def segments(page: str) -> str:
-    """A page with its packed parts unpacked, since two zlibs may pack differently."""
-    return re.sub(r"(<script[^>]*data-seg[^>]*>)([^<]*)(</script>)",
-                  lambda found: found[1] + _CHANGING.sub("*", gzip.decompress(base64.b64decode(found[2])).decode()) + found[3], page)
-
-
 def test_both_programs_write_and_print_the_same(garden, tmp_path):
     person, home = garden, tmp_path / "from-source"
     run = source_program(person, home)
@@ -74,8 +69,8 @@ def test_both_programs_write_and_print_the_same(garden, tmp_path):
         elif words[0] == "insight":
             person.claude_observes("Beans came first.")
         packed, source = person(*words), run(*words)
-        shown = [sorted(_CHANGING.sub("*", text.replace(os.path.realpath(place), "HOME").replace(str(place), "HOME")).splitlines()) for text, place in (
-            (packed.out + packed.err, person.chronicle), (source.stdout + source.stderr, home))]
+        shown = [sorted(_CHANGING.sub("*", text.replace(os.path.realpath(place), "HOME").replace(str(place), "HOME")).splitlines())
+                 for text, place in ((packed.out + packed.err, person.chronicle), (source.stdout + source.stderr, home))]
         assert (shown[0], packed.code) == (shown[1], source.returncode), words
     packed, source = files(person.chronicle), files(home)
     assert set(packed) == set(source) and len([name for name in packed if name.endswith("record.jsonl.gz")]) == 3
@@ -83,7 +78,7 @@ def test_both_programs_write_and_print_the_same(garden, tmp_path):
     for name in packed:
         one, other = packed[name], source[name]
         if name.endswith("detail.html"):
-            one, other = segments(one), segments(other)
+            one, other = (_CHANGING.sub("*", unpacked(page)) for page in (one, other))  # two zlibs may pack differently
         assert one == other, name
 
 

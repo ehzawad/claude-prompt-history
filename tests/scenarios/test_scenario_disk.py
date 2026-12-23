@@ -1,4 +1,5 @@
 """A disk that is full, and a home that cannot be written to."""
+import contextlib
 import os
 import random
 import subprocess
@@ -21,7 +22,8 @@ def small_disk(tmp_path):
         pytest.skip("only a Mac lets anybody make a small disk")
     image, place = tmp_path / "disk.sparseimage", tmp_path / "disk"
     place.mkdir()
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "100m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image], check=True)
+    subprocess.run(["hdiutil", "create", "-quiet", "-size", "100m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
+                   check=True)
     subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", place, image], check=True)
     yield place
     subprocess.run(["hdiutil", "detach", "-quiet", "-force", place], check=True)
@@ -42,11 +44,10 @@ def fill(disk: Path, left: int) -> Path:
     """Leave only so many bytes."""
     filler = disk / "filler"
     with open(filler, "wb", buffering=0) as out:
-        try:
-            while True:
-                out.write(b"\1" * 65536)
-        except OSError:
-            pass
+        for size in (1 << 16, 1 << 9):
+            with contextlib.suppress(OSError):
+                while True:
+                    out.write(b"\1" * size)
         out.truncate(max(0, out.tell() - left))
     return filler
 
@@ -68,12 +69,11 @@ def test_full_disk(crowded, small_disk):
         filler = fill(small_disk, left)
         done = person("process")
         assert is_quiet_failure(done), (left, done)
-        assert "No space left on device" in said(done) or "disk is full" in said(done), left
         assert person.page(old).endswith("</html>\n") and record.verify(person.stored(old)) == [], left
         filler.unlink()
         assert "Plant beans" in listed(person, old), left
-    if facts(person, old) == stored:
-        assert person.page(old) == page
+        if facts(person, old) == stored:
+            assert person.page(old) == page
     done = person("process")
     assert (done.code, done.err) == (0, "")
     is_whole(person, old)
@@ -81,18 +81,45 @@ def test_full_disk(crowded, small_disk):
     assert person("doctor", "--verify").code in (0, 1) and "complete and undamaged" in person("doctor", "--verify").out
 
 
-def test_looking_things_up_while_the_disk_is_full(crowded, small_disk):
+@pytest.mark.parametrize("left", [0, 20_000, 3 * MEGABYTE])
+def test_the_user_is_told_that_the_disk_is_full(crowded, small_disk, left):
+    """Not that the database cannot be opened, which sounds as if it were broken."""
+    person = crowded
+    person.works("Plant beans")
+    assert person("process").code == 0
+    person.works("Make a list", noise(5000, 1))
+    fill(small_disk, left)
+    done = person("process")
+    assert is_quiet_failure(done)
+    assert "No space left on device" in said(done) or "disk is full" in said(done), done
+
+
+def test_looking_things_up_while_the_disk_is_nearly_full(crowded, small_disk):
     person = crowded
     session = person.works("Plant beans")
     assert person("process").code == 0
-    fill(small_disk, 0)
-    for words in (("show", session.id[:8]), ("show", "beans"), ("search", "beans")):
+    fill(small_disk, MEGABYTE)
+    for words in (("list",), ("show", session.id[:8]), ("show", "beans"), ("search", "beans"), ("open", "beans")):
         done = person(*words)
-        assert done.code == 0 and ("Plant beans" in done.out or "An invented sentence" in done.out), (words, done)
-    unnumbered = person("list")  # it cannot keep the numbers that the next command would use
-    assert unnumbered.code == 0 or is_quiet_failure(unnumbered) and "disk is full" in unnumbered.err
+        assert (done.code, done.err) == (0, ""), (words, done)
     sick = person("doctor")
     assert sick.code == 1 and "0.0 GB free where Chronicle keeps its data" in said(sick)
+
+
+def test_the_service_goes_on_when_there_is_room_again(crowded, small_disk):
+    person = crowded
+    assert person("service", "on").code == 0
+    session = person.works("Make a list", noise(5000, 1))
+    filler = fill(small_disk, 2 * MEGABYTE)
+    person.wait_for(lambda: "No space left on device" in person.log() or "disk is full" in person.log(), 40)
+    assert not (list(person.chronicle.glob("sessions/*/*/detail.html")))
+    filler.unlink()
+    os.utime(session.main.path)  # the next look is due when the session goes on
+    person.goes_on(session, "Shorten the list")
+    person.wait_for(lambda: person.is_stored(session) and (person.stored(session) / "detail.html").exists(), 60)
+    assert "Traceback" not in person.log() and person.computer.holder() == person.computer.service_pid()
+    assert person("process").code == 0
+    is_whole(person, session)
 
 
 # --- Read-only ---

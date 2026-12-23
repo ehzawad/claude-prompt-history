@@ -4,7 +4,7 @@ import re
 import shutil
 import time
 
-from tests.scenarios.checks import facts, is_whole, listed, row, said
+from tests.scenarios.checks import facts, is_whole, listed, nodes, row, said
 from tests.support.sessions import call
 
 
@@ -185,3 +185,17 @@ def test_only_the_main_transcript_is_deleted(person):
     assert person("process", "--no-summaries").code == 0
     assert row(person, session)["prompts"] == 1 and "1 prompt, 2 steps" in person("show", "Weed").out
     assert "Weed the beds" in listed(person, session)
+
+
+def test_the_same_words_twice(person):
+    """Of requests that repeat earlier words, the page names the nodes just before them and not the first ones."""
+    session = person.works("Go on", "Done.")
+    for _ in range(3):
+        person.goes_on(session, "Go on", "Done.")
+    assert person("process").code == 0
+    assert facts(person, session)["prompts"] == 4
+    is_whole(person, session, [])
+    shown = nodes(person, session)
+    turns, steps = ([node for node in shown if node["t"] == kind] for kind in ("turn", "step"))
+    assert [[one["ref"] for one in step["request"]["added"]] for step in steps] == [[turns[0]["id"]]] + [
+        [steps[number]["id"], turns[number + 1]["id"]] for number in range(3)]
