@@ -16,6 +16,7 @@ import hashlib
 import html
 import itertools
 import json
+import os
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -34,6 +35,7 @@ SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
 
 _RUNNING = '<meta name="chronicle-running" content="yes">\n'
 _ASSETS = Path(__file__).with_name("assets")
+_SEAL = re.compile(rb"<!-- SHA-256 of all above: [0-9a-f]{64} -->\n</body>\n</html>\n")
 _FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
 _SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
 _TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
@@ -52,13 +54,32 @@ _APART = {
 
 def write(session: Session, facts: dict, record_sha256: str, path: Path) -> None:
     """Render the page. The same session gives the same bytes."""
-    paths.write_atomic(path, _page(session, facts, record_sha256))
+    paths.write_atomic(path, _sealed(_page(session, facts, record_sha256)))
 
 
-def is_current(path: Path, record_sha256: str) -> bool:
-    """Whether the page was made from this record, by this version of Chronicle and with its styles and scripts."""
+def is_current(path: Path, record_sha256: str, every_byte: bool = False) -> bool:
+    """Whether the page was made from this record, by this version of Chronicle and with its styles and scripts.
+
+    Damage is noticed at its beginning and end, or with `every_byte` wherever it is.
+    """
     head = _head(record_sha256).encode()
-    return _start(path, len(head)) == head
+    if _start(path, len(head)) != head:
+        return False
+    return is_whole(path) if every_byte else _SEAL.fullmatch(_end(path)) is not None
+
+
+def is_whole(path: Path) -> bool:
+    """Whether every byte of the page is as it was written."""
+    seal = _end(path)
+    if not _SEAL.fullmatch(seal):
+        return False
+    digest = hashlib.sha256()
+    with open(path, "rb") as page:
+        left = path.stat().st_size - len(seal)
+        while left and (chunk := page.read(min(1 << 20, left))):
+            digest.update(chunk)
+            left -= len(chunk)
+    return seal == _seal(digest.hexdigest())
 
 
 def shows_running(path: Path) -> bool:
@@ -74,6 +95,29 @@ def _start(path: Path, size: int) -> bytes:
         return b""
 
 
+def _end(path: Path) -> bytes:
+    """As much of the end as the seal takes up."""
+    try:
+        with open(path, "rb") as page:
+            page.seek(-len(_seal("0" * 64)), os.SEEK_END)
+            return page.read()
+    except OSError:  # missing or shorter
+        return b""
+
+
+def _sealed(parts: Iterable[bytes]) -> Iterator[bytes]:
+    digest = hashlib.sha256()
+    for part in parts:
+        digest.update(part)
+        yield part
+    yield _seal(digest.hexdigest())
+
+
+def _seal(sha256: str) -> bytes:
+    """The end of a page. It names the hash of everything before it."""
+    return f"<!-- SHA-256 of all above: {sha256} -->\n</body>\n</html>\n".encode()
+
+
 def _page(session: Session, facts: dict, record_sha256: str) -> Iterator[bytes]:
     static = "".join((
         _head(record_sha256), _RUNNING if _is_running(session) else "", f"<title>{_text(_title(session, facts))}</title>\n",
@@ -86,7 +130,6 @@ def _page(session: Session, facts: dict, record_sha256: str) -> Iterator[bytes]:
         for number, (thread, first, data) in enumerate(packing):
             yield (f'<script type="application/x-chronicle" data-seg="{number}" data-thread="{_text(thread)}" '
                    f'data-first="{first}">').encode() + data + b"</script>\n"
-    yield b"</body>\n</html>\n"
 
 
 def _head(record_sha256: str) -> str:

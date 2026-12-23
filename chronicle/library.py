@@ -198,7 +198,8 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
          on_result: Callable[[Result], None] | None = None) -> Scan:
     """Capture every session that changed, the newest first, and index it.
 
-    `only` is a session id. `force` also looks into the files of sessions that seem unchanged.
+    `only` is a session id. `force` also looks into the files of sessions that seem unchanged, and
+    for damage to what is stored of them.
     `wait_for_quiet` leaves sessions that are being written for later, and what failed for longer;
     just the output of their background commands is saved, because it vanishes soon. Trouble with
     one session is in its Result; unusable settings and an unusable database are raised.
@@ -218,7 +219,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
         found = sources.discover(only=only)
         done.found = len(found)
         if thorough and only is None:
-            found += _left_behind({session.id for session in found}, known)
+            found += _left_behind({session.id for session in found}, known, force)
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             if paths.deleted_marker(session.id).exists() or _left_out(session.project, config):
@@ -278,7 +279,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
     return state.look_at or math.inf
 
 
-def _left_behind(found: set[str], known: dict[str, db.State]) -> list[sources.Session]:
+def _left_behind(found: set[str], known: dict[str, db.State], force: bool) -> list[sources.Session]:
     """Stored sessions that Claude Code no longer has and whose record, page or row still needs work."""
     root, tasks = paths.claude_root(), paths.task_output_root()
     if not (root / "projects").is_dir():
@@ -289,7 +290,7 @@ def _left_behind(found: set[str], known: dict[str, db.State]) -> list[sources.Se
             continue
         session = sources.Session(directory.name, directory.parent.name, (), root, tasks)
         state = known.get(session.id)
-        whole = state and page.is_current(directory / paths.DETAIL_NAME, state.record_sha256)
+        whole = state and page.is_current(directory / paths.DETAIL_NAME, state.record_sha256, every_byte=force)
         if sources.with_stash(session, directory).files or not whole and (directory / paths.RECORD_NAME).exists():
             left.append(session)
     return left
@@ -321,7 +322,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
         # Written first, so that a session that ends the process every time does not hold up the others.
         index(db.set_aside, session.id, db.Aside("Chronicle was stopped while it captured this", tries, until))
         try:
-            captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config)
+            captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config, force)
             if captured.status == "busy":
                 raise LibraryError("its files were rewritten while they were read")
             if captured.status == "own":
@@ -348,7 +349,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
-    A capture would mark every row as gone from its source. None when there is something to capture.
+    A capture would only note that every source is gone. None when there is something to capture.
     """
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():

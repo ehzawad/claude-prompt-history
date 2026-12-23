@@ -155,4 +155,28 @@ def test_verify_reads_every_record(shell):
     record.write_bytes(content)
     checks = doctor(shell, "--verify", problems=["records"])
     assert f"problem: -work-api/{record.parent.name}: " in checks["records"] and "1 of 2 records" in checks["records"]
+    assert "`chronicle process --force --no-summaries` repairs it." in checks["records"]
     assert "records" not in doctor(shell)
+
+    transcript, = shell.home.projects.glob(f"*/{record.parent.name}.jsonl")
+    transcript.rename(transcript.with_suffix(".away"))
+    checks = doctor(shell, "--verify", problems=["records"])
+    assert "cannot be recorded again" in checks["records"] and "--force" not in checks["records"]
+    transcript.with_suffix(".away").rename(transcript)
+    told = shell("process", "--force", "--no-summaries")
+    assert told.code == 1 and f"incomplete: -work-api/{record.parent.name}: " in told.out  # what the damaged part held is not known
+    assert shell("process", "--no-summaries").code == 0
+    assert "2 of 2 records" in doctor(shell, "--verify")["records"]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_verify_reads_every_page(shell, gone):
+    page = next((shell.chronicle / "sessions/-work-api").glob("*/detail.html"))
+    whole = page.read_bytes()
+    page.write_bytes(whole[:-500] + b"?" + whole[-499:])
+    if gone:
+        next(shell.home.projects.glob(f"*/{page.parent.name}.jsonl")).unlink()
+    checks = doctor(shell, "--verify", problems=["records"])
+    assert "detail.html is damaged or missing. `chronicle process --force --no-summaries` repairs it." in checks["records"]
+    shell("process", "--force", "--no-summaries")
+    assert page.read_bytes() == whole and "2 of 2 records" in doctor(shell, "--verify")["records"]

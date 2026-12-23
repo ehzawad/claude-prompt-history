@@ -24,10 +24,11 @@ class Captured:
     facts: dict | None = None
 
 
-def capture_session(session: Session, home: Path, settings: dict) -> Captured:
+def capture_session(session: Session, home: Path, settings: dict, check: bool = False) -> Captured:
     """Bring a session's record, then its page up to date; the caller holds the work lock and indexes last.
 
     Every step can be repeated: after a crash at any point the next call finishes the work.
+    With `check` damage to what is stored is looked for in every byte, and repaired.
     """
     # A session stays in the directory it was first stored in, also when its transcript moves.
     stored = sorted((home / "sessions").glob(f"*/{session.id}"))
@@ -39,18 +40,24 @@ def capture_session(session: Session, home: Path, settings: dict) -> Captured:
 
     result = record.capture(session, directory)
     detail = directory / paths.DETAIL_NAME
-    if result.status == "unchanged" and _ran_out(session, detail):
-        result = record.capture(session, directory, force=True)
+    if result.status == "unchanged":
+        known = page.is_current(detail, _sha256(directory))
+        if _ran_out(session, detail) or (check or not known) and record.verify(directory):
+            result = record.capture(session, directory, force=True)
     if not (directory / paths.RECORD_NAME).exists():
         return Captured(result.status, directory, result=result)
-    with open(directory / paths.RECORD_NAME, "rb") as file:
-        digest = hashlib.file_digest(file, "sha256").hexdigest()
-    if page.is_current(detail, digest):
+    digest = _sha256(directory)
+    if page.is_current(detail, digest, every_byte=check):
         return Captured(result.status, directory, digest, result)
     derived = model.derive(record.load(directory / paths.RECORD_NAME))
     counted = facts.compute(derived)
     page.write(derived, counted, digest, detail)
     return Captured(result.status, directory, digest, result, derived, counted)
+
+
+def _sha256(directory: Path) -> str:
+    with open(directory / paths.RECORD_NAME, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def _ran_out(session: Session, detail: Path) -> bool:

@@ -203,6 +203,7 @@ class Result:
 def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> Result:
     """Bring the record in `out_dir` up to date with the session's files.
 
+    With `force` it is written anew even if nothing changed, and the last one is set aside if it is damaged.
     The caller must hold the lock that keeps two captures of a session apart.
     """
     out_dir = Path(out_dir)
@@ -214,7 +215,7 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> 
     for directory in (out_dir, out_dir / paths.FILES_NAME):
         paths.remove_stale_temps(directory)
     session = sources.with_stash(session, out_dir)
-    previous = _Previous(out_dir / paths.RECORD_NAME)
+    previous = _Previous(out_dir / paths.RECORD_NAME, to_end=force)
     for attempt in range(1, TRIES + 1):
         started = time.monotonic()
         work = _Capture(session, out_dir, previous)
@@ -274,9 +275,12 @@ _SOURCE_KEYS = {"i", "path", "kind", "bytes", "sha256", "rows", "state"}
 
 
 class _Previous:
-    """What the last capture stored. A damaged record gives what can still be read."""
+    """What the last capture stored. A damaged record gives what can still be read.
 
-    def __init__(self, path: Path):
+    Unless it is read `to_end`, damage is noticed only as far as rows and values are needed.
+    """
+
+    def __init__(self, path: Path, to_end: bool):
         self.path = path
         self.header: dict = {}
         self.sources: dict[str, dict] = {}
@@ -286,7 +290,7 @@ class _Previous:
                 self.header = item
             elif item["k"] == "source" and self.header and _SOURCE_KEYS <= item.keys():
                 self.sources[item["path"]] = item
-            else:
+            elif not to_end:
                 break
         if path.exists() and not self.header and not self.problems:
             self.problems = [f"{path}: the header is missing"]

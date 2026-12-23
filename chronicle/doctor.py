@@ -14,7 +14,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 
-from . import __version__, claude_cli, db, gate, install_hooks, library, paths, process, record, service, settings
+from . import __version__, claude_cli, db, gate, install_hooks, library, page, paths, process, record, service, settings, sources
 from .bodies import seconds
 from .listing import when
 from .story import many
@@ -199,11 +199,18 @@ def _records() -> Iterator[Check]:
     known = {f"{state.project}/{session_id}" for session_id, state in library.index(db.states).items()}
     stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
               if paths.is_session_id(directory.name)}
+    in_claude_code = {session.id for session in sources.discover()}
     damaged = 0
     with Progress() as progress:
         for number, name in enumerate(names := sorted(known | stored), 1):
             progress.show(f"Checking record {number} of {len(names)}")
-            if problems := record.verify(paths.sessions_dir() / name):
+            directory = paths.sessions_dir() / name
+            problems = record.verify(directory)
+            repair = "`chronicle process --force --no-summaries` repairs it." if directory.name in in_claude_code or not problems else (
+                "It cannot be recorded again, because Claude Code no longer has this session.")
+            if not page.is_whole(directory / paths.DETAIL_NAME):
+                problems.append(f"{paths.DETAIL_NAME} is damaged or missing")
+            if problems:
                 damaged += 1
-                yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}")
+                yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}. {repair}")
     yield Check("records", OK, f"{len(names) - damaged:,} of {many(len(names), 'record')} complete and undamaged")

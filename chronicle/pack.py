@@ -98,7 +98,7 @@ class Packer:
         name = hashlib.sha256(data).hexdigest()
         target = self._files / f"{name}.{extension}"
         if name not in self.values:
-            if not target.is_file() or target.stat().st_size != len(data):
+            if not target.is_file() or target.read_bytes() != data:
                 paths.write_atomic(target, data)
             self.known_file({"k": "value", "id": name, "file": f"{self._files.name}/{target.name}",
                              "media": media, "bytes": len(data)})

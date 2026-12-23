@@ -5,9 +5,9 @@ import shutil
 
 import pytest
 
-from chronicle import page, paths, pipeline, sources
+from chronicle import page, paths, pipeline, record, sources
 from tests.support import sessions
-from tests.support.sessions import call
+from tests.support.sessions import call, image
 
 SETTINGS = {"skip_projects": []}
 
@@ -22,9 +22,9 @@ def chronicle(tmp_path):
     return tmp_path / "chronicle"
 
 
-def capture(home, chronicle, **settings):
+def capture(home, chronicle, check=False, **settings):
     found, = sources.discover(home.root, home.tasks)
-    return pipeline.capture_session(found, chronicle, SETTINGS | settings)
+    return pipeline.capture_session(found, chronicle, SETTINGS | settings, check)
 
 
 def digest(directory):
@@ -61,7 +61,7 @@ def test_a_grown_session_gets_a_new_page(home, chronicle):
     assert "And onions?" in (again.directory / "detail.html").read_text()
 
 
-@pytest.mark.parametrize("harm", ["missing", "of another record", "cut at the start"])
+@pytest.mark.parametrize("harm", ["missing", "of another record", "cut at the start", "cut at the end"])
 def test_a_page_that_does_not_fit_its_record_is_made_again(home, chronicle, harm):
     sessions.small(home)
     detail = capture(home, chronicle).directory / "detail.html"
@@ -71,10 +71,53 @@ def test_a_page_that_does_not_fit_its_record_is_made_again(home, chronicle, harm
     elif harm == "of another record":
         detail.write_bytes(good.replace(digest(detail.parent).encode(), b"0" * 64))
     else:
-        detail.write_bytes(good[:200])
+        detail.write_bytes(good[:200] if harm == "cut at the start" else good[:-1])
     made = capture(home, chronicle)
     assert made.status == "unchanged" and made.session
     assert detail.read_bytes() == good
+
+
+def flip(path):
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    path.write_bytes(data)
+
+
+def test_a_check_looks_at_every_byte_and_repairs_the_damage(home, chronicle):
+    session = home.session()
+    session.main.prompt([image()])
+    session.main.reply("Seen. " * 500)
+    directory = capture(home, chronicle).directory
+    detail, stored, (picture,) = directory / "detail.html", directory / "record.jsonl.gz", (directory / "files").iterdir()
+    good, seen = detail.read_bytes(), picture.read_bytes()
+    assert capture(home, chronicle, check=True).session is None
+
+    flip(detail)
+    assert page.is_current(detail, digest(directory)) and not page.is_whole(detail)
+    assert capture(home, chronicle).session is None
+    assert capture(home, chronicle, check=True).status == "unchanged" and detail.read_bytes() == good
+
+    flip(picture)
+    assert capture(home, chronicle, check=True).status == "written" and picture.read_bytes() == seen
+    assert not list(directory.glob("damaged-*"))
+
+    flip(stored)
+    damaged = stored.read_bytes()
+    made = capture(home, chronicle, check=True)
+    assert made.status == "written" and "record.jsonl.gz" in made.result.problems[0]
+    aside, = directory.glob("damaged-*")
+    assert aside.read_bytes() == damaged
+    assert record.verify(directory) == [] and page.is_whole(detail)
+    assert capture(home, chronicle, check=True).status == "unchanged"
+
+
+def test_a_damaged_record_is_replaced_when_the_page_does_not_know_it(home, chronicle):
+    """Then the damage is seen without a check, and the transcript still has everything."""
+    sessions.small(home)
+    directory = capture(home, chronicle).directory
+    stored = directory / "record.jsonl.gz"
+    stored.write_bytes(stored.read_bytes()[:-20])
+    assert capture(home, chronicle).status == "written" and record.verify(directory) == []
 
 
 def test_a_crash_between_record_and_page_is_made_good(home, chronicle, monkeypatch):

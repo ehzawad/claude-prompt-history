@@ -74,7 +74,7 @@ COMMANDS = {
         _argument("--limit", metavar="N", type=_count, default=process.NEWEST, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
         _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
-        _argument("--force", action="store_true", help="also look into unchanged sessions, and write their summaries again"),
+        _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
         "Recording works without Claude. Each summary is one call to Claude, paid by your plan."),
     "list": Command("Look", "list the recorded sessions, the newest first, and number them", commands.list_sessions, (
