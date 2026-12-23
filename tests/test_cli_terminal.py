@@ -251,6 +251,15 @@ def test_what_a_session_holds_cannot_move_the_cursor(shell):
         assert "Water" in done.out and not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]", done.out + done.err), words
 
 
+def test_the_name_of_a_folder_cannot_move_the_cursor(shell):
+    session = shell.home.session(project="-work-evil")
+    session.main.prompt("Plant them")
+    shell.settle(session, json.dumps("/work/\x1b[2Jbeans\u202e")[1:-1])
+    shell("process", "--no-summaries")
+    for done in (shell("list", "--project", "nowhere"), shell.terminal("list", "--project", "nowhere")):
+        assert done.code == 2 and "beans" in done.out + done.err and not re.search("\x1b|\u202e", done.out + done.err)
+
+
 def test_the_repository_itself_is_not_needed_as_current_folder(shell):
     assert REPO != shell.root and shell("doctor", "--json", cwd="/").code == 0
     assert json.loads(shell("doctor", "--json", cwd="/").out)["ok"]

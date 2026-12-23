@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import (claude_cli, db, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service, settings, story)
 from .claude_cli import Outcome
-from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, clean, is_terminal, say, warn, wrap
+from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, is_terminal, say, warn, wrap
 
 
 # --- Looking ---
@@ -45,7 +45,7 @@ def show(given: Namespace) -> int:
         first, second = (session, other) if other else (listing.before(session), session)
         say(listing.compared(first, second))
     elif isinstance(session, legacy.Old):
-        say(f"Written by Chronicle 0.12: {session.path}\n\n{clean(legacy.text(session)).strip()}")
+        say(f"Written by Chronicle 0.12: {session.path}\n\n{legacy.text(session).strip()}")
     else:
         say(listing.told(session))
     return OK

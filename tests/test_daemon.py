@@ -2,6 +2,7 @@
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -283,6 +284,11 @@ def test_a_long_log_is_cut_in_place(home, start):
     said = running.said()
     assert paths.daemon_log().stat().st_ino == before
     assert said.startswith("an old line\n") and "\0" not in said and said.rstrip().endswith("Stopped.")
+
+
+def test_the_log_can_be_read_in_a_terminal(capsys):
+    daemon._say("failed: \x1b[2Jbeans\u202e\nand\rpeas")
+    assert re.fullmatch(r"[-0-9]{10} [:0-9]{8} failed: beans andpeas\n", capsys.readouterr().err)
 
 
 # --- Summaries ---

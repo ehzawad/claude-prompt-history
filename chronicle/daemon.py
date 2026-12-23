@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from . import claude_cli, db, gate, library, locks, paths, settings, sources
+from .terminal import one_line
 
 LOOK_SECONDS = 20         # between two looks at the directories
 SCAN_SECONDS = 10 * 60    # between two scans at most: a look does not notice everything
@@ -253,7 +254,7 @@ def _alarm() -> Iterator[int]:
 
 def _say(text: str) -> None:
     with contextlib.suppress(OSError):  # a full disk
-        print(time.strftime("%Y-%m-%d %H:%M:%S"), text, file=sys.stderr, flush=True)
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), one_line(text), file=sys.stderr, flush=True)
 
 
 def _is_logged() -> bool:

@@ -15,7 +15,7 @@ from . import claude_cli, db, gate, library, locks, naming, paths, settings, sou
 from .claude_cli import Outcome
 from .listing import folder, has_content, when
 from .story import many
-from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, say, width, wrap
+from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, one_line, say, width, wrap
 
 NEWEST = 10  # sessions summarized when the user names no number
 AT_ONCE = 2  # calls to Claude
@@ -119,7 +119,7 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
             done += 1
             progress.show(so_far())
             if not is_terminal():
-                say(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else ""))
+                say(one_line(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else "")))
 
         progress.show(so_far())
         scan = library.scan(force=wanted.force, on_result=tell)
@@ -199,7 +199,7 @@ def _ask_for_all(sessions: list[db.Stored], fresh: bool) -> dict[str, summary.Ou
                     hopeless |= outcome.stops_all or failures >= GIVE_UP or claude_cli.stopping()
                     if not is_terminal():
                         said = outcome.message or (outcome.data or {}).get("title", "")
-                        say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {said}" if said else ""))
+                        say(one_line(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {said}" if said else "")))
         except BaseException:
             claude_cli.stop()  # or the pool would wait until Claude has answered
             raise

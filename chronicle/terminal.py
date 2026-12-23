@@ -1,6 +1,7 @@
 """Text for a terminal: made harmless, measured in columns, cut, wrapped, and a line that shows progress.
 
-What sessions hold may contain anything, so it goes through `clean` or `one_line` before it is printed.
+What sessions hold may contain anything, so `say` and `warn` print nothing that a terminal would obey. What must
+stay in its line goes through `one_line` or `cut` first.
 """
 from __future__ import annotations
 
@@ -110,11 +111,11 @@ def is_terminal() -> bool:
 
 
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    print(clean(text), flush=True)
 
 
 def warn(text: str) -> None:
-    lines = f"chronicle: {text}".split("\n")
+    lines = clean(f"chronicle: {text}").split("\n")
     if sys.stderr and sys.stderr.isatty():  # elsewhere a program may look for the whole sentence
         lines = [line if line.startswith(" ") else wrap(line) for line in lines]
     print("\n".join(lines), file=sys.stderr, flush=True)
