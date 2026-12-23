@@ -139,5 +139,6 @@ def test_what_cannot_be_deleted_is_reported(pc):
             pytest.skip("this user can write anything")
         result = uninstall(pc, "--purge", answers="yes\n")
         assert result.returncode == 1 and "cannot remove" in result.stderr
+        assert str(pc.chronicle / "sessions") not in result.stdout.split("Deleted:")[1].split("Still in")[0]
     finally:
         locked.chmod(0o700)

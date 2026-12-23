@@ -95,10 +95,10 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
         problems = [problem for item in [*found.links, *unwanted, found.runtime] if item
                     for problem in _delete(item)]
 
-    if found.program():
-        print("Removed:", *found.program(), sep="\n  ")
-    if unwanted:
-        print("Deleted:", *unwanted, sep="\n  ")
+    for word, items in (("Removed", found.program()), ("Deleted", unwanted)):
+        gone = [item for item in items if not os.path.lexists(item)]
+        if gone:
+            print(f"{word}:", *gone, sep="\n  ")
     home = paths.home()
     with contextlib.suppress(OSError):
         home.rmdir()  # only if nothing is left in it
