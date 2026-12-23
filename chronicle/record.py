@@ -27,6 +27,7 @@ TRIES = 3
 SLOW_SECONDS = 2.0
 TEXT_LIMIT = 64 << 20
 _COMPRESSION = 5
+_CONTROLS = bytes({*range(32), 127} - set(b"\t\n\r\b\f\x1b"))  # characters that text rarely has
 _PROVEN_KINDS = ("main", "agent", "workflow-agent", "orphaned", "superseded")
 _REFERENCE = re.compile(r'\{"\$v":"([0-9a-f]{64})"\}')
 _MASKED = re.compile(r"\[redacted:([a-z-]+)\]")
@@ -519,7 +520,7 @@ class _Capture:
         if file.kind in sources.JSON_KINDS:
             row, problem = rows.parse(content)
             data, reason = self._pack(row, content, reason or problem)
-        elif file_type(content)[0] != "bin" or b"\0" in content[:8192]:
+        elif not _is_text(content):
             data = rows.encode(self.packer.file(content))
         else:
             text = content.decode("utf-8", "replace")
@@ -654,6 +655,17 @@ def _hashed(first: list[bytes], rest: Iterator[bytes], digest) -> Iterator[bytes
     for part in (*first, *rest):
         digest.update(part)
         yield part
+
+
+def _is_text(data: bytes) -> bool:
+    """Whether a file is to be read. What a command printed may hold some NUL characters; in a binary they abound."""
+    if file_type(data)[0] != "bin":
+        return False
+    if b"\0" not in data:
+        return True
+    start = data[:1 << 20]
+    odd = len(start) - len(start.translate(None, _CONTROLS)) + start.decode("utf-8", "replace").count("\ufffd")
+    return odd <= len(start) / 5
 
 
 def _is_utf8(data: bytes) -> bool:

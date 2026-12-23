@@ -70,7 +70,7 @@ _FLAG_GAP = re.compile(r"[ \t]+(?!-)")
 QUOTED = re.compile(
     r"[bfru]{0,2}(?:([\"'`])((?:\\.|(?!\1)[^\\\n\r])*)\1"
     r"|(\\+[\"'`])([^\n\r]*?)\3)")
-_BARE = re.compile(r"[^\s\"'`,;&|()\[\]{}<>\\]++(?![(\[{])")
+_BARE = re.compile(r"[^\s\"'`,;&|()\[\]{}<>\\\0]++(?![(\[{])")
 _PLACEHOLDER = re.compile(
     r"(?i)[$%<*\[]|.*(?:\{[a-z_][^{}]*\}|\{\{|<[a-z_ -]+>|\.\.\.|\u2026|\*\*\*|xxxx|\[redacted|\[[a-z0-9]-)"
     r"|(?:none|null|undefined|string|optional|required|changeme|change-me|example|placeholder|redacted)$"

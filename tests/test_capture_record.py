@@ -210,6 +210,31 @@ def test_a_side_file_with_any_content_is_kept(home, out, content):
             assert event.row == ({"$v": "x"} if b"$v" in content else content.decode("utf-8", "replace"))
 
 
+def test_text_with_nul_characters_is_still_text(home, out):
+    made = sessions.small(home)
+    secret = "spring" + "-Rain7"
+    listed = "".join(f"beds/{number}/beans.txt\0" for number in range(2000)) + f"DB_PASSWORD={secret}\0BED=/north\0"
+    made.write("tool-results/names.txt", listed)
+    made.task_output("b1", "").write_bytes(b"a drop\0 of caf\xe9 au lait\n" * 50)
+    capture(home, out)
+    stored = loaded(out)
+    names, drops = (next(event.row for event in stored.events if stored.sources[event.source]["kind"] == kind)
+                    for kind in ("tool-result", "task-output"))
+    assert names == listed.replace(secret, "[redacted:named-secret]")
+    assert drops == "a drop\0 of caf\ufffd au lait\n" * 50
+    assert next(one["bad_rows"] for one in stored.sources if one["kind"] == "task-output") == [[1, "invalid UTF-8"]]
+
+
+@pytest.mark.parametrize("content", [
+    b"\0\1\2" * 100, bytes(range(256)) * 40, "beans".encode("utf-16"), b"\0" * 50, b"\x7fELF\2\1\1" + b"\0" * 90 + b"text " * 60])
+def test_a_binary_file_is_kept_as_it_is(home, out, content):
+    sessions.small(home).write("tool-results/out.dat", content)
+    capture(home, out)
+    stored = loaded(out)
+    file = next(event.row for event in stored.events if stored.sources[event.source]["kind"] == "tool-result")
+    assert file.media == "application/octet-stream" and (out / file.name).read_bytes() == content
+
+
 def test_a_huge_text_file_is_cut_and_says_so(home, out, monkeypatch):
     monkeypatch.setattr(record, "TEXT_LIMIT", 1 << 20)
     made = sessions.small(home)
