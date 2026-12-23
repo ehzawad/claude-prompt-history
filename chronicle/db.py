@@ -158,7 +158,7 @@ class Summary:
     state: str = "none"
     hash: str = ""
     at: str = ""
-    note: str = ""  # why the last attempt failed
+    note: str = ""  # why the last attempt failed, if it did
     retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
 
 

@@ -314,6 +314,13 @@ def test_a_failed_summary_says_why_and_when_to_try_again(home, monkeypatch, stat
     assert rows()[0].summary == db.Summary()
 
 
+def test_a_call_that_a_crash_cut_off_is_no_failure_and_waits_for_the_user(home, monkeypatch):
+    sessions.small(home)
+    library.scan()
+    told = summarized(monkeypatch, "lost", message="Chronicle stopped during this call")
+    assert told == db.Summary(retry_at=math.inf)
+
+
 def test_nothing_to_summarize(home, monkeypatch):
     home.session().main.note("mode", mode="default")
     library.scan()

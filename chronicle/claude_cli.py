@@ -42,6 +42,7 @@ class Outcome(StrEnum):
     TOO_LONG = "too_long"
     TRANSIENT = "transient"
     CANCELLED = "cancelled"
+    LOST = "lost"            # Chronicle itself ended during the call
 
 
 @dataclass(frozen=True)

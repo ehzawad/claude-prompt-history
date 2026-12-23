@@ -150,7 +150,7 @@ def _choose(wanted: Wanted, busy: list[str]) -> Choice:
             choice.now.append(session)
         elif session.id in busy:
             choice.busy += 1
-        elif session.summary.retry_at == math.inf:
+        elif session.summary.note and session.summary.retry_at == math.inf:
             choice.given_up += 1
         else:
             choice.now.append(session)

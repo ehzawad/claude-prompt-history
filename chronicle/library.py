@@ -419,7 +419,8 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
         if outcome.state == "empty" and not written:
             state.state = "empty"
         elif outcome.state not in ("ok", "current", "empty"):
-            state.note, state.retry_at = outcome.message, _retry_at(outcome)
+            state.retry_at = _retry_at(outcome)
+            state.note = "" if outcome.state == claude_cli.Outcome.LOST else outcome.message  # that call did not fail
         index(db.save_summary, directory.name, state, _summary_entry(written).text if written else "")
     return outcome
 

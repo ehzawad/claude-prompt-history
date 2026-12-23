@@ -432,7 +432,7 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
     settings.save("daily_cap", 2)
     question = {"schema": {"type": "object"}, "purpose": "summary"}
     reply = gate.ask("Summarize: a function was renamed.", automatic=True, **question)
-    assert not reply.called and "not repeated automatically" in reply.message
+    assert (reply.outcome, reply.called) == (Outcome.LOST, False) and "not repeated automatically" in reply.message
     row, = rows()
     assert (row["outcome"], row["spent"]) == ("lost", 1)
     assert gate.status().automatic_today == 1

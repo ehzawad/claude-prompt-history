@@ -59,7 +59,7 @@ def _row(session: Any) -> _Row:
     state = {"ok": "yes", "stale": "older"}.get(session.summary.state, "no")
     if not has_content(session):
         state = "-"
-    elif session.summary.retry_at and state != "yes":  # 0 says that Claude could not be used, whatever the session
+    elif session.summary.note and session.summary.retry_at and state != "yes":  # 0: Claude could not be used, whatever the session
         state = "failed"
     return _Row(session.id, session.ended_at, folder(session), state, session.title or f"Session {session.id[:8]}")
 

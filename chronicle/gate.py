@@ -211,8 +211,8 @@ def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
     """Why an automatic call must not repeat this question, judging by how it went before."""
     if not history:
         return None
-    if history[0]["outcome"] == "lost":
-        return _no_call(Outcome.TRANSIENT, "Chronicle stopped during this call before; it is not repeated automatically")
+    if history[0]["outcome"] == Outcome.LOST:
+        return _no_call(Outcome.LOST, "Chronicle stopped during this call before; it is not repeated automatically")
     if history[0]["outcome"] in ("refused", "too_long"):
         return _no_call(Outcome(history[0]["outcome"]), history[0]["message"])
     failed = [row for row in history if row["outcome"] == "transient"]
