@@ -68,7 +68,7 @@ class Status:
 
 def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = None, automatic: bool = False,
         fresh: bool = False, gone: Callable[[], bool] = lambda: False, unwanted: Callable[[], str] = lambda: "",
-        time_limit: float = TIME_LIMIT) -> Reply:
+        before_call: Callable[[], None] = lambda: None, time_limit: float = TIME_LIMIT) -> Reply:
     """Claude's answer to `prompt`, matching `schema`, using the model and effort from the settings.
 
     `automatic` marks a call nobody asked for just now: it obeys the daily cap
@@ -82,11 +82,12 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
 
     Much can happen while Claude works. `gone` says whether the user deleted what the prompt tells: then it is not sent
     and no answer to it is kept. `unwanted` says why it must not be sent any more, "" as long as it may. Both are asked
-    before each call, and the outcome then is cancelled.
+    before each call, and the outcome then is cancelled. `before_call` tells the user, who shall not hear of a call when an
+    answer that is stored will do.
     """
     global _tried
     options = {"purpose": purpose, "session_id": session_id, "automatic": automatic, "fresh": fresh, "gone": gone,
-               "unwanted": unwanted, "time_limit": time_limit}
+               "unwanted": unwanted, "before_call": before_call, "time_limit": time_limit}
     reply = _ask(prompt, schema, **options)
     if automatic or reply.called or reply.outcome is not Outcome.LIMIT:
         return reply
@@ -98,7 +99,8 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
 
 
 def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, automatic: bool, fresh: bool,
-         gone: Callable[[], bool], unwanted: Callable[[], str], time_limit: float, trial: bool = False) -> Reply:
+         gone: Callable[[], bool], unwanted: Callable[[], str], before_call: Callable[[], None], time_limit: float,
+         trial: bool = False) -> Reply:
     global _tried
     config = settings.load()
     if automatic:
@@ -123,8 +125,10 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
             continue
         if isinstance(taken, Reply):
             return taken if reply is None or taken.outcome is Outcome.OK else reply
-        result, depends_on = Result(Outcome.CANCELLED, message="stopped"), _settings(config)
+        result, depends_on = Result(Outcome.CANCELLED, message="stopped", called=False), _settings(config)
         try:
+            before_call()
+            result = replace(result, called=True)
             result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
                                  api_key_billing=config["api_key_billing"], time_limit=time_limit)
             _tried = _tried or result.outcome is Outcome.LIMIT

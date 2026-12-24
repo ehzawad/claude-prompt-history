@@ -4,6 +4,7 @@ from __future__ import annotations
 import webbrowser
 from argparse import Namespace
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from . import (claude_cli, db, doctor, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service,
@@ -51,7 +52,7 @@ def show(given: Namespace) -> int:
         first, second = (session, other) if other else (listing.before(session), session)
         say(listing.compared(first, second))
     elif isinstance(session, legacy.Old):
-        say(f"Written by Chronicle 0.12: {session.path}\n\n{legacy.text(session).strip()}")
+        say(listing.told_by_0_12(session))
     else:
         say(listing.told(session, process.why_none(session)))
     return OK
@@ -107,8 +108,7 @@ def record_and_summarize(given: Namespace) -> int:
 def write_story(given: Namespace) -> int:
     project = naming.project(naming.HERE if given.project is None else given.project)
     _say_left_out(project)
-    told = legacy.sessions(project) or any(one.summary.state in ("ok", "stale") for one in library.index(db.list_sessions, project))
-    return _written(lambda: story.write(project), f"the story of {project}: one call, more for a long history" if told else "")
+    return _written(partial(story.write, project), f"the story of {project}: one call, more for a long history")
 
 
 def write_insight(given: Namespace) -> int:
@@ -117,7 +117,7 @@ def write_insight(given: Namespace) -> int:
         return OK
     project = naming.project(given.project) if given.project is not None else None
     _say_left_out(project)
-    return _written(lambda: insight.write(project), "observations on the charts: one call")
+    return _written(partial(insight.write, project), "observations on the charts: one call")
 
 
 def _say_left_out(project: str | None) -> None:
@@ -126,16 +126,18 @@ def _say_left_out(project: str | None) -> None:
         say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 
-def _written(write: Callable[[], story.Written], wanted: str) -> int:
-    config, known = settings.load(), False
-    if wanted:  # else there is nothing yet that Claude could be asked about
-        say(wrap(f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}."))
-        known = process.say_usage()
+def _written(write: Callable[..., story.Written], wanted: str) -> int:
+    config = settings.load()
     with claude_cli.stop_on_signals(), Progress() as progress:
-        progress.show("Waiting for Claude")
-        done = write()
-    if not known:
-        process.say_usage(only_extra=True)
+        calls = process.Calls(progress, f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}.")
+
+        def before_call() -> None:
+            calls.begin()
+            progress.show("Waiting for Claude")
+
+        progress.show("Reading what is stored")
+        done = write(before_call=before_call)
+    calls.end()
     if done.outcome is Outcome.CANCELLED:
         return INTERRUPTED
     if done.message:

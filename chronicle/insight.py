@@ -27,7 +27,7 @@ from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
 from .facts import INPUT, short_path
-from .story import Written, ask, data_line, many, written_of_what_is_there
+from .story import ToClaude, Written, ask, data_line, many, written_of_what_is_there
 
 TOKENS = {name: f"Input {how}" for name, how in INPUT.items()} | {"output_tokens": "Output"}
 
@@ -37,16 +37,16 @@ _SHOWN, _MOST = 12, 60  # rows of a ranking at first and when opened
 _WEEKS = 53          # in the calendar
 
 
-def write(project: str | None = None) -> Written:
-    """Write the page of one project, named as under `sessions/`, or of all."""
+def write(project: str | None = None, before_call: Callable[[], None] = lambda: None) -> Written:
+    """Write the page of one project, named as under `sessions/`, or of all. `before_call` is as in story.write."""
     path = paths.story_file(project).with_name("insight.html") if project else paths.insight_page()
 
     def material() -> list[Session]:
         return library.index(_sessions, project, path.parent)
 
-    def tell(sessions: list[Session], gone: Callable[[], bool]) -> tuple[list[dict] | None, gate.Reply]:
+    def tell(sessions: list[Session], to_claude: ToClaude) -> tuple[list[dict] | None, gate.Reply]:
         figures = _figures(Use(sessions, project))
-        return ask(_prompt(figures), _ANSWER, "insight", lambda answer: _checked(answer, figures), gone)
+        return ask(to_claude, _prompt(figures), _ANSWER, "insight", lambda answer: _checked(answer, figures))
 
     def put(sessions: list[Session], seen: list[dict] | None, reply: gate.Reply | None) -> Written:
         if not sessions:
@@ -62,7 +62,7 @@ def write(project: str | None = None) -> Written:
         paths.write_atomic(path, _page(used, kept, said, path.parent).encode("utf-8", "replace"))
         return Written(path, reply.outcome, why, reply.hint)
 
-    return written_of_what_is_there(material, tell, put)
+    return written_of_what_is_there(material, tell, put, before_call)
 
 
 # --- What is known ---
