@@ -277,8 +277,10 @@ def _manager():
 def _run(*args: str) -> subprocess.CompletedProcess:
     env = os.environ | {"LC_ALL": "C"}
     session = Path(f"/run/user/{os.getuid()}")
-    if args[0] == "systemctl" and "XDG_RUNTIME_DIR" not in env and session.is_dir():
-        env["XDG_RUNTIME_DIR"] = str(session)  # missing after `su`, needed to find the user's systemd
+    if args[0] == "systemctl" and session.is_dir() and not _is_mine(env.get("XDG_RUNTIME_DIR")):
+        # systemctl finds the user's systemd by these. `su -` and cron set none, a plain `su` leaves those of the user before.
+        env["XDG_RUNTIME_DIR"] = str(session)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     try:
         return subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               errors="replace", timeout=90)
@@ -286,6 +288,13 @@ def _run(*args: str) -> subprocess.CompletedProcess:
         raise ManagerUnavailable(f"{args[0]} was not found") from error
     except subprocess.TimeoutExpired as error:
         raise ServiceError(f"`{' '.join(args)}` did not finish") from error
+
+
+def _is_mine(directory: str | None) -> bool:
+    try:
+        return directory is not None and os.stat(directory).st_uid == os.getuid()
+    except OSError:
+        return False
 
 
 def _said(result: subprocess.CompletedProcess) -> str:

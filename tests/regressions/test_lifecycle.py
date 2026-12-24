@@ -423,7 +423,7 @@ def test_without_the_users_systemd_turning_the_service_off_still_ends_the_daemon
 # A systemd that can only be reached through the runtime directory of its user, which exists.
 _BUS = """
 import os, sys
-if os.environ.get("XDG_RUNTIME_DIR") != f"/run/user/{os.getuid()}":
+if os.environ.get("XDG_RUNTIME_DIR") != f"/run/user/{os.getuid()}" or "DBUS_SESSION_BUS_ADDRESS" in os.environ:
     print("Failed to connect to bus: No medium found", file=sys.stderr)
     sys.exit(1)
 """
@@ -442,8 +442,8 @@ def test_an_update_from_another_kind_of_login_leaves_a_daemon_running(account, g
     person.release(VERSION, _RUNTIME_DIRECTORY)
     ok(person.runs_installer(XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}"))
     person.release(NEWER, _RUNTIME_DIRECTORY)
-    done = person("update", env={"XDG_RUNTIME_DIR": given})
-    assert done.code != 0 or person.daemon_runs(), f"the daemon was stopped, and the update ended with 0:\n{done.out}"
+    done = person("update", env={"XDG_RUNTIME_DIR": given, "DBUS_SESSION_BUS_ADDRESS": given and f"unix:path={given}/bus"})
+    assert "service  on" in ok(done) and person.daemon_runs()
 
 
 def test_doctor_does_not_call_a_running_daemon_broken_when_systemd_cannot_be_asked(account):
