@@ -268,6 +268,19 @@ def test_the_cookies_of_a_browser_are_masked(main, tell, cookies):
     assert LETTERS not in told.record + told.page + told.digest
 
 
+@pytest.mark.parametrize("folder", ["work", "a/folder/of/the/garden/whose/path/is/quite/long/", "a/folder/of/the/garden/" * 4])
+@pytest.mark.parametrize("kind, line", [("RSA", LETTERS + LETTERS[:24]), ("EC", LETTERS + LETTERS[:24]), ("OPENSSH", LETTERS + LETTERS[:30])])
+def test_a_private_key_that_grep_shows_is_masked(main, tell, folder, kind, line):
+    shown = [f"-----BEGIN {kind} PRIVATE KEY-----", *[line] * 6, LETTERS[:20] + "==", f"-----END {kind} PRIVATE KEY-----"]
+    main.prompt("Where are the keys?")
+    made, cut_off = main.reply(call("Bash", command="grep -rA 30 BEGIN services"), call("Bash", command="grep -rA 3 BEGIN services"))
+    main.result(made, "\n".join(f"{folder}/deploy.txt-{one}" for one in shown) + "\nThe beds were dug.")
+    main.result(cut_off, "\n".join(f"{folder}/deploy.txt-{one}" for one in shown[:4]))
+    main.reply("There.")
+    told = tell()
+    assert LETTERS[:20] not in told.record + told.page + told.digest and "The beds were dug." in told.record
+
+
 ENV = "DB_PASS=tulips\nSTRIPE_KEY=marigold\nSMTP_PWD=crocus\n"
 
 

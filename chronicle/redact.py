@@ -49,13 +49,12 @@ _IN_RUN = bytes(97 if code < 128 and (chr(code).isalnum() or chr(code) in "_-.")
 
 _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _PEM_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-_PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]{32,}")
-# Line breaks (maybe escaped), line numbers and quotes may stand between the lines of a key.
-_PEM_BETWEEN = r"(?:\\{1,16}[nrt]|[\s\d\u2192|\"'+>,:-]){0,24}"
-_PEM_BODY = re.compile(
-    rf"(?:{_PEM_BETWEEN}[A-Z][A-Za-z]+(?:-[A-Z][A-Za-z]+)*: [^\n\\]{{1,200}}){{0,6}}"
-    rf"(?:{_PEM_BETWEEN}[A-Za-z0-9+/=]{{16,}})*"
-    r"(?:(?:\\{1,16}n|\s)+[A-Za-z0-9+/=]+$)?")
+# Before a line of a key may stand what a tool puts there: its number, or the name of the file.
+_PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,})[^\w+/=]*$")
+_PEM_REST = re.compile(r"[^\w+/=]*(?:\d+\W+|\S{1,150}[-:])?[A-Za-z0-9+/=]{1,31}[^\w+/=]*")
+_PEM_HEADER = re.compile(r"\b[A-Z][A-Za-z]+(?:-[A-Z][A-Za-z]+)*: ")
+_LETTER = re.compile(r"[A-Za-z]")
+_LONGEST_KEY = 40_000
 
 # --- Addresses ---
 
@@ -107,10 +106,8 @@ class Redactor:
             if part in text:
                 self.counts["sensitive-file"] += text.count(part)
                 text = text.replace(part, "[redacted:sensitive-file]")
-        if "PRIVATE KEY" in text:
-            text = self._pem(text)
         meant, place = plain(text)
-        spans = *named.spans_of(name, meant), *_all_spans(meant)
+        spans = *_keys(meant), *named.spans_of(name, meant), *_all_spans(meant)
         return self._cut(text, [(*place(start, end), rule) for start, end, rule in spans])
 
     def item(self, text: str, secrets: dict[str, str]) -> str:
@@ -134,19 +131,6 @@ class Redactor:
         return "".join(out) + text[at:]
 
 
-    def _mask(self, rule: str) -> str:
-        self.counts[rule] += 1
-        return f"[redacted:{rule}]"
-
-    def _pem(self, text: str) -> str:
-        out, at = [], 0
-        while begin := _PEM_BEGIN.search(text, at):
-            stop = _pem_stop(text, begin.end())
-            out += text[at:begin.start()], self._mask("private-key") if stop else begin[0]
-            at = stop or begin.end()
-        return "".join(out) + text[at:]
-
-
 def secrets_in(data: str) -> dict[str, str]:
     """The secrets that only their place in a row gives away, with their rules: ["docker", "login", "-p", "..."]."""
     meant, _ = plain(data)
@@ -164,18 +148,36 @@ def _all_spans(text: str) -> Iterator[Span]:
     yield from named.spans(text, lower)
 
 
-def _pem_stop(text: str, at: int) -> int:
+def _keys(text: str) -> Iterator[Span]:
+    """The private keys, also those that are cut off."""
+    begin = _PEM_BEGIN.search(text) if "PRIVATE KEY" in text else None
+    while begin:
+        stop = _end_of_key(text, begin.end())
+        if stop:
+            yield begin.start(), stop, "private-key"
+        begin = _PEM_BEGIN.search(text, stop or begin.end())
+
+
+def _end_of_key(text: str, at: int) -> int:
     """Where the key that begins before `at` ends, 0 when only the mark of a key stands there."""
-    end = _PEM_END.search(text, at, at + 40_000)
-    if end and _size_of_key(text[at:end.start()]) * 2 > end.start() - at:
-        return end.end()
-    body = _PEM_BODY.match(text, at)
-    return body.end() if _size_of_key(body[0]) else 0
-
-
-def _size_of_key(text: str) -> int:
-    """How many characters stand in lines of a key. A long name, a path or a checksum is none."""
-    return sum(len(line) for line in _PEM_LINE.findall(text) if not line.islower() and not line.isupper() and is_credential(line))
+    next_begin = text.find("-----BEGIN ", at)
+    most = min(len(text), at + _LONGEST_KEY, next_begin if next_begin >= 0 else len(text))
+    stop = others = 0
+    while at < most and others < 3:
+        end = text.find("\n", at, most)
+        end = most if end < 0 else end
+        mark = _PEM_END.search(text, at, end)
+        line = text[max(at, end - 200):end] if not mark else text[max(at, mark.start() - 200):mark.start()]
+        found = _PEM_LINE.search(line)
+        is_key = found and not found[1].islower() and not found[1].isupper() and is_credential(found[1])
+        if is_key or stop and end == len(text) and _PEM_REST.fullmatch(line):
+            stop, others = end, 0
+        elif _LETTER.search(line) and not _PEM_HEADER.search(line):
+            others += 1
+        if mark:
+            return mark.end() if stop else 0
+        at = end + 1
+    return stop
 
 
 def _runs(flat_text: bytes) -> Iterator[tuple[int, int]]:
