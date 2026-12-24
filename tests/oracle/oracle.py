@@ -143,7 +143,7 @@ class Oracle(Outline):
             for text, rows in waiting.items():
                 entries = max(rows.values(), key=len)
                 lost = len(entries) - self.session.delivered[text]
-                self.queued_lost += max(lost, 0)
+                self.queued_lost += max(lost, 0) * (source.rows[entries[0]].branch != "inherited")
                 everything = [p for positions in rows.values() for p in positions]
                 shown = {self.claims[key] for p in everything if (key := (source.name, p, "")) in self.claims}
                 if lost > len(shown) and self.is_inside_a_turn(source, entries[0]):

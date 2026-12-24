@@ -22,6 +22,7 @@ SHA = re.compile(r"[0-9a-f]{64}")
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
            "requests": "requests not recorded", "agents": "agents without a transcript",
+           "cut": "files of which only the start was kept",
            "unlisted": "commands whose changes to files are not known"}
 
 
@@ -168,6 +169,7 @@ class Facts(Reported):
                                                         for source, call in self.live_calls),
                                   MISSING["requests"]: self.sent_status["not recorded"],
                                   MISSING["unlisted"]: self.unlisted, MISSING["agents"]: len(lost),
+                                  MISSING["cut"]: sum(source.is_cut for source in self.session.sources.values()),
                                   MISSING["unreadable"]: sum(
                                       row.type == "unparsed" for source in self.session.sources.values()
                                       if source.kind != "side" for row in source.rows)})

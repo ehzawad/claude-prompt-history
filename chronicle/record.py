@@ -205,7 +205,9 @@ def damage(directory: Path) -> Damage:
                 found.record.append("the end line counts other events or values")
         if not counts["header"]:
             found.record.append("the header is missing")
-    except (Damaged, FileNotFoundError) as error:
+    except FileNotFoundError:
+        found.record.append(f"{paths.RECORD_NAME} is missing")
+    except Damaged as error:
         found.record.append(str(error))
     except (KeyError, TypeError) as error:
         found.record.append(f"unexpected line, {error!r}")

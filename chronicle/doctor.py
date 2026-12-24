@@ -253,7 +253,7 @@ def _what_helps(directory: Path, session: sources.Session | None, harm: record.D
     session = session or sources.Session(directory.name, directory.parent.name, (), paths.claude_root(), paths.task_output_root())
     lost = record.beyond_repair(session, directory, harm, partial(page.sources, directory / paths.DETAIL_NAME)) if harm.said else []
     if lost is None:
-        return f"Nothing says any more what it held. {_REPAIR} records what Claude Code's files hold and keeps what is left beside it."
+        return f"Nothing says any more what the record held. {_REPAIR} records what Claude Code's files hold and keeps what is left beside it."
     if not lost:
         return f"{_REPAIR} repairs it."
     if harm.record:

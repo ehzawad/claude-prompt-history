@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import takewhile
 
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
@@ -107,6 +108,10 @@ class Transcript:
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
         self._results: set[str] = set()  # calls whose result is in the file as it is now
+        # What has no uuid has no mark either that /branch copied it, but it came with the rows around it.
+        linked_rows = ((position, event.row) for position, event in enumerate(self._events) if dig(event.row, "uuid"))
+        copies = takewhile(lambda one: copied_from(one[1], self.shared.record), linked_rows)
+        self._copied = max((position for position, _ in copies), default=-1)
         seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
         links, linked, replies, leaf = [], [], [], None
         for position, event in enumerate(self._events):
@@ -160,7 +165,7 @@ class Transcript:
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
-        if copied_from(row, self.shared.record, self.in_agent):
+        if copied_from(row, self.shared.record, self.in_agent) or not row.get("uuid") and self._position[id(event)] < self._copied:
             return "inherited"
         if event.old:
             return "old"

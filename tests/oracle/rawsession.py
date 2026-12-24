@@ -92,6 +92,9 @@ class Request:
     answered: bool = False
 
 
+KEPT = 64 << 20  # bytes: of a longer file that has no rows only the start is kept
+
+
 @dataclass
 class Source:
     name: str
@@ -135,6 +138,21 @@ class Source:
     def whole(self) -> bytes:
         """A file that has no rows, up to the size that was captured, or as the record kept it."""
         return self.path.read_bytes()[: self.limit] if self.held is None else as_line(self.held[0].row)
+
+    def kept(self) -> bytes:
+        return self.whole()[:KEPT]
+
+    @property
+    def length(self) -> int:
+        """Of a file that has no rows, when it was captured."""
+        if self.held is not None:
+            return self.limit or 0
+        length = self.path.stat().st_size
+        return length if self.limit is None else min(length, self.limit)
+
+    @property
+    def is_cut(self) -> bool:
+        return self.kind == "side" and self.length > KEPT
 
     def read(self, row: Row):
         return parse(self.raw(row)) if self.held is None else self.held[row.at].row
@@ -715,7 +733,7 @@ class Session:
                          for parent in self.parents[self.agents[agent].name]}
         self.runs = {s.run for s in self.sources.values() if s.run}
         self.delivered = Counter(row.text for s in self.transcripts for position, row in enumerate(s.rows)
-                                 if row.want == "turn" and row.first == position and row.branch != "inherited")
+                                 if row.want == "turn" and row.first == position and (row.branch != "inherited" or row.copied))
         self.secrets = {text for s in self.sources.values() for text in s.secrets}
 
     def mark_inherited(self) -> None:
@@ -728,6 +746,11 @@ class Session:
             rows = [row for name in names for row in self.sources[name].rows]
             return {row.uuid for row in rows if row.uuid}, {row.message for row in rows if row.message}
 
+        for source in self.mains:  # what stands between the rows that /branch copied came with them
+            linked = [(position, row) for position, row in enumerate(source.rows) if row.uuid]
+            for position, _ in list(itertools.takewhile(lambda one: one[1].copied, linked))[-1:]:
+                for row in source.rows[:position]:
+                    row.branch, row.copied = "inherited", True
         mains = tuple(source.name for source in self.mains)
         for source in self.sources.values():
             above = tuple(parent.name for parent in self.parents.get(source.name, []))
