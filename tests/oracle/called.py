@@ -9,11 +9,11 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-from deeds import SENT, SUMMARY, Deeds, outcome, printed_commits
+from deeds import FAILED, SENT, SUMMARY, Deeds, outcome, printed_commits
 from nodes import Nodes
 from rawsession import Source, leaves, plain, result_blocks
 from shell import UNKNOWN
-from textmatch import MARK
+from textmatch import MARK, hidden
 
 # Heads of the tables whose rows each end in the id of a call, and the figure that counts them.
 CALL_TABLES = {("Commit", "Subject", "Call"): "Commits", ("To", "Call"): "Pushes",
@@ -23,6 +23,8 @@ PULL_TABLE = ["Pull request", "Repository", "Calls"]
 IN_A_SHELL = re.compile(r"\$[\w({@*]|`")
 NO_BRANCH = {"", "branch not printed"}
 JOINED = " \u00b7 "
+# Said of a cell that leaves out lines which may be about other runs than those of the call.
+NOBODY_KNOWS = "leaves out lines of unknown runs"
 
 
 def one_line(text: str) -> str:
@@ -46,6 +48,12 @@ def quotes(quote: str, whole: str) -> bool:
     return not quote or bool(places(quote, one_line(whole)))
 
 
+def is_subject(shown: str, subject: str) -> bool:
+    """The whole first line of a commit message, or its start when an ellipsis says so."""
+    cut = shown.endswith("\u2026") and len(shown) > 1 and subject.startswith(shown[:-1])
+    return cut or hidden(shown, one_line(subject)) is not None
+
+
 def misquoted(cell: str, answer: str, runs: int | None) -> str | None:
     """What is wrong with a cell that quotes the last line with counts, or several of them joined, in their order.
     The same line twice need not be shown twice."""
@@ -62,13 +70,29 @@ def misquoted(cell: str, answer: str, runs: int | None) -> str | None:
         spans.append(span)
     said = {at for at, line in counts.items() if places(line, one_line(cell)) or any(
         start < at + len(line) and at < end for start, end in spans)}
-    # An ellipsis says that more of them follow.
-    left = [at for at in counts.keys() - said if spans[0][0] < at < spans[-1][1] or not cell.endswith("\u2026") and (
-        at > spans[0][0] or len(counts) == runs and at == max(counts))]
-    return "leaves out a line with counts" if left else None
+    failed = {at for at, line in counts.items() if FAILED.search(line)}
+    # An ellipsis says that more of them follow, and of runs that failed it is enough to show those.
+    left = {at for at in counts.keys() - said if not cell.endswith("\u2026") or at < spans[-1][1]}
+    if not left or said and said == failed:
+        return None
+    return "leaves out a line with counts" if runs == len(counts) else NOBODY_KNOWS
 
 
 class Called(Nodes):
+    def read_whole_outputs(self) -> None:
+        """A result may hold only the start of an output, or that a command goes on in the background."""
+        self.whole: dict[tuple[str, str], str] = {}
+        for source, call in self.live_calls:
+            answered = self.results.get((source.name, call))
+            if call not in source.worked.scripts or answered is None:
+                continue
+            row = self.session.row(source, answered)
+            details = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
+            *_, side = self.file_beside(plain(result_blocks(row)[call].get("content")), details)
+            if side:
+                self.whole[source.name, call] = side.whole().decode("utf-8", "replace")
+                source.worked.printed(call, self.whole[source.name, call])
+
     def live_results(self) -> dict[str, Source]:
         return {call: source for source, call in self.live_calls}
 
@@ -109,11 +133,12 @@ class Called(Nodes):
         given = next(block for block in content if isinstance(block, dict) and block.get("id") == call).get("input")
         answered = self.results.get((source.name, call))
         blocks = result_blocks(self.session.row(source, answered)) if answered is not None else {}
-        return "\n".join(leaves(given)), plain(blocks[call].get("content")) if call in blocks else ""
+        printed = plain(blocks[call].get("content")) if call in blocks else ""
+        return "\n".join(leaves(given)), self.whole.get((source.name, call), printed)
 
     @staticmethod
     def check_commits(rows: list, given: str, answer: str, script: Deeds, _) -> list[str]:
-        printed, wrong = printed_commits(answer), []
+        printed, wrong = printed_commits(answer, script.programs), []
         hashes = [name for name, _ in rows if name != "not printed"]
         if len(hashes) < min(len(printed), len(rows)):
             wrong.append("its hash was printed")
@@ -124,10 +149,10 @@ class Called(Nodes):
             if name != "not printed" and not quotes(name, answer):
                 wrong.append("the call does not say so")
             if name in printed:
-                wrong += ["not the subject"] if not quotes(subject or "-", printed[name]) else []
+                wrong += [] if is_subject(subject, printed[name]) else ["not the subject"]
             elif not subject:
                 wrong += ["its subject is known"] if len(known) >= max(len(script.subjects), 1) else []
-            elif not any(quotes(subject, words) for words in known):
+            elif not any(is_subject(subject, words) for words in known):
                 # A shell put something in that the command does not say, and the page cannot know it either.
                 if len(known) >= len(script.subjects) or IN_A_SHELL.search(subject):
                     wrong.append("not the subject")
@@ -155,7 +180,7 @@ class Called(Nodes):
 
     def check_test_runs(self, rows: list, _: str, answer: str, script: Deeds, __) -> list[str]:
         least, most = script.counts.get("Test runs", (0, 0))
-        runs, wrong = least if least == most else None, []
+        runs, wrong = least if least == most and not script.away else None, []
         ended = outcome(answer, runs or 0)
         for result, line in rows:
             self.gaps["outcome_of_a_test_run_is_a_reading"] += ended is None
@@ -163,10 +188,11 @@ class Called(Nodes):
                 wrong.append("no outcome")
             elif ended not in (None, result):
                 wrong.append("wrong outcome")
-            if line and (why := misquoted(line, answer, runs)):
+            why = misquoted(line, answer, runs) if line else "its last line is known" if ended else None
+            if why == NOBODY_KNOWS:
+                self.gaps["lines_with_counts_left_out"] += 1
+            elif why:
                 wrong.append(why)
-            elif not line and SUMMARY.search(answer):
-                wrong.append("its last line is known")
         return wrong
 
     # Pull requests: those Claude Code linked to the session, and those it noted that a command opened or merged.

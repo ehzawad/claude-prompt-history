@@ -29,6 +29,7 @@ class Worked:
     scripts: dict[str, Deeds] = field(default_factory=dict)
     deeds: dict[str, Deeds] = field(default_factory=dict)
     bad: dict[str, str] = field(default_factory=dict)
+    background: set[str] = field(default_factory=set)
     # Shell commands that may have changed files, though Claude Code could not tell which.
     unlisted: set[str] = field(default_factory=set)
     # What Claude Code itself noted that git or GitHub did: the branch a call pushed, and (number, action) of pulls.
@@ -73,22 +74,29 @@ class Worked:
             self.told.append(position)
         given = self.inputs.pop(call, {})
         if call in self.scripts:
-            # A call that was turned down did nothing at all.
-            self.deeds[call] = Deeds() if self.bad.get(call) == "denied" else after(
-                self.scripts[call], text, bool(block.get("is_error")), bool(details.get("backgroundTaskId")))
+            self.background |= {call} if details.get("backgroundTaskId") else set()
             self.noted(call, details)
+            self.printed(call, text)
         if block.get("is_error"):
             return
         if found := [*edited(self.names.get(call, ""), given, details, text), *edited_by_command(details)]:
             self.changes[call] = found
+
+    def printed(self, call: str, text: str) -> None:
+        """Judge a command by its output, once more when more of it is found in a file."""
+        bad = self.bad.get(call)
+        # A call that was turned down did nothing at all.
+        done = Deeds() if bad == "denied" else after(self.scripts[call], text, bad == "failed", call in self.background)
+        if call in self.pushed:
+            least, most = done.counts.get("Pushes", (0, 0))
+            done.counts["Pushes"] = max(least, 1), max(most, 1)
+        self.deeds[call] = done
 
     def noted(self, call: str, details: dict) -> None:
         operation = details.get("gitOperation") if isinstance(details.get("gitOperation"), dict) else {}
         push, pull = (operation.get(key) if isinstance(operation.get(key), dict) else {} for key in ("push", "pr"))
         if push.get("branch"):
             self.pushed[call] = str(push["branch"])
-            least, most = self.deeds[call].counts.get("Pushes", (0, 0))
-            self.deeds[call].counts["Pushes"] = max(least, 1), max(most, 1)
         if pull.get("number"):
             self.pulled[call] = pull["number"], str(pull.get("action") or "")
         if isinstance(details.get("bashEditDiff"), dict) and details["bashEditDiff"].get("unavailable"):

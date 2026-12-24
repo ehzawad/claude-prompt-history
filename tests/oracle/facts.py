@@ -150,6 +150,7 @@ class Facts(Called):
             self.figure("Source files", Counter(item.get("state") for item in self.record.sources.values()))
             self.figure("Masked", self.record.redactions)
         self.check_words()
+        self.read_whole_outputs()
         self.check_tables(files)
         known = {*TOKENS.values(), *self.compared}
         for label in self.page_figures.keys() - known:

@@ -491,7 +491,10 @@ def ship_the_rest(main: Transcript) -> None:
         "often": "for n in 1 2 3; do pytest -q | tail -1; done", "elsewhere": "npm --prefix web test",
         "again": 'git commit -m "Count in fives" && git commit --amend --no-edit; git cherry-pick topic',
         "sending": "git push", "merging": "gh pr merge 5 --squash", "opening": "gh pr create --fill",
-        "none": "grep -c nothing notes", "hidden": "./convert", "hidden too": "./convert --all"}
+        "none": "grep -c nothing notes", "hidden": "./convert", "hidden too": "./convert --all",
+        "script": "./try all; tail -1 ../older.log", "shipped": './ship "Count in sevens, up to a hundred" a.py',
+        "making": "gh repo create invented/other --source . --push",
+        "to a file": "python -m pytest -q > new.log 2>&1; tail -1 older.log"}
     calls = {name: main.call("Bash", {"command": command}) for name, command in commands.items()}
     noting = main.call("Write", {"file_path": "/invented/memory.md", "content": "Count aloud\n"})
     part = main.call("Edit", {"file_path": "/invented/new", "old_string": "thr", "new_string": "Thr"})
@@ -506,7 +509,9 @@ def ship_the_rest(main: Transcript) -> None:
             ("merging", "Merged", {"gitOperation": {"pr": {"number": 5, "action": "merged"}}}),
             ("opening", "Opened", {"gitOperation": {"pr": {"number": 6, "action": "created"}}}),
             ("none", "0", {"returnCodeInterpretation": "No matches found"}), ("hidden", "", unknown),
-            ("hidden too", "", unknown)):
+            ("hidden too", "", unknown), ("script", "part one: 7 passed in 0.6s\n3 failed in 0.7s", {}),
+            ("shipped", "sent\na1b2c3d Count in sevens, up to a\nabc1234 Say two as a number", {}),
+            ("making", "Created\n * [new branch]      HEAD -> trunk", {}), ("to a file", "3 failed in 0.7s", {})):
         main.result(calls[name]["id"], printed, toolUseResult={"stdout": printed, "stderr": "", **details})
     main.result(noting["id"], "File created successfully at: /invented/memory.md", toolUseResult={
         "type": "create", "filePath": "/invented/memory.md", "content": "---\nkind: note\n---\nCount aloud\n",

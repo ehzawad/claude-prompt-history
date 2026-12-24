@@ -24,6 +24,11 @@ class Word:
     inner: list = field(default_factory=list)
 
 
+class Given(list):
+    """The texts that a command reads from, and whether what it prints goes to a file."""
+    away = False
+
+
 class Script:
     """Reads a script into nested tuples, each with the name of its kind first."""
 
@@ -129,14 +134,14 @@ class Script:
         self.blanks()
         if self.ahead("(("):
             self.closed("(", ")")
-            return "run", [Word("((")], []
+            return "run", [Word("((")], Given()
         if self.ahead("("):
             self.at += 1
             return self.after(("group", self.block(")")))
         word = self.keyword()
         if word == "[[" and (end := re.compile(r"\s\]\]").search(self.text, self.at)):
             self.at = end.end()
-            return "run", [Word("[[")], []
+            return "run", [Word("[[")], Given()
         read = {"{": self.braces, "if": self.condition, "for": self.loop, "select": self.loop, "while": self.repeat,
                 "until": self.repeat, "case": self.cases, "function": self.function}.get(word)
         if not read:
@@ -146,11 +151,11 @@ class Script:
 
     def after(self, node: tuple) -> tuple:
         """Redirections that stand behind a block."""
-        given: list = []
+        given = Given()
         while True:
             self.blanks()
             if not REDIRECT.match(self.text, self.at):
-                return node
+                return ("away", node) if given.away else node
             self.redirect(given)
 
     def block(self, end: str) -> list:
@@ -239,7 +244,7 @@ class Script:
 
     def simple(self) -> tuple:
         words: list[Word] = []
-        given: list[str] = []
+        given = Given()
         while True:
             self.blanks()
             if self.at >= len(self.text) or self.text[self.at] in "\n;|)":
@@ -256,7 +261,7 @@ class Script:
                 words.append(self.word())
         return "run", words, given
 
-    def redirect(self, given: list) -> None:
+    def redirect(self, given: Given) -> None:
         found = REDIRECT.match(self.text, self.at)
         self.at = found.end()
         self.blanks()
@@ -267,6 +272,8 @@ class Script:
         word = self.word()
         if found[1] == "<<<":
             given.append(word.text)
+        elif found[1] in (">", ">>", ">|") and found[0][:-len(found[1])] in ("", "1", "&"):
+            given.away = True
 
     def word(self) -> Word:
         """One word with its quotes undone. What the shell would put in is UNKNOWN, except the text of a `cat`."""

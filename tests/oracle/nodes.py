@@ -399,13 +399,18 @@ class Nodes(Beside):
         live = node.get("branch") == "live" and source.rows[answered].branch == "live"
         self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, live)
 
-    def check_saved(self, saved, text: str, answer: dict, where: str, live: bool) -> None:
-        details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
+    def file_beside(self, text: str, details: dict) -> tuple[str | None, list[str], Source | None]:
+        """(file in tool-results, paths where the output may be, the file with the output)"""
         kept, task = written_beside(text, details)
         names = [f"{folder}/tool-results/{kept}" for folder in self.session.folders if kept]
         names += [f"tmp/{folder}/tasks/{task}.output" for folder in self.session.folders if task]
         present = self.session.sources
         side = next((present[key] for name in names for key in (name, f"{name}#old") if key in present), None)
+        return kept, names, side
+
+    def check_saved(self, saved, text: str, answer: dict, where: str, live: bool) -> None:
+        details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
+        kept, names, side = self.file_beside(text, details)
         recorded = {item["path"] for item in self.record.sources.values()} if self.record else set()
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")

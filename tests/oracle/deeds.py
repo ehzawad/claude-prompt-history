@@ -7,7 +7,7 @@ there was one, and the output whether it came to nothing.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from running import ELSEWHERE, MANY, Ran, commands
 from shell import UNKNOWN, Unreadable
@@ -16,6 +16,12 @@ PRINTED = re.compile(r"^\[[^\]\n]{1,200} ([0-9a-f]{7,40})\] (.*)", re.M)
 SENT = re.compile(r"^ [ *+=-] ?(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [^\]\n]+\]|\[deleted\]) +(\S+)(?: -> (\S+))?", re.M)
 # The last line of pytest, the only one whose words are sure to be the outcome.
 SUMMARY = re.compile(r"^(?:=+ )?(\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b", re.M)
+# Counts that a script printed among other words, and the last lines of other programs.
+COUNTED = re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b[^\n]* in [\d.]+s\b"
+                     r"|^\*\* TEST (?:SUCCEEDED|FAILED) \*\*|^ *Tests  +\d+ \w+", re.M)
+LOGGED = re.compile(r"^([0-9a-f]{7,40}) (\S.*)", re.M)
+LONG_ENOUGH = 12
+FAILED = re.compile(r"\b[1-9]\d* (?:failed|errors?)\b")
 TESTED = re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|deselected)\b|\bRan \d+ tests?\b|\bno tests ran\b"
                     r"|^\*\* TEST |^Test (?:Suite|Case) |^(?:FAILED|PASS|FAIL)\b", re.M)
 CAME_TO_NOTHING = {
@@ -52,6 +58,10 @@ class Deeds:
     branches: list[list[str]] = field(default_factory=list)
     # The kinds of which a command certainly was one, whether it ran or not.
     sure: set[str] = field(default_factory=set)
+    # The words given to programs of someone's own, which may do anything.
+    programs: list[str] = field(default_factory=list)
+    # Whether a run of tests wrote to a file, so that a line of counts in the output may be about something else.
+    away: bool = False
 
 
 def of_command(text: str) -> Deeds:
@@ -62,6 +72,9 @@ def of_command(text: str) -> Deeds:
         return Deeds({kind: (0, MANY) for kind in CAME_TO_NOTHING})
     for ran in found:
         kind, sure = kind_of(ran.words)
+        if not kind and is_program(ran.words):
+            done.programs += ran.words
+        done.away |= kind == "Test runs" and ran.away
         if kind:
             least, most = done.counts[kind]
             done.counts[kind] = least + ran.least * sure, min(most + ran.most, MANY)
@@ -86,6 +99,8 @@ def kind_of(words: list[str]) -> tuple[str, bool]:
             rest[0] if rest else "", "")
         # The last two stop at a conflict or on request, so only the line that git prints proves a commit.
         return kind, rest[:1] in (["commit"], ["push"])
+    if name == "gh" and words[1:3] == ["repo", "create"] and "--push" in words:
+        return "Pushes", False
     if runs_tests(words):
         return "Test runs", True
     if may_run_tests(words) or name in ELSEWHERE and any(runs_tests(words[at:]) for at in range(1, len(words))) \
@@ -95,6 +110,12 @@ def kind_of(words: list[str]) -> tuple[str, bool]:
                                                    if not re.search(r"[\s;]", word)):
         return "Test runs", False
     return "", False
+
+
+def is_program(words: list[str]) -> bool:
+    folder, _, name = words[0].rpartition("/")
+    return bool(folder) and not folder.endswith("/bin") or UNKNOWN in name or name in TESTING \
+        or bool(INTERPRETER.fullmatch(name) or re.search(r"\.(?:sh|py|mjs|js|ts)$", name))
 
 
 def without_options(words: list[str], with_value: set[str]) -> list[str]:
@@ -147,28 +168,36 @@ def subject(ran: Ran) -> str:
 
 def branches(words: list[str]) -> list[str]:
     """What a `git push` names behind the repository, as it is called there."""
-    given = without_options(words[words.index("push") + 1:], PUSH_WITH_VALUE)
+    given = without_options(words[words.index("push") + 1:], PUSH_WITH_VALUE) if "push" in words else []
     names = [spec.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for spec in given[1:]]
     return [*names, *([UNKNOWN] if not names or {"HEAD", "@", ""} & set(names) or UNKNOWN in "".join(names) else [])]
 
 
-def printed_commits(printed: str) -> dict[str, str]:
+def printed_commits(printed: str, given: list[str] = ()) -> dict[str, str]:
     """{hash: subject} of the commits git told of. One that it tells of again, as after an amend that changed
-    nothing, is still one commit."""
-    return {name: " ".join(words.split()) for name, words in PRINTED.findall(printed)}
+    nothing, is still one commit. A program that was given a subject made the commit that a log then shows with it."""
+    found = {name: " ".join(words.split()) for name, words in PRINTED.findall(printed)}
+    for name, words in LOGGED.findall(printed) if given else ():
+        whole = next((text for text in given if len(words) >= LONG_ENOUGH and text.startswith(words.strip())), None)
+        if whole and name not in found:
+            found[name] = " ".join(whole.partition("\n")[0].split())
+    return found
 
 
 def after(done: Deeds, printed: str, failed: bool, background: bool) -> Deeds:
     """The same once the output is known: what it proves, and what it says did not happen."""
     counts = {}
+    # What a program did that nobody here has read is told by the lines that only git and pytest print.
+    told = {"Commits": len(printed_commits(printed, done.programs)), "Pushes": len(SENT.findall(printed)),
+            "Test runs": int(bool(COUNTED.search(printed)))} if done.programs else {}
     for kind, (least, most) in done.counts.items():
         # Git prints a line for each commit. The words of tests are plain English, so there a command must be sure.
         proven = len(printed_commits(printed)) if kind == "Commits" and most else int(
             kind in done.sure and bool({"Pushes": SENT, "Test runs": TESTED}[kind].search(printed)))
         if failed or background and kind != "Test runs" or CAME_TO_NOTHING[kind].search(printed):
             least = 0
-        counts[kind] = max(least, proven), max(most, proven)
-    return Deeds(counts, done.subjects, done.branches, done.sure)
+        counts[kind] = max(least, proven), max(most, proven, told.get(kind, 0))
+    return replace(done, counts=counts)
 
 
 def outcome(printed: str, runs: int = 1) -> str | None:
@@ -176,6 +205,6 @@ def outcome(printed: str, runs: int = 1) -> str | None:
     found = SUMMARY.findall(printed)
     if not runs or len(found) != runs:
         return None
-    if any(re.search(r"\b[1-9]\d* (?:failed|errors?)\b", line) for line in found):
+    if any(FAILED.search(line) for line in found):
         return "failed"
     return "passed" if all(" passed" in line for line in found) else None

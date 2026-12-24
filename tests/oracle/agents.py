@@ -99,7 +99,7 @@ class Agents(Facts):
     def state_on_card(self, name: str, state: str) -> None:
         """The card in the static part carries the same word as the index."""
         card = "".join(self.page.static.own.get(name, []))
-        if not re.search(rf"\b{re.escape(state)}\b", card):
+        if not re.search(rf"(?<!\w){re.escape(state)}(?!\w)", card):
             self.fault("wrong-outcome", name, why="not the word on its card")
 
     # Agents

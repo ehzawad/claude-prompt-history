@@ -102,6 +102,27 @@ def test_what_does_not(command):
     assert bounds(command)[2] == (0, 0)
 
 
+@pytest.mark.parametrize("command, away", [
+    ("pytest -q", False), ("pytest -q 2>&1 | tail -1", False), ("pytest -q 2>/dev/null", False),
+    ("pytest -q > log", True), ("pytest -q &> log", True), ("pytest -q 1>>log 2>&1", True), ("pytest | tail > log", True),
+    ("(cd x; pytest -q) > log", True), ("for n in 1 2; do pytest; done >| log", True),
+    ("pytest >&2; ls > log", False)])
+def test_where_the_output_of_tests_goes(command, away):
+    assert of_command(command).away == away
+
+
+@pytest.mark.parametrize("command, printed, expected", [
+    ("./all-of-it", "== 2 passed in 1.2s ==", (0, 0, 1)), ("make release", "** TEST SUCCEEDED **", (0, 0, 1)),
+    ("python run.py", "a: 1 failed, 2 passed in 1.2s", (0, 0, 1)), ("python run.py", "2 passed", (0, 0, 0)),
+    ("cat log", "2 passed in 1.2s", (0, 0, 0)), ("/bin/cat log", "2 passed in 1.2s", (0, 0, 0)),
+    ("./ship 'A long subject'", "abc1234 A long subject", (1, 0, 0)), ("./ship", "abc1234 A long subject", (0, 0, 0)),
+    ("./ship 'A long subject'", "abc1234 Another subject", (0, 0, 0)), ("./ship a", "[main abc1234] a", (1, 0, 0)),
+    ("./ship", "   1..2  a -> a\n   3..4  b -> b", (0, 2, 0)), ("git log", "abc1234 A long subject", (0, 0, 0))])
+def test_what_a_script_may_have_done(command, printed, expected):
+    done = after(of_command(command), printed, False, False)
+    assert [done.counts[kind] for kind in ("Commits", "Pushes", "Test runs")] == [(0, most) for most in expected]
+
+
 def test_cut_and_strange_scripts_are_unreadable_at_worst():
     for script in [*SURE, "f() { f; f; }; f", "eval eval eval eval git push", "((", "$(" * 5000, "case", "`"]:
         for end in range(0, len(script), 1 if len(script) < 500 else 4999):
@@ -176,6 +197,9 @@ def test_outcome_of_several_runs(printed, runs, expected):
     ("1 passed in 1s \u00b7 2 passed in 1s", "1 passed in 1s\n2 passed in 1s", 2, None),
     ("1 passed in 1s", "1 passed in 1s\n2 passed in 1s", 2, "leaves out a line with counts"),
     ("1 passed in 1s", "1 passed in 1s\n1 passed in 1s", 2, None),
+    ("2 failed in 1s", "1 passed in 1s\n2 failed in 1s\n3 passed in 1s", 3, None),
+    ("2 failed in 1s", "1 failed in 1s\n2 failed in 1s\n3 passed in 1s", 3, "leaves out a line with counts"),
+    ("1 passed in 1s", "1 passed in 1s\n2 failed in 1s", 1, "leaves out lines of unknown runs"),
     ("2 passed in 1s \u00b7 1 passed in 1s", "1 passed in 1s\n2 passed in 1s", 2, "in another order"),
     ("1 passed in 1s \u00b7 2 pass\u2026", "1 passed in 1s\n2 passed in 1s\n3 passed in 1s", 3, None),
     ("1 passed in 1s \u00b7 3 pass\u2026", "1 passed in 1s\n2 passed in 1s\n3 passed in 1s", 3,

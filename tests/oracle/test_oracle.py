@@ -1083,7 +1083,7 @@ def known_subject_not_shown(nodes, out):
 def search_for_the_word_pytest_listed_as_a_test_run(nodes, out):
     row = f"<tr><td>passed</td><td>9 passed</td><td>{call(nodes, 'grep -rn')['id']}</td></tr>"
     static(out, "<tr><td>passed</td><td>4 passed", row + "<tr><td>passed</td><td>4 passed")
-    static(out, "<dt>Test runs</dt><dd>4", "<dt>Test runs</dt><dd>5")
+    static(out, "<dt>Test runs</dt><dd>6", "<dt>Test runs</dt><dd>7")
 
 
 COUNTS = ["5 passed in 0.3s", "1 failed, 4 passed in 0.4s", "5 passed in 0.50s"]
@@ -1121,6 +1121,18 @@ def last_count_cut_inside_a_number(nodes, out):
 @fault("wrong-table")
 def one_failed_run_of_several_shown_as_passed(nodes, out):
     relabel(out, call(nodes, "for n in 1 2 3; do pytest")["id"], tests="failed=passed")
+
+
+@fault("wrong-table")
+def run_of_a_script_that_printed_no_counts(nodes, out):
+    row = f"<tr><td>passed</td><td></td><td>{call(nodes, './convert --all')['id']}</td></tr>"
+    static(out, "<tr><td>passed</td><td>4 passed", row + "<tr><td>passed</td><td>4 passed")
+    static(out, "<dt>Test runs</dt><dd>6", "<dt>Test runs</dt><dd>7")
+
+
+@fault("wrong-table")
+def commit_of_a_script_that_no_log_shows(nodes, out):
+    static(out, "<td>a1b2c3d</td><td>Count in sevens, up to a hundred</td>", "<td>a1b2c3d</td><td>Count</td>")
 
 
 @fault("wrong-table")
@@ -1308,7 +1320,7 @@ def test_correct_page_is_accepted(correct):
         "origin:typed": 14, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
         "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 26, "turn:rewound": 1, "turn:inherited": 1,
         "turn:old": 2, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
-    assert (page["call"], page["result"], page["result:error"], page["image"]) == (41, 41, 2, 2)
+    assert (page["call"], page["result"], page["result:error"], page["image"]) == (45, 45, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
     assert report["usage"]["output_tokens"] == 30 * 31
     assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
@@ -1501,6 +1513,19 @@ def test_prompt_from_a_program(correct, tmp_path):
     next(node for node in nodes if node.get("origin") == "sdk")["origin"] = "typed"
     write_nodes(tmp_path / "out", nodes)
     assert check(changed, tmp_path / "out")["faults_by_code"] == {"wrong-origin": 1}
+
+
+def test_state_of_an_agent_may_end_in_any_character(correct, tmp_path):
+    transcript, _ = correct
+    shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
+    changed = tmp_path / invented.PROJECT / transcript.name
+    assert b"<status>completed<" in changed.read_bytes()
+    changed.write_bytes(changed.read_bytes().replace(b"<status>completed<", b"<status>done (nearly).<"))
+    (tmp_path / "out").mkdir()
+    reference.build(changed, tmp_path / "out", redact)
+    assert check(changed, tmp_path / "out")["faults"] == []
+    static(tmp_path / "out", "done (nearly).</li>", "done (nearly)</li>")
+    assert "wrong-outcome" in check(changed, tmp_path / "out")["faults_by_code"]
 
 
 def test_background_output_that_only_the_record_still_has(correct, tmp_path):

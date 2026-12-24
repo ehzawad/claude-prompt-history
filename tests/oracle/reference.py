@@ -457,7 +457,7 @@ class Builder(Stated):
             index = self.index()
             page.write(f"<!doctype html><meta name=record content={digest}>{self.head_part()}")
             page.write(index_block(index))
-            page.write("\n".join(self.static).encode("utf-8", "replace").decode() + self.agent_list())
+            page.write("\n".join(self.static).encode("utf-8", "replace").decode() + self.agent_list(index["about"]))
             number = 0
             for nodes in threads.values():
                 lines, size = [], 0
@@ -469,10 +469,11 @@ class Builder(Stated):
                         page.write(f'<script type="application/x-chronicle" data-seg="{number}">{block}</script>\n')
                         lines, size, number = [], 0, number + 1
 
-    def agent_list(self) -> str:
+    def agent_list(self, about: dict[str, dict]) -> str:
         runs = defaultdict(list)
         for agent, source in self.session.agents.items():
-            runs[source.run].append(f"<li id='a-{agent}'>completed</li>")
+            state = html.escape(about[f"a-{agent}"]["runs"][-1]["outcome"])
+            runs[source.run].append(f"<li id='a-{agent}'>{state}</li>")
         return "".join(f"<ul id='w-{run}'>completed{''.join(items)}</ul>" if run else "".join(items)
                        for run, items in runs.items())
 

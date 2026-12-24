@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from shell import Script, Unreadable, Word
 
@@ -40,6 +40,8 @@ class Ran:
     least: int
     most: int
     given: str | None = None
+    # Whether what it prints goes to a file and not into the result of the call.
+    away: bool = False
 
 
 def commands(text: str) -> list[Ran]:
@@ -92,8 +94,12 @@ class Walk:
         if kind == "chain":
             yield from self.chain(parts[0], least, most, around)
         elif kind == "pipe":
+            *_, last = parts[0]
+            away = last[0] == "away" or last[0] == "run" and last[2].away
             for item in parts[0]:
-                yield from self.walk(item, least, most, around)
+                yield from self.sent_away(self.walk(item, least, most, around), away)
+        elif kind == "away":
+            yield from self.sent_away(self.walk(parts[0], least, most, around), True)
         elif kind == "group":
             yield from self.walk(parts[0], least, most, around)
         elif kind == "if":
@@ -116,6 +122,10 @@ class Walk:
             self.functions[parts[0]] = parts[1]
         elif kind == "run":
             yield from self.run(*parts, least, most)
+
+    @staticmethod
+    def sent_away(found, away: bool):
+        return (replace(ran, away=True) if away else ran for ran in found)
 
     def chain(self, parts: list, least: int, most: int, around: tuple[int, int]):
         for place, (sign, part) in enumerate(parts):
@@ -144,7 +154,7 @@ class Walk:
             yield from self.walk(self.functions[texts[0]], least, most)
             self.inside.pop()
             return
-        yield Ran(texts, least, most, given[-1] if given else None)
+        yield Ran(texts, least, most, given[-1] if given else None, given.away)
         script, sure = passed_on(texts, given)
         if script is not None:
             try:

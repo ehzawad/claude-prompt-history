@@ -4,6 +4,7 @@ that a row stores although something else was sent."""
 from __future__ import annotations
 
 import html
+import re
 
 from rawsession import leaves
 from requested import Requested
@@ -106,6 +107,7 @@ class Beside(Requested):
                   and not any(still_says(part, line) for part in masked)]
         if absent:
             # `silent.py` makes a fault of each line that stands nowhere.
-            self.allowed[f"stored_text_shown_elsewhere:{rows[0]['attachment'].get('type')}"] += 1
+            kind = str(rows[0]["attachment"].get("type"))
+            self.allowed[f"stored_text_shown_elsewhere:{kind if re.fullmatch('[a-z_]{1,40}', kind) else 'other'}"] += 1
         for line in absent:
             self.stored.setdefault(line, (where, "stored beside what was sent"))

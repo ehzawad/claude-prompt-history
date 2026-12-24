@@ -222,8 +222,10 @@ class Stated:
             "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
                         *[["not printed", "", of("commit()")]] * 2,
                         ["not printed", "Count in fours for $5", of("-F -")],
-                        ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")]],
+                        ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")],
+                        ["a1b2c3d", "Count in sevens, up to a hundred", of("./ship")]],
             "Pushes": [["To", "Call"], ["main", of("git push origin")], ["branch not printed", of("commit()")],
+                       ["trunk", of("gh repo create")],
                        ["topic", next(call["id"] for _, call in calls if call["input"].get("command") == "git push")]],
             "Pull requests": [["Pull request", "Repository", "Calls"],
                               *([f"{r['prUrl']} (merged)", r["prRepository"], of("pr merge")] for r in links),
@@ -231,7 +233,9 @@ class Stated:
             "Test runs": [["Result", "Last line", "Call"], ["passed", "4 passed in 0.1s", of("pytest -q")],
                           ["failed", "1 failed, 3 passed in 0.2s", of("$PY")],
                           ["failed", "5 passed in 0.3s \u00b7 1 failed, 4 passed in 0.4s \u00b7 5 passed in 0.50s",
-                           of("for n in 1 2 3; do pytest")], ["passed", "Tests 12 passed (12)", of("npm --prefix")]],
+                           of("for n in 1 2 3; do pytest")], ["passed", "Tests 12 passed (12)", of("npm --prefix")],
+                          ["passed", "part one: 7 passed in 0.6s", of("./try")],
+                          ["result not known", "", of("> new.log")]],
             "Tools": [["Tool", "Calls", "Failed or denied"], *([name, str(n), str(bad or "")]
                                                               for name, (n, bad) in tools.items())]}
 
