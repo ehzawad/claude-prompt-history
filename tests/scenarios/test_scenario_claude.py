@@ -98,7 +98,8 @@ def test_the_service_waits_for_the_reset_and_then_goes_on(busy):
     ends = rows(busy, "SELECT until FROM pauses WHERE kind = 'limit'")[0]["until"]
     busy.wait_for(lambda: busy.claude.calls, 60)
     assert busy.claude.calls[0]["at"] >= ends and busy.calls_of_other_claude() == 1
-    busy.wait_for(lambda: len(busy.summaries()) == 5, 30)
+    shown = [busy.stored(session) / "summary.md" for session in busy.sessions]  # written after summary.json
+    busy.wait_for(lambda: not any("There is no summary yet." in file.read_text() for file in shown), 30)
     assert len(busy.claude.calls) == 5
     all_recorded(busy, 5)
 
