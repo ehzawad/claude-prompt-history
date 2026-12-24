@@ -56,3 +56,12 @@ def test_a_session_without_words_in_its_first_prompt_has_one_name(shell):
                   ["show", 1, "--diff", 2], ["show", name], ["delete", session.id, "--yes"], ["restore", session.id]):
         done = shell(*words)
         assert name in done.out and "without a title" not in done.out, words
+
+
+def test_search_and_list_call_a_session_the_same(shell):
+    session, = three(shell, "garden")
+    by_0_12(shell, "Beans by old", "Tie them to the trellis.", letters=session.id[:8])
+    shell("process", "--no-summaries")
+    row, = rows(shell("list"))
+    found = shell("search", "trellis").out
+    assert "Work on the garden" in row and "garden: Work on the garden\n" in found and "Beans by old" not in found.split("\n")[0]

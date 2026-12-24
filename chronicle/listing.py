@@ -124,7 +124,7 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
         at = session.ended_at if isinstance(session, db.Stored) else first.at
         begin = f"{session_id[:8]}  {when(at):12}  "
         name = folder(session) if session else first.project  # deleted just now
-        say(("\n" if number else "") + begin + cut(f"{name}: {first.title or f'Session {session_id[:8]}'}", width() - len(begin)))
+        say(("\n" if number else "") + begin + cut(f"{name}: {session.called if isinstance(session, db.Stored) else first.title}", width() - len(begin)))
         shown = [*(hit for hit in group if hit.kind != legacy.KIND)][:3] + [hit for hit in group if hit.kind == legacy.KIND]
         for hit in shown:
             say(wrap(hit.snippet, f"  {hit.kind:9} "))
