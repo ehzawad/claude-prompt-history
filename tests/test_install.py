@@ -296,9 +296,25 @@ def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes
     before, daemon = snapshot(pc), pc.holder()
     said = failed(pc.install())
     assert says in said and "Nothing was changed." in said and snapshot(pc) == before and pc.holder() == daemon and alive(daemon)
-    (pc.chronicle / "config.json").unlink()
-    (pc.chronicle / "chronicle.db").unlink(missing_ok=True)
+    for name in ("config.json", "chronicle.db", "sessions"):
+        (pc.chronicle / name).unlink(missing_ok=True)
     assert "service  on" in ok(pc.install())
+
+
+def test_temporary_files_that_somebody_still_writes_survive_an_update(computers):
+    """The new daemon already works while the installer tidies up."""
+    pc = computers()
+    pc.release("1.0.0")
+    ok(pc.install())
+    ended = subprocess.Popen(["true"])
+    ended.wait()
+    live, stale = ([pc.chronicle / name for name in (f".chronicle.db.{pid}.0a1b2c3d.tmp", f"runtime/.current.{pid}.0a1b2c3d.tmp")]
+                   for pid in (os.getpid(), ended.pid))
+    for file in (*live, *stale):
+        file.touch()
+        os.utime(file, (0, 0))
+    ok(pc.install())
+    assert all(file.exists() for file in live) and not stale[1].exists()
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
@@ -497,7 +513,7 @@ def test_daemon_that_does_not_start_is_rolled_back(computers, platform, state):
     said = failed(pc.install())
     assert "The daemon did not start." in said and "the new daemon cannot start" in said
     assert "The installation was undone; everything is as it was before." in said
-    assert snapshot(pc) == before
+    assert snapshot(pc) == before and (state == "new" or not list(pc.chronicle.glob("chronicle.db*")))
     if state != "nothing":
         assert alive(pc.service_pid()) and pc.holder() == pc.service_pid()
 

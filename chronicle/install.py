@@ -68,7 +68,6 @@ def install(new: Path, with_service: bool = True) -> None:
     if new.parent != paths.runtime_dir().resolve():
         raise InstallError(f"{new} is not in {paths.runtime_dir()}")
     check_links()
-    _check_data()
     old = links.target(paths.runtime_dir() / "current")
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
@@ -79,8 +78,10 @@ def install(new: Path, with_service: bool = True) -> None:
     os.chmod(home, 0o700)
 
     with _only_installer(), _undo_on_error() as undo:
+        _check_data(undo)
         before = service.remember()
-        undo.append(lambda: service.put_back(before))  # runs last, when the old program is in its place again
+        # The last one runs first: the old daemon starts when the old program is in its place again.
+        undo[:] = [lambda: service.put_back(before), *undo, service.stop]
         service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
         _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
@@ -125,14 +126,17 @@ def check_modules() -> None:
             importlib.import_module(f"chronicle.{module.name}")
 
 
-def _check_data() -> None:
-    """Look once at the sessions and what is recorded, as every later command will."""
+def _check_data(undo: list[Callable[[], None]]) -> None:
+    """Look once at the sessions and what is recorded, as every later command will. That makes the index, if there is none."""
+    had_index = paths.database().exists()
     try:
         daemon.first_look()
     except settings.SettingsError as error:
         raise InstallError(doctor.unusable(error)) from error
     except (OSError, sqlite3.Error, db.DatabaseTooNew) as error:
         raise InstallError(library.said(error)) from error
+    if not had_index:
+        undo.append(db.discard)
 
 
 def check_links() -> None:
@@ -171,8 +175,9 @@ def _undo_on_error() -> Iterator[list[Callable[[], None]]]:
                 step()
             except Exception as error:
                 problems.append(str(error))
-        cause.add_note("\n".join(["The previous state could not be restored completely:", *problems])
-                       if problems else "The installation was undone; everything is as it was before.")
+        if undo:
+            cause.add_note("\n".join(["The previous state could not be restored completely:", *problems])
+                           if problems else "The installation was undone; everything is as it was before.")
         raise
 
 
