@@ -270,14 +270,14 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             done.busy += [session.id] if quiet_at > now else []
             done.active += [session.id] if active_until > now else []
             done.look_again = min(done.look_again, *(time for time in (at, quiet_at, math.inf) if time > now))
-            if at < math.inf and _changed(session, state):
+            if at < math.inf and is_changed(session, state):
                 tell(_save_output(session, config))
         for session, state, aside in due:
             if claude_cli.stopping():
                 raise Stopped
             tell(_capture(session, state, aside, config, force))
         asides = index(db.asides)
-        done.left_out = sum(is_unwanted(asides.get(session.id), config) and _changed(session, known.get(session.id)) for session in found)
+        done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id)) for session in found)
     except Stopped:
         done.stopped = True
     else:
@@ -332,7 +332,7 @@ def _today() -> str:
     return f"{__version__} {datetime.date.today()}"
 
 
-def _changed(session: sources.Session, state: db.State | None) -> bool:
+def is_changed(session: sources.Session, state: db.State | None) -> bool:
     return state is None or state.open or state.fingerprint != sources.fingerprint(session)
 
 
@@ -341,7 +341,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
     """When to capture a session: 0 for at once, infinite for never as long as it stays as it is."""
     if aside and aside.until > now and waiting:
         return aside.until
-    if _changed(session, state):
+    if is_changed(session, state):
         if state is None or not waiting:
             return 0
         return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
@@ -394,7 +394,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
     with _working():
         session = sources.refresh(session)  # the lock may have taken long
         now_known = index(db.states, session.id).get(session.id)
-        if now_known != state and not force and not _changed(session, now_known):
+        if now_known != state and not force and not is_changed(session, now_known):
             return None  # another process was faster
         tries = aside.tries + 1 if aside else 1
         until = time.time() + RETRY_DELAYS[min(tries, len(RETRY_DELAYS)) - 1]
@@ -575,19 +575,20 @@ def resolve(text: str) -> db.Stored:
 
 # --- Removing ---
 
-def remove(ids: Iterable[str]) -> dict[str, str]:
+def remove(ids: Iterable[str], unless: Callable[[str], bool] = lambda _: False) -> dict[str, str]:
     """Delete sessions with everything the index holds of them. They are not captured again.
 
-    Returns the ids that this did not work for, with the reason. The next scan deletes what is left of
-    those that already have their marker.
+    Those stay for which `unless` says so once nobody can change them any more. Returns the ids that this did not work
+    for, with the reason. The next scan deletes what is left of those that already have their marker.
     """
     problems = {}
     _remove_stale_temps()
     for session_id in ids:
         with _working():
             try:
-                deletions.mark(session_id)
-                _erase(session_id)
+                if not unless(session_id):
+                    deletions.mark(session_id)
+                    _erase(session_id)
             except OSError as error:
                 problems[session_id] = said(error)
     return problems

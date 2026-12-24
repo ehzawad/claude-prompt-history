@@ -327,6 +327,17 @@ def beyond_repair(session: sources.Session, out_dir: Path, harm: Damage, shown: 
     return [name for name, (_, holders) in harm.files.items() if holders <= recorded]
 
 
+def holds_more(session: sources.Session, out_dir: Path) -> bool:
+    """Whether the record has something that the session's files do not hold any more, or cannot say.
+
+    A small file of Claude Code's that only tells a newer state now does not count.
+    """
+    work = _Capture(session, out_dir, _Previous(out_dir / paths.RECORD_NAME, False, lambda: None))
+    work.plan()
+    return bool(work.previous.problems) or any(
+        part.kept and not (part.file and part.file.kind in sources.JSON_KINDS) for part in work.from_record)
+
+
 class _Changed(Exception):
     """A file went away while it was being read."""
 

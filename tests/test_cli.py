@@ -28,7 +28,8 @@ def garden(shell):
     shell.menu = shell.session("/work/tea-house", MENU, "好的。", hours=30)
     shell.uploader = shell.session("/work/api", "Fix the retry loop in the uploader", "Three attempts now.", hours=20)
     shell.empty = shell.home.session(project="-work-empty")
-    shell.empty.bookkeeping()
+    shell.empty.main.linked("user", message={"role": "user", "content": "<command-name>/exit</command-name>"})
+    shell.empty.title("Plant the garden")
     shell.settle(shell.empty, "/work/empty", 10)
     assert shell("process", "--no-summaries").code == 0
     assert shell("list").code == 0
