@@ -134,8 +134,10 @@ class Packer:
             if key in _OPAQUE and value and _OPAQUE[key][0] in ("", source.get("type")):
                 value = _Omitted(_OPAQUE[key][1], value)
             elif kind is str:
-                if len(value) > LONG:
-                    value = self._embedded(key, value, source) or self._string(_name(key, source, outer), value)
+                if file := self._embedded(key, value, source):
+                    value = file
+                elif len(value) > LONG:
+                    value = self._string(_name(key, source, outer), value)
             elif kind is dict:
                 value = self._dict(value, depth + 1, _inherited(key, source, outer))
             elif kind is list:
@@ -175,7 +177,9 @@ class Packer:
 
     def _embedded(self, key: str, text: str, holder: dict) -> dict | None:
         """The file that a base64 string holds, if it is one."""
-        if key != "base64" and not (key == "data" and ("media_type" in holder or "mimeType" in holder)):
+        is_file = key == "data" and text and holder.get("type") in ("base64", "image", "audio")
+        if not is_file and (len(text) <= LONG or key != "base64" and not (
+                key == "data" and ("media_type" in holder or "mimeType" in holder))):
             return None
         name = hashlib.sha256(text.encode()).hexdigest()
         known = self._embeds.get(name)

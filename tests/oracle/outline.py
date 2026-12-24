@@ -165,7 +165,9 @@ class Outline(Silent):
         if times != ([node["at"]] if node.get("at") else []):
             self.fault("static-time", name)
         folded = {part for part in own if any(outer.tag == "details" and outer in own for outer in part.around())}
-        texts = [part for part in own if part.words() and part.tag not in ("h3", "h4", "time", "summary")]
+        links = {outer for part in own if part.tag == "a" and part.attrs.get("href") in files_of(node.get("body"))
+                 for outer in (part, *part.around())}
+        texts = [part for part in own if part.words() and part.tag not in ("h3", "h4", "time", "summary") and part not in links]
         open_texts = [part.raw() for part in texts if part not in folded]
         wanted = texts_of(node.get("body") if is_turn else [b for b in node.get("blocks") or [] if b.get("t") == "text"])
         if is_turn and node.get("origin") not in PROMPTS:

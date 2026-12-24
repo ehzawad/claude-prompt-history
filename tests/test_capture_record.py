@@ -127,10 +127,24 @@ def test_images_and_documents_are_named_by_what_they_are(home, out):
     assert len(list((out / "files").iterdir())) == len(pictures)
 
 
+def test_an_image_of_a_few_bytes_is_a_file_too(home, out):
+    main = home.session().main
+    dot = b"GIF89a\x01\0\x01\0\0\0\0;"
+    shown, = main.reply(call("mcp__camera__look"))
+    main.result(shown, [{"type": "image", "mimeType": "image/gif", "data": base64.b64encode(dot).decode()}])
+    main.prompt([image(dot, "image/gif")])
+    capture(home, out)
+    [answer], [asked] = (event.row["message"]["content"] for event in loaded(out).events if event.row["type"] == "user")
+    for file in (answer["content"][0]["data"], asked["source"]["data"]):
+        assert (file.media, file.bytes, (out / file.name).read_bytes()) == ("image/gif", len(dot), dot)
+
+
 def test_text_that_only_looks_like_an_embedded_file_stays_text(home, out):
     main = home.session().main
     rows = [{"type": "x", "base64": "not base64! " * 40}, {"type": "x", "data": "QUJD" * 100},
-            {"type": "x", "media_type": "text/plain", "data": "words, and more words. " * 20}]
+            {"type": "x", "media_type": "text/plain", "data": "words, and more words. " * 20},
+            {"type": "text", "media_type": "text/plain", "data": "word"}, {"type": "base64", "media_type": "image/png", "data": ""},
+            {"type": "x", "base64": "true"}, {"type": "image", "data": "not base64!"}]
     for row in rows:
         main.row(row)
     capture(home, out)
