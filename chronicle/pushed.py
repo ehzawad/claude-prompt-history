@@ -41,8 +41,11 @@ def refs(printed: str, command: str) -> list[str]:
             for (what, _, _, target, _), fetched in zip(lines, _by_lines_beside(lines, said, push_is_later, remotes)):
                 if not fetched and (".." in what or what.startswith("[new ")):
                     found[target] = None
-            starts = _HEAD.match(line)
-            head, lines = starts and starts[1] or "", []
+            if starts := _HEAD.match(line):
+                head = starts[1] or ""
+            elif push_is_cut or fetch_is_cut:  # what follows may have lost its own
+                head = ""
+            lines = []
     return list(found)
 
 
