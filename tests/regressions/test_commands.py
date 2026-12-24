@@ -227,3 +227,14 @@ def test_every_file_of_0_12_that_still_tells_of_a_deleted_session_is_named(shell
     shell("process", "--no-summaries")
     done = said(shell("delete", session.id, "--yes"))
     assert all(f"Still tells of what you deleted: {file} Chronicle 0.12 wrote this file" in done for file in files)
+
+
+def test_a_project_in_which_nothing_was_asked_is_not_said_to_have_its_summaries(shell):
+    session = shell.home.session(project="-work-empty")
+    session.main.command("/exit")
+    shell.settle(session, "/work/empty")
+    three(shell, "shed")
+    shell("process")
+    for words in (["--project", "empty"], ["--session", session.id]):
+        assert shell("process", *words).out.endswith("No summary to write.\nSkipped 1 session in which nothing was asked or done.\n"), words
+    assert "Every session has its summary.\n" in shell("process").out

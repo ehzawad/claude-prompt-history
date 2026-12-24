@@ -204,8 +204,9 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
 def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
     choice = _choose(wanted, config, scan.busy)
     if not choice.now:
-        skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.session and choice.empty
-        say("No summary to write." if skipped or wanted.failed else f"{'The' if wanted.session else 'Every'} session has its summary.")
+        skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.failed
+        written = any(wanted.session in (None, one.id) for one in library.index(db.list_sessions, wanted.project, ("ok",)))
+        say(f"{'The' if wanted.session else 'Every'} session has its summary." if written and not skipped else "No summary to write.")
         _say_skipped(choice, wanted)
         return OK
     if claude_cli.stopping():
