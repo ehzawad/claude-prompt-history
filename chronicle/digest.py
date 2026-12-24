@@ -238,7 +238,7 @@ class _Told:
                 return  # a name without a change is not worth a break in a run of calls
         if text.strip():
             limit = getattr(self.level, limit)
-            self._say(node["id"], label, _gist(text, limit), limit)
+            self._say(node["id"], label + _APART.get(node["branch"], ""), _gist(text, limit), limit)
 
     def _step(self, node: dict) -> None:
         name, undone = node["id"], node["branch"] == "rewound"

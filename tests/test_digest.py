@@ -546,6 +546,20 @@ def test_what_an_agent_wrote_is_told_as_its_transcript_has_it_now(home, build):
     assert "| I counted ten good rose." in build().text
 
 
+def test_a_message_that_was_rewritten_later_is_told_once(home, build):
+    main = home.session().main
+    main.prompt("Plant beans")
+    main.reply("I begin.", stop="tool_use")
+    main.midturn("Use one old rake")
+    main.queued("And one old hoe")
+    main.reply("Planted.")
+    assert build().text.count("one old rake") == 1
+    main.path.write_bytes(main.path.read_bytes().replace(b"one old", b"two new"))
+    told = build().text
+    assert told.count("two new rake") == 1 and "one old rake" not in told and told.count("two new hoe") == 1
+    assert "whether Claude ever saw it (no longer in the transcript):\n| And one old hoe" in told
+
+
 def test_every_call_of_the_main_thread_has_its_line(home, tmp_path):
     sessions.everything(home)
     session = derive(home, tmp_path / "out")
