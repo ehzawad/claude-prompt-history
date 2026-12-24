@@ -146,6 +146,8 @@ class Transcript:
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
+        if copied_from(row, self.shared.record):
+            return "inherited"
         if event.old:
             return "old"
         if string(row.get("uuid")) in self.shared.uuids or _is_reply(row) \
@@ -201,12 +203,12 @@ class Transcript:
     def _said(self, event: Event) -> None:
         row = event.row
         said = speaker.read(row, self.in_agent)
-        attachment = dig(row, "attachment")
+        attachment, is_own = dig(row, "attachment"), not copied_from(row, self.shared.record)
         if dig(attachment, "type") == "structured_output" and string(dig(attachment, "toolUseID")) in self._known_calls:
             said = speaker.Said("state", "structured output, repeats its call")
         if said.what == "state":
             self.shared.rows[f"state: {said.label}"] += 1
-            if said.label == "system/turn_duration" and isinstance(row.get("durationMs"), int):
+            if said.label == "system/turn_duration" and isinstance(row.get("durationMs"), int) and is_own:
                 self.worked_ms += row["durationMs"]
             return
         self.shared.rows[said.what] += 1
@@ -215,7 +217,7 @@ class Transcript:
             facts = {key: value for key, value in fields(row.get("compactMetadata")).items()
                      if isinstance(value, (str, int, float))}
             parts += [{"text": dump(facts)}] if facts else []
-        if dig(attachment, "type") == "model_call":
+        if dig(attachment, "type") == "model_call" and is_own:
             self.model_calls.append(clean(attachment))
         node = self._node(said.what, event, {"origin" if said.what == "turn" else "kind": said.label}, parts)
         rendered = dig(row, "rendered")
@@ -513,6 +515,12 @@ class Transcript:
                 self.nodes.append(node)
             place = self.shared.outputs[source]
         return {"file": place, "bytes": line["bytes"], "complete": not is_cut(line)}
+
+
+def copied_from(row: object, record: Record) -> str:
+    """The other session from which /branch copied a row, or ""."""
+    other = string(dig(row, "forkedFrom", "sessionId"))
+    return other if other != record.header.get("session") else ""
 
 
 def _is_reply(row: object) -> bool:

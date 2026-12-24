@@ -470,21 +470,24 @@ def test_the_answer_of_a_tool_that_runs_at_the_server_is_kept(main, tell, kind, 
                {"type": f"{kind}_tool_result", "tool_use_id": "srvtoolu_01", "content": answer}, "I will use flock.")
     told = tell()
     assert words in told.page
-    assert words in told.digest
+    assert words in told.digest and "advisor_result" not in told.digest
 
 
-def test_a_change_that_the_user_corrected_shows_what_was_written(main, tell):
+@pytest.mark.parametrize("proposed", ["RETRIES = 10", "RETRIES = 5\nWAIT = 10"], ids=["another_value", "a_line_taken_out"])
+def test_a_change_that_the_user_corrected_shows_what_was_written(main, tell, proposed):
     path = "/work/garden/retry.py"
     main.prompt("Raise the retries")
-    made, = main.reply(call("Edit", file_path=path, old_string="RETRIES = 3", new_string="RETRIES = 10"))
+    made, = main.reply(call("Edit", file_path=path, old_string="RETRIES = 3", new_string=proposed))
     main.result(made, "The user modified your proposed changes before accepting them.", structured={
         "filePath": path, "oldString": "RETRIES = 3", "newString": "RETRIES = 5", "originalFile": "RETRIES = 3\n", "replaceAll": False,
         "userModified": True, "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
                                                    "lines": ["-RETRIES = 3", "+RETRIES = 5"]}]})
     main.reply("Raised.")
     told = tell()
-    assert "RETRIES = 5" in told.page
-    assert "RETRIES = 5" in told.digest
+    edit, = calls(told.session)
+    assert edit["result"]["changes"][0]["text"].endswith("-RETRIES = 3\n+RETRIES = 5")
+    assert "+RETRIES = 5" in told.page
+    assert re.search(r"USER CHANGED this .*retry\.py.*:\n\| @@.*\n\| -RETRIES = 3\n\| \+RETRIES = 5\n\[", told.digest)
 
 
 def test_the_first_line_keeps_its_indentation(main, tell):
@@ -527,8 +530,18 @@ def test_a_branch_of_a_conversation_is_not_told_as_other_work(home):  # noqa: F8
     branch.main.prompt("Try streams instead")
     branch.main.reply("Streams work too.")
     library.scan()
+    first, row = (library.index(db.get_session, one.id) for one in (parent, branch))
+    assert (first.prompts, first.replies, first.facts["origins"]) == (2, 2, {})
+    assert (row.prompts, row.replies, row.title, row.facts["origins"]) == (1, 1, "Try streams instead", {parent.id: "branch"})
+    assert row.started_at > first.ended_at and row.facts["steps"] == 1
     told = (stored(branch.id) / paths.DETAIL_NAME).read_text()
-    assert library.index(db.get_session, branch.id).prompts == 1 or parent.id in told
+    assert f"A branch of session <code>{parent.id}</code>" in told and "Move the queue to the database" in told
+    session = model.derive(record.load(stored(branch.id) / paths.RECORD_NAME))
+    lines = digest.build(session, facts.compute(session)).text.splitlines()
+    assert "| Move the queue to the database" not in lines and {"| Add a limit", "| Five attempts."} <= set(lines)
+    assert sum(line.startswith("[t-") for line in lines) == 1
+    # What was copied may be all that is left of the session it came from.
+    assert {hit.session_id for hit in library.index(db.search, "Move the queue")} == {parent.id, branch.id}
 
 
 def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
@@ -544,7 +557,10 @@ def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
                                   "timestamp": session.now(), "cwd": "/work/orchard", **({"origin": {"kind": "human"}} if role == "user" else {})}) + "\n")
     assert shell("process", "--no-summaries").code == 0
     assert "orchard" in shell("list").out
-    assert "orchard" in shell("show", "beans").out.partition("Session  ")[0]
+    shown = shell("show", "beans").out.partition("Session  ")[0]
+    assert "/work/orchard and 1 more" in shown
+    page_text, = shell.chronicle.glob("sessions/*/*/detail.html")
+    assert "<code>/work/orchard</code> and 1 more" in page_text.read_text()
     shell("story", "orchard")
     story = (shell.chronicle / "stories/-work-orchard/story.md").read_text()
     assert "orchard" in story.splitlines()[0]
@@ -661,3 +677,13 @@ def test_a_command_is_found_by_text_with_quotes_and_backslashes(home, words):  #
     library.scan()
     hit, = library.index(db.search, words)
     assert (hit.kind, hit.session_id) == ("command", session.id)
+
+
+def test_a_session_that_another_one_started_names_it(main, tell):
+    main.note("derived-from", v=1, sessions=[{"type": "session", "id": main.session.id, "via": "compact"},
+                                             {"type": "session", "id": "0f7e2c1a-aaaa-4bbb-8ccc-123456789abc", "via": "subprocess"}])
+    main.prompt("Count the beds")
+    main.reply("Four.")
+    told = tell()
+    assert told.facts["origins"] == {"0f7e2c1a-aaaa-4bbb-8ccc-123456789abc": "subprocess"} and told.facts["prompts"] == 1
+    assert "<code>0f7e2c1a-aaaa-4bbb-8ccc-123456789abc</code> (subprocess)" in told.page and "BRANCH" not in told.digest

@@ -9,17 +9,19 @@ _REMARKS = ("returnCodeInterpretation", "exitMeaning", "hiddenRunFailure")
 
 
 def remarks(details: dict) -> dict[str, str]:
-    """Its words about how a command ended, by the names it gave them."""
+    """Its words about how a command ended or what became of a proposal, by the names it gave them."""
     found = {name: details[name] for name in _REMARKS if string(details.get(name))}
     if dig(details, "bashEditDiff", "unavailable"):
         found["bashEditDiff"] = "unavailable"
+    if details.get("userModified") is True:
+        found["userModified"] = "yes"
     return found
 
 
 def changes(given: object, details: dict) -> list[dict]:
     """Changed files as {"path", "state", "text"}, the text being the diff or "" when only the name was noted.
 
-    An edit is left out when its call holds every line that changed.
+    An edit is left out when its call holds every line that changed, unless the user changed what Claude proposed.
     """
     if files := list(shell_files(details)):
         return [{"path": path, "state": state, "text": _diff(hunks)} for path, state, hunks in files]
@@ -30,7 +32,7 @@ def changes(given: object, details: dict) -> list[dict]:
     if not text:
         return []
     known = {line for said in _strings(given) for line in said.splitlines()}
-    if all(line[1:] in known for line in text.split("\n") if line[:1] in ("+", "-")):
+    if details.get("userModified") is not True and all(line[1:] in known for line in text.split("\n") if line[:1] in ("+", "-")):
         return []
     return [{"path": string(details.get("filePath")), "state": "created" if is_new else "changed", "text": text}]
 
