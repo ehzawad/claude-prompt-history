@@ -24,6 +24,7 @@ from .claude_cli import estimate_tokens
 from .facts import PROMPTS, folders, lines as changed_lines, output, short_path
 from .model import MAIN, Session, every_call, is_repeated
 from .speaker import as_typed
+from .terminal import ESCAPES
 from .wording import many
 
 PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
@@ -609,7 +610,7 @@ def _clean(text: str) -> str:
     """What a person sees of a text, and one kind of line break: a terminal wrote its progress over one line with others."""
     if text.isprintable():  # which most of the short ones are
         return text
-    return _INVISIBLE.sub("", _BREAK.sub("\n", text))
+    return _INVISIBLE.sub("", _BREAK.sub("\n", ESCAPES.sub("", text)))
 
 
 def _cut(text: str, limit: int) -> str:

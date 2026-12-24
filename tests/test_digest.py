@@ -261,6 +261,18 @@ def test_every_kind_of_line_break_keeps_words_apart(home, build):
     assert "Bash: count all → 1 of 2 2 of 2 Done\n" in told.text and {"12", "20"} <= told.numbers
 
 
+def test_nothing_is_left_of_what_only_a_terminal_reads(home, build):
+    main = home.session().main
+    main.prompt("Run the tests")
+    made, = main.reply(call("Bash", command="test"))
+    main.result(made, "\x1b[31m✗ 3 failed\x1b[0m\n\x1b[1mTests:\x1b[22m 3 failed, 12 passed\x1b]0;tests\x07", error=True)
+    main.command("/model", "", "Set model to \x1b[1mOpus\x1b[22m")
+    main.reply("\x1b]0;three\nThree failed.")
+    told = build()
+    assert "→ FAILED: ✗ 3 failed Tests: 3 failed, 12 passed\n" in told.text and "| Set model to Opus\n" in told.text
+    assert "CLAUDE:\n| Three failed.\n" in told.text and "22" not in told.numbers
+
+
 @pytest.mark.parametrize("folder, command", [
     ("/work/garden", "rsync -a /work/garden/ /mnt/disk/"), ("/work/garden", "rm -rf /work/garden/"),
     ("/work/garden", "find /srv/work/garden/ -name '*.txt'"), ("/work/garden", "cd /tmp && rm -r /work/garden/* host:/work/garden/x"),
