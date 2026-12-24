@@ -37,6 +37,7 @@ mark, ::highlight(found) { background: var(--mark); color: inherit; }
 .away { position: fixed; top: 0; left: -100rem; }
 .quiet, .label, .foot, .notes, time, .when { color: var(--soft); }
 .quiet, .label { font-size: .875rem; }
+a time { color: inherit; white-space: nowrap; }
 .bad { color: var(--bad); }
 .warn { color: var(--warn); }
 .good { color: var(--good); }
@@ -93,8 +94,11 @@ p.when { margin-top: .5rem; }
 .lists summary { padding: .3rem 0; }
 .lists > details { margin-inline-start: 1.35rem; }
 .wide { overflow-x: auto; }
+.wide > .quiet { margin-bottom: .75rem; }
 table { border-collapse: collapse; margin: .25rem 0 1rem; font-size: .875rem; line-height: 1.45; }
-th, td { padding: .35rem 1.25rem .35rem 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 4rem; }
+th, td { padding: .35rem 1.25rem .35rem 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 4rem; overflow-wrap: break-word; }
+td:has(> .path) { min-width: 11rem; }
+.path { overflow-wrap: anywhere; }
 th { font-weight: 600; color: var(--soft); }
 td { font-variant-numeric: tabular-nums; }
 

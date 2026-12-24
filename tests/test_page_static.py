@@ -243,7 +243,10 @@ def test_facts_that_are_lists_link_to_their_calls(home, out):
     session = derive(home, out)
     text = render(session, out)
     ids = [block["id"] for step in of(session, "step") for block in every_call(step)]
-    assert all(f'<a href="#{name}">' in text for name in ids)
+    at = of(session, "step")[0]["at"]
+    for name in ids:  # said by its time: an id means nothing to a reader
+        assert f'<a href="#{name}"><time datetime="{at}">{at[:10]} {at[11:16]}</time></a>' in text
+        assert name not in Static(text).text
     assert "/work/garden/a &amp; b.txt" in text and "+2 −0" in text and "Plant &lt;beans&gt;" in text
     assert "<td>peas</td>" in text
 

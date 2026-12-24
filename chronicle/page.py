@@ -477,7 +477,8 @@ def _header(session: Session, facts: dict) -> str:
     lines_said = [", ".join(when), where]
     if facts["open"]:
         lines_said.append('<strong class="warn">The session was still being written when this was captured.</strong>')
-    lists = [(name, _details(name, count, table)) for name, count, table in _fact_lists(facts) if count]
+    times = {call["id"]: node["at"] for node in session.nodes for call in every_call(node)}
+    lists = [(name, _details(name, count, table)) for name, count, table in _fact_lists(facts, times) if count]
     names = ", ".join(name for name, _ in lists)
     details = "".join(table for _, table in lists)
     return (f'<h1>{_text(_title(session, facts))}</h1>\n<p class="when">'
@@ -487,26 +488,26 @@ def _header(session: Session, facts: dict) -> str:
             + (f'<details class="lists"><summary>{names.capitalize()}</summary>\n{details}</details>\n' if lists else ""))
 
 
-def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
-    """(name, how many, a table) for facts that are lists."""
+def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str, int, str]]:
+    """(name, how many, a table) for facts that are lists. `times` says when each call was made."""
     files, unknown = facts["files"], facts["missing"].get("commands whose changes to files are not known")
-    yield "Files changed", len(files), _table(("File", "Lines", "Calls"), [(
-        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
-        + "".join(f'<br><small>in a worktree: <code>{_text(place)}</code></small>' for place in one["copies"]),
+    yield "Files changed", len(files), _table(("File", "Lines", "When"), [(
+        f'<code class="path">{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
+        + "".join(f'<br><small>in a worktree: <code class="path">{_text(place)}</code></small>' for place in one["copies"]),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
-        _links(one["calls"])) for one in files]) + (
+        _links(one["calls"], times)) for one in files]) + (
             _quiet(f"Files may be missing here: Claude Code could not tell what {_many(unknown, 'command')} changed.")
             if unknown else "")
-    yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "Call"), [(
+    yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "When"), [(
         f'<code>{_text(one["hash"])}</code>', _text(one["subject"] or "not reported"),
-        _links([one["call"]])) for one in facts["commits"]]) + _quiet(
+        _links([one["call"]], times)) for one in facts["commits"]]) + _quiet(
             "A quiet commit reports nothing, so it is only in the calls.")
-    yield "Pushes", len(facts["pushes"]), _table(("To", "Call"), [
-        (_text(one["ref"]), _links([one["call"]])) for one in facts["pushes"]]) + _quiet(
+    yield "Pushes", len(facts["pushes"]), _table(("To", "When"), [
+        (_text(one["ref"]), _links([one["call"]], times)) for one in facts["pushes"]]) + _quiet(
             "A quiet push reports nothing, so it is only in the calls.")
-    yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "Calls"), [
+    yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "When"), [
         (_link(one["url"]) + (f" ({_text(one['action'])})" if one["action"] else ""), _text(one["repository"]),
-         _links(one["calls"])) for one in facts["pull_requests"]])
+         _links(one["calls"], times) or _time(one["at"])) for one in facts["pull_requests"]])
     yield "Tools", len(facts["tools"]), _table(("Tool", "Calls", "Failed or denied"), [
         (_text(one["tool"]), _number(one["calls"]), _number(one["failed"]) if one["failed"] else "")
         for one in facts["tools"]])
@@ -603,8 +604,9 @@ def _time(at: str | None, full: bool = False) -> str:
     return f'<time datetime="{at}"{" data-full" if full else ""}>{at[:10]} {at[11:16]}</time>'
 
 
-def _links(names: list[str]) -> str:
-    shown = " ".join(f'<a href="#{_text(name)}">{_text(name)}</a>' for name in names[:12])
+def _links(names: list[str], times: dict[str, str | None]) -> str:
+    """Calls by the time of the step they were made in."""
+    shown = ", ".join(f'<a href="#{_text(name)}">{_time(times[name]) or "call"}</a>' for name in names[:12])
     return shown + (f" and {len(names) - 12} more" if len(names) > 12 else "")
 
 

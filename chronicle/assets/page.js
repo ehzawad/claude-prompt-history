@@ -62,6 +62,7 @@ const clocks = {
   full: new Intl.DateTimeFormat(undefined, {dateStyle: "long", timeStyle: "medium"}),
   second: new Intl.DateTimeFormat(undefined, {timeStyle: "medium"}),
 };
+  minute: new Intl.DateTimeFormat(undefined, {timeStyle: "short"}),
 
 function clock(at, form) {
   const time = new Date(at ?? NaN);
@@ -989,7 +990,10 @@ function start() {
     return;
   }
   for (const at of document.querySelectorAll("time")) {
-    at.textContent = clock(at.dateTime, "full" in at.dataset ? "full" : "short");
+    // In a row of links the day is said once.
+    const before = at.closest("td a")?.previousElementSibling?.firstChild;
+    const isSameDay = before && new Date(before.dateTime).toDateString() === new Date(at.dateTime).toDateString();
+    at.textContent = clock(at.dateTime, "full" in at.dataset ? "full" : isSameDay ? "minute" : "short");
     at.title = clock(at.dateTime, "full");
   }
   buildBar();

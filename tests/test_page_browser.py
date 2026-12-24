@@ -505,3 +505,14 @@ def test_the_browser_loads_nothing_but_stored_files(home, made):
     assert all("/files/" in name and name.startswith("file:") for name in results[2])
     assert results[3] == "refused"
     assert any("Content Security Policy" in line for line in log)
+def test_links_in_a_row_say_the_day_once(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    for content in ("one", "two"):
+        main.result(*main.reply(call("Edit", file_path="/bed", old_string="", new_string=content)), "ok")
+    _, address = made()
+    results, _ = drive({"open": address}, {"run": "[...document.querySelectorAll('td time')].map(one => one.textContent)"})
+    first, second = results[1]
+    assert first.endswith(second) and re.search("[A-Z][a-z]{2}", first) and not re.search("[A-Z][a-z]{2}", second)
+
+
