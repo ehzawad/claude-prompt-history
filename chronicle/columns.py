@@ -58,7 +58,7 @@ def in_column(text: str, start: int, end: int) -> Iterator[Value]:
 def _separated(text: str, start: int, size: int, head: str, separator: str, end: int) -> Iterator[Value]:
     cells, name = head.split(separator), head[start:start + size]
     place = head.count(separator, 0, start)
-    if cells[place].strip(_AROUND) != name and (place or not cells[0].strip(_AROUND).endswith(f'"{name}')):
+    if cells[place].strip(_AROUND).rpartition('"')[2].strip(_AROUND) != name:  # the table may be a text in JSON
         return
     if separator not in "|\u2502" and not (_TITLE.search(cells[0]) and all(map(_TITLE.match, cells[1:]))):
         return

@@ -25,7 +25,7 @@ _USER = r"[^\s:]{1,80}:(.+)"
 _WEB = r"\b(?:curl|wget|https?|xh)\b"
 _WEB_FLAGS = "aBfgGiIjJkKlLnNOqRsSvVZ#0123456"
 _LOGIN = (r"\bsshpass\b|\b(?:docker|podman|nerdctl|helm|crane|skopeo|oras|az)\s+(?:[\w-]+\s+)?login\b"
-          r"|\b(?:ncftp\w*|psexec\w*)\b|(?<![\w-])(?:mongo(?:sh|dump|restore|export|import|\s+-)|user(?:add|mod)\b)")
+          r"|\b(?:ncftp\w*|psexec\w*|twine)\b|(?<![\w-])(?:mongo(?:sh|dump|restore|export|import|\s+-)|user(?:add|mod)\b)")
 _OPTIONS = {letter: [_Option(re.compile(commands), flags, re.compile(holds), name, *joined)
                      for commands, flags, holds, name, *joined in rows] for letter, rows in {
     "u": [(r"\blftp\b", "", r"[^\s,]+,(.+)", "password"), (_WEB, _WEB_FLAGS, _USER, "password"), (_WEB, _WEB_FLAGS, r"([^\s:]{8,200}):", "auth")],

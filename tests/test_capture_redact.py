@@ -105,7 +105,9 @@ def test_a_key_is_masked_by_its_form(rule, around):
     'LETTERS_PAT = r"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789._"', 'r"beds://[^ ]*secret=[A-Z2-7]{16,}"', "bed_key_value: int|str|float|bytes|list|Flower",
     "name: Required. The name of the API key of the shop.\n  value: Garden-specific words", "password = row.password2", "'--auth-token':\n  'garden.bedToken.accountEmail,'\n  'garden.bed'",
     "password varchar(20) NOT NULL", "API_KEYS = {'provider': 'openai-2'}", 'auth: ["basic", "bearer"]', 'config.get("db", "host", fallback="db2.example")',
-    "token:\n  description: The token2 of the shop\n  required: true", "PASS: test_beds2\nFAIL: test_rows2", "docker run -p 8080:80 img-2",
+    "token:\n  description: The token2 of the shop\n  required: true", "PASS: test_beds2\nFAIL: test_rows2", "<tr><td>test_beds</td><td>PASS</td><td>took-2x</td></tr>",
+    "{ password: value2, user: dana }", "samesite: 'lax2'", "secrets:\n  shop: db-password2\n  inherit: true",
+    '{"type":"token","value":"beds2"}', "connect(host, password=password2)", "docker run -p 8080:80 img-2",
     'res.cookie("theme", "dark-2")', "--set auth.enabled=true,image.tag=v2.3.1", "https://h.example/hooks/use-garden-state-2031-v2",
     # Words of a page about a password, also in other languages
     '"password": "At least 8 characters"', '"password": "Mot de passe"', '"token": "Jeton d\'acc\u00e8s"', '"newPassword": "Neues Passwort"'])

@@ -985,6 +985,25 @@ UsernamePasswordCredentials("dana", "{}")
 basicAuth: "dana:{}"
 <https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}|x>
 https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}&x=1
+password={} \n
+**Password**: {C}
+Your password: {C}
+__Password:__ `{C}`
+| user | password |\n|---|---|\n| dana | {C} |
+ password |  user \n----------+-------\n {C} | dana\n
+env:\n  - name: PASS\n    value: {}
+{"name":"Repeat password:","type":"textbox","value":"{}"}
+config.get("db", "password", fallback=\n    "{}")
+create user dana identified by values '{P}'
+{"name":"connect.sid","value":"{L}","domain":"h.example","path":"/","sameSite":"Lax"}
+sid={L}; Path=/; SameSite=Lax
+api_keys:\n  dana: {R}\n  lena: 3
+passwords:\n  dana: {}
+api_keys = %w[{R} Xv2Kq8Zt4Lw9]
+vault kv put secret/shop password={W}
+twine upload -u dana -p {W} dist/*
+<input type="password" value="{}">
+{"type":"password","ref":"e3","value":"{}"}
 '''.strip().splitlines()
 
 

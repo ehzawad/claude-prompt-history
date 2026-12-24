@@ -59,7 +59,7 @@ def kind_of(name: str) -> str | None:
         return last
     if name.lower() in ("log in", "sign in"):
         return LOGIN
-    if words == ["http", "only"]:  # a field that only the cookies of a browser have
+    if words in (["http", "only"], ["same", "site"]):  # a field that only the cookies of a browser have
         return COOKIE
     if last == SIGNATURE:
         return SIGNATURE if before in ("amz", "goog") else None
