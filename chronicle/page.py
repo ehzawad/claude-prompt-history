@@ -45,6 +45,13 @@ _SPEAKERS = {
     "schedule": "Scheduled prompt", "sdk": "Prompt from a program", "compaction": "Conversation compacted",
     "other": "Message",
 }
+_ONE = {  # of the things that facts.compute may call missing
+    "requests not recorded": "request not recorded", "calls without a result": "call without a result",
+    "saved outputs that are gone": "saved output that is gone", "saved outputs that were cut": "saved output that was cut",
+    "queued texts of unknown fate": "queued text of unknown fate", "agents without a transcript": "agent without a transcript",
+    "commands whose changes to files are not known": "command whose changes to files are not known",
+    "unreadable rows": "unreadable row",
+}
 _APART = {
     "rewound": "Rewound: the session went back to before this, so it was no part of how it ended",
     "old": "No longer in the transcript: Claude Code removed or rewrote these rows after an earlier capture",
@@ -529,7 +536,7 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Cost", f"${cost:,.2f}, Claude Code's own estimate" if isinstance(cost, (int, float)) else ""),
         ("Source files", ", ".join(f"{count} {state}" for state, count in states.items())),
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
-        ("Not there", "<br>".join(f"{count:,} {_text(what)}" for what, count in facts["missing"].items())),
+        ("Not there", "<br>".join(f"{count:,} {_ONE[what] if count == 1 else what}" for what, count in facts["missing"].items())),
         ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),
         ("Record", f"<code>{record_sha256}</code>"),
     ]
@@ -574,7 +581,7 @@ def _number(value: object) -> str:
 def _size(count: object) -> str:
     if not isinstance(count, int):
         return ""
-    return f"{count} bytes" if count < 1000 else f"{count / 1000:,.0f} kB" if count < 1e6 else f"{count / 1e6:,.1f} MB"
+    return _many(count, "byte") if count < 1000 else f"{count / 1000:,.0f} kB" if count < 1e6 else f"{count / 1e6:,.1f} MB"
 
 
 def _duration(time: float) -> str:

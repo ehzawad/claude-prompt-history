@@ -44,7 +44,7 @@ function short(text, limit) {
 
 function size(bytes) {
   if (typeof bytes !== "number") return "";
-  if (bytes < 1000) return `${bytes} bytes`;
+  if (bytes < 1000) return many(bytes, "byte");
   return bytes < 1e6 ? `${Math.round(bytes / 1000).toLocaleString("en")} kB` : `${(bytes / 1e6).toFixed(1)} MB`;
 }
 
