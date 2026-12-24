@@ -99,7 +99,7 @@ _KEYS = {  # what each kind of line has at least
     "source": ({"i", "path", "kind", "bytes", "sha256", "rows", "bad_rows", "state"},),
     "value": ({"id", "text"}, {"id", "file", "media", "bytes"}),
     "event": ({"s", "n", "h", "row"},),
-    "proof": ({"s", "h", "request", "result", "why", "sent"},),
+    "proof": ({"request", "result", "why"},),
     "end": ({"events", "values", "redactions"},),
 }
 
@@ -141,7 +141,7 @@ def load(path: Path) -> Record:
             elif kind == "value":
                 text = item.get("text")
                 values[item["id"]] = File(item["file"], item["media"], item["bytes"]) if text is None else text
-            elif kind == "proof":
+            elif kind == "proof" and "s" in item:  # without it nothing tells which row it is about
                 record.proofs[item["s"], item["h"]] = Proof(item["request"], item["result"], item["why"], item["sent"])
             elif kind == "source":
                 record.sources.append(item)
@@ -437,7 +437,7 @@ class _Previous:
         return (item for item in self._items() if item["k"] == "value" and item["id"] in wanted) if wanted else iter(())
 
     def proofs(self) -> Iterator[dict]:
-        return (item for item in self._items() if item["k"] == "proof")
+        return (item for item in self._items() if item["k"] == "proof" and "s" in item)
 
     def set_aside(self, *made: str) -> list[str]:
         """Keep a damaged record beside the one that replaces it, and files `made` from it. Returns their new names."""
