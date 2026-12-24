@@ -135,6 +135,17 @@ def test_calls_say_what_they_did(home, build):
     assert "Bash: sleep 9 → no result recorded" in text
 
 
+def test_the_end_of_what_a_command_in_the_background_printed_is_told(home, build):
+    session = home.session()
+    session.main.prompt("Water the beds")
+    made, = session.main.reply(call("Bash", command="water --slowly", run_in_background=True))
+    session.main.result(made, "Command running in background with ID: b1", structured={
+        "stdout": "", "stderr": "", "interrupted": False, "backgroundTaskId": "b1"})
+    session.task_output("b1", "drop\n" * 2_000 + "The tank is empty.\n")
+    session.main.reply("Dry.")
+    assert re.search(r"Bash: water --slowly → ….*drop The tank is empty\.\n", build().text)
+
+
 # --- Text that is not what it says ---
 
 def test_no_text_of_the_session_can_leave_its_quotation(home, tmp_path):

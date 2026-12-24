@@ -147,6 +147,8 @@ class _Told:
             for run in agent.runs:
                 if run.notice:
                     self._back[run.notice].append((agent, run))
+        self._saved = {node["id"]: _text(node["body"]) for node in session.nodes
+                       if node.get("kind") in ("saved output", "background output")}
         main = [node for node in session.threads[0].nodes
                 if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
@@ -247,11 +249,13 @@ class _Told:
             return " → no result recorded"
         if denial := string(dig(call, "permission", "denial")):
             return f" → NOT RUN ({_line(denial, 40)}): {_line(output(call), self.level.error)}"
+        # Of an output that was too long for Claude, or that came later, the result has only a part or nothing.
+        said = self._saved.get(string(dig(call, "result", "saved", "file"))) or output(call)
         if call["result"]["error"]:
-            return f" → FAILED: {_line(output(call), self.level.error, tail=call['tool'] in _SHELL)}"
+            return f" → FAILED: {_line(said, self.level.error, tail=call['tool'] in _SHELL)}"
         if call["tool"] in _SILENT or not self.level.output:
             return ""
-        text = _line(output(call), self.level.output, tail=call["tool"] in _SHELL)
+        text = _line(said, self.level.output, tail=call["tool"] in _SHELL)
         return f" → {text}" if text else ""
 
     def _run(self) -> None:
