@@ -197,7 +197,11 @@ class Stated:
                                                 sum(line[0] == "-" for line in patch), "", call["id"]))
             for path in details.get("bashEditDiff", {}).get("deletedFiles", []):
                 found[path].append((None, None, "deleted", call["id"]))
-        return found
+        merged: dict[str, list[tuple]] = defaultdict(list)
+        for path, changes in found.items():
+            repository, _, rest = path.partition("/.claude/worktrees/")
+            merged[f"{repository}/{rest.partition('/')[2]}" if rest else path] += changes
+        return merged
 
     def tables(self) -> dict[str, list[list[str]]]:
         calls = self.shown_calls()
@@ -213,29 +217,22 @@ class Stated:
             tools[call["tool"]][0] += 1
             tools[call["tool"]][1] += bool(call["result"] and call["result"]["error"])
 
-        def of(command: str) -> str:
-            return next(call["id"] for _, call in calls if command in str(call["input"].get("command")))
+        def of(command: str, whole: bool = False) -> str:
+            return next(call["id"] for _, call in calls if command == call["input"].get("command")
+                        or not whole and command in str(call["input"].get("command")))
 
         links = [row for row in self.main_rows if row["type"] == "pr-link"]
         return {
             "Files changed": files,
             "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
-                        *[["not printed", "", of("commit()")]] * 2,
-                        ["not printed", "Count in fours for $5", of("-F -")],
                         ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")],
-                        ["a1b2c3d", "Count in sevens, up to a hundred", of("./ship")]],
-            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["branch not printed", of("commit()")],
-                       ["trunk", of("gh repo create")],
-                       ["topic", next(call["id"] for _, call in calls if call["input"].get("command") == "git push")]],
+                        ["0f1e2d", "", of("./release")]],
+            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["topic", of("git push", whole=True)],
+                       ["topic", of("--force")], ["release", of("./release")], ["trunk", of("gh repo create")]],
             "Pull requests": [["Pull request", "Repository", "Calls"],
                               *([f"{r['prUrl']} (merged)", r["prRepository"], of("pr merge")] for r in links),
-                              ["#6 (created)", "", of("pr create")]],
-            "Test runs": [["Result", "Last line", "Call"], ["passed", "4 passed in 0.1s", of("pytest -q")],
-                          ["failed", "1 failed, 3 passed in 0.2s", of("$PY")],
-                          ["failed", "5 passed in 0.3s \u00b7 1 failed, 4 passed in 0.4s \u00b7 5 passed in 0.50s",
-                           of("for n in 1 2 3; do pytest")], ["passed", "Tests 12 passed (12)", of("npm --prefix")],
-                          ["passed", "part one: 7 passed in 0.6s", of("./try")],
-                          ["result not known", "", of("> new.log")]],
+                              ["#6 (created)", "", of("pr create")],
+                              ["https://example.invalid/pull/7 (commented)", "", of("pr comment")]],
             "Tools": [["Tool", "Calls", "Failed or denied"], *([name, str(n), str(bad or "")]
                                                               for name, (n, bad) in tools.items())]}
 
@@ -272,4 +269,5 @@ class Stated:
                         for label, value in figures)
         cells = "".join("<table>" + "".join("<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>"
                                             for row in table) + "</table>" for table in tables)
-        return f"<title>{html.escape(title[0])}</title><style>p{{}}</style><dl>{lines}</dl>{cells}\n"
+        return f"<title>{html.escape(title[0])}</title><style>p{{}}</style><dl>{lines}</dl>{cells}" \
+               "<p>Quiet commits and pushes, which report nothing, are only in the calls.</p>\n"

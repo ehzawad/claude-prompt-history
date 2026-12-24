@@ -40,7 +40,8 @@ def run() -> int:
         _say("Another daemon runs already.")
         return 0
     daemon = _Daemon(lock)
-    with claude_cli.stop_on_signals(), _alarm() as alarm:
+    # Patient, as a child gets the signal twice when a terminal sends it: from there and from the daemon.
+    with claude_cli.stop_on_signals(patient=True), _alarm() as alarm:
         _own_log()
         _say(f"Started, process {os.getpid()}.")
         try:
@@ -51,8 +52,6 @@ def run() -> int:
                 _trim_log()
                 daemon.start_what_is_due(time.monotonic())
                 daemon.wait(alarm)
-        except KeyboardInterrupt:
-            pass  # the second signal; the first one was enough
         finally:
             daemon.stop_children()
     _say("Stopped.")
@@ -175,8 +174,9 @@ def _summarize_one(busy: list[str]) -> dict:
     """Write the summary of the newest quiet session that lacks one. `next` is when to come again."""
     if blocked := gate.blocked(automatic=True):
         return {"next": blocked.not_before or math.inf}
+    config = settings.load()
     lacking = [session for session in library.index(db.list_sessions, states=("none", "stale"))
-               if (session.prompts or session.replies) and session.id not in busy]
+               if (session.prompts or session.replies) and session.id not in busy and not library.is_left_out(session, config)]
     session = next((session for session in lacking if session.summary.retry_at <= time.time()), None)
     if session is None:
         return {"next": min((session.summary.retry_at for session in lacking), default=math.inf)}

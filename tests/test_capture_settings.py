@@ -114,18 +114,6 @@ def test_a_wrong_value_is_refused(name, typed, home):
     assert not paths.config_file().exists()
 
 
-@pytest.mark.parametrize("entry, project, left_out", [
-    ("notes", "-work-secret-notes", True), ("secret notes", "-work-secret-notes", True), ("/work/my_api/", "-work-my-api", True),
-    ("-work-a", "-work-api", True), ("Cellar", "-work-cellar", True), ("家計簿", "-work----", True), ("家計簿", "-work-shop", False),
-    ("cafe\u0301", "-work-caf-", True), ("\N{ROCKET}-rocket", "-work----rocket", True), ("~/api", "-home-dana-api", True),
-    ("/w/" + "a" * 220, "-w-" + "a" * 197 + "-1x2y3z", True), ("garden", "-work-api", False),
-    *((nothing, "-work-api", False) for nothing in ("", ".", "-", "/", "_"))])
-def test_the_projects_that_an_entry_leaves_out(monkeypatch, entry, project, left_out):
-    monkeypatch.setenv("HOME", "/home/dana")
-    assert settings.leaves_out([entry], project) == left_out
-    assert not settings.leaves_out([], project)
-
-
 def test_keys_of_other_versions_survive_and_null_means_default(home):
     paths.make_dir(home)
     paths.config_file().write_text(json.dumps({"processing_mode": "background", "model": None, "effort": "low"}))

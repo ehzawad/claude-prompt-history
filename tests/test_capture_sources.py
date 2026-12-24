@@ -57,17 +57,17 @@ def in_folders(session, *folders):
 
 
 @pytest.mark.parametrize("folders, projects", [
-    (["/work/garden", "/work/garden/tests", "/work/garden"], []), (["/work/barn"], ["-work-barn"]),
-    (["/work/barn", "/work/barn/loft", "/work/garden"], ["-work-barn", "-work-garden"]),
-    (["/work/barn", "/work", "/work/garden/tests"], ["-work-barn", "-work"]),
-    (["/work/bar", "/work/barn", "/work/my api"], ["-work-bar", "-work-barn", "-work-my-api"])])
-def test_the_projects_that_a_session_was_in(home, folders, projects):
+    (["/work/garden", "/work/garden/tests", "/work/garden"], ["/work/garden"]), (["/work/barn"], ["/work/barn", "-work-garden"]),
+    (["/work/barn", "/work/barn/loft", "/work/garden"], ["/work/barn", "/work/garden"]),
+    (["/work/barn", "/work", "/work/garden/tests"], ["/work/barn", "/work", "-work-garden"]),
+    (["/work/bar", "/work/barn", "/work/my api"], ["/work/bar", "/work/barn", "/work/my api", "-work-garden"])])
+def test_the_places_that_a_session_was_in(home, folders, projects):
     session = home.session()
     session.main.raw(b"{not json: \"cwd\"")
     session.main.note("title", cwd=7)
     session.main.note("state", inner={"cwd": "/work/inner"})
     in_folders(session, *folders)
-    assert list(dict.fromkeys(sources.been_in(found(home)[0]))) == list(dict.fromkeys(["-work-garden", *projects]))
+    assert list(sources.been_in(found(home)[0])) == projects
 
 
 def test_files_that_a_moved_session_left_behind_name_its_project(home):
@@ -76,7 +76,7 @@ def test_files_that_a_moved_session_left_behind_name_its_project(home):
     (home.projects / "-work-garden").mkdir()
     shutil.move(session.main.path, home.projects / "-work-garden")
     moved, = found(home)
-    assert moved.project == "-work-garden" and set(sources.been_in(moved)) == {"-work-garden", "-work-barn"}
+    assert moved.project == "-work-garden" and list(sources.been_in(moved)) == ["/work/garden", "-work-barn"]
 
 
 def test_only_a_full_uuid_is_a_session(home):

@@ -413,9 +413,35 @@ def test_an_output_that_was_replaced_keeps_its_old_text(home, out):
 def test_a_path_that_output_merely_mentions_is_no_saved_output(home, out):
     main = home.session().main
     main.prompt("Search")
-    grep, = main.reply(call("Bash", command="grep -r saved"))
-    main.result(grep, "notes: Full output saved to: /else/tool-results/other.txt")
-    assert [one["result"]["saved"] for one in calls(derive(home, out))] == [None]
+    water, grep, read, cat, fetch = main.reply(
+        call("Bash", command="water"), call("Bash", command="grep -r saved"), call("Read", file_path="/notes"),
+        call("Bash", command="cat notes"), call("WebFetch", url="https://example.test"))
+    main.persisted(water, "a drop\n" * 9000)
+    said = main.rows[-1]["message"]["content"][0]["content"]
+    place = main.rows[-1]["toolUseResult"]["persistedOutputPath"]
+    main.result(grep, f"notes: {said}")
+    main.result(read, f"1\tFull output saved to: {place}\n2\t[Binary content (application/pdf, 1KB) also saved to {place}]\n3\t")
+    main.result(cat, said, structured={"stdout": said, "stderr": ""})
+    main.result(fetch, f"A page about [Binary content (application/pdf) saved to {place}] and more")
+    kept, *others = (one["result"]["saved"] for one in calls(derive(home, out)))
+    assert (kept["file"][:2], kept["complete"], others) == ("n-", True, [None] * 4)
+
+
+@pytest.mark.parametrize("said", [
+    "<persisted-output>\nOutput too large (9KB). Full output saved to: {}\n\nPreview (first 2KB):\ndrop\n</persisted-output>",
+    "Error: result (90,000 characters across 9 lines) exceeds maximum allowed tokens. Output has been saved to {}.\nFormat: text",
+    "Two pots.\n\n[Binary content (application/pdf, 1KB) also saved to {}]\n",
+])
+def test_a_result_that_says_where_the_rest_was_saved_leads_to_it(home, out, said):
+    session = home.session()
+    session.main.prompt("Look")
+    made, lost = session.main.reply(call("mcp__shed__look"), call("mcp__shed__look"))
+    place = session.write("tool-results/mcp-shed-1.txt", "twelve pots")
+    session.main.result(made, said.format(place), structured={})
+    session.main.result(lost, said.format(place.with_name("mcp-shed-2.txt")), structured={})
+    model = derive(home, out)
+    kept, gone = (one["result"]["saved"] for one in calls(model))
+    assert (named(model, kept["file"])["body"], gone["file"], gone["complete"]) == ([{"text": "twelve pots"}], None, False)
 
 
 # --- Branches ---

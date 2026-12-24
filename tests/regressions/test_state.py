@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import cli, daemon, db, digest, facts, gate, insight, library, locks, model, paths, record, settings, sources, story, summary
+from chronicle import cli, daemon, db, digest, facts, gate, insight, library, locks, model, paths, record, removing, settings, sources, story, summary
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.library import age, home, rows, stored  # noqa: F401
@@ -775,15 +775,24 @@ def test_the_lock_files_of_an_editor(shell):
     assert not any("summary of a Claude Code session" in one["prompt"] for one in shell.claude.calls[calls:])
 
 
-def test_a_story_that_an_editor_saved_in_another_encoding(home, fake):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("encoding", ["latin-1", "mac-roman", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_a_story_that_an_editor_saved_in_another_encoding(home, fake, encoding, newline):
+    """It stays when Claude cannot write a new one, and deleting a session that it names tells of it."""
     session = told(home)
     library.scan()
     summarize(session)
     path = paths.story_file(GARDEN)
     path.parent.mkdir(parents=True)
-    path.write_bytes(f"# Der Garten im März\n\n{story.BY_CLAUDE}".encode("latin-1"))
+    saved = f"# Der Garten im März\n\n{session.id}\n\n{story.BY_CLAUDE}".replace("\n", newline).encode(encoding)
+    path.write_bytes(saved)
     fake.plan("overloaded")
-    assert story.write(GARDEN).path == path and path.exists()
+    assert story.write(GARDEN).path == path and path.read_bytes() == saved
+    assert [str(path) in line for line in removing._still_told([library.resolve(session.id)], {})] == [True]
+    told(home, "Mow the lawn")
+    library.scan()
+    library.remove([session.id])
+    assert story.write(GARDEN).path == path and session.id not in path.read_text()
 
 
 def test_deleting_names_every_page_that_still_tells_of_it(shell):
@@ -911,6 +920,20 @@ def test_a_summary_that_another_process_writes_is_no_failure(shell):
     done = shell("process")
     assert other.wait(30) == 0 and len(shell.claude.calls) == 1
     assert done.code == 0 and "could not be written" not in done.out
+
+
+def test_a_session_that_is_deleted_while_two_commands_summarize_it_is_sent_once(shell):
+    """The answer that the second one waits for goes with the session."""
+    session = shell.session("/work/garden")
+    shell.claude.plan("waits")
+    both = [shell.start("process", stdout=subprocess.PIPE)]
+    until(lambda: shell.claude.calls)
+    both.append(shell.start("process", stdout=subprocess.PIPE))
+    time.sleep(2)  # until it waits
+    assert shell("delete", session.id, "--yes").code == 0
+    (shell.claude.state / "go").touch()
+    said = [one.communicate(timeout=30)[0] for one in both]
+    assert len(shell.claude.calls) == 1 and [one.returncode for one in both] == [0, 0], said
 
 
 def test_a_call_that_another_process_did_not_finish_is_made_again(shell):

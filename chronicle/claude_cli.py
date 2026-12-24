@@ -55,7 +55,7 @@ class Result:
     limit_reached: bool = False      # also true for an answer paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
     called: bool = True              # False when nobody tried to start claude
-    spent: bool = True               # False when no tokens can have been used
+    spent: bool = True               # False when nobody can have read the question: no login, no network
     model: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
@@ -78,13 +78,13 @@ def stopping() -> bool:
 
 
 @contextlib.contextmanager
-def stop_on_signals() -> Iterator[None]:
-    """Turn the first Ctrl-C, SIGTERM or SIGHUP into stop(); a second raises KeyboardInterrupt.
+def stop_on_signals(patient: bool = False) -> Iterator[None]:
+    """Turn Ctrl-C, SIGTERM and SIGHUP into stop(). A second one raises KeyboardInterrupt, unless `patient`.
 
     Handlers somebody else installed stay, and only the main thread can do this.
     """
     def handle(number, frame):
-        if _stopping:
+        if _stopping and not patient:
             raise KeyboardInterrupt
         stop()
 
@@ -129,21 +129,40 @@ def find_claude() -> str | None:
     return shutil.which("claude", path=_search_path())
 
 
+# What it takes to reach Claude and to use the user's login. All else could choose who pays, where the text goes or how
+# hard Claude thinks.
 _PASSED_ON = re.compile(
     "HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_.*|TERM|XDG_.*|DBUS_SESSION_BUS_ADDRESS"
     "|(?i:https?_proxy|all_proxy|no_proxy)"
     "|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|CLAUDE_CODE_CERT_STORE|CLAUDE_CODE_CLIENT_(CERT|KEY|KEY_PASSPHRASE)"
-    "|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN")
+    "|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN"
+    "|DO_NOT_TRACK|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
 
 
-def _environment(api_key_billing: bool) -> dict[str, str]:
-    env = {name: value for name, value in os.environ.items() if _PASSED_ON.fullmatch(name)}
-    if api_key_billing and "ANTHROPIC_API_KEY" in os.environ:
-        env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+def users_settings() -> dict:
+    """The user's own settings of Claude Code, which a call does not load. {} when they cannot be read."""
+    try:
+        content = json.loads((paths.claude_root() / "settings.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return content if isinstance(content, dict) else {}
+
+
+def users_environment() -> dict[str, str]:
+    """What Claude Code has in its environment when the user starts it: the variables of its settings go before the others."""
+    more = users_settings().get("env")
+    return os.environ | {name: value for name, value in (more.items() if isinstance(more, dict) else ()) if isinstance(value, str)}
+
+
+def environment(api_key_billing: bool) -> dict[str, str]:
+    """That of a call."""
+    env = {name: value for name, value in users_environment().items()
+           if _PASSED_ON.fullmatch(name) or api_key_billing and name == "ANTHROPIC_API_KEY"}
     return env | {
         "PATH": _search_path(),
         "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
+        "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",   # a word that a transcript may hold
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
         "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
         "CLAUDE_CODE_STARTUP_FAILURE_RESULTS": "1",
@@ -151,6 +170,11 @@ def _environment(api_key_billing: bool) -> dict[str, str]:
 
 
 # --- The call ---
+
+# Trouble of the computer that ends by itself. Every other error at the start is about the program, and systems have
+# numbers of their own for those.
+_PASSING = {errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE, errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EINTR, errno.ETXTBSY}
+
 
 def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
                 api_key_billing: bool = False, time_limit: float = TIME_LIMIT) -> Result:
@@ -164,15 +188,18 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
         return Result(Outcome.CONFIG, message="the claude command was not found", called=False, spent=False,
                       hint="Install Claude Code, or put `claude` on the PATH.")
     command = [claude, "--safe-mode", "-p", "--model", model, "--effort", effort,
+               "--setting-sources", "project",  # those of the empty directory: none
                "--tools", "", "--disallowed-tools", "mcp__*", "--no-session-persistence",
                "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(schema)]
+    if api_key_billing and (helper := users_settings().get("apiKeyHelper")):
+        command += ["--settings", json.dumps({"apiKeyHelper": helper})]
     with stop_on_signals():
         if _stopping:
             return Result(Outcome.CANCELLED, message="stopped before the call started", called=False, spent=False)
         try:
-            return _run(command, prompt, schema, _environment(api_key_billing), time_limit, api_key_billing)
+            return _run(command, prompt, schema, environment(api_key_billing), time_limit, api_key_billing)
         except OSError as error:
-            broken = error.errno in (errno.ENOENT, errno.EACCES, errno.EPERM, errno.ENOEXEC)
+            broken = error.errno not in _PASSING
             return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",
                           hint="Check that `claude --version` works." if broken else "", spent=False)
 
@@ -284,26 +311,30 @@ class _Events:
 
 # --- What came out ---
 
-_REFUSED = re.compile(r"can't help with this|safeguards flagged|usage policy|content filtering policy", re.I)
-_TOO_LONG = re.compile(r"(prompt|input) is too long|request too large|context limit reached|output token maximum"
+_REFUSED = re.compile(r"can't help with this|safeguards flagged|safety measures that flagged|usage policy|content filtering policy", re.I)
+_TOO_LONG = re.compile(r"(prompt|input) is too long|request too large|context limit reached|output token maximum|while still thinking"
                        r"|(input|stdin) .*exceed", re.I)
 _LIMIT = re.compile(r"\bhit your .*(limit|budget)|usage limit reached|spend limit reached|exceeds your group's budget"
                     r"|usage is paused", re.I)
-_AUTH = re.compile(r"not logged in|run /login|failed to authenticate|authentication (required|error)|login expired"
+_CONFIG = re.compile(r"selected model|model .*(not found|not available|is restricted|not a recognized)|is not available with|support this model"
+                     r"|not supported in this version|1m context is turned off|data retention|data sharing"
+                     r"|credit balance|usage credits|unknown option|--json-schema|schema is invalid|effort level|managed settings"
+                     r"|or (later|newer) is required|minimum version|blocked before it reached|certificate|disk .*\bfull\b", re.I)
+_PASSES = re.compile(r"connection (was )?(refused|lost|dropped|closed|reset|error)|(unable to|can't|couldn't|cannot) (connect|reach)"
+                     r"|no internet|timed out|timeout|no response from|mid-response|response stopped|went to sleep|socket is closed"
+                     r"|empty or malformed response|before any complete data|overloaded|high load|temporarily|rejected \(429\)|another claude code process"
+                     r"|couldn't (load your|check whether)|\bE(CONN|HOST|NET|NOTFOUND|TIMEDOUT|PIPE|AI_)[A-Z_]*\b", re.I)
+_AUTH = re.compile(r"not logged in|run /login|not signed in|sign in again|failed to authenticate|authentication (required|error)|(login|session) (has )?expired"
                    r"|invalid (api key|auth token)|oauth (token|session)|account is on hold|organization has (been )?disabled"
-                   r"|does not have access to claude|resolve authentication method", re.I)
-_CONFIG = re.compile(r"selected model|model .*(not found|not available|is restricted|not a recognized)|support this model"
-                     r"|credit balance|usage credits|unknown option|--json-schema|schema is invalid|effort level"
-                     r"|or (later|newer) is required|minimum version|blocked before it reached|certificate", re.I)
+                   r"|does not have access to claude|resolve authentication method|apikeyhelper|use your claude subscription"
+                   r"|belongs to organization|terms and privacy policy", re.I)
 
 _BY_CATEGORY = {
     "authentication_failed": Outcome.AUTH, "oauth_org_not_allowed": Outcome.AUTH, "account_on_hold": Outcome.AUTH,
     "billing_error": Outcome.CONFIG, "model_not_found": Outcome.CONFIG, "cloud_credential_error": Outcome.CONFIG,
-    "invalid_request": Outcome.CONFIG, "max_output_tokens": Outcome.TOO_LONG,
-    "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
+    "max_output_tokens": Outcome.TOO_LONG, "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
 }
-_BY_STATUS = {400: Outcome.CONFIG, 401: Outcome.AUTH, 402: Outcome.CONFIG, 403: Outcome.AUTH, 404: Outcome.CONFIG,
-              413: Outcome.TOO_LONG, 422: Outcome.CONFIG}
+_BY_STATUS = {401: Outcome.AUTH, 402: Outcome.CONFIG, 404: Outcome.CONFIG, 413: Outcome.TOO_LONG}
 
 SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
 CHANGE_SETUP = "Check the model and effort with `chronicle config`, and that `claude -p hello` works."
@@ -338,37 +369,51 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
 
 
 def _failure(events: _Events, reason: str) -> Result:
-    outcome, bad_answer = _why(events, reason)
+    outcome, told = _why(events, reason), _usage(events)
+    bad_answer = outcome is Outcome.TRANSIENT and _broke_the_schema(events)
+    if outcome is None:
+        # Perhaps it is about this question, such as a rule of the user's organization. So it counts as one that was read:
+        # the gate gives up on it after a few times, and goes on with the others.
+        outcome, told["spent"] = Outcome.TRANSIENT, True
     hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
     limited = outcome is Outcome.LIMIT
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
-                  resets_at=_resets_at(events) if limited else None, **_usage(events))
+                  resets_at=_resets_at(events) if limited else None, **told)
 
 
-def _why(events: _Events, reason: str) -> tuple[Outcome, bool]:
-    """The outcome of a failure, and whether it was a bad answer rather than none."""
+def _broke_the_schema(events: _Events) -> bool:
     result = events.result or {}
-    status, stop, terminal = result.get("api_error_status"), result.get("stop_reason"), result.get("terminal_reason")
+    return result.get("stop_reason") == "schema_enforcement_failed" or result.get("subtype") == "error_max_structured_output_retries"
+
+
+def _why(events: _Events, reason: str) -> Outcome | None:
+    """The outcome of a failure, None when nothing explains it. TRANSIENT is trouble that passes and has nothing to do with
+    the question, or an answer that broke the schema."""
+    result = events.result or {}
+    status, terminal = result.get("api_error_status"), result.get("terminal_reason")
+    if status is None and (named := re.match(r"(?:.*API Error: )?(?:Repeated )?([45]\d\d)\b", reason)):
+        status = int(named[1])
     if terminal in ("aborted_streaming", "aborted_tools"):
-        return Outcome.CANCELLED, False
-    if stop == "refusal" or _REFUSED.search(reason):
-        return Outcome.REFUSED, False
-    if stop == "schema_enforcement_failed" or result.get("subtype") == "error_max_structured_output_retries":
-        return Outcome.TRANSIENT, True
-    if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
-        return Outcome.TOO_LONG, False
+        return Outcome.CANCELLED
+    if result.get("stop_reason") == "refusal" or _REFUSED.search(reason):
+        return Outcome.REFUSED
+    if _broke_the_schema(events):
+        return Outcome.TRANSIENT
     if _LIMIT.search(reason) or (events.limit and (status == 429 or events.error == "rate_limit")):
-        return Outcome.LIMIT, False
-    if result.get("startup_failure_reason"):
-        return Outcome.CONFIG, False
-    # Categories and statuses say more than words, except that 400 and 403 cover many causes.
-    if status not in (400, 403) and (known := _BY_CATEGORY.get(events.error) or _BY_STATUS.get(status)):
-        return known, False
-    if _CONFIG.search(reason):
-        return Outcome.CONFIG, False
+        return Outcome.LIMIT
+    if status in (408, 429) or status and status >= 500:  # with words about too many tokens and the like
+        return Outcome.CONFIG if _CONFIG.search(reason) else Outcome.TRANSIENT
+    if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
+        return Outcome.TOO_LONG
+    if result.get("startup_failure_reason") or _CONFIG.search(reason):
+        return Outcome.CONFIG
+    if known := _BY_CATEGORY.get(events.error):
+        return known
+    if _PASSES.search(reason):
+        return Outcome.TRANSIENT
     if _AUTH.search(reason):
-        return Outcome.AUTH, False
-    return _BY_STATUS.get(status, Outcome.TRANSIENT), False
+        return Outcome.AUTH
+    return _BY_STATUS.get(status)
 
 
 def _resets_at(events: _Events) -> float | None:

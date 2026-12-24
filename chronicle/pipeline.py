@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from . import facts, model, page, paths, record
+from . import facts, model, page, paths, projects, record
 from .agents import IDLE_SECONDS
-from .settings import leaves_out
 from .sources import Session, been_in
 
 
@@ -29,8 +28,7 @@ class Captured:
 
 def is_left_out(session: Session, settings: dict) -> bool:
     """Whether skip_projects names a project that the session is in or was in. Reads the transcript if it has to."""
-    skipped = settings["skip_projects"]
-    return bool(skipped) and any(leaves_out(skipped, project) for project in been_in(session))
+    return projects.leaves_out(settings["skip_projects"], been_in(session))
 
 
 def capture_session(session: Session, home: Path, settings: dict, check: bool = False) -> Captured:

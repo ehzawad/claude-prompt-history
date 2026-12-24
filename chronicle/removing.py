@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import claude_cli, db, legacy, library, listing, naming, paths, process, sources
+from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, sources
 from .story import many
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
 
@@ -75,7 +75,7 @@ def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
         if path.suffix in (".md", ".html") and path.is_file() and any(
-                one.id in path.read_text("utf-8", "replace") for one in gone):
+                one.id in paths.read_edited(path) for one in gone):
             command = "story" if path.suffix == ".md" else "insight"
             project = "" if path == paths.insight_page() else f" {path.parent.name}"
             yield f"{path} Delete this file, or write it again with `chronicle {command}{project}`."
@@ -109,6 +109,9 @@ def _list_deleted() -> int:
     say("Deleted sessions:")
     for session_id in deleted:
         there = next(iter(sources.discover(only=session_id)), None)
-        say(f"  {session_id[:8]}  " + (f"{listing.when(there.last_write_ns / 1e9):12}  {cut(there.project, width() - 26)}" if there else
-                                      "cannot come back: Claude Code no longer has its transcript"))
+        if there:
+            name = projects.called(there.project, [sources.folder(there)])
+            say(f"  {session_id[:8]}  {listing.when(there.last_write_ns / 1e9):12}  " + cut(name, width() - 26))
+        else:
+            say(f"  {session_id[:8]}  cannot come back: Claude Code no longer has its transcript")
     return OK

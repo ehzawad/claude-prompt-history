@@ -73,6 +73,7 @@ COMMANDS = {
         _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="summarize only sessions of this project"),
         _argument("--limit", metavar="N", type=_count, default=process.NEWEST, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
+        _argument("--failed", action="store_true", help="summarize only the sessions that Claude could not summarize before"),
         _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
         _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
@@ -146,18 +147,22 @@ def _renamed(words: list[str]) -> list[str]:
     return words
 
 
-def _with_dashes(words: list[str]) -> list[str]:
-    """Names of projects begin with one dash, which argparse would take for an option."""
+def _with_dashes(words: list[str], command: Command) -> list[str]:
+    """Names of projects begin with dashes, two for a folder like /.config, and argparse would take them for options."""
     if "--" in words:
         return words
+    known = {"-h", "--help", *(name for names, _ in command.arguments for name in names if name.startswith("-"))}
+    takes_project = any(names == ("project",) for names, _ in command.arguments)
     options, names = [], []
     for word in words:
-        if not re.match(r"-[^-].", word):
+        if not re.match("-.", word) or word.partition("=")[0] in known:
             options.append(word)
         elif options and options[-1] == "--project":
             options[-1] += f"={word}"
-        else:
+        elif takes_project or re.match(r"-[^-].", word):
             names.append(word)
+        else:
+            options.append(word)
     return [*options, "--", *names] if names else options
 
 
@@ -199,7 +204,7 @@ def _run(words: list[str]) -> int:
         name, *rest = words
         if name not in COMMANDS:
             return _unknown(name)
-        given = COMMANDS[name].parser(name).parse_args(_with_dashes(rest))
+        given = COMMANDS[name].parser(name).parse_args(_with_dashes(rest, COMMANDS[name]))
         if name not in _WITHOUT_INDEX:
             _fill_index()
         return COMMANDS[name].run(given)

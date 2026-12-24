@@ -1,13 +1,14 @@
 """The `chronicle` command."""
 from __future__ import annotations
 
-import os
 import signal
 import sys
 
+from . import paths
+
 
 def main() -> int:
-    os.umask(0o077)
+    paths.keep_to_ourselves()
     try:
         from . import cli  # here, because Ctrl-C can come while it loads
         return cli.main(sys.argv[1:])

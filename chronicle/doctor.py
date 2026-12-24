@@ -16,7 +16,10 @@ from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 
-from . import __version__, claude_cli, db, gate, install_hooks, library, page, paths, pipeline, process, record, service, settings, sources
+from . import (
+    __version__, claude_cli, db, gate, install_hooks, library, naming, page, paths, pipeline, process, record, service,
+    settings, sources,
+)
 from .bodies import seconds
 from .listing import when
 from .story import many
@@ -29,7 +32,9 @@ LEAST_SPACE = 1_000_000_000
 LOGIN_ENDS_SOON = 7 * 86400
 _SHOWN = 10  # sessions with the same kind of problem
 
-_CLOUD = re.compile("CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)")
+_ELSEWHERE = {  # what sends the user's own sessions somewhere else than to their login with Claude
+    "a cloud provider": re.compile("CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)"),
+    "a gateway": re.compile("ANTHROPIC_(BASE_URL|AUTH_TOKEN)")}
 
 
 @dataclass(frozen=True)
@@ -74,17 +79,20 @@ def _settings() -> Iterator[Check]:
         return
     changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
     yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
-    if idle := leaving_out_nothing(config["skip_projects"]):
-        yield Check("settings", NOTE, idle)
+    if config["skip_projects"]:
+        yield from (Check("settings", state, text) for state, text in zip((OK, NOTE), left_out(config["skip_projects"])) if text)
 
 
-def leaving_out_nothing(skipped: list[str]) -> str:
-    """What to say about the entries of `skip_projects` that fit no project, "" if there are none."""
-    projects = sources.projects()
-    idle = [entry for entry in skipped if not any(settings.leaves_out([entry], project) for project in projects)]
-    if not projects or not idle:
-        return ""
-    return f"Nothing is left out for {', '.join(idle)} in skip_projects: no project of Claude Code has such a name."
+def left_out(skipped: list[str]) -> tuple[str, str]:
+    """Which projects the entries of skip_projects leave out, and which entries fit none. "" where there is nothing to say."""
+    known = naming.every_project().values()
+    if not known:
+        return "", ""
+    names = [one.called for one in known if one.is_left_out(skipped)]
+    idle = [entry for entry in skipped if not any(one.is_left_out([entry]) for one in known)]
+    more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
+    return (f"Left out by skip_projects: {len(names):,} of {many(len(known), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
+            f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
 
 
 def unusable(error: settings.SettingsError) -> str:
@@ -145,9 +153,10 @@ def _claude() -> Iterator[Check]:
     """Only summaries, stories and observations need Claude, so it is a problem only if they are automatic."""
     config = settings.load()
     missing = PROBLEM if config["summaries"] else NOTE
-    if cloud := sorted(filter(_CLOUD.fullmatch, os.environ)):
-        yield Check("claude", NOTE, f"{cloud[0]} is set. Summaries cannot use a cloud provider, only a login to Claude. "
-                                    "Everything else works without one.")
+    for place, names in _ELSEWHERE.items():
+        if found := sorted(filter(names.fullmatch, claude_cli.users_environment())):
+            yield Check("claude", NOTE, f"{found[0]} is set. Summaries cannot use {place}, only a login to Claude. "
+                                        "Everything else works without one.")
     claude = claude_cli.find_claude()
     if not claude:
         yield Check("claude", missing, "the `claude` command was not found. Summaries need it, recording does not.")
@@ -162,28 +171,33 @@ def _claude() -> Iterator[Check]:
                                        "or newer: run `claude update`.")
         return
     yield Check("claude", OK, f"{claude}, version {version[0]}")
-    yield _login(_ask(claude, "auth", "status", keys=config["api_key_billing"]), missing)
+    yield _login(_ask(claude, "auth", "status", keys=config["api_key_billing"]), missing, keys=config["api_key_billing"])
 
 
-def _login(answer: subprocess.CompletedProcess | None, missing: str) -> Check:
+def _login(answer: subprocess.CompletedProcess | None, missing: str, keys: bool) -> Check:
     try:
         state = json.loads(answer.stdout if answer else "")
     except ValueError:
         return Check("login", missing, f"`claude auth status` gave no answer: {_reason(answer)}")
     if not isinstance(state, dict) or not state.get("loggedIn"):
         return Check("login", missing, f"Claude Code is not signed in, which summaries need. {claude_cli.SIGN_IN}")
+    method = state.get("authMethod", "unknown method")
+    if method in ("third_party", *(() if keys else ("api_key", "api_key_helper"))):
+        return Check("login", NOTE, f"Claude Code uses {_NO_LOGIN[method]} here, and summaries do not. They need a login, which `claude "
+                                    "auth login` makes" + ("." if keys else ", or `chronicle config api_key_billing on`, which bills an API key."))
     ends = seconds(state.get("loginExpiresAt"))
     if ends and ends < time.time() + LOGIN_ENDS_SOON:
         return Check("login", NOTE, f"signed in, but only until {when(ends).strip()}. `claude auth login` renews it.")
-    return Check("login", OK, f"signed in ({state.get('authMethod', 'unknown method')})")
+    return Check("login", OK, f"signed in ({method})")
+
+
+_NO_LOGIN = {"third_party": "another provider", "api_key": "an API key", "api_key_helper": "the API key of a helper"}
 
 
 def _ask(claude: str, *arguments: str, keys: bool) -> subprocess.CompletedProcess | None:
     """What `claude` answers where Chronicle calls it: without API keys unless `keys`. None if it hangs or cannot start."""
-    env = {name: value for name, value in os.environ.items()
-           if keys and name == "ANTHROPIC_API_KEY" or not name.startswith("ANTHROPIC_") and not _CLOUD.fullmatch(name)}
     try:
-        return subprocess.run([claude, *arguments], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        return subprocess.run([claude, *arguments], env=claude_cli.environment(keys), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None

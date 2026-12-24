@@ -14,9 +14,9 @@ from .transcript import Call, Transcript
 
 IDLE_SECONDS = 30 * 60  # an open run counts as interrupted when nothing was written for so long
 
-_NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
+NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 _TAG = re.compile(r"<(task-id|status)>(.*?)</\1>", re.S)
-_RESULT = re.compile(r"<result>(.*)</result>", re.S)
+RESULT = re.compile(r"<result>(.*)</result>", re.S)
 _RUN_ID = re.compile(r"\bRun ID: (wf_[\w-]+)")
 _STATES = {"done": "completed", "error": "failed"}  # of agents in a workflow's run file
 
@@ -166,8 +166,8 @@ def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[
     for node in (node for transcripts in threads.values() for one in transcripts for node in one.nodes):
         if node.get("origin") != "notification" or node["branch"] == "inherited":
             continue
-        for text in _NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
-            tags, result = dict(_TAG.findall(text.split("<result>")[0])), _RESULT.search(text)
+        for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
+            tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
             told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and result[1]), node)
             known = found[tags.get("task-id", "")]
             if not any((one.status, one.report) == (told.status, told.report) for one in known):
