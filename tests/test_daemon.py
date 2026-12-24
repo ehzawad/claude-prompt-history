@@ -280,6 +280,56 @@ def test_a_folder_of_sessions_that_may_not_be_read_is_told(home, start):
         projects.chmod(0o700)
 
 
+@pytest.mark.parametrize("name", ["sessions", "deleted"])
+def test_a_folder_that_nothing_can_be_stored_in_is_told(home, start, name):
+    sessions.small(home)
+    age(home, HOUR)
+    paths.make_dir(paths.home())
+    (paths.home() / name).write_text("in the way")
+    running = start("daemon.RETRY_SECONDS = 0.2")
+    until(lambda: locks.daemon_state().endswith(f"cannot write to {paths.home() / name}: Not a directory"))
+    time.sleep(1)
+    assert "Working again" not in running.said() and "failed" not in running.said()
+    (paths.home() / name).unlink()
+    until(captured(1))
+    until(lambda: locks.daemon_state() == locks.WORKING)
+
+
+def test_the_first_look_makes_the_database(home, start):
+    """Whoever waits for it knows then that there can be one."""
+    sessions.small(home)
+    start("daemon._scan = lambda: daemon.time.sleep(60)")
+    until(lambda: locks.daemon_state() == locks.WORKING)
+    assert paths.database().exists()
+
+
+def test_a_passing_error_of_the_database_costs_seconds(home, start):
+    sessions.small(home)
+    age(home, HOUR)
+    running = start("import pathlib, sqlite3\nreal, count = daemon.db.connect, pathlib.Path(daemon.paths.home(), 'count')\ncount.touch()\n"
+                    "def connect():\n    if count.stat().st_size < 2:\n        count.open('a').write('x')\n"
+                    "        raise sqlite3.OperationalError('disk I/O error')\n    return real()\n"
+                    "daemon.db.connect = connect")
+    until(captured(1))
+    assert "disk I/O error" in running.said() and "Working again" in running.said()
+
+
+def test_the_wait_grows_while_nothing_works():
+    one, waits = daemon._Daemon(Told()), []
+    for _ in range(9):
+        one._scanned({"trouble": "the disk is gone"}, now=1000)
+        waits.append(one.look_at - 1000)
+    assert waits == [5, 10, 20, 40, 80, 160, 300, 300, 300]
+    one._scanned({"captured": False, "busy": [], "active": [], "look_again": time.time() + 60}, now=1000)
+    one._scanned({"trouble": "the disk is gone"}, now=1000)
+    assert one.look_at == 1005
+
+
+class Told:
+    def tell(self, state):
+        pass
+
+
 def test_a_newer_database_is_left_alone(home, start):
     sessions.small(home)
     library.scan()

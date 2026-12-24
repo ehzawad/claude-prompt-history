@@ -142,8 +142,8 @@ def test_service(shell):
 
 def test_hooks(shell):
     shell("config", "session_titles", "on")
-    checks = doctor(shell, problems=["hooks"])  # from source there is no chronicle-hook to start
-    assert "chronicle-hook" in checks["hooks"]
+    checks = doctor(shell, problems=["hooks"])  # from source there is no installed command
+    assert ".local/bin/chronicle is missing" in checks["hooks"]
     (shell.home.root / "settings.json").write_text("{oops")
     assert "cannot read" in doctor(shell, problems=["hooks"])["hooks"]
 

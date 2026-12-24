@@ -1,7 +1,8 @@
 """What in a Chronicle home Chronicle made itself.
 
 A home can be a folder that was in use before, with names in it that Chronicle uses too. So nothing is deleted
-for the folder it is in, only what has a name that Chronicle gives, in the place where Chronicle puts it.
+for the folder it is in, only what has a name that Chronicle gives, in the place where Chronicle puts it, and where
+other programs and people use the name as well, only what looks like Chronicle's inside.
 
 A layout maps names, as regular expressions, to the layout of a directory, or to FILE, or to ALL for a directory
 that Chronicle fills with names of any kind. A link in the place of a directory is followed: users move large
@@ -13,61 +14,32 @@ import json
 import os
 import re
 import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import links, paths, settings, sources
 
 FILE, ALL = "file", "all"
-type Layout = dict[str, Layout | str]
-
-_ID = f"(?i:{paths.SESSION_ID.pattern})"
-_SESSION: Layout = {
-    r"(damaged-[0-9a-f]{8}-)?record\.jsonl\.gz|detail\.html|summary\.(md|json)": FILE,
-    paths.FILES_NAME: {r"[0-9a-f]{64}\.\w+": FILE}, sources.STASH_NAME: ALL}
-RECORDED: Layout = {
-    "sessions": {".+": {_ID: _SESSION}},
-    "stories": {r"insight\.html": FILE, ".+": {r"story\.md|insight\.html": FILE}},
-    "deleted": {rf"{_ID}(\.restored)?": FILE},
-    r"(config|hooked)\.json|chronicle\.(db|db-wal|db-shm|damaged|lock)|daemon\.(log|pid)": FILE}
-
-# By 0.6 to 0.12, which wrote X first as X.tmp.
-OLD: Layout = {
-    "projects": {".+": {r"(chronicle|story)\.md(\.tmp)?|insight\.html": FILE,
-                        "sessions": {r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_[^_]{1,8}(_.*)?\.md(\.tmp)?": FILE}}},
-    r"\.processed": {r"[0-9a-f-]+(\.attempts)?": FILE},
-    r"\.failed": {r"[0-9a-f-]+\.json": FILE},
-    r"config\.(json|tmp)|events\.(jsonl|offset|tmp)|processing\.lock|(hook|install)-errors\.log": FILE}
-
-_VERSION = r"\d+\.\d+\.\d+[\w.-]*-\w{6}"
-_PROGRAM: Layout = {"chronicle(-hook)?": FILE, "_internal": ALL}
-RUNTIME: Layout = {"current": FILE, _VERSION: _PROGRAM, **_PROGRAM}  # 0.12 had its program directly in runtime/
-LEFTOVERS: Layout = {r"runtime\.(new|old)": _PROGRAM}  # by interrupted installs of 0.12
-PROGRAM: Layout = {"runtime": RUNTIME, **LEFTOVERS}
-
-_TEMP = r"\..+\.\d+\.[0-9a-f]{8}\.tmp"  # as paths.temp_name() makes them
+type Layout = dict[str, Layout | str | If]
 
 
-def ours(directory: Path, layout: Layout) -> list[tuple[Path, Layout | str]]:
-    """What in a directory the layout names, and what it is there."""
-    mine = []
-    for item in sorted(directory.iterdir()):
-        kind = next((kind for name, kind in ({_TEMP: FILE} | layout).items() if re.fullmatch(name, item.name)), None)
-        fits = item.is_symlink() or not item.is_dir() if kind == FILE else item.is_dir()
-        if kind is not None and fits and not _is_of_others(item, layout):
-            mine.append((item, kind))
-    return mine
+@dataclass(frozen=True)
+class If:
+    """Of `kind`, and only when `is_ours` says so of the item: its name alone does not tell whose it is."""
+    is_ours: Callable[[Path], bool]
+    kind: Layout | str = FILE
 
 
-def _is_of_others(item: Path, layout: Layout) -> bool:
-    """Of the names that other programs use as well, only what looks like Chronicle's counts."""
-    if item == paths.config_file():
-        return not _is_settings(item, old=layout is OLD)
-    if layout is RUNTIME and item.name == "current":
-        return not is_version(links.target(item) or "")
-    if layout is _PROGRAM or layout is RUNTIME and item.name in ("chronicle", "_internal"):
-        beside = item.parent
-        return not is_version(beside.name) and not ((beside / "chronicle").is_file() and (beside / "_internal").is_dir())
-    return False
+def _holds(sign: str | re.Pattern) -> Callable[[Path], bool]:
+    return lambda file: re.search(sign, _text(file)) is not None
+
+
+def _text(file: Path) -> str:
+    try:
+        return paths.read_edited(file)
+    except OSError:
+        return ""
 
 
 def is_version(name: str) -> bool:
@@ -75,17 +47,105 @@ def is_version(name: str) -> bool:
     return re.fullmatch(_VERSION, name) is not None
 
 
-def _is_settings(file: Path, old: bool) -> bool:
-    """config.json is a name that many programs use, and Chronicle's own one can be by 0.12."""
+_ID = f"(?i:{paths.SESSION_ID.pattern})"
+_PROJECT = ".+"  # as the user or Claude Code named it
+_SHARED = {_PROJECT, "sessions", "stories", "deleted", "projects", "runtime"}  # a directory of this name counts for what is in it
+_PAGE = _holds(paths.END_OF_PAGE)
+_INSIGHT = _holds('<meta name="chronicle-sessions" ')
+
+
+def _of_session(sign: str | re.Pattern) -> If:
+    return If(lambda file: any(file.parent.glob(f"*{paths.RECORD_NAME}")) or _holds(sign)(file))
+
+
+_SESSION: Layout = {
+    rf"(damaged-[0-9a-f]{{8}}-)?{re.escape(paths.RECORD_NAME)}": FILE,
+    re.escape(paths.DETAIL_NAME): _of_session('<meta name="chronicle-record" '),
+    re.escape(paths.SUMMARY_NAME): _of_session(paths.END_OF_PAGE),
+    re.escape(paths.SUMMARY_DATA_NAME): _of_session('"record_sha256"'),
+    paths.FILES_NAME: {r"[0-9a-f]{64}\.\w+": FILE}, sources.STASH_NAME: {"tmp": ALL}}
+
+
+def _is_settings(old: bool) -> Callable[[Path], bool]:
+    """Chronicle's own config.json can be by 0.12."""
+    def is_ours(file: Path) -> bool:
+        try:
+            names = set(json.loads(file.read_text("utf-8-sig")))
+        except (OSError, ValueError, TypeError):
+            return False
+        return names <= settings.SETTINGS.keys() | settings.OLD_NAMES and bool(names & settings.OLD_NAMES) == old
+    return is_ours
+
+
+RECORDED: Layout = {
+    "sessions": {_PROJECT: {_ID: _SESSION}},
+    "stories": {r"insight\.html": If(_INSIGHT), _PROJECT: {r"story\.md": If(_PAGE), r"insight\.html": If(_INSIGHT)}},
+    "deleted": {rf"{_ID}(\.restored)?": FILE},
+    r"config\.json": If(_is_settings(old=False)),
+    r"hooked\.json|chronicle\.(db|db-wal|db-shm|damaged|lock)|daemon\.(log|pid)": FILE}
+
+# By 0.6 to 0.12, which wrote X first as X.tmp.
+_OLD_SESSIONS: Layout = {r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_[^_]{1,8}(_.*)?\.md(\.tmp)?": If(_holds(r"\*\*Session\*\*: "))}
+
+
+def _is_beside_old_sessions(file: Path) -> bool:
+    """Claude wrote all of these pages, so nothing in them tells that it was for Chronicle."""
+    folder = file.parent / "sessions"
+    return folder.is_dir() and has_ours(folder, _OLD_SESSIONS)
+
+
+OLD: Layout = {
+    "projects": {_PROJECT: {r"(chronicle|story)\.md(\.tmp)?|insight\.html": If(_is_beside_old_sessions), "sessions": _OLD_SESSIONS}},
+    r"\.processed": {r"[0-9a-f]{16}(\.attempts)?": FILE},
+    r"\.failed": {r"[0-9a-f]{16}\.json": FILE},
+    r"config\.(json|tmp)": If(_is_settings(old=True)),
+    r"events\.jsonl": If(lambda file: file.with_name("events.offset").exists() or _holds('"chronicle_timestamp"')(file)),
+    r"events\.(offset|tmp)": If(_holds(r"\A\d+\s*\Z")),
+    r"processing\.lock|(hook|install)-errors\.log": FILE}
+
+
+def _is_packed(item: Path) -> bool:
+    """Whether a program of Chronicle lies here, whole."""
+    return (item.parent / "chronicle").is_file() and (item.parent / "_internal").is_dir()
+
+
+_VERSION = r"\d+\.\d+\.\d+[\w.-]*-\w{6}"
+_COMMANDS = "chronicle(-hook)?"
+_PACKED: Layout = {_COMMANDS: If(_is_packed), "_internal": If(_is_packed, ALL)}
+RUNTIME: Layout = {  # 0.12 had its program directly in runtime/
+    "current": If(lambda link: is_version(links.target(link) or "")), _VERSION: {_COMMANDS: FILE, "_internal": ALL}, **_PACKED}
+LEFTOVERS: Layout = {r"runtime\.(new|old)": _PACKED}  # by interrupted installs of 0.12
+PROGRAM: Layout = {"runtime": RUNTIME, **LEFTOVERS}
+
+
+def ours(directory: Path, layout: Layout, alone: bool = False) -> list[tuple[Path, Layout | str]]:
+    """What in a directory the layout names, and what it is there.
+
+    `alone` is for whoever holds the home alone. Temporary files are left over then, whatever process now has the number in
+    their names. Before that somebody may still write them; paths.remove_stale_temps() deletes those of the dead.
+    """
+    mine = []
+    for item in sorted(directory.iterdir()):
+        name = next((name for name in layout if re.fullmatch(name, item.name)), "")
+        kind = FILE if alone and paths.TEMP.fullmatch(item.name) else layout.get(name)
+        if isinstance(kind, If):
+            kind = kind.kind if kind.is_ours(item) else None
+        if kind is None or item.is_dir() != (kind != FILE) and not (kind == FILE and item.is_symlink()):
+            continue
+        if isinstance(kind, str) or name not in _SHARED or has_ours(item, kind, alone):
+            mine.append((item, kind))
+    return mine
+
+
+def has_ours(directory: Path, layout: Layout, alone: bool = False) -> bool:
     try:
-        names = set(json.loads(file.read_text("utf-8-sig")))
-    except (OSError, ValueError, TypeError):
-        return False
-    return names <= settings.SETTINGS.keys() | settings.OLD_NAMES and bool(names & settings.OLD_NAMES) == old
+        return bool(ours(directory, layout, alone))
+    except OSError:  # deleting it will say why
+        return True
 
 
 def found(layout: Layout) -> list[Path]:
-    """What there is of a layout in the home. A directory stands for everything in it, unless something else is in it too."""
+    """What there is of a layout in the home, for whoever holds that alone. A directory stands for everything in it, unless something else is in it too."""
     return _found(paths.home(), layout)[0] if paths.home().is_dir() else []
 
 
@@ -93,7 +153,7 @@ def _found(directory: Path, layout: Layout) -> tuple[list[Path], bool]:
     """... in a directory, and whether that is everything in it."""
     items: list[Path] = []
     try:
-        mine = ours(directory, layout)
+        mine = ours(directory, layout, alone=True)
         whole = not _left(directory) - {item.name for item, _ in mine}
     except OSError:  # deleting it will say why
         return [], True
@@ -110,10 +170,10 @@ def _left(directory: Path) -> set[str]:
 
 
 def delete(directory: Path, layout: Layout) -> list[str]:
-    """Delete what the layout names in a directory. Returns what did not work."""
+    """Delete what the layout names in a directory, for whoever holds the home alone. Returns what did not work."""
     problems = []
     try:
-        for item, kind in ours(directory, layout):
+        for item, kind in ours(directory, layout, alone=True):
             problems += delete_item(item, kind)
     except OSError as error:
         problems.append(f"cannot look into {directory}: {error}")

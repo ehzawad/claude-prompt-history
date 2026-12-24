@@ -1,11 +1,13 @@
 """Start of the packaged program, which is one file with three uses.
 
-`chronicle` is the command. The link `chronicle-hook` to it is the hook.
+`chronicle` is the command, and with `session-titles` the hook of Claude Code.
 `chronicle finish-install` is what install.sh runs from a freshly unpacked copy.
+The link `chronicle-hook` to it does nothing: entries of 0.12 with that name can still be in some settings file.
 """
 from __future__ import annotations
 
 import os
+import select
 import sys
 from pathlib import Path
 
@@ -17,18 +19,26 @@ def main() -> int:
     if getattr(sys, "frozen", False):
         _free_children_of_our_libraries()
         _know_our_home()
-    if os.path.basename(sys.argv[0]) == "chronicle-hook":
-        try:
-            from chronicle.hook import main as hook
-            hook()
-        except BaseException:
-            pass  # a hook that fails would show up in the user's session
+    if _is_hook_of_0_12():
         return 0
     if sys.argv[1:2] == ["finish-install"]:
         from chronicle.install import main as finish_install
         return finish_install(sys.argv[2:])
     from chronicle.__main__ import main as command
     return command()
+
+
+def _is_hook_of_0_12() -> bool:
+    """Not every system passes on the name that a program was started by, such as an Intel container on an Apple computer.
+    Then what Claude Code sends to its hooks tells, or a message for people would go into the user's session."""
+    if os.path.basename(sys.argv[0]) == "chronicle-hook":
+        return True
+    if sys.argv[1:] or sys.stdin is None or sys.stdin.isatty() or not select.select([sys.stdin], [], [], 1)[0]:
+        return False
+    try:
+        return b'"hook_event_name"' in os.read(sys.stdin.fileno(), 1 << 16)
+    except OSError:
+        return False
 
 
 def _free_children_of_our_libraries() -> None:

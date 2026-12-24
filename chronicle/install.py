@@ -3,7 +3,7 @@
     <home>/runtime/<version>-<random>/chronicle    each installed version
     <home>/runtime/current    -> <version>-<random>
     ~/.local/bin/chronicle    -> <home>/runtime/current/chronicle
-    ~/.local/bin/chronicle-hook -> chronicle
+    ~/.local/bin/chronicle-hook -> chronicle       for entries of 0.12 in Claude Code's settings
 
 Everything that can be refused is checked first. After that every step has an
 undo, and an error, a daemon that does not start or a signal runs the undos.
@@ -68,7 +68,6 @@ def install(new: Path, with_service: bool = True) -> None:
     if new.parent != paths.runtime_dir().resolve():
         raise InstallError(f"{new} is not in {paths.runtime_dir()}")
     check_links()
-    _check_data()
     old = links.target(paths.runtime_dir() / "current")
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
@@ -79,8 +78,10 @@ def install(new: Path, with_service: bool = True) -> None:
     os.chmod(home, 0o700)
 
     with _only_installer(), _undo_on_error() as undo:
+        _check_data(undo)
         before = service.remember()
-        undo.append(lambda: service.put_back(before))  # runs last, when the old program is in its place again
+        # The last one runs first: the old daemon starts when the old program is in its place again.
+        undo[:] = [lambda: service.put_back(before), *undo, service.stop]
         service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
         _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
@@ -125,14 +126,17 @@ def check_modules() -> None:
             importlib.import_module(f"chronicle.{module.name}")
 
 
-def _check_data() -> None:
-    """Look once at the sessions and what is recorded, as every later command will."""
+def _check_data(undo: list[Callable[[], None]]) -> None:
+    """Look once at the sessions and what is recorded, as every later command will. That makes the index, if there is none."""
+    had_index = paths.database().exists()
     try:
         daemon.first_look()
     except settings.SettingsError as error:
         raise InstallError(doctor.unusable(error)) from error
     except (OSError, sqlite3.Error, db.DatabaseTooNew) as error:
         raise InstallError(library.said(error)) from error
+    if not had_index:
+        undo.append(db.discard)
 
 
 def check_links() -> None:
@@ -171,8 +175,9 @@ def _undo_on_error() -> Iterator[list[Callable[[], None]]]:
                 step()
             except Exception as error:
                 problems.append(str(error))
-        cause.add_note("\n".join(["The previous state could not be restored completely:", *problems])
-                       if problems else "The installation was undone; everything is as it was before.")
+        if undo:
+            cause.add_note("\n".join(["The previous state could not be restored completely:", *problems])
+                           if problems else "The installation was undone; everything is as it was before.")
         raise
 
 
@@ -302,8 +307,8 @@ def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> list[str]:
     keep = keep | {"current"}
     if keep_oldest_layout:  # 0.12.x lies directly in runtime/
         keep |= {"chronicle", "chronicle-hook", "_internal"}
-    problems = belongings.delete(paths.home(), belongings.LEFTOVERS)
-    for item, kind in belongings.ours(paths.runtime_dir(), belongings.RUNTIME):
-        if item.name not in keep and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS:
-            problems += belongings.delete_item(item, kind)
-    return problems
+    paths.remove_stale_temps(paths.runtime_dir())
+    unused = belongings.ours(paths.home(), belongings.LEFTOVERS)
+    unused += [(item, kind) for item, kind in belongings.ours(paths.runtime_dir(), belongings.RUNTIME)
+               if item.name not in keep and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS]
+    return [problem for item, kind in unused for problem in belongings.delete_item(item, kind)]

@@ -13,7 +13,7 @@ import sys
 from itertools import islice
 from pathlib import Path
 
-from . import paths, projects, settings
+from . import links, paths, projects, settings
 
 MOST_TITLES = 10
 TITLE_LENGTH = 200  # with MOST_TITLES far below the 10,000 characters Claude Code accepts
@@ -29,7 +29,7 @@ def main() -> int:
             sys.stdout.flush()
     except Exception as error:
         with contextlib.suppress(Exception):
-            print(f"chronicle-hook: {error}", file=sys.stderr)
+            print(f"chronicle {links.TITLES[0]}: {error}", file=sys.stderr)
             # Python would flush again at exit and turn a closed pipe into a failure.
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0

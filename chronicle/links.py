@@ -10,12 +10,15 @@ from pathlib import Path
 
 from . import paths
 
+TITLES = ["session-titles"]  # what makes the command the hook of Claude Code
+
 
 def command() -> Path:
     return Path.home() / ".local/bin/chronicle"
 
 
 def hook() -> Path:
+    """What 0.12 put into Claude Code's settings. It does nothing now."""
     return command().with_name("chronicle-hook")
 
 

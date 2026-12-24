@@ -17,7 +17,7 @@ from pathlib import Path
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 WRITTEN_AGAIN = "*Chronicle writes everything above this line again. What you write below it stays.*"
-_WRITTEN_AGAIN = re.compile(  # as an editor may write it when it formats the page
+END_OF_PAGE = re.compile(  # as an editor may write it when it formats the page
     rf"\n[*_]+{r'\s+'.join(map(re.escape, WRITTEN_AGAIN.strip('*').split()))}[*_]+")
 _ENCODINGS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
               (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
@@ -237,6 +237,9 @@ def sync_dir(path: Path) -> None:
         os.close(fd)
 
 
+TEMP = re.compile(r"\..+\.(\d+)\.[0-9a-f]{8}\.tmp(-\w+)?")  # as the next function makes them; SQLite adds an ending to the names of its own files
+
+
 def temp_name(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
 
@@ -244,6 +247,16 @@ def temp_name(path: Path) -> Path:
 def private(path: str, flags: int) -> int:
     """An `open` opener whose new files only the owner can read."""
     return os.open(path, flags, 0o600)
+
+
+def check_writable(directory: Path) -> None:
+    """Raises an error that names the directory when no file can be made in it."""
+    temp = temp_name(directory / "look")
+    try:
+        os.close(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        temp.unlink()
+    except OSError as error:
+        raise OSError(f"cannot write to {directory}: {error.strerror}") from error
 
 
 def read_edited(path: Path) -> str:
@@ -258,7 +271,7 @@ def read_edited(path: Path) -> str:
 def page_and_notes(path: Path) -> tuple[str, str]:
     """A page of Chronicle, and what the user wrote below it; both empty when there is no file."""
     try:
-        page, *notes = _WRITTEN_AGAIN.split(read_edited(path), 1)
+        page, *notes = END_OF_PAGE.split(read_edited(path), 1)
     except FileNotFoundError:
         return "", ""
     return page, "".join(notes)
@@ -302,9 +315,9 @@ def commit(out, temp: Path, path: Path) -> None:
 
 def remove_stale_temps(directory: Path, below: bool = False) -> None:
     """Delete temporary files left by a process that no longer runs, with `below` also in the directories inside."""
-    for temp in (directory.rglob if below else directory.glob)(".*.tmp"):
-        parts = temp.name.rsplit(".", 3)
-        if len(parts) == 4 and parts[1].isdigit() and not _alive(int(parts[1])):
+    for temp in (directory.rglob if below else directory.glob)(".*.tmp*"):
+        named = TEMP.fullmatch(temp.name)
+        if named and not _alive(int(named[1])):
             temp.unlink(missing_ok=True)
 
 

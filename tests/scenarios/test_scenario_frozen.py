@@ -49,6 +49,8 @@ def source_program(person, home):
 
 def content(path, home) -> object:
     """A file without the times and hashes that every run makes anew."""
+    if path.parent == home / "deleted":
+        return None  # no two deletions write the same
     data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
     if path.suffix in (".gz", ".json", ".md", ".html"):
         return _CHANGING.sub("*", data.decode().replace(str(home), "HOME"))

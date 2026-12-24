@@ -99,36 +99,59 @@ def unit_words(text, key):
     return [expand(w) for line in text.splitlines() if line.startswith(key + "=")
             for w in shlex.split(line.split("=", 1)[1])]
 
+def reload(unit):
+    unit_cache.write_text(unit.read_text()) if unit.exists() else unit_cache.unlink(missing_ok=True)
+
+def begin(unit):
+    if flag("reject"):
+        say(1, "Job for chronicle-daemon.service failed.")
+    if not unit_cache.exists():  # systemd reads a unit when it is first asked for it, and again only when told to
+        reload(unit)
+    if not unit_cache.exists():
+        say(5, "Failed to start chronicle-daemon.service: Unit chronicle-daemon.service not found.")
+    text = unit_cache.read_text()
+    program, *arguments = unit_words(text, "ExecStart")
+    if set(program) & set("\"'\\"):  # as systemd 259 does
+        say(1, "Unit chronicle-daemon.service has a bad unit file setting.")
+    env = {"HOME": os.environ["HOME"], **dict(w.split("=", 1) for w in unit_words(text, "Environment"))}
+    path = [expand(l.split("=", 1)[1]) for l in text.splitlines() if l.startswith("StandardOutput=append:")]
+    launch([program, *(a.replace("$$", "$") for a in arguments)], env, env["HOME"],
+           path[0].removeprefix("append:") if path else os.devnull)
+
 def systemctl(user, verb, *rest):
     assert user == "--user"
     if flag("no-manager"):
         say(1, "Failed to connect to bus: No medium found")
     unit = Path(os.environ["HOME"]) / ".config/systemd/user/chronicle-daemon.service"
+    link, state = unit.parent / "default.target.wants" / unit.name, "active" if job() else "inactive"
     if verb == "show":
-        print("Version=257" if "Version" in rest[0] else "ActiveState=" + ("active" if job() else "inactive"))
+        print("Version=257" if "Version" in rest[0] else "ActiveState=" + state)
+    elif verb == "is-active":
+        if "--quiet" not in rest:
+            print(state)
+        sys.exit(0 if job() else 3)
     elif verb == "daemon-reload":
-        unit_cache.write_text(unit.read_text()) if unit.exists() else unit_cache.unlink(missing_ok=True)
-    elif verb == "enable":
-        wants = unit.parent / "default.target.wants"
-        wants.mkdir(exist_ok=True)
-        if not (wants / unit.name).is_symlink():
-            (wants / unit.name).symlink_to(unit)
+        reload(unit)
+    elif verb in ("enable", "disable"):  # both reload by themselves
+        if not unit.exists():
+            say(1, f"Failed to {verb} unit: Unit {unit.name} does not exist")
+        link.unlink(missing_ok=True)
+        if verb == "enable":
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(unit)
+        reload(unit)
+        if "--now" in rest:
+            systemctl(user, "start" if verb == "enable" else "stop", unit.name)
     elif verb == "stop":
         if job():
             end()
+    elif verb == "start":
+        if not job() or not alive(job()["pid"]):
+            begin(unit)
     elif verb == "restart":
-        if flag("reject"):
-            say(1, "Job for chronicle-daemon.service failed.")
         if job():
             end()
-        text = unit_cache.read_text()
-        program, *arguments = unit_words(text, "ExecStart")
-        if set(program) & set("\"'\\"):  # as systemd 259 does
-            say(1, "Unit chronicle-daemon.service has a bad unit file setting.")
-        env = {"HOME": os.environ["HOME"], **dict(w.split("=", 1) for w in unit_words(text, "Environment"))}
-        path = [expand(l.split("=", 1)[1]) for l in text.splitlines() if l.startswith("StandardOutput=append:")]
-        launch([program, *(a.replace("$$", "$") for a in arguments)], env, env["HOME"],
-               path[0].removeprefix("append:") if path else os.devnull)
+        begin(unit)
     elif verb != "reset-failed":
         say(64, "unexpected: " + verb)
 
@@ -328,9 +351,9 @@ class Computer:
         self.hook.symlink_to("chronicle")
         data = {
             "projects/tmp-demo/chronicle.md": "# demo\n\n## Uploader retries\n",
-            "projects/tmp-demo/sessions/2026-01-01_1000_0a0a0a0a.md": "# Uploader retries\n\nThree attempts.\n",
-            ".processed/0a0a0a0a-0000-4000-8000-000000000001": "",
-            ".failed/0a0a0a0a-0000-4000-8000-000000000002.json": '{"attempts": 2, "terminal": false}\n',
+            "projects/tmp-demo/sessions/2026-01-01_1000_0a0a0a0a.md": "# Uploader retries\n\n**Session**: 0a0a0a0a\n\nThree attempts.\n",
+            ".processed/0a0a0a0a00000001": "",
+            ".failed/0a0a0a0a00000002.json": '{"attempts": 2, "terminal": false}\n',
             "events.jsonl": '{"hook_event_name":"Stop","session_id":"0a0a0a0a-0000-4000-8000-000000000001"}\n',
             "events.offset": "84",
             "processing.lock": "",
@@ -411,7 +434,7 @@ KillMode=control-group
 [Install]
 WantedBy=default.target
 """)
-            for verb in (["daemon-reload"], ["enable", file.name], ["restart", file.name]):
+            for verb in (["daemon-reload"], ["enable", "--now", file.name]):
                 self.run("systemctl", "--user", *verb)
         wait_for(lambda: self.holder() == self.service_pid())
 

@@ -13,7 +13,6 @@ dev = ["pytest>=8", "pytest-xdist>=3.6"]
 
 [project.scripts]
 chronicle = "chronicle.__main__:main"
-chronicle-hook = "chronicle.hook:main"
 
 [tool.setuptools]
 packages = ["chronicle"]

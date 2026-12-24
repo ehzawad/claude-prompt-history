@@ -210,6 +210,28 @@ def test_problems(pc):
     assert "is missing" in service.problems()[0]
 
 
+def test_the_pretend_systemd_does_what_0_12_asks_of_the_real_one(tmp_path):
+    """Its installer and its commands use other verbs than this version."""
+    pc = Computer(tmp_path / "pc", "linux")
+    unit, link = pc.service_file().name, pc.service_file().parent / "default.target.wants" / pc.service_file().name
+
+    def systemctl(*words):
+        done = pc.run("systemctl", "--user", *words)
+        return done.returncode, done.stdout.strip()
+
+    try:
+        assert systemctl("enable", "--now", unit)[0] == systemctl("disable", "--now", unit)[0] == 1 and systemctl("start", unit)[0] == 5
+        pc.old_install()
+        assert systemctl("is-active", unit) == (0, "active") and systemctl("is-active", "--quiet", unit) == (0, "") and link.is_symlink()
+        first = pc.service_pid()
+        assert systemctl("start", unit)[0] == 0 and pc.service_pid() == first
+        assert systemctl("stop", unit)[0] == 0 and systemctl("is-active", unit) == (3, "inactive") and link.is_symlink()
+        assert systemctl("start", unit)[0] == 0 and pc.service_pid() not in (None, first)
+        assert systemctl("disable", "--now", unit)[0] == 0 and pc.service_pid() is None and not os.path.lexists(link)
+    finally:
+        pc.shut_down()
+
+
 # --- The files themselves ---
 
 NASTY = ["plain", "with space", 'quo"te', "it's", "back\\slash", "100%h", "$HOME ${X}", "a & b <c>", "ünï", "\\", "x\\\\\" y"]
