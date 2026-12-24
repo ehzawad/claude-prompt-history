@@ -213,8 +213,8 @@ def test_a_name_means_the_same_project_in_every_command_before_and_after_it_is_r
     assert " api " in row
 
 
-ODD = {"decomposed": unicodedata.normalize("NFD", "café-app"), "emoji": "\N{ROCKET}-rocket", "long": f"{'a' * 120}/{'b' * 120}",
-       "no-latin": "家計簿"}
+ODD = {"decomposed": unicodedata.normalize("NFD", "café-app"), "emoji": "\N{ROCKET}-rocket", "no-latin": "家計簿",
+       "long": f"{'a' * 200}/{'b' * 120}"}  # cut among the a, wherever the tests run
 
 
 @pytest.mark.parametrize("name", ODD.values(), ids=ODD)
