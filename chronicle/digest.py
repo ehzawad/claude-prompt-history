@@ -21,7 +21,7 @@ from functools import cached_property
 from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
-from .facts import PROMPTS, folders, output, short_path
+from .facts import PROMPTS, folders, lines as changed_lines, output, short_path
 from .model import MAIN, Session, every_call, is_repeated
 from .speaker import as_typed
 from .wording import many
@@ -555,7 +555,7 @@ def _about(session: Session, facts: dict) -> str:
     files = facts["files"]
     if files:
         most = sorted(files, key=lambda file: (-file["added"] - file["removed"], file["path"]))[:40]
-        named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({file['state']}, +{file['added']} -{file['removed']})"
+        named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({', '.join(filter(None, (file['state'], changed_lines([file]))))})"
                           for file in most)
         lines.append(f"Files changed with Claude's tools, {len(files)} in all, most changed first: {named}")
     for commit in facts["commits"][:40]:

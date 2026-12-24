@@ -15,7 +15,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
 from pathlib import Path
@@ -26,7 +26,7 @@ from . import charts, db, gate, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .facts import INPUT, short_path
+from .facts import INPUT, lines, short_path
 from .listing import has_content
 from .story import ToClaude, Written, ask, data_line, written_of_what_is_there
 from .wording import many
@@ -122,10 +122,15 @@ class File:
     path: str
     name: str      # as short as it can be told
     project: str
-    changes: int = 0
-    sessions: int = 0
-    added: int = 0
-    removed: int = 0
+    changed: list[dict] = field(default_factory=list)  # what the facts of each session say of it
+
+    @property
+    def sessions(self) -> int:
+        return len(self.changed)
+
+    @property
+    def changes(self) -> int:
+        return sum(len(one["calls"]) for one in self.changed)
 
 
 class Use:
@@ -146,7 +151,7 @@ class Use:
         self.tools = self._tools()
         self.models = self._models()
         self.files = self._files()
-        self.lines = sum(file.added for file in self.files), sum(file.removed for file in self.files)
+        self.changed = [one for file in self.files for one in file.changed]
 
     def total(self, *names: str) -> int:
         """The sum of one fact over all sessions; for a list, of its length."""
@@ -183,16 +188,10 @@ class Use:
         """The files that changed, most often first."""
         files: dict[str, File] = {}
         for session in self.sessions:
-            touched = set()
             for one in session.facts["files"]:
                 path = one["path"]
-                file = files.setdefault(path, File(path, _short_path(path, session.facts["directories"]), session.project))
-                file.changes += len(one["calls"])
-                file.added += one["added"]
-                file.removed += one["removed"]
-                touched.add(path)
-            for path in touched:
-                files[path].sessions += 1
+                file = File(path, _short_path(path, session.facts["directories"]), session.project)
+                files.setdefault(path, file).changed.append(one)
         return sorted(files.values(), key=lambda file: (-file.changes, file.path))
 
 
@@ -269,8 +268,8 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
         yield name, f"{used.total(*fact):,}"
     yield "Time Claude worked, without agents in the background", duration(used.total("worked_ms"))
     yield "Files changed", f"{len(used.files):,}"
-    added, removed = used.lines
-    yield "Lines added and removed", f"{added:,} added, {removed:,} removed"
+    if changed := lines(used.changed):
+        yield "Lines added and removed", changed
     yield "Share of the input read from the cache", _cached(used)
     if cost := _cost(used):
         yield "Estimated cost", cost
@@ -380,12 +379,12 @@ def _hash(text: str) -> str:
 
 
 def _numbers_shown(used: Use) -> str:
-    added, removed = used.lines
+    changed = lines(used.changed, compact)
     rows = [
         ("Sessions", f"{len(used.sessions):,}", ""), ("Prompts", f"{used.total('prompts'):,}", ""),
         ("Claude worked", duration(used.total("worked_ms")), ""), ("Tool calls", compact(used.total("calls")), ""),
         ("Agents", f"{used.total('agents', 'count'):,}", ""),
-        ("Files changed", f"{len(used.files):,}", f"lines +{compact(added)} −{compact(removed)}"),
+        ("Files changed", f"{len(used.files):,}", changed and f"lines {changed}"),
         ("Commits", f"{used.total('commits'):,}", ""), ("Tokens written", compact(used.total("usage", "output_tokens")), "")]
     return '<dl class="figures">' + "".join(
         f"<div><dt>{name}</dt><dd>{value}{f' <small>{note}</small>' if note else ''}</dd></div>"
@@ -496,8 +495,9 @@ def _changed(used: Use) -> str:
     rows = []
     for file in used.files:
         where = "" if used.project else f"{used.names[file.project]}, "
+        changed = lines(file.changed)
         rows.append(Row(f"<code>{escape(file.name).replace('/', '/<wbr>')}</code>", file.changes, many(file.changes, "change"),
-                        f"{where}{many(file.sessions, 'session')}, lines +{file.added:,} −{file.removed:,}"))
+                        f"{where}{many(file.sessions, 'session')}" + (f", lines {changed}" if changed else "")))
     return charts.ranking(rows, _SHOWN, _MOST) if rows else ""
 
 

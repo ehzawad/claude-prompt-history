@@ -378,8 +378,8 @@ def _changed_files(facts: dict) -> Iterator[str]:
         return
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
-        lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        lines = counted.lines([file])
+        yield f"- {code(shown(file))}{lines and f' {lines}'}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in {PAGE}"
 
@@ -424,8 +424,8 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "Agents", _outcomes(facts["agents"])
     yield "Workflows", _outcomes(facts["workflows"])
     if files := facts["files"]:
-        yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
-                                f"−{sum(file['removed'] for file in files):,}")
+        lines = counted.lines(files)
+        yield "Files changed", f"{len(files):,}" + (f", lines {lines}" if lines else "")
     if commits := facts["commits"]:
         named = [f"{code(one['hash'])} {prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""

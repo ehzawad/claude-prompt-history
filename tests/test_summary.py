@@ -359,6 +359,23 @@ def test_a_call_that_was_denied_is_not_told_as_failed_too(home, capture, failed,
     assert f", {says} |" in page(capture())
 
 
+def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):
+    main = home.session().main
+    main.prompt("Plan the beds")
+    made, = main.reply(call("NotebookEdit", notebook_path="/work/garden/beds.ipynb", cell_id="c1", new_source="a=1\nb=2"))
+    main.result(made, "Updated cell c1 with a=1", structured={"notebook_path": "/work/garden/beds.ipynb", "edit_mode": "replace"})
+    main.reply("Planned.")
+    directory = capture()
+    assert "| Files changed | 1 |\n" in page(directory) and "\n- `beds.ipynb`\n" in page(directory)
+    assert "most changed first: beds.ipynb (changed)\n" in digest.build(*derived(directory)).text
+
+    made, = main.reply(call("Write", file_path="/work/garden/plan.md", content="a\nb\n"))
+    main.result(made, "File created successfully", structured={
+        "type": "create", "filePath": "/work/garden/plan.md", "content": "a\nb\n", "structuredPatch": []})
+    directory = capture()
+    assert "| Files changed | 2, lines +2 −0 or more |\n" in page(directory) and "\n- `beds.ipynb`\n" in page(directory)
+
+
 def test_work_that_was_taken_back_is_something_to_summarize(home, capture, fake):
     main = home.session().main
     asked = main.prompt("Dig up the roses")
