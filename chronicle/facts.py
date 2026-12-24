@@ -23,7 +23,7 @@ PROMPTS = ("typed", "midturn", "command", "sdk")
 # Lines that git itself prints: "[main 1a2b3c4] Plant beans", and "   1a2b3c4..2b3c4d5  main -> main" below "To <where>".
 _COMMITTED = re.compile(r"^\[([^][\n]+?) (?:\(root-commit\) )?([0-9a-f]{7,40})\] (.*)$", re.M)
 _WHERE = re.compile(r"(To|From) \S")
-_REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)\s+-> (\S+)")
+_REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)(\s+)-> (\S+)")
 
 
 # What a request holds. Most of it was sent before and comes from a cache, which the API counts apart.
@@ -248,15 +248,21 @@ def _pushes(shell: list[tuple[dict, str, dict]]) -> list[dict]:
 
 
 def _pushed(printed: str) -> list[str]:
-    """The refs that a push changed. A fetch prints such lines too, below "From <where>" and to "origin/<ref>"."""
-    refs, is_fetch = {}, False
+    """The refs that a push changed. A fetch prints such lines too, below "From <where>".
+
+    Where that line is missing, a fetch still shows by its columns, for which it fills up short names, or by "origin/<ref>".
+    """
+    refs, above = {}, ""
     for line in printed.splitlines():
         if where := _WHERE.match(line):
-            is_fetch = where[1] == "From"
-        elif not (ref := _REF.match(line)):
-            is_fetch = False
-        elif not is_fetch and not ref[3].endswith(f"/{ref[2]}") and (ref[1][0] != "[" or ref[1].startswith("[new ")):
-            refs[ref[3]] = None
+            above = where[1]
+        elif ref := _REF.match(line):
+            what, name, gap, target = ref.groups()
+            is_fetch = not above and (len(gap) > 1 or target in (f"origin/{name}", f"upstream/{name}"))
+            if above != "From" and not is_fetch and (what[0] != "[" or what.startswith("[new ")):
+                refs[target] = None
+        elif not line[:1].isspace():
+            above = ""
     return list(refs)
 
 

@@ -289,6 +289,12 @@ def test_a_folder_without_a_branch_names_none(home, out):
     ("git fetch | tail -1", "   1a2b3c4..2b3c4d5  bed/peas -> origin/bed/peas", []),
     ("git fetch origin main:main; git push shed main",
      "From here\n   1a2b3c4..2b3c4d5  main -> main\nTo shed\n   1a2b3c4..2b3c4d5  main -> peas", ["peas"]),
+    ("git push origin peas:kim/peas", "To shed\n * [new branch]      peas -> kim/peas", ["kim/peas"]),
+    ("git push shed peas:origin/peas :old", "To shed\n - [deleted]         old\n   1a2b3c4..2b3c4d5  peas -> origin/peas", ["origin/peas"]),
+    ("git push origin peas:kim/peas 2>&1 | tail -1", " * [new branch]      peas -> kim/peas", ["kim/peas"]),
+    ("git fetch kim 2>&1 | tail -2", " * [new branch]      peas       -> kim/peas\n * [new tag]         v2         -> v2", []),
+    ("git fetch -p; git push 2>&1 | tail -1", "From shed\n - [deleted]         (none)     -> origin/old\n"
+     " * [new branch]      peas       -> origin/peas\nEverything else\n   1a2b3c4..2b3c4d5  main -> main", ["main"]),
 ])
 def test_pushes_are_those_that_git_reported(home, out, command, output, refs):
     assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs
