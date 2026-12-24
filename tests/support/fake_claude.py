@@ -72,7 +72,7 @@ class FakeClaude:
     @property
     def calls(self) -> list[dict]:
         log = self.state / "calls"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [json.loads(line) for line in log.read_text().split("\n")[:-1]] if log.exists() else []  # the last line may be half written
 
 
 def example(schema: dict) -> object:

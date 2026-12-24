@@ -437,7 +437,8 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             if not captured.record_sha256:
                 index(db.set_aside, session.id, None)
                 return None
-            news = _index_capture(session, now_known, captured, bool(problems))
+            # A record that was damaged can become exactly what the index knows.
+            news = _index_capture(session, now_known, captured, bool(problems)) or captured.status == "written"
             if problems:
                 index(db.set_aside, session.id, db.Aside(problems, tries, until))
         except (sqlite3.OperationalError, db.NotUsable):

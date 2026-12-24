@@ -693,13 +693,13 @@ def large(shell, name, hours=24):
 
 def test_memory_does_not_grow_with_the_backlog(shell):
     peaks = []
-    for count in (3, 15):
+    for count in (10, 50):
         for place in range(count):
             large(shell, f"{count}.{place}")
         done = shell.measured("process", "--all")
         assert done.code == 0
         peaks.append(done.megabytes)
-    assert len(shell.claude.calls) == 18 and peaks[1] < 1.3 * peaks[0]
+    assert len(shell.claude.calls) == 60 and peaks[1] < 1.5 * peaks[0], peaks  # 40 more sessions of 1.2 MB, of which it may keep little
 
 
 IMPATIENT = """#!{python} -I

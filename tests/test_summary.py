@@ -283,6 +283,7 @@ def test_without_a_summary_the_page_says_why(home, capture, fake, mode):
     text = page(directory)
     assert text.startswith("# ") and "There is no summary yet. " in text and "Write one with" not in text
     assert f"({FAILURES[mode]})" not in text and "yet. ." not in text
+    assert mode != "schema_enforcement" or "yet. Claude's answer did not have the form that was asked for; a later try may work. " in text
     assert "| Work | 1 prompt, 2 steps, 1 tool call |" in text and "[the detail page](detail.html)" in text
     assert "## Still open" not in text
 
