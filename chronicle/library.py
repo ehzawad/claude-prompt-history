@@ -595,9 +595,7 @@ def remove(ids: Iterable[str]) -> dict[str, str]:
 
 def removed() -> list[str]:
     """The ids of all sessions that remove() was used on."""
-    if not paths.deleted_dir().is_dir():
-        return []
-    return sorted(marker.name for marker in paths.deleted_dir().iterdir() if paths.is_session_id(marker.name))
+    return sorted(deletions.ids())
 
 
 def restore(text: str) -> db.Stored:
