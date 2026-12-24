@@ -135,6 +135,9 @@ def ask(question: str) -> bool | None:
     except EOFError:
         say()
         return None
+    except KeyboardInterrupt:
+        say()
+        raise
 
 
 class Progress:

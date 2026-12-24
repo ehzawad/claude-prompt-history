@@ -321,3 +321,10 @@ def test_search_names_the_command_that_shows_what_it_found(shell):
     assert both.endswith("2 sessions. `chronicle open ID` opens one; the page has a search of its own. "
                          "1 of them has no page: `chronicle show ID` prints what Chronicle 0.12 wrote.")
     assert said(shell("search", "on the roof")).endswith("1 session. `chronicle open ID` opens one; the page has a search of its own.")
+
+
+def test_ctrl_c_at_a_question_ends_its_line(shell):
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    done = shell.terminal("delete", "shed", interrupt=lambda out: "confirm:" in out)
+    assert done.code == 130 and re.search(r"confirm: \^C\r\n$", done.out), done.out[-60:]
