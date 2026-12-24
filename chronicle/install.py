@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import belongings, daemon, db, install_hooks, library, links, locks, paths, service, settings, terminal
+from . import belongings, daemon, db, install_hooks, library, links, loading, locks, paths, service, settings, terminal
 from .wording import many
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
@@ -79,6 +79,7 @@ def install(new: Path, with_service: bool = True) -> None:
     if wanted:
         service.check_files()
     os.chmod(home, 0o700)
+    loading.over()
 
     with _only_installer(), _undo_on_error() as undo:
         _check_data(undo)

@@ -633,6 +633,26 @@ def test_interrupted_install_is_undone(computers, number, state):
         assert alive(pc.service_pid())
 
 
+@pytest.mark.parametrize("word, loads", [("finish-install", "chronicle.paths"), ("finish-install", "chronicle.install"), ("finish-install", "chronicle.db"),
+                                         ("list", "chronicle.paths"), ("list", "chronicle.__main__"), ("list", "chronicle.db")])
+def test_ctrl_c_while_the_program_still_loads(tmp_path, word, loads):
+    start = f"""
+import os, signal, sys
+class Terminal:
+    def find_spec(name, *_):
+        if name == {loads!r}:
+            os.kill(os.getpid(), signal.SIGINT)
+sys.meta_path.insert(0, Terminal)
+from chronicle import loading
+loading.begin()
+from chronicle._entrypoint import main
+sys.exit(main())"""
+    done = subprocess.run([sys.executable, "-c", start, word], cwd=REPO, env={"HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"},
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (130, "")
+    assert done.stderr == ("Interrupted.\nNothing was changed.\n" if word == "finish-install" else "")
+
+
 @pytest.mark.parametrize("platform", PLATFORMS)
 @pytest.mark.parametrize("state", ["nothing", "old", "new"])
 def test_killed_install_can_be_repeated(computers, platform, state):
