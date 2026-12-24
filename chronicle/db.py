@@ -379,7 +379,15 @@ def explain(error: sqlite3.Error) -> str:
     with contextlib.suppress(OSError):
         if shutil.disk_usage(paths.home()).free < LEAST_SPACE:
             return f"the disk is full, so {paths.database()} cannot be used ({text}). Make room, then try again."
+    if paths.database().exists() and not os.access(paths.database(), os.W_OK):
+        return f"{paths.database()} can only be read ({text}). Make the file writable, then try again."
     return f"{paths.database()} cannot be used now: {text}"
+
+
+def check_writable(conn: sqlite3.Connection) -> None:
+    """Raises an error when nothing can be stored: a file that can only be read opens like any other."""
+    with writing(conn):
+        set_meta(conn, "written_at", str(time.time()))
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:
@@ -388,6 +396,8 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         found = [row[0] for row in conn.execute("PRAGMA integrity_check(5)") if row[0] != "ok"]
         conn.execute("INSERT INTO search (search, rank) VALUES ('integrity-check', 1)")
     except sqlite3.DatabaseError as error:
+        if not is_damage(error):
+            raise
         found = [str(error)]
     return found
 

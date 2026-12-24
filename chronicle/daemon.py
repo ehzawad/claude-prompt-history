@@ -188,8 +188,8 @@ def first_look() -> dict:
             paths.check_writable(directory)
     with contextlib.suppress(FileNotFoundError):
         os.close(os.open(paths.lock_file(), os.O_RDWR))
-    with db.connect():
-        pass
+    with db.connect() as conn:
+        db.check_writable(conn)
     return {}
 
 

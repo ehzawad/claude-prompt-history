@@ -537,6 +537,28 @@ def test_a_service_that_records_nothing_is_not_called_on(account):
     assert "service is on" in ok(person("service", "on")) and person("service").code == 0
 
 
+@pytest.mark.parametrize("runs", [True, False], ids=["with the service", "without"])
+def test_an_update_is_refused_when_nothing_can_be_stored(account, runs):
+    """The index can be read, so that everything looks well until something is recorded."""
+    person = account()
+    person.release()
+    ok(person.runs_installer(*([] if runs else ["--no-service"])))
+    person.works("Plant beans")
+    ok(person("process", "--no-summaries"))
+    index, daemon = person.chronicle / "chronicle.db", person.computer.holder()
+    index.chmod(0o400)
+    if writable(index):
+        pytest.skip("this user can write anything")
+    person.release(NEWER)
+    for done in (person("update"), person.runs_installer("--no-service")):
+        assert done.code == 1 and "attempt to write a readonly database" in done.err and "Nothing was changed." in done.err, done
+    assert person("--version").out == f"chronicle {VERSION}\n" and person.computer.holder() == daemon and person.daemon_runs() is runs
+    assert "can only be read" in (told := person.said_by_doctor()[1]["index"]) and "damaged" not in told
+    index.chmod(0o600)
+    ok(person("update"))
+    assert person("--version").out == f"chronicle {NEWER}\n" and person.daemon_runs() is runs
+
+
 def test_process_and_doctor_leave_the_service_running(account):
     person = account()
     person.release()
