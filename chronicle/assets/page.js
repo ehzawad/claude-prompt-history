@@ -852,10 +852,10 @@ const escaped = text => text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
 const packed = text => JSON.stringify(text).slice(1, -1);
 
 // `raw` finds at least all that `pattern` does, in packed text: there line breaks and quotes are escaped, names have "_"
-// for a space, Markdown has marks between words and inside them, and notifications have "&gt;" for ">".
+// for a space, Markdown has marks between words and inside them, notifications have "&gt;" for ">", and changes a sign before each line.
 function patterns(query) {
-  const words = query.split(/[\s_*`~#<>&|[\]:\\-]+/).filter(Boolean);
-  const between = "(?:&(?:lt|gt|amp);|[\\s_*`~#<>&|[\\]:-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
+  const words = query.split(/[\s_*`~#<>&|[\]:\\+-]+/).filter(Boolean);
+  const between = "(?:&(?:lt|gt|amp);|[\\s_*`~#<>&|[\\]:+-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
   return {pattern: new RegExp(query.trim().split(/\s+/).map(escaped).join("\\s+"), "giu"),
     raw: new RegExp(words.map(word => [...word].map(letter => escaped(packed(letter))).join(within)).join(between), "iu")};
 }
@@ -886,7 +886,7 @@ function* spoken(node) {
       const isBad = ["failed", "denied"].includes(stateOf(call)), about = gist(call).join(" ");
       yield [call.id, isBad ? ["call", "error"] : ["call"],
         [isBad ? `${short(about, 80)} → ${first(call.result?.body)}` : about, call.tool ?? "", ...leaves(call.input), ...leaves(call.wire), ...texts(call.result?.body),
-          ...leaves(call.result?.notes), ...leaves(call.result?.changes)], null, call];
+          ...leaves(call.result?.notes), ...leaves(call.result?.changes), ...(call.result?.changes ?? []).map(({text}) => text?.replace(/^[-+ ]/gm, "") ?? "")], null, call];
     }
     yield [node.id, ["request"], [...texts(node.request.added), node.request.why ?? ""], "request"];
   }

@@ -270,21 +270,21 @@ def test_what_claude_code_noted_beside_a_result_is_shown_and_found(home, made):
     raked, = main.reply(call("Bash", command="./rake"))
     main.result(raked, "", structured={"exitMeaning": "no_match", "hiddenRunFailure": "tests", "userModified": True, "bashEditDiff": {
         "changedFiles": ["/bed", "/far"], "files": [{"filePath": "/bed", "hunks": [
-            {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": [f"-dry {HOSTILE}", "+wet row"]}]}]}})
+            {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2, "lines": [f"-dry {HOSTILE}", "+wet row", "+and pond"]}]}]}})
     session, address = made()
     done, = calls(session)
     skills, = of(session, "notice", kind="skill_listing")
     results, log = drive(
-        {"view": {"width": 1400}}, {"open": address}, *search("wet row"), {"click": "#found a"},
+        {"view": {"width": 1400}}, {"open": address}, *search("wet row and pond"), {"click": "#found a"},
         {"until": shown(done["id"], "wet row")}, {"run": "[...CSS.highlights.get('found')].map(String)"},
         {"run": "document.querySelector('.here').textContent"},
         {"run": "[...document.querySelectorAll('.here .difference > *')].map(one => one.className || one.tagName)"},
         {"press": "Escape"}, *search("Rake slowly"), {"click": "#found a"}, {"until": shown(skills["id"], "Rake slowly")})
-    assert results[4] == "1 result" and results[7] == ["wet row"]
+    assert results[4] == "1 result" and results[7] == ["wet row\nand pond"]
     assert all(said in results[8] for said in (
         "Claude Code noted: no_match; a run failed although the exit code does not say so (tests); the user changed this before accepting it", "File changed: /bed",
-        "File changed: /far, without its lines", "@@ -1,1 +1,1 @@", f"dry {HOSTILE}"))
-    assert results[9] == ["place", "DEL", "INS"]
+        "File changed: /far, without its lines", "@@ -1,1 +1,2 @@", f"dry {HOSTILE}"))
+    assert results[9] == ["place", "DEL", "INS", "INS"]
     assert log == []
 
 
