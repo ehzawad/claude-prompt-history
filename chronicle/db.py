@@ -350,10 +350,12 @@ def is_damage(error: sqlite3.DatabaseError) -> bool:
 
 def explain(error: sqlite3.Error) -> str:
     """What an error means for the user. SQLite names a full disk only when it fails late."""
+    name = getattr(error, "sqlite_errorname", "")  # which of the many "disk I/O error" it was
+    text = f"{error}, {name}" if name else str(error)
     with contextlib.suppress(OSError):
         if shutil.disk_usage(paths.home()).free < LEAST_SPACE:
-            return f"the disk is full, so {paths.database()} cannot be used ({error}). Make room, then try again."
-    return f"{paths.database()} cannot be used now: {error}"
+            return f"the disk is full, so {paths.database()} cannot be used ({text}). Make room, then try again."
+    return f"{paths.database()} cannot be used now: {text}"
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:
