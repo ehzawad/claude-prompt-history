@@ -281,7 +281,8 @@ def test_what_claude_code_tells_of_a_changed_file_of_secrets_is_masked(main, tel
 
 @pytest.mark.parametrize("command", ["ssh h 'cat /srv/app/.env'", "bash -c 'cat .env'", "(cd app; cat .env)", "docker exec shop sh -c 'cat .env'", "F=.env; cat $F",
                                      "ls; grep PIN .env | cut -d= -f2", "while read -r line; do echo ${line#*=}; done < .env", 'echo "It is $(grep PIN .env | cut -d= -f2)"',
-                                     "cat \\\n  .env",])
+                                     "cat \\\n  .env", "source .env; printenv PIN", "cat app/{.env,.env.local}", "perl -ne 'print if /PIN/' .env",
+                                     "sops -d secrets.yaml", "cat .env > /dev/stderr"])
 def test_what_a_command_shows_of_a_file_of_secrets_is_masked_however_it_is_run(main, tell, command):
     main.prompt("Which pin is it?")
     made, = main.reply(call("Bash", command=command))

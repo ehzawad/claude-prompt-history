@@ -21,18 +21,35 @@ _PATH_KEYS = frozenset(
 
 _OF_PAIRS = re.compile(r"(?i)\.env(?:rc|\..+)?|.+\.env|\.npmrc")  # they hold lines of NAME=value
 # Commands that print what files hold; some get a pattern before the files, and some print less than whole lines.
-_READERS = frozenset("cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut paste rev sort uniq tr xargs".split())
+_READERS = frozenset(
+    "cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut paste rev sort uniq tr xargs column fold fmt pr"
+    " expand comm join shuf look dd ed iconv xmllint".split())
 _PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
-_CHANGERS = frozenset("awk gawk jq yq cut tr base64 xxd od hexdump paste rev python python3 node perl ruby read done".split())
+# Commands that print a file only when they are told so, unless it goes to another one.
+_PRINTS_WHEN = {name: re.compile(told) for names, told in (
+    ("perl ruby", r"^(?!(?:.* )?-\w*i)(?:.* )?-[\w.]*[np]\w*(?: |$)"),
+    ("sops", r"^(?!.*(?: -i | --in-place ))(?:.* )?(?:-d|(?:--)?decrypt) "), ("gpg gpg2 age", r"(?:^| )(?:-d|--decrypt) "),
+    ("ansible-vault", r"^view "), ("openssl", r"^(?:enc|rsa|dsa|ec|pkey|pkcs8|pkcs12) "), ("ssh-keygen", r"(?:^| )-y(?: |$)"),
+    ("unzip", r"(?:^| )-p "), ("tar", r"(?:^| )(?:-\w*O|--to-stdout)"), ("dotenv", r"(?:^| )(?:list|get)(?: |$)"))
+    for name in names.split()}
+_OPTIONS = 50  # of its words are looked at for that
+_TO_FILE = re.compile(r"(?:^| )(?:-o|-out|-noout|--output\S*)(?: |$)")
+_CHANGERS = _PRINTS_WHEN.keys() | frozenset("awk gawk jq yq cut tr base64 xxd od hexdump paste rev python python3 node perl ruby read done".split())
 _SEARCHERS = frozenset("grep egrep fgrep rg ag diff show log stash".split())  # what tells from which file a line is
 _SHELLS = frozenset("sh bash zsh dash ksh ssh su eval watch".split())  # they run a word as a script
 _QUIET = frozenset(
     "cd set export declare local readonly typeset source . true false sleep for done fi test [ [[ mkdir touch chmod rm cp mv ln unset"
     " read trap wait exit return".split())
-_READS = re.compile(
-    r"\b(?:open|Path|readFile(?:Sync)?|load_dotenv|dotenv_values|config)\(\s*(?:\{\s*path:\s*)?[\"']([^\"'\n]+)[\"']")
-_BOUND = re.compile(r"\b(\w+)\s*=[^\"'\n;=]{0,200}[\"']([^\s\"'\n]+)[\"']")  # a variable of code, and the path in it
-_READS_BOUND = re.compile(r"\b(?:open|readFile(?:Sync)?|load_dotenv|dotenv_values)\(\s*(\w+)|\b(\w+)\.(?:read_|open\()")
+_OPENS = (r"\b(?:f?open|readFile(?:Sync)?|createReadStream|load_dotenv|dotenv_values|file_get_contents|parse_ini_file"
+          r"|(?:File|IO)\.(?:read|foreach)\w*|Bun\.file")
+_READS = re.compile(rf"{_OPENS}|Path|config)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\)){{0,400}})")
+_READ_AFTER = re.compile(r"[\"']([^\"'\s]+)[\"']\s*\)+\.(?:read|open\()")  # (root / ".env").read_text()
+_BOUND = re.compile(r"\b(\w+)\s*=([^\n;=]{0,300})")  # a variable of code, and perhaps the path in it
+_IN_QUOTES = re.compile(r"[\"'`]([^\"'`\n]+)[\"'`]")
+_READS_BOUND = re.compile(rf"{_OPENS})\(\s*(\w+)|\b(\w+)\.(?:read_|open\()")
+_OF_ENVIRONMENT = re.compile(r"\benviron\b|\bgetenv\b|\bprocess\.env\b|\bENV\b")
+_ENV_FILE = re.compile(r"(?:--env-file[= ]|\bexec-env )(\S+)")
+_TERMINAL = frozenset(("/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2", "/proc/self/fd/1", "/proc/self/fd/2"))
 _VARIABLE = re.compile(r"\$\{?[A-Za-z_]")
 _ONLY_NAMES = re.compile(  # of the settings in a file
     r"\bcut (?:-s )?-d ?= -f ?1(?![\d,-])|\bawk -F ?=(?: [^{]*)? ?\{ ?print \$1 ?;? ?\}|\bsed (?:-\w+ )*s/=\.\*/[^/]*/")
@@ -66,9 +83,10 @@ def shows(tool_input: object) -> str:
 
 def _opened(code: str) -> Iterator[str]:
     """The files that code reads."""
-    yield from _READS.findall(code)
     read = {name for names in _READS_BOUND.findall(code) for name in names}
-    yield from (path for name, path in _BOUND.findall(code) if name in read)
+    given = [*_READS.findall(code), *(path for name, path in _BOUND.findall(code) if name in read)]
+    yield from (path for one in given for path in _IN_QUOTES.findall(one))
+    yield from _READ_AFTER.findall(code)
 
 
 def _scripts(tool_input: dict) -> Iterator[str]:
@@ -103,7 +121,7 @@ class _Shown:
             self.is_search |= found.is_search or not _SEARCHERS.isdisjoint(command.words)
             if name in ("source", "."):
                 self.sourced += filter(is_sensitive_path, command.words[1:])
-            if command.writes and "/dev/stdout" not in command.writes:
+            if command.writes and _TERMINAL.isdisjoint(command.writes + command.words * (name == "tee")):
                 continue
             self.is_names |= found.is_names
             self.other |= found.other and fed is None
@@ -118,23 +136,27 @@ class _Shown:
 
     def _found(self, command: shell.Command, in_pipe: list[str]) -> _Shown:
         """What one command prints."""
-        found, words, name = _Shown(sourced=self.sourced), command.words, _program(command.words)
-        inner = _Shown(sourced=self.sourced)
+        words, name, inner = command.words, _program(command.words), _Shown(sourced=self.sourced)
         inner.add(command.inner)
+        given = [*self.sourced, *(inner.files if name == "env" else ()),
+                 *filter(is_sensitive_path, _ENV_FILE.findall(" ".join(words)))]  # what sets variables for it
+        found = _Shown(sourced=given if len(given) > len(self.sourced) else self.sourced)
         if name in ("echo", "printf"):
             found.files += inner.files or (self.sourced if any(map(_VARIABLE.search, words)) else ())
             found.other, found.is_changed = not found.files, bool(found.files)
             found.is_names, found.is_search = inner.is_names, inner.is_search
         elif name == "export" and inner.files:
             self.sourced += inner.files
-        elif name in ("env", "printenv", "set") and len(words) == 1:
-            found.files += self.sourced
-            found.other = True
+        elif words == ["set"] or _lists_variables(words):
+            found.files += given
+            found.other = not given or "printenv" not in words[:-1]
         elif name in ("done", ""):  # the input of a loop, or the whole file in $(< .env)
             found.files += filter(is_sensitive_path, command.reads)
         elif not _SHELLS.isdisjoint(words) and (scripts := list(filter(_SCRIPT.search, words))):
             for script in scripts:
                 found.add(shell.commands(script))
+        elif given and shell.INTERPRETER.fullmatch(name) and any(map(_OF_ENVIRONMENT.search, words)):
+            found.files += given
         else:
             found.files, is_all = _files_shown(words, command.reads)
             if not found.files and ("xargs" in words or "-exec" in words) and not (_READERS | _PATTERN_FIRST).isdisjoint(words):
@@ -149,9 +171,20 @@ def _program(words: list[str]) -> str:
     return words[0].rsplit("/", 1)[-1] if words else ""
 
 
+def _lists_variables(words: list[str]) -> bool:
+    """Whether a command prints variables: printenv PIN, env, export -p, declare -p PIN, also behind docker run."""
+    return ("printenv" in words or words[-1:] == ["env"]
+            or words[:1] and words[0] in ("export", "declare", "typeset", "readonly") and "-p" in words)
+
+
 def _changes(words: list[str]) -> bool:
     """Whether a command prints less than whole lines of what it reads."""
     return not _CHANGERS.isdisjoint(words) or "-o" in words or "sed" in words and "-n" not in words
+
+
+def _is_told_to_print(name: str, rest: list[str]) -> bool:
+    options = " ".join(rest)
+    return bool(_PRINTS_WHEN[name].search(options)) and not _TO_FILE.search(options)
 
 
 def _files_shown(words: list[str], reads: list[str]) -> tuple[list[str], bool]:
@@ -159,7 +192,8 @@ def _files_shown(words: list[str], reads: list[str]) -> tuple[list[str], bool]:
     git = words.index("git") if "git" in words else len(words)
     for at, word in enumerate(words):
         name, is_git = word.rsplit("/", 1)[-1], at > git and word in ("diff", "show")
-        if name in _READERS or name in _PATTERN_FIRST or is_git:
+        is_told = name in _PRINTS_WHEN and _is_told_to_print(name, words[at + 1:][:_OPTIONS])
+        if name in _READERS or name in _PATTERN_FIRST or is_git or is_told:
             files = [w for w in words[at + 1:] if not w.startswith("-") and not w.isdigit()]
             if is_git:
                 files = [file.split(":", 1)[-1] for file in files]
