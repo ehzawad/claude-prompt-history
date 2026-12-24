@@ -382,8 +382,7 @@ def _name_nodes(session: Session) -> None:
     for node in session.nodes:
         entries.append((node, node))
         entries += [(call, node) for call in every_call(node)]
-    rank = {"old": 1, "inherited": 2}
-    entries.sort(key=lambda one: (rank.get(one[1]["branch"], 0), one[1]["at"] or "~"))
+    entries.sort(key=lambda one: (links.standing(one[1]), one[1]["at"] or "~"))
     taken: dict[str, str] = {}
     for item, node in entries + [(shape, {}) for shape in session.shapes]:
         full, kind = plain_id(item["id"]) or "x", item["t"]

@@ -546,6 +546,20 @@ def test_what_an_agent_wrote_is_told_as_its_transcript_has_it_now(home, build):
     assert "| I counted ten good rose." in build().text
 
 
+def test_what_a_foreground_agent_returned_is_told_as_it_is_now(home, build):
+    """All rows change, that of the call too, and no request says which reply was sent."""
+    session = home.session(requests=False)
+    session.main.prompt("Count pots")
+    made, = session.main.reply(call("Agent", description="Count", prompt="Count twelve old pots"))
+    session.finish_agent(made, session.agent(made, background=False), "There are twelve old pots.")
+    session.main.reply("Counted.")
+    before = build().text
+    main = session.main.path
+    main.write_bytes(main.read_bytes().replace(b"twelve old", b"thirty new").replace(b"2.1.357", b"2.1.358"))
+    told = build().text
+    assert told == before.replace("twelve old", "thirty new") and "AGENT ENDED, completed: Count. It reported:\n| There are thirty new pots." in told
+
+
 def test_a_message_that_was_rewritten_later_is_told_once(home, build):
     main = home.session().main
     main.prompt("Plant beans")

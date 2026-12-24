@@ -157,8 +157,13 @@ def _find_calls(threads: dict[str, list[Transcript]]) -> _Calls:
                 block["workflow"] = f"w-{run}"
                 found.workflows[run].append((thread, call))
     for placed in (*found.by_id.values(), *found.agents.values(), *found.workflows.values(), *found.woken.values()):
-        placed.sort(key=lambda one: _is_copy(one[1].step))
+        placed.sort(key=lambda one: standing(one[1].step))
     return found
+
+
+def standing(node: dict) -> int:
+    """Which version of a row counts, the lowest first: one still in its transcript, one that was there, a copy of another's."""
+    return {"old": 1, "inherited": 2}.get(node["branch"], 0)
 
 
 def _is_copy(node: dict) -> bool:
