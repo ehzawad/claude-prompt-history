@@ -205,3 +205,25 @@ def test_a_file_of_a_long_folder_that_is_left_out_keeps_a_session_out_also_under
     assert "1 new" in shell("process", "--no-summaries").out
     shell("config", "skip_projects", folder)
     assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
+
+
+@pytest.mark.parametrize("day", ["2026-01-10", "2026-01-12"])
+def test_a_session_that_0_12_kept_twice_is_one_session(shell, day):
+    first = by_0_12(shell, "Gate first", "Oak was bought.", key="-work-garden", day=day)
+    last = by_0_12(shell, "Gate finished", "Oak was painted.", day="2026-01-12")
+    by_0_12(shell, "Fence", letters="0d0d0d0d", day="2026-01-11")
+    listed = rows(shell("list"))
+    assert ["Gate finished" in listed[0], "Fence" in listed[1], len(listed)] == [True, True, 2]
+    for name in (1, "0c0c", "gate"):
+        assert "Oak was painted." in shell("show", name).out, name
+    assert "Fence" in shell("show", 2).out
+    assert "\n1 session" in shell("search", "gate").out
+    assert f"Delete them yourself: {first}, {last}" in said(shell("delete", 1, "--yes")) and first.exists() and last.exists()
+
+
+def test_every_file_of_0_12_that_still_tells_of_a_deleted_session_is_named(shell):
+    session, = three(shell, "garden")
+    files = [by_0_12(shell, title, letters=session.id[:8], key=key) for title, key in (("Gate first", "-work-garden"), ("Gate finished", "work-garden"))]
+    shell("process", "--no-summaries")
+    done = said(shell("delete", session.id, "--yes"))
+    assert all(f"Still tells of what you deleted: {file} Chronicle 0.12 wrote this file" in done for file in files)

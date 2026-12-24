@@ -36,7 +36,7 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     if not agreed:
         say(wrap("Nothing was deleted." + (" There was nobody to ask; `--yes` deletes without asking." if agreed is None else "")))
         return OK if agreed is False else USAGE
-    old = legacy.by_id()
+    old = legacy.files()
     process.say_if_waiting()
     begun: list[db.Stored] = []
     kept.clear()
@@ -90,8 +90,9 @@ def _until_stopped(chosen: list[db.Stored], begun: list[db.Stored]) -> Iterator[
 def _recorded(text: str) -> db.Stored:
     session = naming.session(text)
     if isinstance(session, legacy.Old):
+        files = [str(old.path) for old in legacy.files() if old.id == session.id]
         raise library.LibraryError(f"session {session.id} was written by Chronicle 0.12, whose files this version never changes. "
-                                   f"Delete it yourself: {session.path}")
+                                   f"Delete {'it' if len(files) == 1 else 'them'} yourself: {', '.join(files)}")
     return session
 
 
@@ -107,7 +108,7 @@ def _behind_links(session: db.Stored) -> list[Path]:
     return [file.resolve() for file in sorted(directory.glob("*")) if file.is_symlink() and file.is_file()]
 
 
-def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[str]:
+def _still_told(gone: list[db.Stored], old: list[legacy.Old]) -> Iterator[str]:
     """What was written from several sessions, or by 0.12, and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
@@ -118,9 +119,9 @@ def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[s
             left = library.index(db.list_sessions, project) or legacy.sessions(project)
             again = f", or write it again with `chronicle {command}{f' {project}' if project else ''}`" if left else ""
             yield f"{path} Delete this file{again}."
-    for one in gone:
-        if one.id in old:
-            yield f"{old[one.id].path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
+    for one in old:
+        if any(one.id == session.id for session in gone):
+            yield f"{one.path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
 
 
 def restore(text: str | None) -> int:
