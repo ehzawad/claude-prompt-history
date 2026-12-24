@@ -834,6 +834,14 @@ def test_a_printed_command_works_with_a_space_in_the_path(account):
     assert done.returncode == 0 and not person.computer.service_file().exists(), f"{printed}\n{done.stderr}"
 
 
+def test_ctrl_c_while_the_first_index_is_made_leaves_nothing(account):
+    person = account()
+    person.release(change="import signal\nfrom chronicle import db\ndb.check_writable = lambda _: os.kill(os.getpid(), signal.SIGINT)")
+    done = person.runs_installer()
+    assert done.code == 130 and done.err.endswith("Interrupted.\nNothing was changed.\n"), done
+    assert not person.chronicle.exists()
+
+
 # --- Going ---
 
 def test_uninstalling_a_second_home_leaves_the_first_one_as_it_is(account):
