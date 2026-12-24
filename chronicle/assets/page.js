@@ -742,7 +742,9 @@ function openAround(element) {
 // Shows the node, call, agent or section with this id; `seek` is what was searched for and the part it was found in.
 async function reveal(id, seek) {
   const target = document.getElementById(id) ?? await unfold(id);
-  if (!target) return say(`Nothing on this page has the id ${id}.`);
+  const lost = "Nothing on this page has the id ";
+  if (!target) return say(`${lost}${id}.`);
+  if (tools.said.textContent.startsWith(lost)) say("");
   openAround(target);
   if (target.matches(".fold")) await folds.get(target).open();
   if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();

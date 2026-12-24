@@ -329,3 +329,17 @@ def test_a_step_names_its_rows(home, made):
     assert len(numbers) > 30
     assert results[4] == f"from {name}:{', '.join(map(str, numbers[:20]))} and {len(numbers) - 20} more rows"
     assert log == []
+
+
+def test_a_link_that_works_ends_the_word_of_one_that_did_not(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    session, address = made()
+    prompt, = of(session, "turn")
+    results, log = drive({"view": {"width": 1400}}, {"open": f"{address}#c-gone"}, {"until": STATUS}, {"run": STATUS}, {"click": "nav li a"}, {"until": shown(prompt["id"])}, {"run": STATUS},
+                         *search("plant"), {"run": "location.hash = 'c-gone'"}, {"until": f"/gone/.test({STATUS})"}, {"click": "nav + #found a"},
+                         {"until": shown(prompt["id"])}, {"run": STATUS})
+    assert results[3] == "Nothing on this page has the id c-gone." and results[6] == ""
+    assert results[9] == "2 results" and results[-1] == "Result 1 of 2"
+    assert log == []
