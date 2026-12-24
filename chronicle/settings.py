@@ -27,6 +27,9 @@ SETTINGS = {
     "skip_projects": Setting([], "projects to leave out, by their folders or any part of a folder's name"),
 }
 
+# Together in one file these are not a choice of the user: up to 0.8.9 the first run wrote them by itself.
+_WRITTEN_BY_0_8 = {"model": "opus", "fallback_model": "sonnet", "max_retries": 3}
+
 
 class SettingsError(ValueError):
     """The settings file or a new value cannot be used; the message says why."""
@@ -95,6 +98,8 @@ def _read() -> dict:
         raise SettingsError(f"cannot read {file}: {error}") from error
     if not isinstance(content, dict):
         raise SettingsError(f"{file} must hold a JSON object")
+    if _WRITTEN_BY_0_8.items() <= content.items():
+        return {name: value for name, value in content.items() if name not in _WRITTEN_BY_0_8}
     return content
 
 
