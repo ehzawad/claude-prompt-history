@@ -81,7 +81,7 @@ def test_a_summary_is_written(home, capture, fake):
     assert summary.is_current(directory)
     stored = data(directory)
     assert list(stored) == ["schema", "session", "project", "record_sha256", "input_hash", "at", "model", "effort", "title",
-                            "outcome", "what_happened", "decisions", "open_items", "facts"]
+                            "outcome", "what_happened", "decisions", "open_items", "unknown_numbers", "facts"]
     assert {name: stored[name] for name in ANSWER} == ANSWER
     assert (stored["schema"], stored["session"], stored["project"]) == (1, directory.name, "-work-garden")
     assert (stored["model"], stored["effort"]) == ("claude-example-5", "medium") and stored["facts"]["calls"] == 29
@@ -129,17 +129,20 @@ def test_a_decision_links_to_what_shows_it(home, capture, fake):
     assert f"- **One.** ([{asked}](detail.html#{asked}), [{agent}](detail.html#{agent}))\n" in page(directory)
 
 
-def test_a_number_that_the_session_does_not_hold_is_not_shown(home, capture, fake):
+def test_numbers_stay_as_written_and_the_page_says_how_many_the_session_does_not_hold(home, capture, fake):
     main = home.session().main
-    main.prompt("Plant 1,804 beans in 7 rows")
+    main.prompt("Plant 1,804 beans in 7 rows with hoe 2.1.357 at 09:15:30")
     main.reply("Planted, it took 2.5 sacks.")
-    fake.answer = ANSWER | {"outcome": "All 1804 beans stand in 7 rows from 2.5 sacks, 99.9% straight.",
-                            "open_items": ["Water them 12 times"]}
+    fake.answer = ANSWER | {"outcome": "All 1804 beans stand in 7 rows since 09:15 from 2.5 sacks, dug with hoe 2.1, 99.9% straight.",
+                            "open_items": ["Water them 12 times", "Again 12 times"]}
     directory = capture()
     summary.write(directory)
     stored = data(directory)
-    assert stored["outcome"] == "All 1804 beans stand in 7 rows from 2.5 sacks, [number not in the record]% straight."
-    assert stored["open_items"] == ["Water them [number not in the record] times"]
+    assert (stored["outcome"], stored["open_items"], stored["unknown_numbers"]) == (fake.answer["outcome"], fake.answer["open_items"], 2)
+    assert "UTC. The record does not contain 2 of its numbers. The table" in page(directory)
+    fake.answer = ANSWER
+    summary.write(directory, fresh=True)
+    assert data(directory)["unknown_numbers"] == 0 and "of its numbers" not in page(directory)
 
 
 def test_a_summary_with_empty_lists(home, capture, fake):

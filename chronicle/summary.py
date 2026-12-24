@@ -1,9 +1,9 @@
 """summary.md and summary.json: the big picture of one session, written by Claude and checked by code.
 
-Claude only writes words. Times, counts, files and tokens come from `facts`, a number that
-Claude repeats must stand in the digest, and what a decision cites must be an id that the
-digest named. A summary is replaced only by a newer valid one: whatever goes wrong with a
-call, the last good summary stays.
+Claude only writes words, and they stay as written. Times, counts, files and tokens come from
+`facts`, the page says how many numbers of Claude the digest does not hold, and what a decision
+cites must be an id that the digest named. A summary is replaced only by a newer valid one:
+whatever goes wrong with a call, the last good summary stays.
 """
 from __future__ import annotations
 
@@ -155,9 +155,10 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False) -> O
         failed = Outcome(reply.outcome, old, reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint,
                          reply.not_before, asking.calls)
         return _settle(directory, failed, facts)
+    answer = _checked(reply.answer, told)
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
             "input_hash": told.hash, "at": iso(time.time()), "model": reply.model, "effort": effort,
-            **_checked(reply.answer, told), "facts": facts}
+            **answer, "unknown_numbers": _unknown_numbers(answer, told), "facts": facts}
     return _settle(directory, Outcome("ok", data, calls=asking.calls), facts)
 
 
@@ -290,27 +291,25 @@ def _retold(answer: dict, told: Digest) -> str:
 
 # --- The answer ---
 
-_NOT_THERE = "[number not in the record]"
-
-
 def _checked(answer: dict, told: Digest) -> dict:
-    """The answer with every text in one line and without ids and numbers that nobody gave Claude."""
-    def number(found: re.Match) -> str:
-        return found[0] if digest.digits(found[0]) in told.numbers else _NOT_THERE
-
-    def line(text: str) -> str:
-        return digest.NUMBER.sub(number, one_line(text))
-
+    """The answer with every text in one line, and without ids that nobody gave Claude."""
     def lines(texts: list[str]) -> list[str]:
-        return list(filter(None, map(line, texts)))
+        return list(filter(None, map(one_line, texts)))
 
     decisions = []
     for one in answer["decisions"]:
         cited = dict.fromkeys(name for text in one["evidence"] for name in digest.AN_ID.findall(text) if name in told.ids)
-        decisions.append({"what": line(one["what"]), "why": line(one["why"] or "") or None,
+        decisions.append({"what": one_line(one["what"]), "why": one_line(one["why"] or "") or None,
                           "alternatives": lines(one["alternatives"]), "evidence": list(cited)})
-    return {"title": line(answer["title"]), "outcome": line(answer["outcome"]), "what_happened": lines(answer["what_happened"]),
+    return {"title": one_line(answer["title"]), "outcome": one_line(answer["outcome"]), "what_happened": lines(answer["what_happened"]),
             "decisions": decisions, "open_items": lines(answer["open_items"])}
+
+
+def _unknown_numbers(answer: dict, told: Digest) -> int:
+    """How many numbers Claude did not read anywhere: it may have counted, or be wrong."""
+    decided = [text for one in answer["decisions"] for text in (one["what"], one["why"] or "", *one["alternatives"])]
+    text = " ".join((answer["title"], answer["outcome"], *answer["what_happened"], *decided, *answer["open_items"]))
+    return len({digest.digits(number) for number in digest.NUMBER.findall(digest.AN_ID.sub("", text))} - told.numbers)
 
 
 # --- Markdown ---
@@ -385,6 +384,8 @@ def _changed_files(facts: dict) -> Iterator[str]:
 
 def _origin(data: dict | None) -> str:
     who = f"Written by {prose(data['model'])}, effort {prose(data['effort'])}, on {_when(data['at'])}. " if data else ""
+    if data and data.get("unknown_numbers"):
+        who += f"The record does not contain {data['unknown_numbers']:,} of its numbers. "
     return (f"---\n{who}The table and the list of files are counted by Chronicle; files that commands changed may be missing. "
             "Every step: [detail.html](detail.html)")
 

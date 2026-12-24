@@ -47,8 +47,9 @@ class Digest:
 
     @cached_property
     def numbers(self) -> frozenset[str]:
-        """Every number in the text, as `digits` gives them."""
-        return frozenset(map(digits, NUMBER.findall(AN_ID.sub("", self.text))))
+        """Every number in the text, as `digits` gives them, and its beginnings: 2.1 is there when 2.1.357 is."""
+        found = set(NUMBER.findall(AN_ID.sub("", self.text)))
+        return frozenset(digits(number[:end.end()]) for number in found for end in re.finditer(r"\d+", number))
 
 
 @dataclass(frozen=True)
