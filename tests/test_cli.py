@@ -540,3 +540,18 @@ def test_old_names_that_start_the_service(shell):
 def test_h_after_an_old_name_only_prints_help(shell, old):
     done = shell(*old.replace("N", "1").split(), "-h")
     assert done.code == 0 and done.out.startswith("usage: chronicle ") and not shell.chronicle.exists()
+
+
+def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):
+    first = shell.session("/work/garden")
+    assert "is not recorded yet. `chronicle process --no-summaries`" in shell("show", first.id[:8]).err, "where nothing is"
+    shell("process", "--no-summaries")
+    new, secret = shell.session("/work/kitchen", "Oil the pans"), shell.session("/work/diary", "Dear diary")
+    shell("config", "skip_projects", "diary")
+    shell("delete", first.id, "--yes")
+    for one, says in ((new, "is not recorded yet. `chronicle process --no-summaries` records what is new"),
+                      (secret, "is not recorded, because the setting skip_projects leaves it out"),
+                      (first, f"was deleted. `chronicle restore {first.id[:8]}` records it again")):
+        for words in (["show"], ["open"], ["process", "--session"], ["delete", "--yes"]):
+            done = shell(*words, one.id[:8].upper())
+            assert done.code == 2 and f"chronicle: session {one.id[:8]} {says}\n" == done.err, words

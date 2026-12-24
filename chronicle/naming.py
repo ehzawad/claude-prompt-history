@@ -34,10 +34,26 @@ def session(text: str) -> db.Stored | legacy.Old:
             raise library.Ambiguous(text, found) from None
         if found:
             return found[0]
+        if why := _why_not_recorded(text):
+            raise library.NotFound(why) from None
         if not library.index(db.list_sessions):
             raise library.NotFound("nothing is recorded yet. See `chronicle list`") from None
         raise library.NotFound(f"no recorded session fits {text!r}. `chronicle list` shows them, `chronicle search` finds words "
                                "in them") from None
+
+
+def _why_not_recorded(start: str) -> str:
+    """Why nothing is recorded of the session whose id starts so, and what to do. "" if no such session is known."""
+    if not re.fullmatch("[0-9a-f-]{4,36}", start := start.strip().lower()):
+        return ""
+    if deleted := next((one for one in library.removed() if one.startswith(start)), None):
+        return f"session {deleted[:8]} was deleted. `chronicle restore {deleted[:8]}` records it again"
+    session = next((one for one in sources.discover() if one.id.startswith(start)), None)
+    if session is None:
+        return ""
+    if pipeline.is_left_out(session, settings.load()):
+        return f"session {session.id[:8]} is not recorded, because the setting skip_projects leaves it out"
+    return f"session {session.id[:8]} is not recorded yet. `chronicle process --no-summaries` records what is new"
 
 
 def listed(number: str) -> db.Stored | legacy.Old:
