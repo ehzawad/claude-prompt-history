@@ -54,7 +54,9 @@ def read(row: dict | str, in_agent: bool) -> Said:
         if string(content).lstrip().startswith(_COMMAND):
             return Said("turn", "command", content)
         label = str(row.get("subtype") or "system")
-        return Said("notice", label, content) if content else Said("state", f"system/{label}")
+        if not content and label == "turn_duration":
+            return Said("state", f"system/{label}")
+        return Said("notice", label, content or as_it_is(row).content)
     if isinstance(kind, str) and kind in STATE:
         return Said("state", kind)
     return as_it_is(row)

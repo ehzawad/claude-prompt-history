@@ -285,7 +285,7 @@ def test_what_is_left_out_is_nowhere_in_the_record(home, out):
     signed = main.thinking("Beans first")
     main.reply(signed, "Beans it is.")
     main.note("api-request-route", provider="p", credential=label)
-    main.linked("attachment", attachment={"type": "credential_org", "organizationUuid": label})
+    main.linked("attachment", attachment={"type": "credential_org", "accountUuid": label, "organizationUuid": label})
     main.linked("system", subtype="compact_boundary", compactMetadata={"preCompactOrganizations": [label], "trigger": "auto"})
     main.linked("user", message={"role": "user", "content": [{"type": "x", "encrypted_content": label}]})
     result = capture(home, out)

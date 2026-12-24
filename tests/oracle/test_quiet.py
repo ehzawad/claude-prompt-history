@@ -27,7 +27,7 @@ ROWS = {
     "custom-title": {"customTitle": "Own title"},
     "api-request-route": {"provider": "invented", "credential": "key"},
     "artifact-autoreact-ledger": {"accountUuid": ID, "artifacts": [OTHER]},
-    "attachment/credential_org": {"organizationUuid": ID},
+    "attachment/credential_org": {"accountUuid": ID, "organizationUuid": OTHER},
     "bridge-session": {"bridgeSessionId": ID, "lastSequenceNum": 4, "ownerAccountUuid": ID, "ownerOrganizationUuid": OTHER},
     "session-owner": {"accountUuid": ID, "organizationUuid": OTHER, "via": "login"},
     "attachment/deferred_tools_record": {"entries": [{"name": "Later"}], "toolInputCopies": {}},

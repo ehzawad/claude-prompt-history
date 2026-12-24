@@ -120,10 +120,14 @@ def test_text_that_no_one_said_is_a_notice(home, out):
                 message={"role": "user", "content": "Done"})
     main.reminder("Beds changed", "edited_text_file")
     main.linked("system", subtype="away_summary", content="You were away")
+    main.linked("system", subtype="turn_duration", durationMs=5)
+    main.linked("system", subtype="api_error", error={"message": "No connection"}, retryAttempt=1)
     main.note("brand-new-row", value="kept")
     session = derive(home, out)
     assert [notice["kind"] for notice in of(session, "notice")] == [
-        "meta", "skill", "interrupted", "notification, not sent", "edited_text_file", "away_summary", "brand-new-row"]
+        "meta", "skill", "interrupted", "notification, not sent", "edited_text_file", "away_summary", "api_error",
+        "brand-new-row"]
+    assert "No connection" in said(of(session, "notice")[-2])
     assert "kept" in said(of(session, "notice")[-1])
     assert of(session, "turn") == []
 

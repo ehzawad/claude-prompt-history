@@ -242,7 +242,7 @@ class Transcript:
             return
         self.shared.rows[said.what] += 1
         parts = body(said.content)
-        if said.label == "compact_boundary":
+        if said.label == "compact_boundary" and row.get("content"):
             facts = {key: value for key, value in fields(row.get("compactMetadata")).items()
                      if isinstance(value, (str, int, float))}
             parts += [{"text": dump(facts)}] if facts else []

@@ -27,7 +27,7 @@ _LABELS = {
     "api-request": ("account",),
     "session-owner": ("accountUuid", "organizationUuid"),
     "bridge-session": ("bridgeSessionId", "ownerAccountUuid", "ownerOrganizationUuid"),
-    "credential_org": ("organizationUuid",),
+    "credential_org": ("accountUuid", "organizationUuid"),
 }
 # Fields that nobody can read, by the type of the object that holds them.
 _OPAQUE = {

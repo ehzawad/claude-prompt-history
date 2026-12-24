@@ -40,7 +40,7 @@ SILENT = {
     "custom-title": ("title", "customTitle"),
     "api-request-route": ("account", "provider credential"),
     "artifact-autoreact-ledger": ("account", "accountUuid artifacts"),
-    "attachment/credential_org": ("account", "organizationUuid"),
+    "attachment/credential_org": ("account", "accountUuid organizationUuid"),
     "bridge-session": ("account", "bridgeSessionId lastSequenceNum ownerAccountUuid ownerOrganizationUuid"),
     "session-owner": ("account", "accountUuid organizationUuid via"),
     "attachment/deferred_tools_record": ("sent", "entries toolInputCopies"),

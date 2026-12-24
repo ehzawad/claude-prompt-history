@@ -517,7 +517,8 @@ class Nodes(Beside):
             return next((label for folder, label in FOLDERS.items() if folder in source.name), None)
         row = source.rows[position]
         if row.want == "step":
-            return "synthetic reply"
+            value = self.session.row(source, position)
+            return "API error" if value.get("isApiErrorMessage") else "synthetic reply"
         if row.want == "result":
             beside = any(block.get("type") != "tool_result" for block in self.blocks_of(self.session.row(source, position)))
             return "beside a result" if beside else "another result"
@@ -531,7 +532,7 @@ class Nodes(Beside):
         if text.startswith(COMMAND_OUTPUT_TAGS):
             return "command output"
         if value.get("isMeta"):
-            return "skill" if value.get("sourceToolUseID") else "meta"
+            return "skill" if value.get("sourceToolUseID") or value.get("invokedSkill") else "meta"
         return "interrupted" if text.strip().startswith("[Request interrupted by user") else None
 
     @staticmethod

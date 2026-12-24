@@ -6,6 +6,7 @@ outline has to say what they say, under the id they have, and every node must be
 
 from __future__ import annotations
 
+import html
 import re
 from collections import Counter, defaultdict
 
@@ -27,7 +28,7 @@ COMPACTED = "Claude went on from a summary of everything before."
 ASIDE = {"shapes": ("System prompts and tools", "set"), "model-calls": ("Claude Code\u2019s own requests", "item"),
          "files": ("Other files of the session", "file")}
 # What a closed part says it holds. Notes are mentioned only where there is nothing else.
-COUNTED = ("message", "step", "tool call", "agent", "workflow")
+COUNTED = ("message", "step", "tool call", "agent", "workflow", "API error")
 SHORTEST_CUT = 80
 SUMMARY = ("summary.md", "summary.md")
 BESIDE = "Summary: summary.md, a file beside this page"
@@ -60,7 +61,7 @@ def tally(node: dict) -> Counter:
     """What a closed part of the page says it holds."""
     kind = node.get("t")
     if kind != "step":
-        return Counter({"message" if kind == "turn" else "note": 1})
+        return Counter({"message" if kind == "turn" else "API error" if node.get("kind") == "API error" else "note": 1})
     calls = calls_of(node)
     said = [(call.get("permission"), call.get("result")) for call in calls]
     denied = sum(isinstance(asked, dict) and asked.get("decision") == "reject" for asked, _ in said)
@@ -86,7 +87,7 @@ def begins(shown: str, whole: str) -> bool:
 
 def tagged(text: str) -> list[str]:
     """What stands in each tag of a message that Claude Code wrote."""
-    return [text[tag.end():end] for tag in re.finditer(r"<([\w-]+)>", text)
+    return [html.unescape(text[tag.end():end]) for tag in re.finditer(r"<([\w-]+)>", text)
             if (end := text.find(f"</{tag[1]}>", tag.end())) >= 0]
 
 
@@ -250,7 +251,9 @@ class Outline(Silent):
             right = owner == "more" and words == [label, amount(len(held), unit)]
         else:
             total = sum(held, Counter())
-            wanted = [amount(total[unit], unit) for unit in COUNTED if total[unit]] or [amount(total["note"], "note")]
+            wanted = [amount(total[unit], unit) for unit in COUNTED if total[unit]]
+            if total["note"] and not total["step"] and not total["message"]:
+                wanted.append(amount(total["note"], "note"))
             wanted += [f"{total[word]} {word}" for word in ("failed", "denied") if total[word]]
             took = self.time_in(bar, thread, first, last) if total["step"] and thread == "main" else None
             right = sorted(words) == sorted(wanted + ([lasted(took)] if took is not None and took >= 1 else []))
