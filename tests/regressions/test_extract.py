@@ -170,7 +170,8 @@ def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form)
        mysql="mysql -u root -p{} garden", user_in_the_next_line="curl -s \\\n  -u admin:{} \\\n  https://api.example",
        mysql_in_the_next_line="mysql -h db.example \\\n  -p{} \\\n  garden", docker_in_the_next_line="docker login \\\n  -u ci \\\n  -p {}",
        powershell="curl -s `\n  -u admin:{} `\n  https://api.example", tabs="curl \\\n\t-u admin:{} \\\n\thttps://api.example",
-       option_behind_a_tab="docker login \\\n\t-p {}", joined_options="curl -su admin:{} https://api.example")
+       option_behind_a_tab="docker login \\\n\t-p {}", joined_options="curl -su admin:{} https://api.example",
+       in_a_step_of_a_build='sh """\n  curl \\\\\n    -u admin:{} \\\\\n    https://h.example\n"""')
 def test_a_secret_given_as_an_option_is_masked(leaks, form):
     assert leaks(form, NAMELIKE) == []
 

@@ -2,7 +2,7 @@
 
 In a form, {} is a password or a token, {R} random characters only, {L} a long token, {H} a signature in hex, {W} a
 password that somebody chose, {C} one with special characters, {O} an ordinary word and {P} a passphrase;
-\\n, \\t and \\x1b are the characters that they stand for in Python.
+\\n, \\t, \\x1b and \\xa0 are the characters that they stand for in Python.
 """
 import json
 
@@ -1004,12 +1004,18 @@ vault kv put secret/shop password={W}
 twine upload -u dana -p {W} dist/*
 <input type="password" value="{}">
 {"type":"password","ref":"e3","value":"{}"}
+sh """\n  curl \\\n    -u admin:{} \\\n    https://h.example\n"""
+sh """\n  docker login \\\n    -u ci \\\n    -p {}\n"""
+^[[32mTOKEN^[[0m={}
+API_KEY\xa0=\xa0"{}"
+password:\xa0{}
+[client]\nuser = root\npassword = {O}\nhost = db
 '''.strip().splitlines()
 
 
 @pytest.mark.parametrize("form", FORMS)
 def test_a_secret_is_masked_however_it_is_written(form):
-    form = form.replace("\\n", "\n").replace("\\t", "\t").replace("\\x1b", "\x1b")
+    form = form.replace("\\n", "\n").replace("\\t", "\t").replace("\\x1b", "\x1b").replace("\\xa0", "\xa0")
     kind = next(kind for kind in VALUES if kind in form)
     for value in VALUES[kind]:
         text = form.replace(kind, value)
