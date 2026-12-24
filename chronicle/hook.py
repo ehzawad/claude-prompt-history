@@ -42,23 +42,25 @@ def context(event: dict) -> str:
     project, folder = Path(event.get("transcript_path") or "").parent.name, event.get("cwd") or ""
     if projects.leaves_out(config["skip_projects"], projects.places([project], [folder])):
         return ""
-    titles = recent_titles(project, folder, event.get("session_id") or "")
+    titles = recent_titles(project, folder, event.get("session_id") or "", config["skip_projects"])
     return "\n".join([INTRO, *(f"- {title}" for title in titles)]) if titles else ""
 
 
-def recent_titles(project: str, folder: str, current_session: str) -> list[str]:
-    """Without the sessions of another folder to which Claude Code gives the same name, such as shop/web for shop-web."""
+def recent_titles(project: str, folder: str, current_session: str, skipped: list[str]) -> list[str]:
+    """Without the sessions of another folder to which Claude Code gives the same name, such as shop/web for shop-web, and without
+    those that were in a project that is left out before they came to this one."""
     if not project or not paths.database().exists():
         return []
-    here = projects.folder_of(project, [folder])
+    here = projects.folder_of(project, [folder]) if len(project) <= paths.PROJECT_LENGTH else ""  # a long name ends with a hash of its folder
     conn = sqlite3.connect(f"{paths.database().as_uri()}?mode=ro", uri=True, timeout=0)
     try:
         rows = conn.execute(
-            "SELECT title, cwd FROM sessions WHERE project = ? AND id != ? AND title != ''"
+            "SELECT title, cwd, json_extract(facts, '$.directories') FROM sessions WHERE project = ? AND id != ? AND title != ''"
             " AND json_extract(facts, '$.steps') > 0"  # else Claude did nothing, as in one that only holds /exit
             " ORDER BY ended_at DESC",
             (project, current_session))
-        ours = (title for title, ran_in in rows if not here or projects.folder_of(project, [ran_in]) in ("", here))
+        ours = (title for title, ran_in, been_in in rows if (not here or projects.folder_of(project, [ran_in]) in ("", here))
+                and not projects.leaves_out(skipped, projects.places([project], json.loads(been_in or "[]"))))
         return [_one_line(title) for title in islice(ours, MOST_TITLES)]
     finally:
         conn.close()

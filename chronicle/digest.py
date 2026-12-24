@@ -110,6 +110,11 @@ _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer vers
 _INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
 
 
+def has_work(facts: dict) -> bool:
+    """Whether anything was asked or done, so that there is something to tell."""
+    return bool(facts["steps"] or facts["turns"].keys() & set(REQUESTS))
+
+
 def build(session: Session, facts: dict) -> Digest:
     """The same session gives the same digest, and one that only grew the same first parts."""
     about = _about(session, facts)
