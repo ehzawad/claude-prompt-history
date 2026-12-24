@@ -41,6 +41,7 @@ class Command:
     text: str = ""  # what a heredoc gives it to read
     after: str = ""  # the operator behind it, "done" at the end of a loop, "" at the end of the line
     decides: bool = False  # the whole line can succeed only when this command does
+    repeats: bool = False  # it stands in a loop
     redirects: list[tuple[str, str]] = field(default_factory=list)  # (stream, where it goes), in their order
 
     def hides(self, stream: str) -> bool:
@@ -49,6 +50,12 @@ class Command:
         for name, place in self.redirects:
             places[name] = places.get(place[1:], "") if place.startswith("&") else place
         return places[stream] not in ("", *_SHOWN)
+
+    @property
+    def files(self) -> list[str]:
+        """The files that take what it prints."""
+        return [place for stream, place in self.redirects
+                if stream == "1" and place not in ("|", "$(", *_SHOWN) and not place.startswith("&")]
 
 
 def commands(line: str) -> list[Command]:
@@ -305,6 +312,8 @@ class _Parser:
             del self.found[first:]
         elif close == "done" and len(self.found) > first:
             self.found[-1].after = "done"
+            for one in self.found[first:]:
+                one.repeats = True
 
 
 # --- Functions and variables ---

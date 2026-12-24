@@ -114,6 +114,127 @@ def test_shells_that_run_shells(home, out):
     assert [one["said"] for one in found["tests"]] == ["3 passed"]
 
 
+@pytest.mark.parametrize("command, output, passed, told", [
+    ("cd beds; ./run.sh all | tail -2", "watering\n12 passed in 3.4s", True, "12 passed in 3.4s"),
+    ("./grow smoke 2>&1 | tail -1", "== 1 failed, 11 passed in 3.4s (0:01:03) ==", False, "== 1 failed, 11 passed in 3.4s (0:01:03) =="),
+    ("uv run python scripts/try_all.py", "3 passed in 0.1s\n2 failed in 0.2s", False, "3 passed in 0.1s · 2 failed in 0.2s"),
+    ("npm run verify", " Test Files  2 passed (2)\n      Tests  45 passed (45)", True, "Tests  45 passed (45)"),
+    ("./check > said.txt 2>&1; tail -1 said.txt", "Ran 4 tests in 0.002s\n\nOK", True, "OK"),
+    ("for bed in north south; do echo \"$bed: $(./dig.sh $bed | tail -1)\"; done", "north: 2 passed in 1s\nsouth: 1 failed in 1s", False,
+     "north: 2 passed in 1s · south: 1 failed in 1s"),
+    ("make all", "ok  \tgarden/beds\t0.1s\nFAIL\tgarden/shed\t0.1s", False, "ok  \tgarden/beds\t0.1s · FAIL\tgarden/shed\t0.1s"),
+    ("./ship app", "** TEST SUCCEEDED **", True, "** TEST SUCCEEDED **"),
+    ("./water > new.log 2>&1; tail -1 new.log; grep ^FAILED new.log; tail -1 old.log", "3 passed in 0.1s\n1 failed in 9s", True,
+     "3 passed in 0.1s"),
+    ("SHED_KEY=$(cat shed/key) ./water north", "3 passed in 0.1s", True, "3 passed in 0.1s"),
+])
+def test_tests_that_a_script_ran_are_known_by_what_they_print(home, out, command, output, passed, told):
+    run, = shell(home, out, (command, output))["tests"]
+    assert (run["passed"], run["said"], run["named"]) == (passed, told, False)
+
+
+@pytest.mark.parametrize("command, output", [
+    ("cat beds.log", "3 passed in 0.1s"),
+    ("sleep 5; grep passed beds.log | tail -1", "3 passed in 0.1s"),
+    ("cd beds && git log -3 && gh run view 7 --log", "3 passed in 0.1s"),
+    ("./water north; tail -1 beds.log", "wet\n3 passed in 0.1s"),
+    ("./water north", "3 passed"),
+    ("./list-replies", 'said "3 passed in 0.1s", then stopped'),
+    ("python - <<E\nprint(open('beds.log').read())\nE", "3 passed in 0.1s"),
+    ("./water > new.log; tail -1 old.log", "3 passed in 0.1s"),
+    ("./water --help", "3 passed in 0.1s"),
+])
+def test_reading_about_tests_is_no_test_run(home, out, command, output):
+    assert shell(home, out, (command, output))["tests"] == []
+
+
+@pytest.mark.parametrize("command, output, passed, told", [
+    ("pytest -q | tail -1; ./lint; grep failed old.log", "3 passed in 0.1s\nerror: 2 failed rules\n1 failed in 9s", True,
+     "3 passed in 0.1s"),
+    ("pytest -q | tail -1; tail -2 old.log", "3 passed in 0.1s\n..F.. [ 50%]\n..F.. [ 80%]", True, "3 passed in 0.1s"),
+    ("tail -1 old.log; pytest -q | tail -1", "4 failed in 9s\n3 passed in 0.1s", True, "3 passed in 0.1s"),
+    ("tail -1 old.log; pytest -q | tail -1; tail -1 older.log", "4 failed in 9s\n3 passed in 0.1s\n5 failed in 9s", True,
+     "3 passed in 0.1s"),
+    ("pytest -q > new.log 2>&1; tail -1 new.log; tail -1 old.log", "3 passed in 0.1s\n4 failed in 9s", True, "3 passed in 0.1s"),
+    ("for b in n s; do pytest $b > new_$b.log; done; tail -1 new_*.log", "1 failed in 1s\n3 passed in 1s", False,
+     "1 failed in 1s · 3 passed in 1s"),
+    ("pytest -q | tail -1; grep -n said notes.py", '3 passed in 0.1s\n7: said = "1 failed in 0.1s"', True, "3 passed in 0.1s"),
+    ("pytest -q | tail -1; ./doctor", "3 passed in 0.1s\nok       beds     all wet\nFAIL     peas     dry", True, "3 passed in 0.1s"),
+    ("pytest -q --statistics | grep passing", "- 120 passing, 0 failing, and 11 invalid cases", None, None),
+    ("pytest a | grep ^FAILED; pytest b | tail -1", "FAILED beds/test_a.py::test_wet\n6 passed in 0.5s", False,
+     "FAILED beds/test_a.py::test_wet · 6 passed in 0.5s"),
+    ("grep ^ERROR old.log; pytest -q > new.log; ls", "ERROR beds/test_a.py::test_wet\nnew.log", None, None),
+    ("cat old.log; pytest a; cat older.log; ls", "4 failed in 9s\n3 passed in 0.1s", None, None),
+    ("pytest a | tail -1; pytest b | tail -2; ls", "3 passed in 0.1s\nE   dry\nbeds", False, "E   dry · 3 passed in 0.1s"),
+    ("pytest -q; sed -n '/passed/p' beds.md; grep -vE 'x|y' notes.txt | cut -c1-9", "3 passed in 0.1s", True, "3 passed in 0.1s"),
+])
+def test_only_what_the_tests_print_tells_how_they_ended(home, out, command, output, passed, told):
+    run, = shell(home, out, (command, output))["tests"]
+    assert (run["passed"], run["said"], run["named"]) == (passed, told, True)
+
+
+@pytest.mark.parametrize("command, output, passed, told", [
+    ("pytest -q", "..F\n1 failed, 2 passed in 0.1s\n\n[exited with code 1]\n", False, "1 failed, 2 passed in 0.1s"),
+    ("pytest -q", "3 passed in 0.1s\n", True, "3 passed in 0.1s"),
+    ("./run.sh", "3 passed in 0.1s\n", True, "3 passed in 0.1s"),
+    ("pytest -q > log", "[exited with code 0]\n", True, None),
+    ("pytest -q > log", "[exited with code 1]\n", False, None),
+    ("pytest -q > log; ls", "[exited with code 0]\n", None, None),
+    ("pytest -q > log", "[exited with code 144]\n", None, None),
+    ("pytest -q > log", "[killed]\n", None, None),
+    ("pytest -q > log", "", None, None),
+])
+def test_tests_in_the_background_end_in_their_kept_output(home, out, command, output, passed, told):
+    session = home.session()
+    session.main.prompt("Go")
+    made, = session.main.reply(call("Bash", command=command, run_in_background=True))
+    session.main.result(made, "Command running in background with ID: b1", structured={"backgroundTaskId": "b1"})
+    session.task_output("b1", output)
+    run, = facts.compute(derive(home, out))["tests"]
+    assert (run["passed"], run["said"]) == (passed, told)
+
+
+def test_an_output_that_was_too_long_is_read_to_its_end(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    made, = main.reply(call("Bash", command="pytest"))
+    main.persisted(made, "watering\n" * 5000 + "1 failed, 2 passed in 0.1s\n")
+    run, = facts.compute(derive(home, out))["tests"]
+    assert (run["passed"], run["said"]) == (False, "1 failed, 2 passed in 0.1s")
+
+
+def test_tests_that_were_interrupted_did_not_fail(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    run(main, "pytest", "...", error=True, structured={"interrupted": True})
+    assert [one["passed"] for one in facts.compute(derive(home, out))["tests"]] == [None]
+
+
+@pytest.mark.parametrize("command, output, error", [
+    ("ls beds | xargs -Q 4 pytest -q", "xargs: illegal option -- Q", "error"),
+    ("cat list | xargs -P 6 pytest -q; ls", "xargs: command line cannot be assembled, too long\nlist", ""),
+    ("cat list | xargs -P 6 -I{} sh -c 'pytest -q {}'; ls", "xargs: command line cannot be assembled, too long\nlist", ""),
+    ("pytest -q", "zsh: command not found: pytest", "error"),
+    (".venv/bin/pytest -q", "(eval):1: no such file or directory: .venv/bin/pytest", "error"),
+    ("python3 -m pytest -q", "/usr/bin/python3: No module named pytest", "error"),
+    ("uv run pytest", "error: Failed to spawn: `pytest`\n  Caused by: No such file or directory", "error"),
+    ("npm test", 'npm error Missing script: "test"', "error"),
+    ("make test", "make: *** No rule to make target `test'.  Stop.", "error"),
+])
+def test_tests_that_never_started(home, out, command, output, error):
+    assert shell(home, out, (command, output, *filter(None, [error])))["tests"] == []
+
+
+def test_only_one_of_two_ways_to_run_the_tests_was_there(home, out):
+    run, = shell(home, out, ("pytest || python -m pytest", "zsh: command not found: pytest\n3 passed in 0.1s"))["tests"]
+    assert (run["passed"], run["said"]) == (True, "3 passed in 0.1s")
+
+
+def test_colours_do_not_hide_how_tests_ended(home, out):
+    run, = shell(home, out, ("pytest", "\x1b[31m\x1b[1m1 failed\x1b[0m, \x1b[32m2 passed\x1b[0m\x1b[31m in 0.1s\x1b[0m"))["tests"]
+    assert (run["passed"], run["said"]) == (False, "1 failed, 2 passed in 0.1s")
+
+
 # --- Commits ---
 
 def test_commits_and_pushes(home, out):
@@ -154,6 +275,45 @@ def test_commits_that_print_nothing(home, out, command, output, made):
     assert [(one["hash"], one["subject"]) for one in shell(home, out, (command, output))["commits"]] == made
 
 
+HASH = "3c854e62a8803b78cbf811b99232d217274883a3"
+
+
+@pytest.mark.parametrize("command, output, made", [
+    ("git commit -q -m 'Plant beans'; git log --stat -1",
+     f"commit {HASH}\nAuthor: Ann <ann@example.test>\nDate:   Fri Mar 14 09:00:00 2031\n\n    Plant beans\n\n bed | 2 +-",
+     [(HASH, "Plant beans")]),
+    ("git commit -qm Plant && git commit -qm Dig; git log -2",
+     f"commit {HASH}\nAuthor: Ann\n\n    Dig\n\ncommit {HASH[::-1]}\nAuthor: Ann\n\n    Plant", [(HASH[::-1], "Plant"), (HASH, "Dig")]),
+    ("git commit -qm 'Plant beans'; git log -1 --format='%h %an%n%B' --stat", "1a2b3c4 Ann\nPlant beans\n\n bed | 2 +-",
+     [("1a2b3c4", "Plant beans")]),
+    ("git commit -qm 'Plant beans' && git log -1 --format='%h %an <%ae>' && git push -q", "1a2b3c4 Ann <ann@example.test>",
+     [("1a2b3c4", "Plant beans")]),
+    ("git commit -qm 'Plant beans'; git rev-parse --short HEAD", "1a2b3c4", [("1a2b3c4", "Plant beans")]),
+    ("git rev-parse HEAD; git commit -qm 'Plant beans'", HASH, [(None, "Plant beans")]),
+    ("git rev-parse HEAD; git commit -qm 'Plant beans'; git log -1 --format=%s%n%h | tail -1", f"{HASH}\n1a2b3c4", [(None, "Plant beans")]),
+    ("git commit -qm 'Plant beans'; git log -1 --format=%h other", "1a2b3c4", [(None, "Plant beans")]),
+    ("git commit -qm 'Plant beans'; git log -1 --format=%h > last; cat beds", "1a2b3c4", [(None, "Plant beans")]),
+    ("git commit -qm 'Plant beans'; git log -3", "1a2b3c4 Dig\n" + "\n" * 20 + "Plant beans", [(None, "Plant beans")]),
+])
+def test_the_hash_of_a_quiet_commit_that_a_log_printed(home, out, command, output, made):
+    assert [(one["hash"], one["subject"]) for one in shell(home, out, (command, output))["commits"]] == made
+
+
+@pytest.mark.parametrize("command, output, made", [
+    ('../ship.sh "Plant beans" bed peas', "1a2b3c4 Plant beans\n 2 files changed, 10 insertions(+)", [("1a2b3c4", "Plant beans")]),
+    ('../ship.sh "Plant beans" bed; git log --oneline -2', "1a2b3c4 Plant beans\n1a2b3c4 (HEAD -> main) Plant beans\n0b1c2d3 Dig",
+     [("1a2b3c4", "Plant beans")]),
+    ("./release 2.0", "[main 1a2b3c4] Version 2.0\n 1 file changed", [("1a2b3c4", "Version 2.0")]),
+    ("git revert --no-edit HEAD", '[main 1a2b3c4] Revert "Dig"\n 1 file changed', [("1a2b3c4", 'Revert "Dig"')]),
+    ('./ship.sh "Plant beans"', "0b1c2d3 Dig", []),
+    ("./count.py 2 beds", "2612000292 2\n1a2b3c4 beds", []),
+    ('git log --grep "Plant beans" --oneline', "1a2b3c4 Plant beans", []),
+    ("cat log", "[main 1a2b3c4] Plant beans", []),
+])
+def test_commits_that_a_script_made(home, out, command, output, made):
+    assert [(one["hash"], one["subject"]) for one in shell(home, out, (command, output))["commits"]] == made
+
+
 def test_a_quiet_commit_in_a_call_that_ended_with_an_error(home, out):
     found = shell(
         home, out,
@@ -174,6 +334,14 @@ def test_a_quiet_commit_in_a_call_that_ended_with_an_error(home, out):
     ("git push 2>&1 | cat", "Everything up-to-date", []),
     ("git push -q origin peas; ls", " ! [rejected]   peas -> peas (fetch first)", []),
     ("git push -q --dry-run; git push -q origin --delete peas; echo 'x; git push -q'", "", []),
+    ("git push -q shed peas; git push shed peas:beans", "To shed\n * [new branch]      peas -> beans", ["peas", "beans"]),
+    ("git push -q shed peas; git push shed peas; git push shed peas:beans",
+     "Everything up-to-date\nTo shed\n * [new branch]      peas -> beans", ["peas", "beans"]),
+    ("gh repo create garden --source . --push 2>&1 | tail -2", " * [new branch]      HEAD -> main\nbranch 'main' set up", ["main"]),
+    ("gh repo create garden", " * [new branch]      HEAD -> main", []),
+    ("./send-it", "To example.test:garden.git\n   1a2b3c4..2b3c4d5  main -> main\n * [new tag]  v2 -> v2\nDone", ["main", "v2"]),
+    ("./fetch-it", "From example.test:garden\n   1a2b3c4..2b3c4d5  main -> origin/main", []),
+    ("git fetch; cat sent", "To example.test:garden.git\n   1a2b3c4..2b3c4d5  main -> main", []),
 ])
 def test_pushes_that_print_nothing(home, out, command, output, refs):
     assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs

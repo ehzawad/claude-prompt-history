@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Iterable
 from difflib import SequenceMatcher
 
-from . import noted, ran
+from . import noted, ran, tested
 from .bodies import dig, fields, string
 from .model import MAIN, Session, every_call
 from .ran import failed, output
@@ -29,6 +29,7 @@ def compute(session: Session) -> dict:
     turns = Counter(node["origin"] for node in main if node["t"] == "turn")
     calls = [call for step in steps for call in every_call(step)]
     state = session.state
+    shell = ran.in_shell(calls, session.details, {node["id"]: node for node in session.nodes if node["t"] == "notice"})
     return {
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
@@ -43,9 +44,9 @@ def compute(session: Session) -> dict:
         "recorded_cost_usd": state.cost.get("totalCostUSD"),
         "calls": len(calls), "failed_calls": sum(map(failed, calls)),
         "denied_calls": sum(bool(dig(call, "permission", "denial")) for call in calls), "tools": _tools(calls),
-        "files": _files(session, calls), "commits": ran.commits(calls),
-        "pushes": ran.pushes(calls, session.details), "pull_requests": _pull_requests(session, calls),
-        "tests": ran.tests(calls, session.details),
+        "files": _files(session, calls), "commits": ran.commits(shell),
+        "pushes": ran.pushes(shell), "pull_requests": _pull_requests(session, calls),
+        "tests": tested.tests(shell),
         "agents": {"count": len(session.agents), "in_workflows": sum(bool(one.workflow) for one in session.agents),
                    "outcomes": dict(Counter(one.outcome for one in session.agents).most_common())},
         "workflows": {"count": len(session.workflows),

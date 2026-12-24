@@ -54,10 +54,11 @@ def talk(home, *words):
 def test_nothing_new_writes_nothing(home, out):
     sessions.everything(home)
     first = capture(home, out)
-    stat = (out / paths.RECORD_NAME).stat()
+    before = (out / paths.RECORD_NAME).stat()
     again = capture(home, out)
     assert (again.status, again.capture) == ("unchanged", first.capture)
-    assert (out / paths.RECORD_NAME).stat() == stat
+    after = (out / paths.RECORD_NAME).stat()  # without the time it was read
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (before.st_ino, before.st_mtime_ns, before.st_size)
     assert capture(home, out, force=True).capture == 2
 
 

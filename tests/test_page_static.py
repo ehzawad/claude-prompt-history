@@ -263,6 +263,20 @@ def test_facts_say_what_is_not_known(home, out):
     assert all(said in text for said in ("not printed", "not known", "branch not printed", "#7 (merged)"))
 
 
+def test_facts_say_which_test_runs_commits_and_pushes_are_listed(home, out):
+    main = home.session().main
+    main.prompt("Try")
+    for command, said in (("pytest -q", "1 passed in 0.1s"), ("./grow all", "2 passed in 0.1s"), ("./grow none", "nothing to grow"),
+                          ("./ship 'Plant beans'", "1a2b3c4 Plant beans"), ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main")):
+        made, = main.reply(call("Bash", command=command))
+        main.result(made, said)
+    text = Static(render(derive(home, out), out)).text
+    assert ("Here are the commands that name a test program, and 1 that did not but printed the closing line of one. "
+            "Tests that a script ran without printing such a line are not here.") in text
+    assert "A commit that a script made is here only when its hash and subject were printed." in text
+    assert "A push that a script made is here only when git’s own lines about it were printed." in text
+
+
 def test_text_from_the_session_never_becomes_markup(home, out):
     session = home.session()
     main = session.main

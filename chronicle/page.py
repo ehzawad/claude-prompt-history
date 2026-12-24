@@ -487,19 +487,25 @@ def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
         f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else ""),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
         _links(one["calls"])) for one in files]) + (
-            f'<p class="quiet">Files may be missing here: Claude Code could not tell what {_many(unknown, "command")} '
-            'changed.</p>\n' if unknown else "")
+            _quiet(f"Files may be missing here: Claude Code could not tell what {_many(unknown, 'command')} changed.")
+            if unknown else "")
     yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "Call"), [(
         f'<code>{_text(one["hash"] or "not printed")}</code>', _text(one["subject"] or "not known"),
-        _links([one["call"]])) for one in facts["commits"]])
+        _links([one["call"]])) for one in facts["commits"]]) + _quiet(
+            "A commit that a script made is here only when its hash and subject were printed.")
     yield "Pushes", len(facts["pushes"]), _table(("To", "Call"), [
-        (_text(one["ref"]), _links([one["call"]])) for one in facts["pushes"]])
+        (_text(one["ref"]), _links([one["call"]])) for one in facts["pushes"]]) + _quiet(
+            "A push that a script made is here only when git’s own lines about it were printed.")
     yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "Calls"), [
         (_link(one["url"]) + (f" ({_text(one['action'])})" if one["action"] else ""), _text(one["repository"]),
          _links(one["calls"])) for one in facts["pull_requests"]])
+    scripts = sum(not one["named"] for one in facts["tests"])
     passed = {True: "passed", False: '<span class="bad">failed</span>', None: "result not known"}
     yield "Test runs", len(facts["tests"]), _table(("Result", "Last line", "Call"), [
-        (passed[one["passed"]], _text(one["said"]), _links([one["call"]])) for one in facts["tests"]])
+        (passed[one["passed"]], _text(one["said"]), _links([one["call"]])) for one in facts["tests"]]) + _quiet(
+            "Here are the commands that name a test program"
+            + (f", and {scripts:,} that did not but printed the closing line of one" if scripts else "")
+            + ". Tests that a script ran without printing such a line are not here.")
     yield "Tools", len(facts["tools"]), _table(("Tool", "Calls", "Failed or denied"), [
         (_text(one["tool"]), _number(one["calls"]), _number(one["failed"]) if one["failed"] else "")
         for one in facts["tools"]])
@@ -611,6 +617,10 @@ def _table(names: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
     head = "".join(f'<th scope="col">{name}</th>' for name in names)
     return f"<table><thead><tr>{head}</tr></thead>\n<tbody>" + "".join(
         "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>\n" for row in rows) + "</tbody></table>\n"
+
+
+def _quiet(text: str) -> str:
+    return f'<p class="quiet">{_text(text)}</p>\n'
 
 
 def _details(name: str, count: int, content: str) -> str:

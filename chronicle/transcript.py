@@ -20,7 +20,7 @@ from .texts import Search, Texts
 _SAVED = re.compile(r"saved to:? *\S*?tool-results/([^\s\]\"'<>]+)")
 _SAID_SAVED = ("<persisted-output>", "Error: result (")
 # What the end of a result says about a command that goes on. In agents of a workflow nothing else does.
-_IN_BACKGROUND = re.compile(r"^Command [^\n]{0,200}?\bbackground(?:ed)?\b[^\n]{0,30}?\bID: (\w+)", re.M)
+IN_BACKGROUND = re.compile(r"^Command [^\n]{0,200}?\bbackground(?:ed)?\b[^\n]{0,30}?\bID: (\w+)", re.M)
 _MONITOR = re.compile(r"^Monitor started \(task (\w+)", re.M)
 _NESTED = ("repl_", "toolu_cc_")  # calls that code in a REPL call made
 _BY_CLIENT = "<synthetic>"  # the model of replies that Claude Code wrote itself
@@ -480,7 +480,7 @@ class Transcript:
         command, watches = dig(call.block["input"], "command"), call.block["tool"] == "Monitor"
         task = details.get("taskId" if watches else "backgroundTaskId")
         if not details and command:
-            told = [*_IN_BACKGROUND.findall(text[-2000:])[-1:], *_MONITOR.findall(text[-2000:])[-1:]]
+            told = [*IN_BACKGROUND.findall(text[-2000:])[-1:], *_MONITOR.findall(text[-2000:])[-1:]]
             task = next(iter(told), None)
         source = self.shared.saved.get(f"tool-results/{match[1].rstrip('.')}") if match else None
         if source is None and task:
