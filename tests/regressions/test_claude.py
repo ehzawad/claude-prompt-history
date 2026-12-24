@@ -240,8 +240,7 @@ def test_a_word_in_a_session_does_not_make_claude_think_harder_about_the_summary
     session.main.reply("Along the fence.")
     summary.write(*capture())
     sent, = fake.calls
-    assert "Along the fence." in sent["prompt"]
-    assert sent["env"].get("CLAUDE_CODE_DISABLE_ULTRATHINK") == "1" or "ultrathink" not in sent["prompt"].lower()
+    assert "ultrathink about" in sent["prompt"] and sent["env"]["CLAUDE_CODE_DISABLE_ULTRATHINK"] == "1"
 
 
 # --- Starting and stopping ---

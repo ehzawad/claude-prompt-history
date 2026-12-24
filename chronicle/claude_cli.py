@@ -162,6 +162,7 @@ def environment(api_key_billing: bool) -> dict[str, str]:
         "PATH": _search_path(),
         "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
+        "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",   # a word that a transcript may hold
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
         "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
         "CLAUDE_CODE_STARTUP_FAILURE_RESULTS": "1",
