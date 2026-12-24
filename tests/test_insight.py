@@ -269,7 +269,7 @@ def test_a_stored_answer_keeps_the_day_it_was_given(garden, fake, monkeypatch):
     assert today in page().text
     monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
     monkeypatch.setattr(insight, "date", type("Later", (date,), {"today": classmethod(lambda cls: date.today() + timedelta(days=40))}))
-    assert today in page().text and len(fake.calls) == 1
+    assert f"on {today} from the figures" in page().text and len(fake.calls) == 1
 
 
 def test_only_useless_observations(garden, fake):
