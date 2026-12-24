@@ -83,7 +83,7 @@ class Nodes(Beside):
         """Copies in a fork share their uuid with the parent, so only a row's first home fixes its id."""
         if row.branch not in ("live", "rewound") or not full:
             return
-        rest = name.removeprefix(prefix)
+        rest = name.removeprefix(prefix).split("-in-")[0]  # so ends the second of two parts of a reply
         part_of_it = full.startswith(rest) if start else full.endswith(rest)
         if not name.startswith(prefix) or len(rest) < 4 or not part_of_it:
             self.fault("unstable-id", name)
@@ -107,13 +107,13 @@ class Nodes(Beside):
             return
         source, position = answers[0]
         message = source.rows[position].message
-        parts = self.steps.get((source.name, message)) or [position]
+        parts = self.parts_of(source, position)
         calls = {call for p in parts for call in source.rows[p].ids}
         request_id = next((source.rows[p].request for p in parts if source.rows[p].request), None)
         for s, p in rows:
             row = s.rows[p] if s.rows else None
             same = s is source and row is not None and (
-                row.want == "step" and row.message == message or row.want == "request" and row.text == request_id
+                p in parts or row.message == message and row.first != p or row.want == "request" and row.text == request_id
                 or row.want in ("started", "result", "answer") and set(row.ids) & calls
                 or row.inside in calls)
             if not same:

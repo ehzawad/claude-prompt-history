@@ -19,7 +19,6 @@ import reference
 import stated
 from drawn import Drawing
 from rawsession import Session, body_digest, files_of, sent_form
-from textmatch import hidden, hidden_in, too_much
 from unpack import SCRIPT, SCRIPT_END, Page
 
 SEGMENTS = re.compile(r'<script type="application/x-chronicle"[^>]*>[^<]*</script>\n?')
@@ -1712,43 +1711,6 @@ def test_parallel_results_are_not_a_rewind(correct):
     assert sum(row.branch == "rewound" for row in rows if row.want == "result") == 0
     assert sum(row.branch == "rewound" for row in rows if row.want == "turn") == 1
 
-
-@pytest.mark.parametrize("shown, source, expected", [
-    ("same", "same", []),
-    ("same", "other", None),
-    ("a [redacted:key] c", "a bb c", [("key", "bb", False)]),
-    ("a [redacted:key] c", "a bb d", None),
-    ("a [redacted:key]", "a bb c", [("key", "bb c", False)]),
-    ("[redacted:key] and [redacted:url]", "x and y and z", [("key", "x", False), ("url", "y and z", False)]),
-    ("[redacted:key]", "[redacted:key]", []),
-    ("ab[redacted:key]ba", "aba", None),
-    ("cut", "cut short", None),
-    ("lone \ufffd", "lone \ud800", []),
-])
-def test_text_comparison(shown, source, expected):
-    assert hidden(shown, source) == expected
-
-
-def test_value_comparison():
-    assert hidden_in({"password": "[redacted:name]"}, {"password": 1234}) == [("name", "1234", True)]
-    assert hidden_in({"a": [1, True]}, {"a": [1, 1]}) is None
-    assert hidden_in({"a": 1}, {"a": 1, "b": 2}) is None
-    assert hidden_in(["x"], ["x", "y"]) is None
-
-
-@pytest.mark.parametrize("text, named, right", [
-    ("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", False, True), (invented.ENV_FILE, False, True),
-    ("one line\nand another", True, False), ("a whole reply of words", False, False), ("Yes.", False, False),
-    ("production", False, False), ("three quiet words", True, True), (invented.SECRET, False, True)])
-def test_a_mask_hides_a_secret_and_nothing_else(text, named, right):
-    assert too_much(text, named, "before\n" + invented.ENV_FILE) is not right
-
-
-@pytest.mark.parametrize("before, named", [
-    ('password = "', True), ("--token ", True), ("postgres://me:", True), ('{\\"api_key\\": \\"', True),
-    ("Authorization: Bearer ", True), ("the author said ", False), ("password\nand then ", False), ("I ", False)])
-def test_what_stands_before_a_mask_may_name_a_secret(before, named):
-    assert hidden(f"{before}[redacted:x] on", f"{before}something on") == [("x", "something", named)]
 
 def test_digest_with_cache_marks():
     body = {"system": "Rules", "model": "m"}

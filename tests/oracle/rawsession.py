@@ -364,7 +364,7 @@ def collect(row: dict, source: Source, position: int) -> None:
             text = plain(block.get("content"))
             worked.answered(position, block, row, text)
             if f"sensitive:{block.get('tool_use_id')}" in source.outputs:
-                source.secrets.append(text)
+                source.secrets += [text, *leaves(row.get("toolUseResult"))]
 
 
 class Prompts:
@@ -530,17 +530,13 @@ def mark_rewound(rows: list[Row]) -> None:
         earlier = bisect.bisect_left(places, position)
         return places[earlier - 1] if earlier else None
 
-    def way_to(position: int | None) -> list[int]:
-        way = []
-        while position is not None:
-            way.append(position)
-            position = above(position)
-        return way
-
     linked = [position for position, row in enumerate(rows) if row.uuid]
     if not linked:
         return
-    path = set(way_to(tip_of(rows, linked, above, way_to)))
+    path, position = set(), tip_of(rows, linked, above)
+    while position is not None:
+        path.add(position)
+        position = above(position)
     on_path = {rows[position].uuid for position in path}
     live_children: dict[int | None, list[int]] = defaultdict(list)
     for position in path:
@@ -559,8 +555,8 @@ def mark_rewound(rows: list[Row]) -> None:
             gone.add(position)
         elif parent is None or rows[parent].uuid in on_path:
             replaced_by = [child for child in live_children[parent] if child > position]
-            if replaced_by and (any(rows[p].want == "turn" for p in (position, *replaced_by))
-                                or parent is not None and position in with_reply):
+            if is_prompt(rows[position]) or parent is not None and position in with_reply or \
+                    replaced_by and any(rows[p].want == "turn" for p in (position, *replaced_by)):
                 gone.add(position)
     for position in gone:
         if rows[position].branch == "live":
@@ -575,24 +571,17 @@ def is_reply(row: Row) -> bool:
     return row.message is not None and not row.may_be_notice
 
 
-def tip_of(rows: list[Row], linked: list[int], above, way_to) -> int:
-    """Where the conversation stands: the last row after the last reply to the last prompt.
+def tip_of(rows: list[Row], linked: list[int], above) -> int:
+    """Where the conversation stands: the last row that follows from the last prompt or reply.
 
     A row that Claude Code writes late may point to an earlier place, but only a prompt or a reply leaves a branch.
-    Which prompt is the last one says the last-prompt row by the row it was written for, and without one the order of
-    the file.
+    A last-prompt row that was written after them names the row at which the conversation goes on.
     """
-    prompt = next((position for position in reversed(linked) if is_prompt(rows[position])), None)
-    noted = next((position for position in range(len(rows) - 1, prompt or 0, -1) if rows[position].type == "last-prompt"
-                  and rows[position].text), None)
-    if noted is not None:
-        leaf = next((position for position in linked if rows[position].uuid == rows[noted].text), None)
-        prompt = next((position for position in way_to(leaf) if is_prompt(rows[position])), prompt)
-    if prompt is None:
-        return linked[-1]
-    after = below(prompt, linked, above)
-    reply = next((position for position in reversed(after) if is_reply(rows[position])), prompt)
-    return below(reply, after, above)[-1]
+    places = {rows[position].uuid: position for position in linked}
+    start = next((position if row.uuid else places[row.text] for position, row in reversed(list(enumerate(rows)))
+                  if is_prompt(row) or is_reply(row) or row.type == "last-prompt" and row.text in places), linked[-1])
+    after = below(start, linked, above)
+    return below(next((position for position in reversed(after) if is_reply(rows[position])), start), after, above)[-1]
 
 
 def below(top: int, linked: list[int], above) -> list[int]:
@@ -693,7 +682,7 @@ class Session:
         self.runs = {s.run for s in self.sources.values() if s.run}
         self.delivered = Counter(row.text for s in self.transcripts for position, row in enumerate(s.rows)
                                  if row.want == "turn" and row.first == position and row.branch != "inherited")
-        self.secrets = "\n".join(text for s in self.sources.values() for text in s.secrets)
+        self.secrets = {text for s in self.sources.values() for text in s.secrets}
 
     def mark_inherited(self) -> None:
         """A fork starts with a copy of its parent's rows, then writes the reply that launched it once more."""

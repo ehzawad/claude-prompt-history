@@ -76,10 +76,11 @@ class Drawing:
                                 f"{self.prompt(node, said) if own else self.told(node)}")
                 waiting, above = [] if own else [place], node
             elif is_reply(node):
+                about = "details" if node["request"]["status"] == "not recorded" else "prompt and tokens"
                 texts = "".join(f"<p>{html.escape(block['text'])}</p>" for block in node["blocks"] if block["t"] == "text")
                 articles.append(f'{self.closed("main", waiting, above, node)}<div id="{html.escape(node["id"])}"><h4>Claude '
                                 f'{stamp(node["at"])}</h4>{texts}<div class="about" data-thread="main" data-from="{place}" '
-                                f'data-to="{place}"><span>prompt and tokens</span></div></div>')
+                                f'data-to="{place}"><span>{about}</span></div></div>')
                 waiting, above = [], node
             else:
                 waiting.append(place)

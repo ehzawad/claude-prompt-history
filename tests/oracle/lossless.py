@@ -48,7 +48,7 @@ class Lossless(Placing):
             if spans is None:
                 self.fault("record-row-changed", (source, number))
             for span in spans or []:
-                self.judge_mask(*span, source.name)
+                self.judge_mask(span, source.name)
 
     def check_source(self, item: dict, source: Source) -> None:
         """What the record says of a file: its size, its rows, and which of them cannot be read."""

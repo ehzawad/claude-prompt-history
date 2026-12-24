@@ -209,7 +209,9 @@ class Outline(Silent):
         self.opened.append((thread, first, last))
         words = [part.words() for part in bar.all() if part.words()]
         if "about" in bar.attrs.get("class", "").split():
-            right = first == last == self.place.get(owner) and words == ["prompt and tokens"]
+            status = (self.outlined.get(owner, {}).get("request") or {}).get("status")
+            right = first == last == self.place.get(owner) and \
+                words == ["details" if status == "not recorded" else "prompt and tokens"]
         elif thread in ASIDE:
             label, unit = ASIDE[thread]
             right = owner == "more" and words == [label, amount(len(held), unit)]

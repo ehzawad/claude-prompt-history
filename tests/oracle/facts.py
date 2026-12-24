@@ -20,6 +20,7 @@ INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_toke
 MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
+           "requests": "requests not recorded",
            "unlisted": "commands whose changes to files are not known"}
 
 
@@ -55,16 +56,16 @@ class Facts(Reported):
                     self.prompts += bool(row.origins & OWN_WORDS) and not row.may_be_notice
                 elif row.want == "step" and row.inside and row.branch == "live":
                     self.live_calls += [(source, call) for call in row.ids]
-                elif row.want == "step" and not row.inside and self.steps[source.name, row.message][0] == position:
-                    self.count_step(source, row.message, counted)
+                elif row.want == "step" and not row.inside and self.parts_of(source, position)[0] == position:
+                    self.count_step(source, self.parts_of(source, position), counted)
                 elif row.want == "request" and row.branch == "live" and not source.requests[row.text].answered:
                     self.live_steps += 1
                     model = (self.session.row(source, position).get("params") or {}).get("model")
                     for name in (str(model), "All agents") if source.agent else (str(model),):
                         self.usage[name]["steps"] += 1
 
-    def count_step(self, source: Source, message: str, counted: set[str]) -> None:
-        places = self.steps[source.name, message]
+    def count_step(self, source: Source, places: list[int], counted: set[str]) -> None:
+        message = source.rows[places[0]].message
         answer = self.session.row(source, places[-1])["message"]
         if source.rows[places[0]].may_be_notice:
             return
@@ -157,6 +158,7 @@ class Facts(Reported):
         self.figure("Not there", {MISSING["saved"]: self.lost_outputs, MISSING["queued"]: self.queued_lost,
                                   MISSING["calls"]: sum((source.name, call) not in self.results
                                                         for source, call in self.live_calls),
+                                  MISSING["requests"]: self.sent_status["not recorded"],
                                   MISSING["unlisted"]: sum(call in source.worked.unlisted
                                                            for source, call in self.live_calls),
                                   MISSING["unreadable"]: sum(
