@@ -328,7 +328,13 @@ def after_the_limit() -> str:
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
-    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + (" --failed" if wanted.failed else "")
+    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") \
+        + (" --failed" if wanted.failed else "") + (" --force" if wanted.force else "")
+    later = f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes " \
+            f"{'it' if choice.later == 1 else 'them'} too, one Claude call each"
+    if wanted.force:  # which begins with the newest every time
+        later = f"whose summary was not written again, to stay within the limit of {wanted.limit}. `{command} --all` writes all " \
+                f"{len(choice.now) + choice.later:,} again, one Claude call each"
     busy, who = (choice.busy[0][:8], "it") if len(choice.busy) == 1 else ("ID", "they")
     for count, why in (
             (len(choice.busy), f"written to in the last 5 minutes, because {who} may still go on. `chronicle process --session {busy}` "
@@ -336,8 +342,7 @@ def _say_skipped(choice: Choice, wanted: Wanted) -> None:
             (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
             (choice.empty, "in which nothing was asked or done"),
             (choice.left_out, "that the setting skip_projects keeps from Claude"),
-            (choice.later, f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes "
-                           f"{'it' if choice.later == 1 else 'them'} too, one Claude call each")):
+            (choice.later, later)):
         if count:
             say(wrap(f"Skipped {many(count, 'session')} {why}."))
 

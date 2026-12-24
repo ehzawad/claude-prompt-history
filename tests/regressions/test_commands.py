@@ -137,3 +137,12 @@ def test_failed_means_what_the_list_calls_failed(shell):
     shell.session("/work/roof", "Work on the roof")
     assert "Wrote 2 summaries with 2 Claude calls." in shell("process", "--failed").out
     assert sorted(row.split()[5] for row in rows(shell("list"))) == ["no", "yes", "yes"]
+
+
+def test_what_force_left_as_it_was_is_not_called_missing(shell):
+    three(shell)
+    shell("process")
+    done = said(shell("process", "--force", "--limit", 1))
+    assert "Wrote 1 summary with 1 Claude call. Skipped 2 sessions whose summary was not written again, to stay within the limit of 1. " \
+           "`chronicle process --force --all` writes all 3 again, one Claude call each." in done
+    assert "Wrote 3 summaries with 3 Claude calls." in shell("process", "--force", "--all").out
