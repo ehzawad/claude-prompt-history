@@ -21,7 +21,7 @@ _WHITE = re.compile(
 
 # By its first character, what every text has that is written in another way than it is meant.
 _MARKS = {"\x1b": ("\x1b",), "\\": ("\\/", "\\u", "\\x1", "\\033", "\\e[", "\\&", "\\?", "\\="),
-          "&": ("&quot;", "&amp;", "&lt;", "&#"), "%": ("%26", "%3", "%25"), "^": ("^[[",)}
+          "&": ("&quot;", "&amp;", "&lt;", "&gt;", "&apos;", "&#"), "%": ("%26", "%3", "%25"), "^": ("^[[",)}
 _HTML = {"amp": "&", "quot": '"', "lt": "<", "gt": ">", "apos": "'", "#39": "'", "#x27": "'", "#34": '"'}
 _STYLE = r"\[[\d;?]{0,20}[A-Za-z]"
 _ESCAPED = re.compile(

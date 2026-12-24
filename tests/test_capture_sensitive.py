@@ -223,6 +223,15 @@ def test_elsewhere_a_word_from_a_sensitive_file_stays_and_a_secret_is_masked(mai
     assert f"Use {MASK} in the north, not tulip" in [row["message"]["content"] for row in rows if row["type"] == "user"]
 
 
+@pytest.mark.parametrize("mark, written", [(">", "&gt;"), ("<", "&lt;"), ("&", "&amp;"), ("'", "&apos;"), ('"', "&quot;"), ("'", "&#39;")])
+def test_a_secret_is_masked_where_html_writes_it_in_another_way(main, stored, mark, written):
+    secret, told = f"q8Zt4{mark}Lw9Xv2K", f"q8Zt4{written}Lw9Xv2K"
+    main.result(main.reply(call("Read", file_path="/app/.env"))[0], f"SIGNING={secret}")
+    main.notification("b1", result=f"It is {told}.")
+    rows = str(stored(told, "Lw9Xv2K"))
+    assert f"It is {MASK}." in rows
+
+
 def test_an_edit_of_a_sensitive_file_with_the_names_of_fields_changes_no_row(main, stored):
     main.prompt("Keep the text")
     made, = main.reply(call("Edit", file_path=".env", old_string="message", new_string="uuid"))
