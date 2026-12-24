@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, gate, legacy, library, paths
+from . import db, deletions, gate, legacy, library, locks, paths
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .digest import REQUESTS
@@ -85,29 +85,61 @@ class Story:
 
 def write(project: str) -> Written:
     """Write the story of one project, named as under `sessions/`. A story by Claude is only replaced by a new one."""
-    sessions = _sessions(project)
-    if not sessions:
-        return Written(None, message=f"no session of {project} with anything in it is stored")
     path = paths.story_file(project)
-    noted = [session for session in sessions if session.notes]
-    story, reply = _tell(noted) if noted else (None, None)
-    outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
-    said = [f"Claude did not write the text: {reply.message}"] if reply and not story else []
-    if not story and _keep(path):
-        return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
-    message = ". ".join((*said, *_missing(project, sessions)))
-    paths.make_dir(path.parent)
-    paths.write_atomic(path, _render(project, sessions, story, message))
-    return Written(path, outcome, message, hint)
+
+    def material() -> list[Session]:
+        return _sessions(project)
+
+    def tell(sessions: list[Session], gone: Callable[[], bool]) -> tuple[Story | None, gate.Reply | None]:
+        noted = [session for session in sessions if session.notes]
+        return _tell(noted, gone) if noted else (None, None)
+
+    def put(sessions: list[Session], story: Story | None, reply: gate.Reply | None) -> Written:
+        if not sessions:
+            return Written(None, message=f"no session of {project} with anything in it is stored")
+        outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
+        said = [f"Claude did not write the text: {reply.message}"] if reply and not story else []
+        if not story and _keep(path):
+            return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
+        message = ". ".join((*said, *_missing(project, sessions)))
+        paths.make_dir(path.parent)
+        paths.write_atomic(path, _render(project, sessions, story, message))
+        return Written(path, outcome, message, hint)
+
+    return written_of_what_is_there(material, tell, put)
 
 
-def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Read | None]) -> tuple[Read | None, gate.Reply]:
+def written_of_what_is_there[Told](
+        material: Callable[[], list], tell: Callable[[list, Callable[[], bool]], tuple[Told | None, gate.Reply | None]],
+        put: Callable[[list, Told | None, gate.Reply | None], Written]) -> Written:
+    """Read the sessions, let Claude tell of them, and write the file.
+
+    When the user deletes one of them meanwhile, nothing of the telling is used, and the file is written from the others.
+    """
+    deleted = deletions.known()
+    sessions = material()
+
+    def gone() -> bool:
+        return deletions.any_since(deleted, (session.id for session in sessions))
+
+    told, reply = tell(sessions, gone) if sessions else (None, None)
+    while True:
+        with locks.work_lock():  # which a deletion holds
+            if not gone():
+                return put(sessions, told, reply)
+        deleted, told = deletions.known(), None
+        reply = gate.Reply(Outcome.TRANSIENT, message="a session was deleted meanwhile. The same command asks again")
+        sessions = material()
+
+
+def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Read | None],
+              gone: Callable[[], bool]) -> tuple[Read | None, gate.Reply]:
     """What `read` makes of Claude's answer: None or empty when it cannot be used, which is worth one more call.
 
     That call is `fresh`, because the gate would give the same useless answer again and again.
     """
     for fresh in (False, True):
-        reply = gate.ask(prompt, schema, purpose=purpose, fresh=fresh)
+        reply = gate.ask(prompt, schema, purpose=purpose, fresh=fresh, gone=gone)
         if reply.outcome is not Outcome.OK:
             return None, reply
         if useful := read(reply.answer):
@@ -262,7 +294,7 @@ _OUTLINE_GIVEN = """Below, between the <chapters> tags, is the story so far, one
 first. Between the <open_items> tags is what each session left open when it ended, newest first."""
 
 
-def _tell(sessions: list[Session]) -> tuple[Story | None, gate.Reply]:
+def _tell(sessions: list[Session], gone: Callable[[], bool]) -> tuple[Story | None, gate.Reply]:
     """The story of sessions that have notes, or None with the reply that stopped it.
 
     A long history is told in parts, each a stretch of time. The gate keeps the answers, so next time only the
@@ -271,17 +303,17 @@ def _tell(sessions: list[Session]) -> tuple[Story | None, gate.Reply]:
     parts = _parts(sessions)
     if len(parts) == 1:
         prompt = _prompt(_NOTES_GIVEN, _ASK_CHAPTERS + _ASK_WHOLE, sessions=map(_told, sessions))
-        story, reply = ask(prompt, _object(**_CHAPTERS, **_WHOLE), "story", lambda answer: _story(answer, sessions))
+        story, reply = ask(prompt, _object(**_CHAPTERS, **_WHOLE), "story", lambda answer: _story(answer, sessions), gone)
     else:
         chapters = []
         for part in parts:
             prompt = _prompt(f"{_NOTES_GIVEN} They are one stretch of a longer history.", _ASK_CHAPTERS, sessions=map(_told, part))
-            told, reply = ask(prompt, _object(**_CHAPTERS), "story", lambda answer: _read_chapters(answer, part))
+            told, reply = ask(prompt, _object(**_CHAPTERS), "story", lambda answer: _read_chapters(answer, part), gone)
             if not told:
                 return None, reply
             chapters += told
         prompt = _prompt(_OUTLINE_GIVEN, _ASK_WHOLE, chapters=_outline(chapters), open_items=_left_open(sessions))
-        story, reply = ask(prompt, _object(**_WHOLE), "story", lambda answer: _story(answer, sessions, chapters))
+        story, reply = ask(prompt, _object(**_WHOLE), "story", lambda answer: _story(answer, sessions, chapters), gone)
     if story:
         story.model = reply.model
     return story, reply

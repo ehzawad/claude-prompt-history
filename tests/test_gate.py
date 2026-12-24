@@ -129,12 +129,13 @@ def test_what_could_not_be_written_down_at_once_is_written_later(fake, full_disk
     assert [row["outcome"] for row in rows()] == ["ok", "limit"] and "limit" in pauses()
 
 
-def test_the_answer_about_a_session_that_is_deleted_during_the_call_is_not_kept(fake, full_disk):
-    ask()
+@pytest.mark.parametrize("full", [False, True], ids=["at once", "later"])
+def test_the_answer_about_a_session_that_is_deleted_during_the_call_is_not_kept(fake, full_disk, full):
+    full_disk["full"] = full
+    reply = ask(gone=lambda: bool(fake.calls))
     full_disk["full"] = False
-    paths.make_dir(paths.deleted_dir())
-    paths.deleted_marker(SESSION).touch()
-    ask("Another.", session_id=None)
+    ask("Another.")
+    assert (reply.outcome, reply.answer, reply.calls) == (Outcome.CANCELLED, None, 1) and "deleted" in reply.message
     assert [row["answer"] is None for row in rows()] == [True, False]
 
 
@@ -560,12 +561,10 @@ def test_a_question_about_what_was_deleted_meanwhile_is_not_asked_again(fake, mo
     assert ask(session_id=session_id).called, "after it was restored"
 
 
-def test_nothing_about_a_deleted_session_is_asked(fake):
-    paths.make_dir(paths.deleted_dir())
-    paths.deleted_marker(SESSION).touch()
+def test_what_is_gone_is_not_asked(fake):
     for automatic in (True, False):
-        reply = ask(automatic=automatic)
-        assert (reply.outcome, reply.called) == (Outcome.CANCELLED, False) and "deleted" in reply.message
+        reply = ask(automatic=automatic, gone=lambda: True)
+        assert (reply.outcome, reply.calls) == (Outcome.CANCELLED, 0)
     assert fake.calls == []
 
 

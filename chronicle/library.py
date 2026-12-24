@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, claude_cli, db, gate, locks, model, page, paths, pipeline, record, settings, sources, summary
+from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, record, settings, sources, summary
 from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
@@ -515,8 +515,7 @@ def remove(ids: Iterable[str]) -> dict[str, str]:
     for session_id in ids:
         with _working():
             try:
-                paths.make_dir(paths.deleted_dir())
-                paths.write_atomic(paths.deleted_marker(session_id), b"")
+                deletions.mark(session_id)
                 _erase(session_id)
             except OSError as error:
                 problems[session_id] = said(error)
@@ -544,8 +543,7 @@ def restore(text: str) -> db.Stored:
         raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
     with _working():
         _erase(session_id)  # what a removal that was cut short left would pass for a whole session
-        paths.deleted_marker(session_id).unlink(missing_ok=True)
-        paths.sync_dir(paths.deleted_dir())
+        deletions.undo(session_id)
     results = scan(only=session_id).results
     stored = index(db.get_session, session_id)
     if not stored:

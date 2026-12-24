@@ -1,11 +1,10 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
 import json
 import re
-import shutil
 
 import pytest
 
-from chronicle import claude_cli, db, digest, facts, gate, locks, model, paths, pipeline, record, sources, summary
+from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -290,9 +289,7 @@ def test_a_session_deleted_meanwhile_stays_deleted(home, capture, monkeypatch):
 
     def deleted_while_asking(*args, **options):
         reply = ask(*args, **options)
-        with locks.work_lock():
-            paths.make_dir(paths.deleted_dir())
-            shutil.move(directory, paths.deleted_marker(directory.name))
+        assert library.remove([directory.name]) == {}
         return reply
 
     monkeypatch.setattr(gate, "ask", deleted_while_asking)

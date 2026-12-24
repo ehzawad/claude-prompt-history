@@ -14,10 +14,10 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 
-from . import db, locks, paths, settings
+from . import db, locks, settings
 from .claude_cli import CHANGE_SETUP, TIME_LIMIT, Outcome, Result, call_claude, stopping
 
 DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
@@ -66,7 +66,8 @@ class Status:
 
 
 def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = None, automatic: bool = False,
-        fresh: bool = False, time_limit: float = TIME_LIMIT) -> Reply:
+        fresh: bool = False, gone: Callable[[], bool] = lambda: False,
+        time_limit: float = TIME_LIMIT) -> Reply:
     """Claude's answer to `prompt`, matching `schema`, using the model and effort from the settings.
 
     `automatic` marks a call nobody asked for just now: it obeys the daily cap
@@ -77,9 +78,13 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
     `called` is False and `not_before` is set, nothing failed: it is too early.
     Calls that are not automatic may come from several threads. During a usage
     limit the first of them is made all the same, as the user may have bought more.
+
+    Much can happen while Claude works. `gone` says whether the user deleted what the prompt tells: then it is not sent
+    and no answer to it is kept. It is asked before
+    each call, and the outcome then is cancelled.
     """
     global _tried
-    options = {"purpose": purpose, "session_id": session_id, "automatic": automatic, "fresh": fresh,
+    options = {"purpose": purpose, "session_id": session_id, "automatic": automatic, "fresh": fresh, "gone": gone,
                "time_limit": time_limit}
     reply = _ask(prompt, schema, **options)
     if automatic or reply.called or reply.outcome is not Outcome.LIMIT:
@@ -92,7 +97,7 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
 
 
 def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, automatic: bool, fresh: bool,
-         time_limit: float, trial: bool = False) -> Reply:
+         gone: Callable[[], bool], time_limit: float, trial: bool = False) -> Reply:
     global _tried
     config = settings.load()
     question = {
@@ -102,7 +107,7 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
     while True:
         for late in list(_unwritten.values()):
             _finish(*late)
-        if _is_deleted(session_id):
+        if gone():
             taken = _no_call(Outcome.CANCELLED, _GONE)
         else:
             taken = _reserve(question, time_limit, config, oldest, awaited, repeat=reply is not None, trial=trial)
@@ -121,7 +126,9 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
                                  api_key_billing=config["api_key_billing"], time_limit=time_limit)
             _tried = _tried or result.outcome is Outcome.LIMIT
         finally:
-            _finish(taken, config, result, trial)
+            _finish(taken, config, result, gone, trial)
+        if result.answer and gone():
+            result = replace(result, outcome=Outcome.CANCELLED, answer=None, message=_GONE)
         calls += result.called
         ended, reply = reply is not None or not result.bad_answer, Reply(**vars(result) | {"called": calls > 0}, calls=calls)
         if ended:
@@ -254,23 +261,20 @@ def _no_call(outcome: Outcome, message: str, hint: str = "", not_before: float |
     return Reply(outcome, message=message, hint=hint, not_before=not_before, spent=False, called=False)
 
 
-def _is_deleted(session_id: str | None) -> bool:
-    return session_id is not None and paths.deleted_marker(session_id).exists()
-
-
 def _today() -> str:
     return datetime.date.today().isoformat()
 
 
 # --- After the call ---
 
-def _finish(row: dict, config: dict, result: Result, trial: bool) -> None:
+def _finish(row: dict, config: dict, result: Result, gone: Callable[[], bool], trial: bool) -> None:
     """Write the result down, and the pause it calls for. What fails now is done before the next call."""
     now = time.time()
     try:
         with db.connect() as conn, db.writing(conn):
             if result.called:
-                kept = not _is_deleted(row["session_id"])
+                # Looked at in here, because whoever deletes marks the session first and then clears the answers.
+                kept = not gone()
                 _write(conn, row | {
                     "ended_at": now, "outcome": result.outcome, "spent": result.spent, "message": result.message if kept else "",
                     "answer": json.dumps(result.answer) if result.answer and kept else None, "model": result.model,
@@ -288,7 +292,7 @@ def _finish(row: dict, config: dict, result: Result, trial: bool) -> None:
                              "until = excluded.until, settings = excluded.settings, message = excluded.message, "
                              "hint = excluded.hint WHERE excluded.until >= until", pause)
     except (sqlite3.Error, OSError):  # the answer is worth more than its bookkeeping
-        _unwritten[row["id"]] = (row, config, result, trial)
+        _unwritten[row["id"]] = (row, config, result, gone, trial)
     else:
         _unwritten.pop(row["id"], None)
 
