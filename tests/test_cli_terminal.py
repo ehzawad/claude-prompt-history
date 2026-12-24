@@ -59,6 +59,7 @@ def test_no_progress_line_where_nothing_can_be_written_again(shell):
 def test_output_fits_the_terminal(shell, width):
     shell("process")
     for words in (["list"], ["process", "--dry-run", "--force"], ["search", "菜单"], ["search", "retry"], ["config"], ["service"],
+                  ["prompts", "--all"],
                   ["show", "uploader"], ["show", "zeppelin"], ["show", "retry", "--diff", "garden"], ["process"],
                   ["restore"], ["doctor"], ["insight"]):
         done = shell.terminal(*words, columns=width)
@@ -103,7 +104,7 @@ def in_shell(shell, line, **env):
 # --- Pipes ---
 
 @pytest.mark.parametrize("line", ["chronicle | head -1", "chronicle -h | true", "chronicle list -h | true", "chronicle list | head -1",
-                                  "chronicle show garden | true", "chronicle search e | true", "chronicle doctor | true",
+                                  "chronicle show garden | true", "chronicle search e | true", "chronicle prompts --all | head -1", "chronicle doctor | true",
                                   "chronicle config | true"])
 def test_head_ends_a_command_quietly(shell, line):
     shell("process", "--no-summaries")
@@ -246,7 +247,7 @@ def test_sigterm_ends_process_like_ctrl_c(shell):
     {"LC_ALL": "C"}, {"LC_ALL": "POSIX"}, {"LANG": None}, {"LC_ALL": "en_US.ISO8859-1"}, {"LC_ALL": "xx_YY"},
     {"LC_ALL": "tr_TR.UTF-8"}, {"PYTHONIOENCODING": "ascii"}], ids=str)
 def test_other_locales(shell, env):
-    for words in (["process"], ["list"], ["show", "uploader"], ["search", "菜单"], ["doctor"], ["show", "没有"]):
+    for words in (["process"], ["list"], ["show", "uploader"], ["search", "菜单"], ["prompts", "--all"], ["doctor"], ["show", "没有"]):
         done = shell(*words, env=env)
         assert done.code == (2 if "没有" in words else 0) and "Traceback" not in done.err and "mistake in Chronicle" not in done.err, words
     if "ascii" not in str(env):
@@ -266,7 +267,8 @@ def test_what_a_session_holds_cannot_move_the_cursor(shell):
     evil = "\x1b[2J\x1b]0;owned\x07Water \u202eeht\u202c beans\r now"
     shell.session("/work/evil", evil, evil, hours=1)
     shell("process", "--no-summaries")
-    for words in (["list"], ["show", "beans"], ["search", "beans"], ["process", "--dry-run", "--force"], ["search", "--full", "beans"]):
+    for words in (["list"], ["show", "beans"], ["search", "beans"], ["process", "--dry-run", "--force"], ["search", "--full", "beans"],
+                  ["prompts", "--all"]):
         done = shell(*words)
         assert "Water" in done.out and not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]", done.out + done.err), words
 

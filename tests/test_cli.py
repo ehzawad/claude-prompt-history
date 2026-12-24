@@ -12,7 +12,7 @@ import pytest
 from chronicle import __version__, cli, commands
 from chronicle.cli import _OLD_NAMES, COMMANDS
 from tests.support.computer import wait_for
-from tests.support.sessions import call, everything
+from tests.support.sessions import branched, call, everything, image
 from tests.support.shell import Shell, from_source
 
 MENU = "请把茶馆的菜单翻译成英文，并检查价格是否正确"
@@ -276,6 +276,101 @@ def test_search_full_finds_what_tools_printed(shell):
         done = shell("search", "--full", *words)
         assert re.search(r"^  output +marrows\.txt leeks\.txt$", done.out, re.M) and "1 session." in done.out
     assert "Nothing found" in shell("search", "--full", "zeppelin").out
+
+
+# --- Prompts ---
+
+def test_prompts_prints_all_that_was_typed_as_it_was_typed(shell):
+    session = shell.home.session()
+    main = session.main
+    main.prompt("Plant these:\n\n    beans  = 3\n    leeks\t= 4\n")
+    task, = main.reply(call("Agent", prompt="Count the beds", description="Count", subagent_type="general-purpose"))
+    main.midturn("and water them")
+    child = session.agent(task)
+    child.reply("Three.")
+    main.notification(child.agent_id, result="Three.", tool_use_id=task.id)
+    main.command("/model", "opus")
+    main.prompt([image()])
+    main.reply("Done.")
+    shell.settle(session, hours=2)
+    shell("process", "--no-summaries")
+    done = shell("prompts", "garden")
+    heading, *lines = done.out.splitlines()
+    assert done.code == 0 and heading.startswith(f"{session.id[:8]}  ") and "garden: " in heading
+    assert [line[16:] for line in lines[:-2]] == [
+        "Plant these:", "", "    beans  = 3", "    leeks   = 4", "and water them", "/model opus", "[1 image]"]
+    assert [bool(line[:16].strip()) for line in lines[:-2]] == [True, False, False, False, True, True, True]
+    assert lines[-2:] == ["", "4 prompts in 1 session."]
+    assert not shell.claude.calls
+
+
+def test_prompts_of_a_project_a_session_or_all_of_them_with_the_oldest_first(garden):
+    later = garden.session("/work/garden", "Water the seeds", hours=5)
+    garden("process", "--no-summaries")
+    garden("list")
+    told = garden("prompts", "garden").out
+    assert told.index(garden.seeds.id[:8]) < told.index(later.id[:8]) and "uploader" not in told and "2 prompts in 2 sessions." in told
+    assert garden("prompts", "-work-garden").out == told
+    one = garden("prompts", "--session", 1).out
+    assert "Water the seeds" in one and garden.seeds.id[:8] not in one and "1 prompt in 1 session." in one
+    everything_asked = garden("prompts", "--all").out
+    assert all(words in everything_asked for words in (MENU, "Fix the retry loop", "Water the seeds", "/exit"))
+    assert "5 prompts in 5 sessions." in everything_asked
+    for words, says in ((["garden", "--all"], "not allowed with argument"), (["--session", 1, "--all"], "not allowed with argument"),
+                        (["cellar"], "no project fits 'cellar'"), (["--session", "zeppelin"], "no recorded session fits"),
+                        (["tea", "house"], "A title or name of several words needs quotes")):
+        done = garden("prompts", *words)
+        assert (done.code, done.out) == (2, "") and says in done.err, words
+
+
+def test_prompts_of_the_current_folder(shell):
+    folder = shell.root / "bed"
+    folder.mkdir()
+    assert "nothing is recorded yet" in shell("prompts", cwd=folder).err and "Nothing is recorded yet" in shell("prompts", "--all").out
+    shell.session(str(folder), "Dig here")
+    shell.session("/work/api", "Dig there")
+    shell("process", "--no-summaries")
+    done = shell("prompts", cwd=folder)
+    assert "Dig here" in done.out and "Dig there" not in done.out
+
+
+def test_prompts_copied_by_a_branch_are_printed_once(shell):
+    first = shell.home.session()
+    first.main.prompt("Plant beans")
+    first.main.reply("Planted.")
+    branch = branched(first)
+    branch.main.prompt("Plant leeks instead")
+    branch.main.reply("Planted.")
+    for session, hours in ((first, 3), (branch, 2)):
+        shell.settle(session, hours=hours)
+    shell("process", "--no-summaries")
+    done = shell("prompts", "--all")
+    assert done.out.count("Plant beans") == done.out.count("Plant leeks instead") == 2  # each also as the title of its session
+    assert "2 prompts in 2 sessions." in done.out
+    assert "2 prompts in 1 session." in shell("prompts", "--session", branch.id).out
+
+
+def test_prompts_are_read_from_the_record_where_the_page_is_damaged(garden):
+    whole = garden("prompts", "--all")
+    directory = garden.chronicle / f"sessions/-work-api/{garden.uploader.id}"
+    page = (directory / "detail.html").read_bytes()
+    for harm in (page[:len(page) // 2], page.replace(b"H4sI", b"H4sJ"), b""):
+        (directory / "detail.html").write_bytes(harm)
+        assert garden("prompts", "--all").out == whole.out
+    (directory / "detail.html").unlink()
+    assert garden("prompts", "--all").out == whole.out
+    (directory / "record.jsonl.gz").write_bytes(b"no record")
+    done = garden("prompts", "--all")
+    assert done.code == 1 and f"the prompts of session {garden.uploader.id[:8]} cannot be read: " in done.err
+    assert "3 prompts in 3 sessions." in done.out and MENU in done.out
+
+
+def test_prompts_says_what_only_0_12_knows(garden):
+    old_session(garden)
+    assert "4 prompts in 4 sessions. 1 session more is known from Chronicle 0.12 only: `chronicle show ID`" in " ".join(garden("prompts", "--all").out.split())
+    assert "No prompt was found. 1 session more is known" in " ".join(garden("prompts", "shed").out.split())
+    done = garden("prompts", "--session", "0a0a")
+    assert (done.code, done.out) == (1, "") and "`chronicle show 0a0a` prints all that it wrote" in " ".join(done.err.split())
 
 
 # --- Story and insight ---

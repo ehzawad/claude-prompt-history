@@ -107,6 +107,13 @@ COMMANDS = {
         _argument("--full", action="store_true", help="also in what tools printed and what Claude noted for itself; slow"),
         _PROJECT),
         "Without --full: prompts, replies, commands, errors, changed files, titles and summaries."),
+    "prompts": Command("Look", "print every prompt of a project, the oldest first", commands.print_prompts, (
+        _argument("project", metavar="P", nargs="?", help="project (default: that of the current folder)"),
+        _argument("--session", metavar="ID", help="only the prompts of this session"),
+        _argument("--all", action="store_true", help="those of every project")),
+        "Prompts are what was typed, commands such as /model, and what a program gave to Claude, as with `claude -p`. What was asked in "
+        "the last minutes may not be recorded yet: `chronicle process --no-summaries` does that. `chronicle prompts > FILE` saves them.",
+        either=("project", "--session", "--all")),
     "story": Command("Look", "tell how a project went, from the summaries of its sessions", commands.write_story, (
         _argument("project", metavar="P", nargs="?", help="project (default: that of the current folder)"),),
         "The text is one call to Claude, more for a long history."),

@@ -407,7 +407,7 @@ def _prompt(node: dict) -> str:
 
 def _link_to(turn: dict) -> str:
     said = counted.typed(turn) if turn["origin"] in counted.PROMPTS else _told(turn)
-    return f'<a href="#{_text(turn["id"])}">{_text(short(said, 90) or _files_said(turn))}</a>'
+    return f'<a href="#{_text(turn["id"])}">{_text(short(said, 90) or files_said(turn))}</a>'
 
 
 def _told(node: dict) -> str:
@@ -416,7 +416,7 @@ def _told(node: dict) -> str:
         return "Claude went on from a summary of everything before."
     text = "\n".join(string(part.get("text")) for part in node["body"])
     summaries = map(html.unescape, _SUMMARY.findall(text)) if node["origin"] == "notification" else []
-    return short(" · ".join(summaries) or text, 280) or _files_said(node)
+    return short(" · ".join(summaries) or text, 280) or files_said(node)
 
 
 def _file(part: dict) -> str:
@@ -428,7 +428,7 @@ def _file(part: dict) -> str:
     return f'<p><a href="{name}">{_text(part.get("media"))} file</a>, {_size(part.get("bytes"))}</p>\n'
 
 
-def _files_said(node: dict) -> str:
+def files_said(node: dict) -> str:
     kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file"
                     for part in node["body"] if "file" in part)
     return ", ".join(many(count, kind) for kind, count in kinds.items()) or "(empty)"

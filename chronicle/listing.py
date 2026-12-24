@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
 
-from . import db, legacy, library, model, paths, projects, record, sources, summary
+from . import db, legacy, library, model, page, paths, projects, record, sources, summary
 from .bodies import dig, seconds, string
 from .digest import has_work
-from .facts import lines, output
+from .facts import lines, output, typed
 from .markdown import unmarked
 from .speaker import as_typed
-from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn, width, wrap
+from .terminal import Progress, columns, cut, fitted, fitting, one_line, pad, say, warn, width, wrap
 from .wording import many
 
 type Any = db.Stored | legacy.Old
@@ -184,6 +185,39 @@ def _strings(value: object) -> Iterator[str]:
     elif isinstance(value, dict | list):
         for item in value.values() if isinstance(value, dict) else value:
             yield from _strings(item)
+
+
+# --- prompts ---
+
+def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
+    """Print what was asked, the oldest first, and once what a branch copied from another session.
+
+    Returns how many prompts there are, in how many sessions, and how many sessions could not be read.
+    """
+    printed: set[tuple[str, str]] = set()
+    count = asked_in = unread = 0
+    for session in sorted(sessions, key=lambda one: seconds(one.started_at) or 0):
+        try:
+            asked = library.prompts(paths.sessions_dir() / session.project / session.id)
+        except (record.Damaged, OSError) as error:
+            warn(f"the prompts of session {session.id[:8]} cannot be read: {library.said(error)}")
+            unread += 1
+            continue
+        told = [(node["at"] or "", typed(node).strip("\n") or f"[{page.files_said(node)}]") for node in asked]
+        new = [one for one in told if not one[0] or one not in printed]
+        printed.update(new)
+        if not new:
+            continue
+        begin = f"{session.id[:8]}  {when(session.ended_at):12}  "
+        say(("\n" if count else "") + begin + cut(f"{folder(session)}: {session.called}", width() - len(begin)))
+        for at, text in sorted(new, key=lambda one: seconds(one[0]) or 0):
+            begin = f"  {when(at):12}  "
+            for line in text.split("\n"):
+                say(fitted(line, sys.stdout, begin).rstrip())
+                begin = " " * len(begin)
+        count += len(new)
+        asked_in += 1
+    return count, asked_in, unread
 
 
 # --- show ---

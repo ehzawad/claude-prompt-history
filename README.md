@@ -28,6 +28,7 @@ From then on Chronicle records in the background, starting with the sessions tha
 | `chronicle open 3` | open the page with everything in session 3 |
 | `chronicle show 3` | print its summary and facts |
 | `chronicle search TEXT` | find sessions by what was said or done |
+| `chronicle prompts` | print every prompt of the project in this folder |
 | `chronicle process` | record now, then summarize the 10 newest sessions |
 | `chronicle story` | tell how the project in this folder went |
 | `chronicle insight` | make a page of charts about how you use Claude Code |

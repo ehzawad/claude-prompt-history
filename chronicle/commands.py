@@ -124,6 +124,29 @@ def search(given: Namespace) -> int:
     return OK
 
 
+def print_prompts(given: Namespace) -> int:
+    old: list[legacy.Old] = []
+    if given.session is not None:
+        session = naming.session(given.session)
+        if isinstance(session, legacy.Old):
+            raise library.LibraryError(f"Chronicle 0.12 recorded this session. `chronicle show {given.session}` prints all that it wrote, "
+                                       "the prompts at the end.")
+        sessions = [session]
+    else:
+        project = None if given.all else naming.project(given.project or naming.HERE)
+        sessions, old = library.index(db.list_sessions, project), legacy.sessions(project)
+        if not sessions and not old:
+            say(_nothing_yet())
+            return OK
+    count, asked_in, unread = listing.prompts(sessions)
+    told = [f"{many(count, 'prompt')} in {many(asked_in, 'session')}." if count else "No prompt was found."]
+    if old:
+        told.append(f"{many(len(old), 'session')} more {'is' if len(old) == 1 else 'are'} known from Chronicle 0.12 only: "
+                    "`chronicle show ID` prints what was asked there.")
+    say(("\n" if count else "") + wrap(" ".join(told)))
+    return SOME_FAILED if unread else OK
+
+
 # --- Working ---
 
 def record_and_summarize(given: Namespace) -> int:

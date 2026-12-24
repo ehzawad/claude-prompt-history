@@ -172,6 +172,17 @@ def every_node(directory: Path) -> Iterator[dict]:
     yield from (node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes}))
 
 
+def prompts(directory: Path) -> list[dict]:
+    """The turns of a stored session in which something was asked. Its page is read, if that is whole, because it takes less time."""
+    if page.is_whole(detail := directory / paths.DETAIL_NAME):
+        nodes = [node for thread, node in page.nodes(detail) if thread != page.SHAPES]
+        nodes += [node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes})]
+    else:
+        nodes = every_node(directory)
+    return [node for node in nodes if node["t"] == "turn" and node["origin"] in counted.PROMPTS
+            and node["thread"] != model.MODEL_CALLS and not model.is_repeated(node)]
+
+
 def in_earlier_pages(directory: Path, known: set[str]) -> Iterator[tuple[str, dict]]:
     """Nodes that only the pages of damaged records show, with their threads. `known` holds the ids of all others."""
     for older in record.earlier_pages(directory):
