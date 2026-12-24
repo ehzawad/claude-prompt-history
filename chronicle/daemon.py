@@ -49,7 +49,7 @@ def run() -> int:
                     _say(f"Stopped: {paths.daemon_pid()} was removed or replaced.")
                     return 1
                 _trim_log()
-                daemon.start_what_is_due(time.time())
+                daemon.start_what_is_due(time.monotonic())
                 daemon.wait(alarm)
         except KeyboardInterrupt:
             pass  # the second signal; the first one was enough
@@ -61,6 +61,7 @@ def run() -> int:
 
 @dataclass
 class _Daemon:
+    """What it will do next and when, by time.monotonic(), because the clock can be set while it runs."""
     lock: locks.DaemonLock
     scan: _Child | None = None
     summary: _Child | None = None
@@ -92,16 +93,16 @@ class _Daemon:
     def wait(self, alarm: int) -> None:
         """Sleep until a signal comes, a child ends or it is time to look again."""
         children = [child for child in (self.scan, self.summary) if child]
-        until_look = self.look_at - time.time()
+        until_look = self.look_at - time.monotonic()
         ready, _, _ = select.select([alarm, *children], [], [], until_look if until_look > 0 else LOOK_SECONDS)
         if self.scan in ready:
             answer, self.scan = self.scan.answer(), None
-            self._scanned(answer, time.time())
+            self._scanned(answer, time.monotonic())
         if self.summary in ready:
             answer, self.summary = self.summary.answer(), None
             if "trouble" in answer:
                 _say(answer["trouble"])
-            self.summary_at = min(answer.get("next", math.inf), time.time() + SCAN_SECONDS)
+            self.summary_at = time.monotonic() + min(answer.get("next", math.inf) - time.time(), SCAN_SECONDS)
 
     def _scanned(self, answer: dict, now: float) -> None:
         self._note(answer.get("trouble", ""))
@@ -110,7 +111,7 @@ class _Daemon:
             return
         if answer["captured"] or answer["busy"] != self.busy:
             self.summary_at = 0
-        self.scan_at = min(answer["look_again"], now + SCAN_SECONDS)
+        self.scan_at = now + min(answer["look_again"] - time.time(), SCAN_SECONDS)
         self.active, self.busy = answer["active"], answer["busy"]
 
     def stop_children(self) -> None:

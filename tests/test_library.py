@@ -157,16 +157,29 @@ def test_a_session_that_is_being_written_waits(home, monkeypatch):
     assert library.scan(wait_for_quiet=True).active == []
 
 
-def test_a_session_that_never_rests_is_captured_every_half_hour(home):
+@pytest.mark.parametrize("ago", [library.LONGEST_WAIT + 1, -6 * HOUR], ids=["half an hour ago", "by a clock that was ahead"])
+def test_a_session_that_never_rests_is_captured_every_half_hour(home, ago):
     session = sessions.small(home)
     library.scan(wait_for_quiet=True)
     session.main.prompt("And onions?")
     waiting = library.scan(wait_for_quiet=True)
     assert waiting.results == []
     with db.connect() as conn:
-        long_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - library.LONGEST_WAIT - 1))
-        conn.execute("UPDATE sessions SET captured_at = ?", (long_ago,))
+        captured = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+        conn.execute("UPDATE sessions SET captured_at = ?", (captured,))
     assert statuses(library.scan(wait_for_quiet=True)) == ["updated"]
+
+
+def test_files_dated_ahead_by_a_wrong_clock_do_not_hide_what_is_written_now(home):
+    session = sessions.small(home)
+    session.write("notes.txt", "one")
+    age(home, -6 * HOUR)
+    first = library.scan(wait_for_quiet=True)
+    assert statuses(first) == ["new"] and first.busy == first.active == [] and first.look_again == math.inf
+    session.main.prompt("And onions?")
+    waiting = library.scan(wait_for_quiet=True)
+    assert waiting.results == [] and waiting.busy == [session.id]
+    assert waiting.look_again == pytest.approx(time.time() + library.QUIET_SECONDS, abs=5)
 
 
 def test_output_of_background_commands_is_saved_before_it_vanishes(home):
@@ -236,6 +249,40 @@ def test_a_session_that_cannot_be_read_does_not_stop_the_others(home):
     assert [(result.id, result.status) for result in library.scan().results] == [(bad.id, "updated")]
     assert library.index(db.get_session, bad.id).prompts == 2
     assert library.index(db.asides) == {}
+
+
+@pytest.mark.parametrize("ends", ["deleted", "left out"])
+def test_a_failure_is_forgotten_when_nothing_can_be_tried_again(home, ends):
+    session, other = sessions.small(home), sessions.small(home)
+    session.main.path.chmod(0)
+    library.scan()
+    assert set(library.index(db.asides)) == {session.id}
+    if ends == "deleted":
+        session.main.path.unlink()
+    else:
+        settings.save("skip_projects", ["garden"])
+    library.scan(only=other.id)
+    assert set(library.index(db.asides)) == {session.id}
+    library.scan()
+    assert library.index(db.asides) == {}
+
+
+def test_a_failure_is_remembered_while_it_may_come_back_or_the_record_is_damaged(home):
+    damaged = sessions.small(home)
+    library.scan()
+    damaged.main.path.unlink()
+    file = stored(damaged.id) / paths.RECORD_NAME
+    file.write_bytes(file.read_bytes()[:-100])
+    paths.database().unlink()
+    session = sessions.small(home)
+    session.main.path.chmod(0)
+    for _ in range(2):
+        library.scan()
+    assert set(library.index(db.asides)) == {session.id, damaged.id}
+    projects = home.root / "projects"
+    projects.rename(home.root / "away")
+    library.scan()
+    assert set(library.index(db.asides)) == {session.id, damaged.id}
 
 
 def test_an_unexpected_error_names_its_place(home, monkeypatch):

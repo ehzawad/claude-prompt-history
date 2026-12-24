@@ -204,7 +204,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
     just the output of their background commands is saved, because it vanishes soon. Trouble with
     one session is in its Result; unusable settings and an unusable database are raised.
     """
-    config, now, done = settings.load(), time.time(), Scan()
+    config, done = settings.load(), Scan()
 
     def tell(result: Result | None) -> None:
         if result:
@@ -219,18 +219,23 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             _remove_stale_temps()
         _finish_removals(known, thorough, only)
         found = sources.discover(only=only)
-        done.found = len(found)
-        if thorough and only is None:
+        now, done.found = time.time(), len(found)
+        # Without the folder every session is out of reach rather than deleted.
+        whole = thorough and only is None and (paths.claude_root() / "projects").is_dir()
+        if whole:
             found += _left_behind({session.id for session in found}, known, force)
+        found = [session for session in found if not paths.deleted_marker(session.id).exists()
+                 and not settings.leaves_out(config["skip_projects"], session.project)]
+        if whole:
+            for session_id in asides.keys() - {session.id for session in found}:
+                index(db.set_aside, session_id, None)  # nothing can be tried again
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
-            if paths.deleted_marker(session.id).exists() or settings.leaves_out(config["skip_projects"], session.project):
-                continue
             state, aside = known.get(session.id), asides.get(session.id)
             at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
             if at <= now:
                 due.append((session, state, aside))
-            quiet_at, active_until = (session.last_write_ns / 1e9 + time for time in (QUIET_SECONDS, ACTIVE_SECONDS))
+            quiet_at, active_until = (_written_at(session, now) + time for time in (QUIET_SECONDS, ACTIVE_SECONDS))
             done.busy += [session.id] if quiet_at > now else []
             done.active += [session.id] if active_until > now else []
             done.look_again = min(done.look_again, *(time for time in (at, quiet_at, math.inf) if time > now))
@@ -271,17 +276,25 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
     if _changed(session, state):
         if state is None or not waiting:
             return 0
-        return min(session.last_write_ns / 1e9 + QUIET_SECONDS, (seconds(state.captured_at) or 0) + LONGEST_WAIT)
+        return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
     if thorough and not page.is_current(paths.sessions_dir() / state.project / session.id / paths.DETAIL_NAME, state.record_sha256):
         return 0
     return state.look_at or math.inf
 
 
+def _written_at(session: sources.Session, now: float) -> float:
+    """When the session was last written to, as far as that can be known."""
+    return max((_believed(file.mtime_ns / 1e9, now) for file in session.files), default=0)
+
+
+def _believed(at: float, now: float) -> float:
+    """A time noted earlier, or 0 if it lies ahead by more than clocks differ: the clock was wrong when it was noted."""
+    return at if at <= now + QUIET_SECONDS else 0
+
+
 def _left_behind(found: set[str], known: dict[str, db.State], force: bool) -> list[sources.Session]:
     """Stored sessions that Claude Code no longer has and whose record, page or row still needs work."""
     root, tasks = paths.claude_root(), paths.task_output_root()
-    if not (root / "projects").is_dir():
-        return []  # out of reach rather than deleted
     left = []
     for directory in paths.sessions_dir().glob("*/*"):
         if directory.name in found or not paths.is_session_id(directory.name):
