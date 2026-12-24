@@ -182,7 +182,7 @@ def refresh(directory: Path, facts: dict, why: str = "") -> None:
 
     The caller holds the work lock. `why` says why there is no summary, if there is none.
     """
-    text = render(read(directory), facts, why)
+    text = render(read(directory), facts, why) + _WRITTEN_AGAIN
     try:
         if (directory / paths.SUMMARY_NAME).read_text("utf-8") == text:
             return
@@ -319,6 +319,7 @@ def _one_line(text: str) -> str:
 
 # --- Markdown ---
 
+_WRITTEN_AGAIN = "\n*Chronicle writes this whole file again when the session changes. Keep your own notes in another one.*\n"
 _FILES_SHOWN = 15
 _CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 _MARKUP = re.compile(r"[\\<\[\]`*]")

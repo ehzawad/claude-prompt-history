@@ -122,6 +122,8 @@ The bed was dug by hand. ([2031-01-30][{bed[:8]}], [2031-03-02][{beans[:8]}])
 [{beans[:8]}]: ../../sessions/-home-kim-garden/{beans}/summary.md "Plant beans"
 [{water[:8]}]: ../../sessions/-home-kim-garden/{water}/summary.md "Water"
 
+*`chronicle story` writes this whole file again. Keep your own notes in another one.*
+
 {story.BY_CLAUDE}"""
     for link in re.findall(r"^\[\w+\]: (\S+)", written, re.M):
         assert (done.path.parent / link).is_file()
@@ -246,6 +248,19 @@ def test_every_failure_leaves_a_good_story_alone(garden, fake, mode, outcome):
     failed = story.write(GARDEN)
     assert failed.outcome is outcome and failed.message.endswith("The story written before stays as it was")
     assert text() == good
+
+
+@pytest.mark.parametrize("change", [lambda good: good + "\nMy own note: buy more string.\n", lambda good: good.rstrip("\n"),
+                                    lambda good: good.replace("\n", "\r\n")], ids=["a note below", "no last newline", "other newlines"])
+def test_a_story_that_a_person_changed_is_still_one_by_claude(garden, fake, change):
+    fake.answer = answer(garden.add(1))
+    story.write(GARDEN)
+    changed = change(text()).encode()
+    paths.story_file(GARDEN).write_bytes(changed)
+    garden.add(2, "Water")
+    fake.plan("overloaded")
+    assert story.write(GARDEN).message.endswith("The story written before stays as it was")
+    assert paths.story_file(GARDEN).read_bytes() == changed
 
 
 def test_a_stopped_command_asks_nothing(garden, fake, monkeypatch):

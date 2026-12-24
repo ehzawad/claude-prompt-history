@@ -390,13 +390,16 @@ def _begin(passage: Passage) -> str:
 
 # --- The file ---
 
+_WRITTEN_AGAIN = "*`chronicle story` writes this whole file again. Keep your own notes in another one.*"
+
+
 def _keep(path: Path) -> bool:
     """Whether a story by Claude is there that names no session the user deleted since."""
     try:
         text = path.read_text("utf-8", "replace")  # an editor may have saved it in another encoding
     except FileNotFoundError:
         return False
-    return text.endswith(BY_CLAUDE) and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))
+    return BY_CLAUDE.strip() in text.splitlines() and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
@@ -416,7 +419,7 @@ def _render(project: str, sessions: list[Session], story: Story | None, message:
     missing = [f"*{markdown(message)}.*"] if message else []
     links = "\n".join(f'[{session.label}]: {session.link} "{_plain(session.title).translate(_IN_QUOTES)}"' for session in sessions)
     parts = [f"# The story of {markdown(name)}", f"*{made}*", *missing, *body, "## All sessions",
-             *_all(sessions, outcomes=not story), links]
+             *_all(sessions, outcomes=not story), links, _WRITTEN_AGAIN]
     return "\n\n".join(parts) + "\n" + (f"\n{BY_CLAUDE}" if story else "")
 
 
