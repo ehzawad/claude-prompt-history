@@ -1,4 +1,5 @@
 """The command in a terminal, behind a pipe, without a terminal, interrupted, and where other characters are used."""
+import contextlib
 import fcntl
 import json
 import os
@@ -145,6 +146,21 @@ def test_ctrl_c_during_summaries(shell):
     assert "failed" not in shell("list").out
     shell.claude.plan("ok")
     assert "Wrote 1 summary" in shell("process").out
+
+
+@pytest.mark.parametrize("times", [1, 2, 5])
+def test_ctrl_c_right_after_the_daemon_began(shell, times):
+    """The terminal sends it to the daemon and to the process that scans, which the daemon stops as well."""
+    for _ in range(3):
+        with shell.start("daemon", stdin=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+            said = process.stderr.readline()
+            assert b"Started" in said
+            for _ in range(times):
+                with contextlib.suppress(ProcessLookupError, PermissionError):  # it has ended
+                    os.killpg(process.pid, signal.SIGINT)
+                time.sleep(0.02)
+            said += process.stderr.read()
+        assert process.returncode == 0 and b"Interrupt" not in said and said.endswith(b"Stopped.\n"), said
 
 
 def alive(pid: int) -> bool:

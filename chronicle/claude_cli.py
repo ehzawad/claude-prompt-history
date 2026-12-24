@@ -78,13 +78,13 @@ def stopping() -> bool:
 
 
 @contextlib.contextmanager
-def stop_on_signals() -> Iterator[None]:
-    """Turn the first Ctrl-C, SIGTERM or SIGHUP into stop(); a second raises KeyboardInterrupt.
+def stop_on_signals(patient: bool = False) -> Iterator[None]:
+    """Turn Ctrl-C, SIGTERM and SIGHUP into stop(). A second one raises KeyboardInterrupt, unless `patient`.
 
     Handlers somebody else installed stay, and only the main thread can do this.
     """
     def handle(number, frame):
-        if _stopping:
+        if _stopping and not patient:
             raise KeyboardInterrupt
         stop()
 

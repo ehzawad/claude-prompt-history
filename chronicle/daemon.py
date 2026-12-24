@@ -40,7 +40,8 @@ def run() -> int:
         _say("Another daemon runs already.")
         return 0
     daemon = _Daemon(lock)
-    with claude_cli.stop_on_signals(), _alarm() as alarm:
+    # Patient, as a child gets the signal twice when a terminal sends it: from there and from the daemon.
+    with claude_cli.stop_on_signals(patient=True), _alarm() as alarm:
         _own_log()
         _say(f"Started, process {os.getpid()}.")
         try:
@@ -51,8 +52,6 @@ def run() -> int:
                 _trim_log()
                 daemon.start_what_is_due(time.monotonic())
                 daemon.wait(alarm)
-        except KeyboardInterrupt:
-            pass  # the second signal; the first one was enough
         finally:
             daemon.stop_children()
     _say("Stopped.")
