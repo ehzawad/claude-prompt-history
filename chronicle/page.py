@@ -584,7 +584,7 @@ def _more(session: Session) -> str:
 # --- Small pieces ---
 
 def _text(value: object) -> str:
-    return html.escape("" if value is None else str(value))
+    return html.escape("" if value is None else str(value)).replace("\0", "\N{SYMBOL FOR NULL}")  # HTML has no such character
 
 
 def _short(text: str, limit: int) -> str:
