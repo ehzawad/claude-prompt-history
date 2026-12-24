@@ -7,6 +7,7 @@ const CLIP_LINES = 30;
 const CLIP_CHARACTERS = 2500;
 const KEPT_SEGMENTS = 8;
 const ROOM = 150000;        // elements that opening everything may add before the page gets slow
+const COMPARED = 2e7;       // pairs of lines that are looked at to find what an edit changed
 const PROMPTS = new Set(["typed", "midturn", "command", "sdk"]);
 const SPEAKERS = {
   typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
@@ -470,13 +471,36 @@ function values(given) {
 }
 
 function difference(before, after) {
-  const [old, now] = [before.split("\n"), after.split("\n")];
+  // An empty text has no line, and a line break at the end of both begins none.
+  const areWhole = [before, after].every(text => !text || text.endsWith("\n"));
+  const [old, now] = [before, after].map(text => text ? text.split("\n").slice(0, areWhole ? -1 : undefined) : []);
   let start = 0, end = 0;
   while (start < Math.min(old.length, now.length) && old[start] === now[start]) start++;
   while (end < Math.min(old.length, now.length) - start && old.at(-1 - end) === now.at(-1 - end)) end++;
-  const lines = (tag, some) => some.map(line => h(tag, {}, line + "\n"));
-  return h("pre", {class: "difference"}, lines("span", old.slice(0, start)), lines("del", old.slice(start, old.length - end)),
-    lines("ins", now.slice(start, now.length - end)), lines("span", end ? old.slice(-end) : []));
+  const same = some => some.map(line => ["span", line]);
+  return h("pre", {class: "difference"}, [
+    ...same(old.slice(0, start)), ...compared(old.slice(start, old.length - end), now.slice(start, now.length - end)), ...same(end ? old.slice(-end) : []),
+  ].map(([tag, line]) => h(tag, {}, line + "\n")));
+}
+
+// The lines of both texts in order, those that stand in both once, and as many of these as there can be.
+function compared(old, now) {
+  if (old.length * now.length > COMPARED) return [...old.map(line => ["del", line]), ...now.map(line => ["ins", line])];
+  const width = now.length + 1, common = new Uint16Array((old.length + 1) * width);  // how many from two lines to the ends
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = now.length - 1; j >= 0; j--) {
+      const at = i * width + j;
+      common[at] = old[i] === now[j] ? common[at + width + 1] + 1 : Math.max(common[at + width], common[at + 1]);
+    }
+  }
+  const lines = [];
+  for (let i = 0, j = 0; i < old.length || j < now.length;) {
+    const at = i * width + j;
+    if (i < old.length && old[i] === now[j]) lines.push(["span", old[i++]]), j++;
+    else if (j === now.length || i < old.length && common[at + width] >= common[at + 1]) lines.push(["del", old[i++]]);
+    else lines.push(["ins", now[j++]]);
+  }
+  return lines;
 }
 
 // --- Bodies ---

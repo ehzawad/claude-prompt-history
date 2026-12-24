@@ -293,3 +293,21 @@ def test_print_says_where_a_text_goes_on(home, made):
     assert results[2] == results[6] == ["none", "none"]
     assert results[4] == ["none", '"This is only the start of 199 lines, 2 kB."']
     assert log == []
+
+
+def test_an_edit_shows_only_the_lines_that_changed(home, made):
+    main = home.session().main
+    main.prompt("Change it")
+    many = "".join(f"row {number}\n" for number in range(4000))
+    for before, after in (("one\ntwo\nthree\nfour\nfive", "ONE\ntwo\nthree\nfour\nFIVE"), ("bed\npath\nbed\n", "path\nbed\nbed\nshed\n"),
+                          ("", "new\nbed\n"), ("old\n", ""), ("end\n", "end"), (many, "first\n" + many.replace("row 3000\n", "") + "last\n")):
+        main.result(*main.reply(call("Edit", file_path="/work/garden/beds.txt", old_string=before, new_string=after)), "ok")
+    main.reply("Done.")
+    session, address = made()
+    drawn = {"run": """[...document.querySelectorAll(".here .difference > *")].filter(one => one.localName !== "span" || one.parentElement.childElementCount < 9)
+        .map(one => ({del: "-", ins: "+", span: " "})[one.localName] + one.textContent.trimEnd())"""}
+    results, log = drive(*(step for one in calls(session) for step in ({"open": f"{address}#{one['id']}"}, {"until": shown(one["id"])}, drawn)))
+    assert results[2::3] == [
+        ["-one", "+ONE", " two", " three", " four", "-five", "+FIVE"], ["-bed", " path", " bed", "+bed", "+shed"],
+        ["+new", "+bed"], ["-old"], [" end", "-"], ["+first", "-row 3000", "+last"]]
+    assert log == []
