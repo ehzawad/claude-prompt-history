@@ -186,12 +186,12 @@ def test_right_to_left_text_begins_at_the_right(home, made):
           const [place] = range.getClientRects(); if (letter.trim() && place?.width) letters.push(place.left); });
         return [letters[0] < letters.at(-1) ? "to the right" : "to the left", box.right - Math.max(...letters) < 60 ? "at the right" : "at the left"]; }"""
     lines = ".reply .text > div:not(.gap, .wide)"
-    results, log = drive({"open": address}, *({"run": f"({order})({json.dumps(selector)}, {number})"} for selector, number in [
+    results, log = drive({"view": {"width": 1280}}, {"open": address}, *({"run": f"({order})({json.dumps(selector)}, {number})"} for selector, number in [
         (".said .text", 0), (lines, 0), (lines, 1), (lines, 2), ("nav li a", 0), (".reply .text th", 0), (lines, 3), (lines, 4)]),
         {"run": "[...document.querySelectorAll('.reply .text th')].map(one => one.getBoundingClientRect().left)"})
-    assert results[1:7] == [["to the left", "at the right"]] * 6
-    assert results[7:9] == [["to the right", "at the left"]] * 2
-    assert results[9][0] > results[9][1]
+    assert results[2:8] == [["to the left", "at the right"]] * 6
+    assert results[8:10] == [["to the right", "at the left"]] * 2
+    assert results[10][0] > results[10][1]
     assert log == []
 
 
