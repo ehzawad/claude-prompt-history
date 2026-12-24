@@ -382,7 +382,7 @@ class Transcript:
             "effort": first.get("effort"), "stop": message.get("stop_reason"), "usage": _usage(message.get("usage")),
             "branch": branch, "src": [[self.path, event.n] for event in ([request] if request else []) + reply],
             "request": self._request(request, branch), "blocks": []}
-        inside = self._repl
+        inside = self._repl if self._repl and not self._repl.answered and self._repl.step["turn"] is self._turn else None
         for event in reply:
             wire = event.row.get("wireToolInputs")
             for block in event.row["message"]["content"]:

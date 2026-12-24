@@ -332,6 +332,23 @@ def test_calls_made_by_code_are_inside_the_repl_call(home, out):
     assert [(one["tool"], said(one)) for one in outer["calls"]] == [("Read", "one row"), ("Read", "two rows")]
 
 
+@pytest.mark.parametrize("ended", ["by its result", "by the next prompt"])
+def test_a_call_after_the_code_ended_is_a_step_of_its_own(home, out, ended):
+    main = home.session().main
+    main.prompt("Count")
+    repl, = main.reply(call("REPL", code="read(bed)"))
+    if ended == "by its result":
+        main.result(repl, "1 row")
+    else:
+        main.prompt("Stop that")
+    later, = main.reply(sessions.Call("Read", {"file_path": "south"}, id="repl_7"))
+    main.result(later, "two rows")
+    session = derive(home, out)
+    first, second = of(session, "step")
+    assert "calls" not in first["blocks"][0] and second["usage"]
+    assert [(one["tool"], said(one)) for one in second["blocks"]] == [("Read", "two rows")]
+
+
 def test_a_result_of_code_without_its_call_stays_a_notice(home, out):
     main = home.session().main
     main.prompt("Count")
