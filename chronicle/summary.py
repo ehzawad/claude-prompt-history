@@ -429,9 +429,9 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
     yield "Pull requests", ", ".join(_prose(pull["url"]) for pull in facts["pull_requests"][:5])
     yield "Models", ", ".join(f"{_prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
-    usage = facts["usage"]
-    yield "Tokens", (f"{usage['input_tokens']:,} in, {usage['output_tokens']:,} out, {usage['cache_creation_input_tokens']:,} "
-                     f"written to the cache, {usage['cache_read_input_tokens']:,} read from it")
+    into, how = counted.input_tokens(facts["usage"])
+    yield "Input tokens", f"{into:,}: {how}" if into else ""
+    yield "Output tokens", f"{facts['usage']['output_tokens']:,}" if facts["usage"]["output_tokens"] else ""
     cost = facts["recorded_cost_usd"]
     yield "Cost", f"${cost:,.2f}, Claude Code's own estimate" if isinstance(cost, (int, float)) else ""
 

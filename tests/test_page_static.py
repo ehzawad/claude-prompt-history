@@ -313,6 +313,26 @@ def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
     assert "Test runs" not in text
 
 
+def test_figures_explain_themselves(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.", usage={"input_tokens": 48, "output_tokens": 1892, "cache_creation_input_tokens": 10345,
+                                  "cache_read_input_tokens": 194075})
+    main.note("cost-state", totalCostUSD=1234.5)
+    figures = Static(render(derive(home, out), out)).text.partition("Input tokens")[2]
+    assert figures.startswith("204,468 194,075 from the cache, 10,345 written to the cache, 48 not cached")
+    assert "Output tokens1,892" in figures and "Cost$1,234.50 estimated by Claude Code" in figures
+    assert "Input from the cacheInput written to the cacheInput not cachedOutputof which thinking" in figures
+    assert figures.count("Cost") == 1  # it stands with the figures only
+
+
+def test_figures_that_nobody_recorded_are_left_out(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    text = Static(render(derive(home, out), out)).text
+    assert not [name for name in ("Input tokens", "Output tokens", "Cost") if name in text]
+
+
 def test_text_from_the_session_never_becomes_markup(home, out):
     session = home.session()
     main = session.main

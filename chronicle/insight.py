@@ -26,11 +26,10 @@ from . import charts, db, legacy, library, paths
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .facts import short_path
+from .facts import INPUT, short_path
 from .story import Written, ask, data_line, many, project_name
 
-TOKENS = {"input_tokens": "In", "output_tokens": "Out", "cache_creation_input_tokens": "Cache written",
-          "cache_read_input_tokens": "Cache read"}
+TOKENS = {name: f"Input {how}" for name, how in INPUT.items()} | {"output_tokens": "Output"}
 
 _ASSETS = Path(__file__).with_name("assets")
 _COLOURED = 4        # models with a colour of their own

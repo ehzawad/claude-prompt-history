@@ -26,6 +26,9 @@ _WHERE = re.compile(r"(To|From) \S")
 _REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)\s+-> (\S+)")
 
 
+# What a request holds. Most of it was sent before and comes from a cache, which the API counts apart.
+INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
+         "input_tokens": "not cached"}
 _WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?=/)")
 
 
@@ -122,6 +125,12 @@ def _tools(calls: list[dict]) -> list[dict]:
     names = Counter(call["tool"] or "without a name" for call in calls)
     bad = Counter(call["tool"] or "without a name" for call in calls if failed(call))
     return [{"tool": name, "calls": count, "failed": bad[name]} for name, count in names.most_common()]
+
+
+def input_tokens(usage: dict) -> tuple[int, str]:
+    """How many tokens went in, and in words how the cache took part."""
+    counts = {how: usage[name] for name, how in INPUT.items() if usage[name]}
+    return sum(counts.values()), ", ".join(f"{count:,} {how}" for how, count in counts.items())
 
 
 def in_repository(path: str) -> str:

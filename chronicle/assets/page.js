@@ -284,16 +284,19 @@ function aboutReply(node) {
 }
 
 function aboutStep(node) {
+const INPUT = {cache_read_input_tokens: "from the cache", cache_creation_input_tokens: "written to the cache", input_tokens: "not cached"};
+
   const {request, usage} = node;
-  const cached = [["cache_creation_input_tokens", "written to the cache"], ["cache_read_input_tokens", "read from it"]]
-    .filter(([name]) => usage?.[name]).map(([name, what]) => `${usage[name].toLocaleString("en")} ${what}`);
+  const said = count => count.toLocaleString("en");
+  const into = Object.entries(INPUT).filter(([name]) => usage?.[name]);
+  const how = into.map(([name, what]) => `${said(usage[name])} ${what}`).join(", ");
   const thought = usage?.output_tokens_details?.thinking_tokens;
-  const tokens = usage ? [`${(usage.input_tokens ?? 0).toLocaleString("en")} in`,
-    `${(usage.output_tokens ?? 0).toLocaleString("en")} out${thought ? ` (${thought.toLocaleString("en")} thinking)` : ""}`, ...cached].join(", ") : null;
   const added = request.added ?? [];
   return h("div", {class: "panel"},
     facts([
-      ["Time", clock(node.at, "full")], ["Model", node.model], ["Effort", node.effort], ["Stopped because", node.stop], ["Tokens", tokens],
+      ["Time", clock(node.at, "full")], ["Model", node.model], ["Effort", node.effort], ["Stopped because", node.stop],
+      ["Input tokens", how && `${said(into.reduce((sum, [name]) => sum + usage[name], 0))}: ${how}`],
+      ["Output tokens", usage?.output_tokens && said(usage.output_tokens) + (thought ? `, ${said(thought)} of them thinking` : "")],
       ["Thinking", node.blocks.some(block => block.t === "reasoning") ? "took place; its text is not recorded" : null],
       ["Prompt", PROOFS[request.status] + (request.why ? ` (${request.why})` : "")],
       ["System prompt", request.shape ? link(request.shape, "system prompt and tools of this request") : null],

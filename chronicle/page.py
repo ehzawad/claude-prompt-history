@@ -448,7 +448,7 @@ def _entry(name: str, what: str, title: str, outcome: str, notes: list, begun: s
 # --- Facts ---
 
 def _header(session: Session, facts: dict) -> str:
-    usage, places = facts["usage"], facts["directories"]
+    places, cost = facts["directories"], facts["recorded_cost_usd"]
     # A denied call also counts as failed there; here each is said once.
     states = Counter(_state(call) for node in session.nodes if node["branch"] == "live" for call in every_call(node))
     troubles = "".join(f' <span class="bad">{states[state]:,} {state}</span>' for state in ("failed", "denied")
@@ -461,10 +461,11 @@ def _header(session: Session, facts: dict) -> str:
         ("Files changed", _number(len(facts["files"])) + (f" <small>+{lines[0]:,} −{lines[1]:,}</small>" if any(lines) else "")),
         ("Commits", _number(len(facts["commits"]))),
     ]
-    tokens = [("Tokens in", usage["input_tokens"]), ("Tokens out", usage["output_tokens"]),
-              ("Cache written", usage["cache_creation_input_tokens"]), ("Cache read", usage["cache_read_input_tokens"])]
-    shown = [(name, value) for name, value in figures if value != "0"]
-    spent = [(name, _number(value)) for name, value in tokens if value]
+    into, how = counted.input_tokens(facts["usage"])
+    tokens = [("Input tokens", f"{into:,} <small>{how}</small>" if into else "0"),
+              ("Output tokens", _number(facts["usage"]["output_tokens"])),
+              ("Cost", f"${cost:,.2f} <small>estimated by Claude Code</small>" if isinstance(cost, (int, float)) else "0")]
+    shown, spent = ([(name, value) for name, value in row if value != "0"] for row in (figures, tokens))
     start, end = seconds(facts["started"]), seconds(facts["ended"])
     when = [_time(facts["started"], full=True)] if start else []
     if start and end and end - start >= 60:
@@ -511,20 +512,19 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
     yield "Tools", len(facts["tools"]), _table(("Tool", "Calls", "Failed or denied"), [
         (_text(one["tool"]), _number(one["calls"]), _number(one["failed"]) if one["failed"] else "")
         for one in facts["tools"]])
-    tokens = (*counted.TOKENS, "thinking_tokens")
+    tokens = (*counted.INPUT, "output_tokens", "thinking_tokens")
     rows = [(_text(one["model"]), one) for one in facts["models"]]
     rows += [("All agents", facts["agent_usage"])] if facts["agents"]["count"] else []
     rows += [(f"Not counted: {branch}", usage) for branch, usage in facts["not_counted"].items()]
     rows += [("Claude Code's own requests", facts["own_requests"])] if facts["own_requests"]["count"] else []
     yield "Models and tokens", len(facts["models"]), _table(
-        ("", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"),
+        ("", "Steps", *(f"Input {name}" for name in counted.INPUT.values()), "Output", "of which thinking"),
         [(name, _number(one["steps"]) if "steps" in one else "", *(_number(one.get(key, 0)) for key in tokens))
          for name, one in rows])
 
 
 def _record(session: Session, facts: dict, record_sha256: str) -> str:
     states = Counter(source["state"] for source in session.sources)
-    cost = facts["recorded_cost_usd"]
     rows = [
         ("Session", f"<code>{_text(session.id)}</code>"),
         ("Project folder", f"<code>{_text(session.project)}</code>"),
@@ -534,7 +534,6 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Claude Code", _text(", ".join(facts["versions"]))),
         ("Git branches", _text(", ".join(facts["git_branches"]))),
         ("Permission modes", _text(", ".join(facts["permission_modes"]))),
-        ("Cost", f"${cost:,.2f}, Claude Code's own estimate" if isinstance(cost, (int, float)) else ""),
         ("Source files", ", ".join(f"{count} {state}" for state, count in states.items())),
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
         ("Not there", "<br>".join(f"{count:,} {_ONE[what] if count == 1 else what}" for what, count in facts["missing"].items())),
