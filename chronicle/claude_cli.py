@@ -129,17 +129,35 @@ def find_claude() -> str | None:
     return shutil.which("claude", path=_search_path())
 
 
+# What it takes to reach Claude and to use the user's login. All else could choose who pays, where the text goes or how
+# hard Claude thinks.
 _PASSED_ON = re.compile(
     "HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_.*|TERM|XDG_.*|DBUS_SESSION_BUS_ADDRESS"
     "|(?i:https?_proxy|all_proxy|no_proxy)"
     "|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|CLAUDE_CODE_CERT_STORE|CLAUDE_CODE_CLIENT_(CERT|KEY|KEY_PASSPHRASE)"
-    "|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN")
+    "|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN"
+    "|DO_NOT_TRACK|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
 
 
-def _environment(api_key_billing: bool) -> dict[str, str]:
-    env = {name: value for name, value in os.environ.items() if _PASSED_ON.fullmatch(name)}
-    if api_key_billing and "ANTHROPIC_API_KEY" in os.environ:
-        env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+def users_settings() -> dict:
+    """The user's own settings of Claude Code, which a call does not load. {} when they cannot be read."""
+    try:
+        content = json.loads((paths.claude_root() / "settings.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return content if isinstance(content, dict) else {}
+
+
+def users_environment() -> dict[str, str]:
+    """What Claude Code has in its environment when the user starts it: the variables of its settings go before the others."""
+    more = users_settings().get("env")
+    return os.environ | {name: value for name, value in (more.items() if isinstance(more, dict) else ()) if isinstance(value, str)}
+
+
+def environment(api_key_billing: bool) -> dict[str, str]:
+    """That of a call."""
+    env = {name: value for name, value in users_environment().items()
+           if _PASSED_ON.fullmatch(name) or api_key_billing and name == "ANTHROPIC_API_KEY"}
     return env | {
         "PATH": _search_path(),
         "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
@@ -164,13 +182,16 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
         return Result(Outcome.CONFIG, message="the claude command was not found", called=False, spent=False,
                       hint="Install Claude Code, or put `claude` on the PATH.")
     command = [claude, "--safe-mode", "-p", "--model", model, "--effort", effort,
+               "--setting-sources", "project",  # those of the empty directory: none
                "--tools", "", "--disallowed-tools", "mcp__*", "--no-session-persistence",
                "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(schema)]
+    if api_key_billing and (helper := users_settings().get("apiKeyHelper")):
+        command += ["--settings", json.dumps({"apiKeyHelper": helper})]
     with stop_on_signals():
         if _stopping:
             return Result(Outcome.CANCELLED, message="stopped before the call started", called=False, spent=False)
         try:
-            return _run(command, prompt, schema, _environment(api_key_billing), time_limit, api_key_billing)
+            return _run(command, prompt, schema, environment(api_key_billing), time_limit, api_key_billing)
         except OSError as error:
             broken = error.errno in (errno.ENOENT, errno.EACCES, errno.EPERM, errno.ENOEXEC)
             return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",

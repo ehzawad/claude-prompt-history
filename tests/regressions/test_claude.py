@@ -158,43 +158,79 @@ def test_doctor_warns_when_the_calls_would_not_use_the_login_to_claude(shell, me
     """`claude auth status` says "loggedIn" for these too. A call that would bill the key of a helper is refused."""
     (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "authMethod": method}))
     login, = (check for check in json.loads(shell("doctor", "--json").out)["checks"] if check["name"] == "login")
-    assert login["state"] != "ok", login
+    assert login["state"] == "note" and "`claude auth login`" in login["text"], login
 
 
-def with_settings(shell, **variables):
-    """Puts `env` into the user's settings.json, and has the pretend `claude` apply it as Claude Code does at its start:
-    over what the shell exported, and below what --settings says."""
-    (shell.home.root / "settings.json").write_text(json.dumps({"env": variables}))
+def test_doctor_accepts_an_api_key_that_the_user_agreed_to(shell):
+    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "authMethod": "api_key"}))
+    shell("config", "api_key_billing", "on")
+    assert re.search(r"^ok +login +signed in \(api_key\)$", shell("doctor").out, re.M)
+
+
+def with_settings(shell, **settings):
+    """Writes the user's settings.json, and has the pretend `claude` apply its `env` as Claude Code does at its start: over
+    what the shell exported and below what --settings says, unless --setting-sources leaves the user's settings out."""
+    (shell.home.root / "settings.json").write_text(json.dumps(settings))
     inner = shell.claude.command.rename(shell.claude.state / "inner")
     shell.claude.command.write_text(f"""#!{sys.executable} -I
 import json, os, sys
 from pathlib import Path
-given = [json.loads(Path(os.environ["CLAUDE_CONFIG_DIR"], "settings.json").read_text())]
-if "--settings" in sys.argv:
-    value = sys.argv[sys.argv.index("--settings") + 1]
-    given.append(json.loads(value if value.lstrip().startswith("{{") else Path(value).read_text()))
-for one in given:
+def given(name, default):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+found = []
+if "user" in given("--setting-sources", "user,project,local").split(","):
+    found.append(json.loads(Path(os.environ["CLAUDE_CONFIG_DIR"], "settings.json").read_text()))
+found.append(json.loads(given("--settings", "{{}}")))
+for one in found:
     os.environ.update(one.get("env", {{}}))
+    if "apiKeyHelper" in one:
+        os.environ["USED_HELPER"] = one["apiKeyHelper"]
 os.execv({str(inner)!r}, [{str(inner)!r}, *sys.argv[1:]])
 """)
     shell.claude.command.chmod(0o755)
 
 
-def test_a_gateway_in_the_users_claude_settings_is_not_used_in_silence(shell):
+def test_a_gateway_in_the_users_claude_settings_is_not_used(shell):
+    """Summaries go to Claude itself with the user's own login. doctor names what is set and not used."""
     shell.session("/work/garden")
-    with_settings(shell, ANTHROPIC_BASE_URL="https://gateway.example.test", ANTHROPIC_AUTH_TOKEN="invented")
-    said = "".join(done.out + done.err for done in (shell("process"), shell("doctor")))
-    sent_there = [one for one in shell.claude.calls if one["env"].get("ANTHROPIC_BASE_URL")]
-    assert not sent_there or "ANTHROPIC_BASE_URL" in said or "gateway.example.test" in said, said
+    with_settings(shell, env={"ANTHROPIC_BASE_URL": "https://gateway.example.test", "ANTHROPIC_AUTH_TOKEN": "invented"},
+                  apiKeyHelper="print-a-key")
+    assert shell("process").code == 0
+    sent, = shell.claude.calls
+    assert not sent["env"].keys() & {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "USED_HELPER"}
+    assert "Summaries cannot use a gateway" in " ".join(shell("doctor").out.split())
 
 
-def test_the_chosen_effort_is_not_changed_in_silence_by_the_users_claude_settings(shell):
+def test_what_the_users_claude_settings_say_about_the_way_to_claude_holds_for_the_calls_too(shell):
+    """Their `env` goes before what the shell exported. A key is used only when the user agreed."""
     shell.session("/work/garden")
-    with_settings(shell, CLAUDE_CODE_EFFORT_LEVEL="max")
+    with_settings(shell, env={"HTTPS_PROXY": "http://proxy.example.test", "CLAUDE_CODE_OAUTH_TOKEN": "invented", "ANTHROPIC_API_KEY": "key",
+                              "DISABLE_TELEMETRY": "1", "LANG": 5}, apiKeyHelper="print-a-key")
+    shell.env["HTTPS_PROXY"] = "http://old.example.test"
+    assert shell("process").code == 0
+    shell("config", "api_key_billing", "on")
+    assert shell("process", "--force").code == 0
+    plan, billed = (one["env"] for one in shell.claude.calls)
+    for env in (plan, billed):
+        assert (env["HTTPS_PROXY"], env["CLAUDE_CODE_OAUTH_TOKEN"], env["DISABLE_TELEMETRY"]) == ("http://proxy.example.test", "invented", "1")
+    assert not plan.keys() & {"ANTHROPIC_API_KEY", "USED_HELPER"}
+    assert (billed["ANTHROPIC_API_KEY"], billed["USED_HELPER"]) == ("key", "print-a-key")
+
+
+@pytest.mark.parametrize("content", ["", "not json", "[1]", '{"env": [1]}'])
+def test_claude_settings_that_nobody_can_read_do_not_stop_the_calls(home, capture, fake, content):
+    sessions.small(home)
+    (home.root / "settings.json").write_text(content)
+    assert summary.write(*capture()).state == "ok"
+
+
+def test_the_chosen_effort_is_not_changed_by_the_users_claude_settings(shell):
+    shell.session("/work/garden")
+    with_settings(shell, env={"CLAUDE_CODE_EFFORT_LEVEL": "max"})
     shell("config", "effort", "low")
-    said = "".join(done.out + done.err for done in (shell("process"), shell("doctor")))
-    more = [one for one in shell.claude.calls if one["env"].get("CLAUDE_CODE_EFFORT_LEVEL", "low") != "low"]
-    assert not more or "CLAUDE_CODE_EFFORT_LEVEL" in said, said
+    assert shell("process").code == 0
+    sent, = shell.claude.calls
+    assert "CLAUDE_CODE_EFFORT_LEVEL" not in sent["env"] and sent["args"][sent["args"].index("--effort") + 1] == "low"
 
 
 def test_a_word_in_a_session_does_not_make_claude_think_harder_about_the_summary(home, capture, fake):
