@@ -129,6 +129,17 @@ def test_a_decision_links_to_what_shows_it(home, capture, fake):
     assert f"- **One.** ([{asked}](detail.html#{asked}), [{agent}](detail.html#{agent}))\n" in page(directory)
 
 
+@pytest.mark.parametrize("alternatives, shown", [
+    (["Wait."], "Instead of: Wait."), (["Wait.", "Dig twice."], "Instead of: Wait; Dig twice."), (["Why not wait?"], "Instead of: Why not wait?"),
+    (["Rows (long ones.)", "Say \"no.\""], "Instead of: Rows (long ones.); Say \"no.\""), (["Wait"], "Instead of: Wait.")])
+def test_a_sentence_ends_once(home, capture, fake, alternatives, shown):
+    sessions.small(home)
+    fake.answer = ANSWER | {"decisions": [{"what": "Dig now!", "why": "It rains (a lot).", "alternatives": alternatives, "evidence": []}]}
+    directory = capture()
+    summary.write(directory)
+    assert f"- **Dig now!** It rains (a lot). {shown}\n" in page(directory)
+
+
 def test_numbers_stay_as_written_and_the_page_says_how_many_the_session_does_not_hold(home, capture, fake):
     main = home.session().main
     main.prompt("Plant 1,804 beans in 7 rows with hoe 2.1.357 at 09:15:30")
@@ -385,6 +396,15 @@ def test_parts_that_were_answered_are_not_paid_again(long, capture, fake):
     long.reply("Nothing.")
     capture()
     assert summary.write(directory).calls <= 3  # the last part, the one that may follow it, and the whole
+
+
+def test_a_stretch_that_is_too_long_keeps_what_came_of_it_and_what_was_decided_and_is_open(monkeypatch):
+    monkeypatch.setattr(digest, "PART_TOKENS", 2_000)
+    answer = ANSWER | {"what_happened": ["Claude dug and dug. " * 40] * 15}
+    group, = summary._grouped([summary._retold(answer, digest.Digest("", ("",), frozenset()))] * 4)
+    for kept in (f"Outcome: {ANSWER['outcome']}\n", "- Plant short rows, as the user asked. Why: The fence is short. Alternatives: Long rows. []",
+                 "Open at its end:\n- Water the beans.\n", "What happened, in order:\n- Claude dug and dug. "):
+        assert group.count(kept) == 4, kept
 
 
 def test_groups_always_get_fewer(monkeypatch):

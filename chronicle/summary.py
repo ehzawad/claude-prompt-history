@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -268,7 +268,7 @@ def _grouped(texts: list[str]) -> list[str]:
     for number, text in enumerate(texts, 1):
         text = f"STRETCH {number}\n{text}"
         while claude_cli.estimate_tokens(text) >= room:
-            text = text[:len(text) * 3 // 4]
+            text = text[:len(text) * 3 // 4] + "…"
         tokens = claude_cli.estimate_tokens(text) + 1
         if size + tokens > digest.PART_TOKENS:
             groups.append([])
@@ -279,14 +279,14 @@ def _grouped(texts: list[str]) -> list[str]:
 
 
 def _retold(answer: dict, told: Digest) -> str:
-    """The answer about one stretch as text."""
+    """The answer about one stretch as text. What happened comes last: that is what `_grouped` cuts when there is too much."""
     answer = _checked(answer, told)
-    lines = [f"Outcome: {answer['outcome']}", "What happened:", *(f"- {point}" for point in answer["what_happened"])]
-    lines.append("Decisions:")
+    lines = [f"Outcome: {answer['outcome']}", "Decisions:"]
     for one in answer["decisions"]:
-        others = f" Alternatives: {'; '.join(one['alternatives'])}." if one["alternatives"] else ""
-        lines.append(f"- {one['what']} Why: {one['why'] or 'not said'}.{others} [{', '.join(one['evidence'])}]")
-    return "\n".join((*lines, "Open at its end:", *(f"- {item}" for item in answer["open_items"])))
+        others = f" Alternatives: {_listed(one['alternatives'])}" if one["alternatives"] else ""
+        lines.append(f"- {_ended(one['what'])} Why: {_ended(one['why'] or 'not said')}{others} [{', '.join(one['evidence'])}]")
+    lines += ["Open at its end:", *(f"- {item}" for item in answer["open_items"])]
+    return "\n".join((*lines, "What happened, in order:", *(f"- {point}" for point in answer["what_happened"])))
 
 
 # --- The answer ---
@@ -316,6 +316,7 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
 
 _WRITTEN_AGAIN = "\n*Chronicle writes this whole file again when the session changes. Keep your own notes in another one.*\n"
 _FILES_SHOWN = 15
+_ENDED = re.compile(r"""[.!?…]["'”’)]*\Z""")
 
 
 def render(data: dict | None, facts: dict, why: str = "") -> str:
@@ -350,17 +351,22 @@ def _open_items(data: dict | None) -> Iterator[str]:
 
 
 def _decision(one: dict) -> str:
-    text = f"- **{_sentence(one['what'])}**"
+    text = f"- **{_ended(prose(one['what']))}**"
     if one["why"]:
-        text += f" {_sentence(one['why'])}"
+        text += f" {_ended(prose(one['why']))}"
     if one["alternatives"]:
-        text += f" Instead of: {'; '.join(map(prose, one['alternatives']))}."
+        text += f" Instead of: {_listed(map(prose, one['alternatives']))}"
     links = ", ".join(f"[{name}](detail.html#{quote(name)})" for name in one["evidence"])
     return f"{text} ({links})" if links else text
 
 
-def _sentence(text: str) -> str:
-    return prose(text) + ("" if text.endswith((".", "!", "?")) else ".")
+def _listed(texts: Iterable[str]) -> str:
+    """Several texts as one sentence, whether or not each was one."""
+    return _ended("; ".join(text.removesuffix(".") for text in texts))
+
+
+def _ended(text: str) -> str:
+    return text if _ENDED.search(text) else f"{text}."
 
 
 def _changed_files(facts: dict) -> Iterator[str]:
