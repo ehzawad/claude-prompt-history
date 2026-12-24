@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import belongings, install_hooks, links, locks, paths, service, settings
+from . import belongings, install_hooks, links, locks, paths, service
 
 _SHOWN = 10  # problems
 _BUSY = "Another `chronicle` command is running. Uninstall again when it is done."
@@ -23,7 +23,7 @@ class Plan:
     """What an uninstall would remove."""
     service: Path | None = None
     hooks: int = 0
-    links: list[Path] = field(default_factory=list)
+    links: dict[Path, str] = field(default_factory=dict)  # and where they lead
     runtime: list[Path] = field(default_factory=list)
     data: list[Path] = field(default_factory=list)
     old_data: list[Path] = field(default_factory=list)
@@ -46,7 +46,7 @@ def plan() -> Plan:
     found.hooks = install_hooks.count()
     for link in (links.command(), links.hook()):
         if links.is_ours(link):
-            found.links.append(link)
+            found.links[link] = links.target(link)
         elif os.path.lexists(link):
             found.notes.append(f"{link} is not this Chronicle's; it stays.")
     found.runtime = belongings.found(belongings.PROGRAM)
@@ -97,19 +97,25 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
 
     before = service.remember()
     with contextlib.ExitStack() as held:
+        # What can still be undone comes first. The hooks are the last of it, because they put themselves back when they cannot go.
         try:
+            for folder in filter(Path.is_dir, (paths.home(), paths.runtime_dir())):
+                paths.check_writable(folder)
             service.stop()
             if paths.lock_file().exists() and not held.enter_context(locks.work_lock(wait=False)):
-                return _put_back(before, _BUSY), False
-            install_hooks.remove()
+                return _put_back(before, found.links, _BUSY), False
             if found.service:
                 service.turn_off()
-        except (install_hooks.HooksError, service.ServiceError) as error:
-            return _put_back(before, error), False
+            for link in found.links:
+                link.unlink(missing_ok=True)
+            install_hooks.remove()
+        except (install_hooks.HooksError, service.ServiceError, OSError) as error:
+            return _put_back(before, found.links, error), False
         except KeyboardInterrupt:
-            _put_back(before, "Interrupted.")
+            _put_back(before, found.links, "Interrupted.")
             raise
-        problems = _delete(found, [layout for layout, _ in unwanted])
+        problems = [problem for layout in (*(layout for layout, _ in unwanted), belongings.PROGRAM) if paths.home().is_dir()
+                    for problem in belongings.delete(paths.home(), layout)]
 
     for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
         gone = [item for item in items if not os.path.lexists(item)]
@@ -122,24 +128,12 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
     return (1 if problems else 0), True
 
 
-def _delete(found: Plan, layouts: list[belongings.Layout]) -> list[str]:
-    """Everything that nothing starts or uses any more. Returns what did not work."""
-    problems = []
-    for link in found.links:
-        try:
-            link.unlink(missing_ok=True)
-        except OSError as error:
-            problems.append(f"cannot remove {link}: {error}")
-    for layout in (*layouts, belongings.PROGRAM) if paths.home().is_dir() else ():
-        problems += belongings.delete(paths.home(), layout)
-    return problems
-
-
-def _put_back(before: service.Before, why: object) -> int:
+def _put_back(before: service.Before, commands: dict[Path, str], why: object) -> int:
     try:
+        for link, target in commands.items():
+            if not os.path.lexists(link):
+                link.symlink_to(target)
         service.put_back(before)
-        with contextlib.suppress(install_hooks.HooksError, settings.SettingsError):
-            install_hooks.sync()
     except (service.ServiceError, OSError) as error:
         why = f"{why}\nThe background service does not run any more: {error}\n`chronicle service on` starts it."
     return _stopped(why)

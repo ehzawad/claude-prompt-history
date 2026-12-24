@@ -71,8 +71,19 @@ def sync(here: bool = False) -> int:
 
 
 def remove() -> int:
-    """Take out every entry of Chronicle's. Returns how many there were."""
-    return sum(_edit(file, lambda hooks: _replace(hooks, [])) for file in settings_files())
+    """Take out every entry of Chronicle's, or leave all files as they were. Returns how many there were."""
+    removed, done = 0, {}
+    try:
+        for file in filter(Path.exists, settings_files()):
+            before = _load(file)[1]
+            removed += _edit(file, lambda hooks: _replace(hooks, []))
+            done[file] = before
+    except BaseException:
+        for file, before in done.items():
+            if (now := file.read_bytes()) != before:
+                _write(file, before, now)
+        raise
+    return removed
 
 
 def count() -> int:

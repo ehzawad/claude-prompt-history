@@ -256,7 +256,7 @@ def check_writable(directory: Path) -> None:
         os.close(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         temp.unlink()
     except OSError as error:
-        raise OSError(f"nothing can be stored in {directory}: {error.strerror}") from error
+        raise OSError(f"cannot write to {directory}: {error.strerror}") from error
 
 
 def read_edited(path: Path) -> str:

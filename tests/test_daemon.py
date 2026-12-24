@@ -287,7 +287,7 @@ def test_a_folder_that_nothing_can_be_stored_in_is_told(home, start, name):
     paths.make_dir(paths.home())
     (paths.home() / name).write_text("in the way")
     running = start("daemon.RETRY_SECONDS = 0.2")
-    until(lambda: locks.daemon_state().endswith(f"nothing can be stored in {paths.home() / name}: Not a directory"))
+    until(lambda: locks.daemon_state().endswith(f"cannot write to {paths.home() / name}: Not a directory"))
     time.sleep(1)
     assert "Working again" not in running.said() and "failed" not in running.said()
     (paths.home() / name).unlink()

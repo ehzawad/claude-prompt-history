@@ -792,6 +792,26 @@ def test_uninstalling_a_second_home_leaves_the_first_one_as_it_is(account):
     assert computer.settings.read_text() == settings, "the hook belongs to the first home too"
 
 
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_an_uninstall_that_cannot_take_the_service_off_changes_nothing(account, platform):
+    person = account(platform)
+    person.release()
+    ok(person.runs_installer())
+    ok(person("config", "session_titles", "on"))
+    computer, folder = person.computer, person.computer.service_file().parent
+    before = computer.settings.read_bytes(), computer.service_file().read_bytes()
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        done = person("uninstall")
+    finally:
+        folder.chmod(0o700)
+    assert done.code == 1 and "The program and its records are still here." in done.err and "does not run any more" not in done.err
+    assert (computer.settings.read_bytes(), computer.service_file().read_bytes()) == before and person.daemon_runs()
+    assert "service is on" in ok(person("service"))
+
+
 @pytest.mark.parametrize("linked", ["", "sessions"], ids=["the whole home", "the sessions"])
 def test_purge_deletes_what_was_moved_to_another_disk(account, linked):
     """The user moved a folder and left a link in its place."""

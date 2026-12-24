@@ -185,6 +185,8 @@ def first_look() -> dict:
     for directory in (paths.sessions_dir(), paths.deleted_dir()):
         if os.path.lexists(directory):
             paths.check_writable(directory)
+    with contextlib.suppress(FileNotFoundError):
+        os.close(os.open(paths.lock_file(), os.O_RDWR))
     with db.connect():
         pass
     return {}

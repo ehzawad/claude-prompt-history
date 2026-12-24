@@ -148,6 +148,32 @@ def test_the_daemon_runs_again_when_the_hooks_cannot_be_changed(pc, by_hand):
     assert by_hand and pc.service_pid() is None or everything(pc) == before and pc.service_pid() == pc.holder()
 
 
+@pytest.mark.parametrize("closed", ["the service files", "the commands", "the second settings", "the home", "the program"])
+def test_a_folder_that_cannot_be_written_to_stops_everything(pc, closed):
+    install(pc)
+    work = pc.home / "work/settings.json"
+    folder = {"the service files": pc.service_file().parent, "the commands": pc.command.parent, "the second settings": work.parent,
+              "the home": pc.chronicle, "the program": pc.chronicle / "runtime"}[closed]
+    entry = {"type": "command", "command": str(pc.hook), "args": []}
+    for file in (pc.settings, work):
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [entry]}], "SessionEnd": [{"hooks": [{"type": "command", "command": "x"}]}]}}))
+    before = (*everything(pc), work.read_text(), list(pc.home.rglob("*.wants/*")))
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        result = pc.run(pc.command, "uninstall", CLAUDE_CONFIG_DIR=str(work.parent))
+    finally:
+        folder.chmod(0o700)
+    assert result.returncode == 1 and "Permission denied" in result.stderr
+    assert "The program and its records are still here" in result.stderr and "does not run any more" not in result.stderr
+    assert (*everything(pc), work.read_text(), list(pc.home.rglob("*.wants/*"))) == before
+    assert pc.service_pid() == pc.holder() is not None
+    assert pc.run(pc.command, "uninstall", CLAUDE_CONFIG_DIR=str(work.parent)).returncode == 0 and program_is_gone(pc)
+    assert str(pc.hook) not in pc.settings.read_text() + work.read_text()
+
+
 def test_an_interrupted_uninstall_changes_nothing(pc):
     """Control-C while it waits for a daemon that is slow to stop."""
     install(pc)
