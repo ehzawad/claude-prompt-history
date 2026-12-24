@@ -32,6 +32,8 @@ def settings_files() -> list[Path]:
 def sync() -> int:
     """Make the entries match the setting. Returns how many outdated entries were removed."""
     wanted = settings.load()["session_titles"]
+    if wanted and links.is_of_others(links.hook()):
+        raise HooksError(f"{links.whose(links.hook())}, and there is only one such command for each user.")
     current = os.path.realpath(paths.claude_root() / "settings.json")
     removed = 0
     for file in settings_files():
@@ -55,6 +57,8 @@ def problems() -> list[str]:
         wanted = settings.load()["session_titles"]
     except settings.SettingsError:
         return []  # reported by whoever checks the settings
+    if wanted and links.is_of_others(links.hook()):
+        return [f"session_titles is on, but {links.whose(links.hook())}, so the titles of this one are not shown."]
     current = os.path.realpath(paths.claude_root() / "settings.json")
     found = []
     for file in settings_files():
@@ -89,9 +93,12 @@ def _is_ours(entry: object) -> bool:
     if not isinstance(entry, dict) or entry.get("type", "command") != "command":
         return False
     command = entry.get("command")
-    if command == "chronicle-hook":  # how 0.12.3 and older wrote it, for a shell
-        return "args" not in entry
-    return command in (str(links.hook()), str(paths.runtime_dir() / "chronicle-hook"))
+    if command == str(paths.runtime_dir() / "chronicle-hook"):
+        return True
+    if links.is_of_others(links.hook()):
+        return False
+    # The second is how 0.12.3 and older wrote it, for a shell.
+    return command == str(links.hook()) or command == "chronicle-hook" and "args" not in entry
 
 
 def _ours(hooks: dict) -> list[tuple[str, dict]]:

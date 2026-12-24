@@ -123,11 +123,10 @@ def check_links() -> None:
     """Refuse to replace a command that is not this Chronicle's."""
     for link in filter(links.is_of_others, (links.command(), links.hook())):
         owner = links.owner(link)
-        if owner is None:
-            raise InstallError(f"{link} is not Chronicle's. Move it away, then run the installer again.")
-        raise InstallError(
-            f"{link} belongs to the Chronicle in {owner}. To update that one, run the installer with "
-            f"CHRONICLE_HOME={shlex.quote(str(owner))}. To replace it, run `chronicle uninstall` first; that keeps its data.")
+        raise InstallError(f"{links.whose(link)}. " + (
+            f"To update that one, run the installer with CHRONICLE_HOME={shlex.quote(str(owner))}. "
+            "To replace it, run `chronicle uninstall` first; that keeps its data." if owner else
+            "Move it away, then run the installer again."))
 
 
 @contextlib.contextmanager

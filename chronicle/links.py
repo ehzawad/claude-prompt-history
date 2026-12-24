@@ -48,3 +48,9 @@ def is_of_others(link: Path) -> bool:
         return False
     found = owner(link)
     return found is None or found.is_dir()
+
+
+def whose(link: Path) -> str:
+    """Says of a link that is of others whose it is."""
+    found = owner(link)
+    return f"{link} belongs to the Chronicle in {found}" if found else f"{link} is not Chronicle's"

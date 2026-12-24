@@ -188,9 +188,12 @@ def test_titles_on_and_off(home, file):
     inode = file.stat().st_ino
     assert install_hooks.sync() == 0 and file.stat().st_ino == inode
     assert "is missing" in install_hooks.problems()[0]
+    program = paths.make_dir(paths.runtime_dir() / "current") / "chronicle"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
     paths.make_dir(home / ".local/bin")
-    links.hook().write_text("#!/bin/sh\n")
-    links.hook().chmod(0o755)
+    links.command().symlink_to(program)
+    links.hook().symlink_to("chronicle")
     assert install_hooks.problems() == []
     settings.save("session_titles", False)
     assert "outdated" in install_hooks.problems()[0]
@@ -216,6 +219,27 @@ def test_config_dir_and_default_are_both_cleaned(home, file, monkeypatch):
     assert install_hooks.sync() == 2
     assert json.loads(file.read_text()) == {}
     assert list(json.loads((home / "work/settings.json").read_text())["hooks"]) == ["SessionStart"]
+
+
+def give_the_command_to(home):
+    paths.make_dir(home / "runtime/current")
+    paths.make_dir(links.command().parent)
+    links.command().symlink_to(home / "runtime/current/chronicle")
+    links.hook().symlink_to("chronicle")
+
+
+def test_hooks_of_a_chronicle_in_another_home_stay(home, file, monkeypatch):
+    settings.save("session_titles", True)
+    install_hooks.sync()
+    before = file.read_text()
+    give_the_command_to(home / ".chronicle")
+    monkeypatch.setenv("CHRONICLE_HOME", str(home / "trial"))
+    assert install_hooks.count() == install_hooks.sync() == install_hooks.remove() == 0 and install_hooks.problems() == []
+    settings.save("session_titles", True)
+    with pytest.raises(HooksError, match="chronicle-hook belongs to the Chronicle in .*/.chronicle"):
+        install_hooks.sync()
+    assert "belongs to the Chronicle in" in install_hooks.problems()[0]
+    assert file.read_text() == before
 
 
 def test_same_file_through_two_names_is_handled_once(home, file, monkeypatch):
