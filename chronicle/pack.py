@@ -13,10 +13,10 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from . import paths, rows
+from . import named, paths, rows
 from .headers import SESSION
 from .judge import COOKIE, kind_of
-from .redact import Redactor
+from .redact import Redactor, secrets_in
 
 LONG = 200
 DEEPEST = 200  # levels; a row nested deeper is kept as text, so that every reader can walk rows
@@ -35,8 +35,10 @@ _OPAQUE = {
     "encrypted_content": ("", "encrypted content"), "encryptedContent": ("", "encrypted content"),
 }
 # Fields that tell what another field of the same object is: {"name": "API_KEY", "value": "..."}.
-_NAMING = re.compile(r"(?i)\w*(?:key|name)|variable|header|field|label|option|param(?:eter)?")
+_NAMING = re.compile(
+    r"(?i)\w*(?:key|name)|variable|header|field|label|option|param(?:eter)?|element|selector|placeholder|target")
 _NAMED = re.compile(r"\w*(?:[Vv]alues?|VALUE)|[Dd]efault")
+_NAMED_TEXT = frozenset(("text", "data", "input"))  # the same, but an object under them is another thing
 # Fields by which Claude Code's rows refer to each other.
 _IDS = frozenset(
     "id uuid parentUuid logicalParentUuid leafUuid sessionId promptId messageId requestId agentId tool_use_id toolUseId"
@@ -94,7 +96,7 @@ class Packer:
         """Mask what is left in short strings and encode."""
         data = rows.encode(packed)
         if self._redactor.suspicious(data.decode()):
-            data = rows.encode(self._scrub(packed, ""))
+            data = rows.encode(self._scrub(packed, "", secrets_in(data.decode())))
         return data
 
     def text(self, text: str, name: str = "") -> dict | str:
@@ -187,38 +189,46 @@ class Packer:
             known = self._embeds[name] = self.file(data)
         return known
 
-    def _scrub(self, value: object, outer: str) -> object:
+    def _scrub(self, value: object, outer: str, secrets: dict[str, str]) -> object:
+        if isinstance(value, str):
+            return self._scrubbed(value, outer, secrets)
         if isinstance(value, list):
-            return [self._scrubbed(item, _option(before) or outer) if isinstance(item, str) else self._scrub(item, outer)
-                    for before, item in zip(("", *value), value)]
+            return [self._scrub(item, outer, secrets) for item in value]
         if not isinstance(value, dict) or value.keys() == {"$v"}:
-            return value if not isinstance(value, str) else self._scrubbed(value, outer)
+            return value
         clean: dict = {}
         for key, item in value.items():
-            if isinstance(item, str):
-                item = self._scrubbed(item, _name(key, value, outer), is_id=key in _IDS)
+            if key in _IDS and isinstance(item, str):
+                item = self.text(self._redactor.text(item, is_id=True))
+            elif isinstance(item, str):
+                item = self._scrubbed(item, _name(key, value, outer), secrets)
             else:
-                item = self._scrub(item, _inherited(key, value, outer))
+                item = self._scrub(item, _inherited(key, value, outer), secrets)
             key = self._redactor.text(key, is_id=True)
             while key in clean:
                 key += "'"
             clean[key] = item
         return clean
 
-    def _scrubbed(self, text: str, name: str, is_id: bool = False) -> dict | str:
-        return self.text(self._redactor.text(text, name, is_id))
+    def _scrubbed(self, text: str, name: str, secrets: dict[str, str]) -> dict | str:
+        clean = self._redactor.text(text, name)
+        return self.text(self._redactor.item(text, secrets) if clean is text else clean)
 
 
 def _name(key: str, holder: dict, outer: str) -> str:
     """What the text under a key of `holder` is. A value is named by a field beside it, {"name": "API_KEY", "value": "..."},
     or by the object that holds it, {"password": {"value": "..."}}."""
-    if kind_of(outer) == COOKIE and SESSION.search(key):
+    is_cookie = kind_of(outer) == COOKIE or "httpOnly" in holder
+    if is_cookie and SESSION.search(key):
         return "token"  # {"cookies": {"sid": "..."}}
-    if not _NAMED.fullmatch(key):
+    if not _NAMED.fullmatch(key) and not (key in _NAMED_TEXT and isinstance(holder[key], str)):
         return key
-    names = [name for field, name in holder.items()
-             if isinstance(name, str) and _NAMING.fullmatch(field) and not any(map(str.isspace, name))]
-    return next(filter(kind_of, names), key) if names else outer or key
+    names = [name for field, name in holder.items() if isinstance(name, str) and field != key
+             and (_NAMING.fullmatch(field) or field == "id" and kind_of(name))]
+    if is_cookie and names:
+        return "token" if any(map(SESSION.search, names)) else "cookie"
+    is_other = any(not any(map(str.isspace, name)) for name in names)  # {"name": "port", "value": "..."}, but not "of the shop"
+    return next(filter(None, map(named.name_in, names)), key if is_other else outer or key)
 
 
 def _inherited(key: str, holder: dict, outer: str) -> str:

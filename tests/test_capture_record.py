@@ -298,6 +298,33 @@ def test_a_secret_is_masked_when_its_name_is_in_a_field_or_an_argument_beside_it
     assert stored["message"]["content"][0]["input"] == json.loads(masked)
 
 
+@pytest.mark.parametrize("given", [
+    {"fields": [{"name": "Your password", "type": "textbox", "ref": "e3", "value": "{}"}]}, {"fields": [{"name": "API key", "value": "{}"}]},
+    {"element": "Password textbox", "ref": "e3", "text": "{}"}, {"selector": 'input[type="password"]', "value": "{}"}, {"name": "smtp:Password", "value": "{}"},
+    {"command": ["docker", "login", "-u", "ci", "-p", "{}"]}, {"command": ["curl", "-su", "admin:{}", "https://h.example"]},
+    {"command": "sshpass", "args": ["-p", "{}", "ssh", "h"]}, {"args": ["-p{}", "garden"], "command": "mysql"}, {"passwords": {"dana": "{}"}}, {"auth": ["dana", "{}"]}, {"env": ["USER=dana", "PASS={}"]},
+    {"Parameters": {"DbPassword": {"Type": "String", "Default": "{}"}}}, {"text": "\tdocker login -p {}"}, {"text": "\x1b[32msshpass\x1b[0m -p {} ssh h"}])
+@pytest.mark.parametrize("secret", ["q8Zt4Lw9Xv2K", "Zebra-Quartz-77"])
+def test_a_secret_in_the_fields_of_a_call_is_masked_and_nothing_else(home, out, given, secret):
+    main = home.session().main
+    main.reply(call("mcp__garden__do", given=json.loads(json.dumps(given).replace("{}", secret))))
+    capture(home, out)
+    stored = next(event.row for event in loaded(out).events if event.row["type"] == "assistant")
+    assert stored["message"]["content"][0]["input"]["given"] == json.loads(json.dumps(given).replace("{}", "[redacted:named-secret]"))
+
+
+@pytest.mark.parametrize("given", [
+    {"name": "Reset password", "value": "Send a link"}, {"label": "Change password", "text": "After the harvest"}, {"cookies": [{"name": "theme", "value": "dark"}]},
+    {"name": "create_token", "input": {"command": "ls -la", "description": "List the files"}}, {"header": "Auth", "text": "How the beds sign in"},
+    {"listed": ["msg_01Aa2Bb3Cc4Dd5Ee6Ff7GgPw", "msg_01Aa2Bb3Cc4Dd5Ee6Ff7Gg8H"]}, {"question": "Which token?", "answer": "The one of the shed"}])
+def test_the_fields_of_a_call_that_only_speak_of_a_secret_are_kept(home, out, given):
+    main = home.session().main
+    main.reply(call("mcp__garden__do", given=given))
+    capture(home, out)
+    stored = next(event.row for event in loaded(out).events if event.row["type"] == "assistant")
+    assert stored["message"]["content"][0]["input"]["given"] == given
+
+
 def test_everything_written_is_private(home, out):
     sessions.everything(home)
     capture(home, out)

@@ -5,15 +5,15 @@ import re
 from collections.abc import Iterator
 from itertools import chain
 
-from .judge import ANY, MIXED, PASSWORD, RANDOM, kind_of
-from .syntax import BREAK, CLOSE, LINE_BREAK, QUOTED, SPACE
+from .judge import ANY, MIXED, ODD, PASSWORD, RANDOM, kind_of
+from .syntax import CLOSE, QUOTED
 
-_INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}})?\){SPACE}{{0,20}}values(?={SPACE}{{0,20}}\()")
+_INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}})?\)\s{{0,20}}values(?=\s{{0,20}}\()")
 _STRING = r"'(?:[^'\\]|\\.)*'"
 _CELL = re.compile(rf"(?:{_STRING}|\((?:{_STRING}|[^()'])*\)|[^,'()])+")
-_ROW = re.compile(rf",?{SPACE}{{0,20}}\(((?:{_CELL.pattern}|,)*)\)")
-_HEAD = re.compile(rf"[ \"'`*\\]*(?:[|\u2502,\t]| {{2}}|(?<=\\)[tnr]|{BREAK})")
-_RULE = re.compile(r"(?:[\s|+:=\u2500-\u257f-]|\\{1,16}u25[0-7][0-9a-f])+")
+_ROW = re.compile(rf",?\s{{0,20}}\(((?:{_CELL.pattern}|,)*)\)")
+_HEAD = re.compile(r"[ \"'`*\\]*(?:[|\u2502,;\t\n]| {2})")
+_RULE = re.compile(r"[\s|+:=\u2500-\u257f-]+")
 _TITLE = re.compile(r"[ \"'`*\\]*[A-Za-z_][\w -]*[ \"'`*\\]*$")
 _WIDE = re.compile(r" {2,}")
 _CELL_ALONE = re.compile(r" *([^\s\"'`\\]+)(?=  | ?$|[\"\\])")
@@ -43,20 +43,19 @@ def inserted(text: str, start: int, end: int) -> Iterator[Value]:
 
 def in_column(text: str, start: int, end: int) -> Iterator[Value]:
     """The values in the lines under a name that is the head of a column."""
-    line_end = LINE_BREAK.search(text, end, end + 500) if _HEAD.match(text, end) else None
-    if not line_end:
+    line_end = text.find("\n", end, end + 500) if _HEAD.match(text, end) else -1
+    if line_end < 0:
         return
-    breaks = [found.span() for found in LINE_BREAK.finditer(text, max(0, start - 500), start)]
-    line_start = breaks[-1][1] if breaks else 0
-    head = text[line_start:line_end.start()]
-    separator = next((mark for mark in ("|", "\u2502", "\t", "\\t", ",") if mark in head), "")
+    line_start = text.rfind("\n", max(0, start - 500), start) + 1
+    head = text[line_start:line_end]
+    separator = next((mark for mark in "|\u2502\t,;" if mark in head), "")
     if separator:
         yield from _separated(text, start - line_start, end - start, head, separator, line_end)
     else:
         yield from _aligned(text, start - line_start, end - start, head, line_end)
 
 
-def _separated(text: str, start: int, size: int, head: str, separator: str, end: re.Match) -> Iterator[Value]:
+def _separated(text: str, start: int, size: int, head: str, separator: str, end: int) -> Iterator[Value]:
     cells, name = head.split(separator), head[start:start + size]
     place = head.count(separator, 0, start)
     if cells[place].strip(_AROUND) != name and (place or not cells[0].strip(_AROUND).endswith(f'"{name}')):
@@ -75,7 +74,7 @@ def _separated(text: str, start: int, size: int, head: str, separator: str, end:
             yield at, at + len(value), least
 
 
-def _aligned(text: str, start: int, size: int, head: str, end: re.Match) -> Iterator[Value]:
+def _aligned(text: str, start: int, size: int, head: str, end: int) -> Iterator[Value]:
     """A table without lines between its columns, as psql and sqlite3 print one: its values begin below the heads."""
     margin = head.rfind('"', 0, start) + 1  # the table is a text in JSON
     heads = _WIDE.split(head[margin:].strip())
@@ -84,6 +83,8 @@ def _aligned(text: str, start: int, size: int, head: str, end: re.Match) -> Iter
     lines = _lines(text, end)
     first = next(lines)
     ruled = len(first[1].strip()) > 3 and bool(_RULE.fullmatch(first[1]))
+    if not ruled and len(heads) == 1 and kind_of(heads[0]) == PASSWORD and (alone := _CELL_ALONE.match(first[1])):
+        yield first[0] + alone.start(1), first[0] + alone.end(1), ODD  # "Password", and the line below it
     if not ruled and (len(heads) < 2 or not all(map(_TITLE.match, heads))):
         return
     left = 0 if len(heads) == 1 else start - margin
@@ -94,9 +95,8 @@ def _aligned(text: str, start: int, size: int, head: str, end: re.Match) -> Iter
         yield at + cell.start(1), at + cell.end(1), MIXED if ruled and kind_of(head[start:start + size]) == PASSWORD else RANDOM
 
 
-def _lines(text: str, end: re.Match | None) -> Iterator[tuple[int, str]]:
-    """(start, line) of each line behind a line break."""
-    while end:
-        at = end.end()
-        end = LINE_BREAK.search(text, at)
-        yield at, text[at:end.start() if end else len(text)]
+def _lines(text: str, end: int) -> Iterator[tuple[int, str]]:
+    """(start, line) of each line behind the one that ends at `end`."""
+    while end >= 0:
+        at, end = end + 1, text.find("\n", end + 1)
+        yield at, text[at:end if end >= 0 else len(text)]

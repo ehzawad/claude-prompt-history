@@ -14,13 +14,15 @@ _BASIC = re.compile(r"(?i)basic\s+([A-Za-z0-9+/]{8,}={0,2})(?!\w)")
 _SCHEMES = frozenset("bearer basic token apikey api-key bot key ssws".split())
 _VALUE = r"(?=\S{6})[A-Za-z0-9._~+/=\-]++(?::[A-Za-z0-9._~+/=\-]++)?+(?![(\[{])"
 _ALONE = re.compile(rf"\s*({_VALUE})")
-_END = re.compile(r"[ \t]*(?:[\r\n\"'`,;]|\\+[nr\"']|$)")
+_END = re.compile(r"[ \t]*(?:[\n\"'`,;]|\\+[\"']|$)")
 _AFTER_SCHEME = re.compile(rf"\s*([A-Za-z][\w-]*):?\s+({_VALUE})")
 _QUOTED_PARAMETER = re.compile(r"[A-Za-z_-]{1,30}=\\{0,16}\"")
 _PARAMETER = re.compile(r"(?i)\b(?:response|signature|oauth_token|mac)=\\{0,16}\"?([^\s\",\\]{12,})")
 # A cookie holds no brackets, code around the word cookie does.
 _COOKIE_PAIR = re.compile(r"(?<![^\s;,\"'\\])([\w.$!%*-]+)=([^\s;,\"'\\()\[\]{}<>]+)(?=[\s;,\"'\\]|$)")
 _COOKIE_ALONE = re.compile(r"\s*([\w.~+/=%:-]+)[\s;,]*")
+# A line of the files in which curl and browsers keep cookies.
+_JAR = re.compile(r"\s(?i:true|false)\s+/\S*\s+(?i:true|false)\s+\d+\s+[^\s=]+\s+([^\s\"'\\]+)")
 SESSION = re.compile(r"(?i)sess|(?<![a-z])sid(?![a-z])|[a-z]sid$|auth(?!or)|token|jwt|remember|csrf|login")
 
 Span = tuple[int, int]
@@ -30,6 +32,9 @@ def signs_in(text: str, lower: bytes) -> Iterator[Span]:
     """What stands behind Bearer or Basic, wherever that is. `lower` is the text in lower case."""
     for at in places(lower, b"bearer"):
         if (found := _BEARER.match(text, at)) and is_credential(found[1], MIXED):
+            yield found.span(1)
+    for at in (*places(lower, b"\ttrue"), *places(lower, b"\tfalse")):
+        if (found := _JAR.match(text, at)) and is_credential(found[1]):
             yield found.span(1)
     for at in places(lower, b"basic "):
         if (found := _BASIC.match(text, at)) and is_login(found[1]):

@@ -1,6 +1,7 @@
 """Ways of writing a secret under its name, in an address, a header or a command.
 
-In a form, {} is a password or a token, {R} random characters only, {L} a long token and {H} a signature in hex;
+In a form, {} is a password or a token, {R} random characters only, {L} a long token, {H} a signature in hex, {W} a
+password that somebody chose, {C} one with special characters, {O} an ordinary word and {P} a passphrase;
 \\n, \\t and \\x1b are the characters that they stand for in Python.
 """
 import json
@@ -10,7 +11,9 @@ import pytest
 from chronicle.redact import Redactor
 
 VALUES = {"{}": ("Zebra-Quartz-77", "q8Zt4Lw9Xv2K"), "{R}": ("q8Zt4Lw9Xv2K",),
-          "{L}": ("a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0",), "{H}": ("0123456789abcdef" * 4,)}
+          "{L}": ("a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0",), "{H}": ("0123456789abcdef" * 4,),
+          "{W}": ("hunter2", "Summer2031!", "aB3$kL9xZ!q"), "{C}": ("aB3$kL9xZ!q", "x9!Kq(2)Lm"), "{O}": ("marigold",),
+          "{P}": ("walk to the Lanternfish barn",)}
 FORMS = r'''
 password = "{}"
 password: "{}"
@@ -604,6 +607,337 @@ password: SecretStr = Field(default="{}")
 hvs.{L}
 pplx-{L}
 dckr_pat_{L}
+\tdocker login -u ci -p {}
+\tcurl -u admin:{} https://h.example
+\tsshpass -p {} ssh h
+\tmysql -u root -p{} garden
+\n\tdocker login -u ci -p {}
+\techo {} | docker login -u ci --password-stdin
+\x1b[32mdocker login -u ci -p {}\x1b[0m
+\x1b[32mcurl\x1b[0m -u admin:{} https://h
+spring.datasource.password = {W}
+password = {W}
+DB_PASSWORD = {W}
+java -Ddb.password={W} -jar shop.jar
+spring.datasource.password = {O}
+password = {O}
+DB_PASSWORD = {O}
+java -Ddb.password={O} -jar shop.jar
+db.password: {O}
+create user dana identified by '{P}';
+sshpass -p "{P}" ssh h
+mysql -p"{P}"
+mysql -u root -p'{P}' garden
+curl -u "dana:{P}" https://h
+curl -u 'dana:{P}' https://h
+curl --user "dana:{P}" https://h
+docker login -u ci -p "{P}"
+redis-cli -a "{P}" ping
+echo "{P}" | docker login -u ci --password-stdin
+echo "dana:{P}" | chpasswd
+htpasswd -b file dana "{P}"
+docker login --password-stdin <<< "{P}"
+zip -P "{P}" a.zip b
+grant all on x.* to dana identified by "{P}"
+["sshpass","-p","{P}","ssh","h"]
+security add-generic-password -a x -w "{P}"
+7z x -p"{P}" a.7z
+7z x "-p{P}" a.7z
+curl "-udana:{P}" https://h
+smbclient -U "dana%{P}" //h/s
+public string Password { get; set; } = "{}";
+public string Password { get; } = "{}";
+public string Password { get; init; } = "{}";
+public string? Password { get; private set; } = "{}";
+API_KEYS: list[str] = ["{}", "Xv2Kq8Zt4Lw9"]
+API_KEYS: list[str] = ["Xv2Kq8Zt4Lw9", "{}"]
+const apiKeys: string[] = ["{}", "Xv2Kq8Zt4Lw9"];
+API_KEYS: tuple[str, ...] = ("{}", "x")
+String[] API_KEYS = {"{}", "Xv2Kq8Zt4Lw9"};
+apiKeys := []string{"{}", "Xv2Kq8Zt4Lw9"}
+var apiKeys = []string{"{}"}
+private static readonly string[] ApiKeys = { "{}", "x" };
+ApiKeys = new[] { "{}" };
+ApiKeys = new string[] { "{}" };
+List<String> apiKeys = List.of("{}", "x");
+let api_keys = vec!["{}", "x"];
+const apiKeys = new Set(["{}", "x"]);
+API_KEYS = frozenset({"{}", "x"})
+API_KEYS = set(["{}"])
+password += "{O}"
+DB_PASSWORD ?= {O}
+DB_PASSWORD := {O}
+public string Password { get; set; } = "{O}";
+{"cookies":[{"name":"sessionid","value":"{L}","domain":"h.example","path":"/"}],"origins":[]}
+{"cookies": [{"name": "sessionid", "value": "{L}", "domain": "h.example", "path": "/"}]}
+{"name":"sessionid","value":"{L}","domain":"h.example","path":"/","httpOnly":true}
+[{"domain":"h.example","httpOnly":true,"name":"sid","path":"/","value":"{L}"}]
+await context.addCookies([{name: 'sid', value: '{L}', url: 'https://h'}])
+{\n  "cookies": [\n    {\n      "name": "sessionid",\n      "value": "{L}",\n      "domain": "h.example"\n    }\n  ]\n}
+.h.example\tTRUE\t/\tTRUE\t0\tsessionid\t{L}
+cookies = [{'name': 'sessionid', 'value': '{L}'}]
+sessionid={L}; Path=/; HttpOnly
+driver.add_cookie({"name": "sid", "value": "{L}"})
+session.cookies.set("sessionid", "{L}")
+environment:\n  USER: shop\n  PASS: "{}"
+environment:\n  USER: shop\n  PASS: {}
+environment:\n  PASS: {}\n  USER: shop
+  PASS: "{}"
+PASS: '{}'
+services:\n  db:\n    environment:\n      USER: shop\n      PASS: {}\n    ports: []
+USER: shop\nPASS: {}
+<property><name>fs.s3a.secret.key</name><value>{}</value></property>
+<property>\n  <name>fs.s3a.access.key</name>\n  <value>{}</value>\n</property>
+<add key="smtp:Password" value="{}"/>
+<add key="Smtp:ApiKey" value="{}" />
+fs.s3a.secret.key={}
+fs.s3a.secret.key = {}
+fs.s3a.secret.key: {}
+fs.s3a.secret.key {}
+--conf spark.hadoop.fs.s3a.secret.key={}
+spark.conf.set("fs.s3a.secret.key", "{}")
+<entry key="api.key">{}</entry>
+api.key={}
+stripe.api.key={}
+<property name="smtp:password">{}</property>
+{"fields":[{"name":"Your password","type":"textbox","ref":"e3","value":"{}"}]}
+Parameters:\n  DbPassword:\n    Type: String\n    Default: {}
+DbPassword:\n  Type: String\n  NoEcho: true\n  Default: {}\n
+DbPassword:\n  Type: String\n  Default: "{}"\n
+password:\n  description: of the shop\n  value: {}
+{"element":"Password field","ref":"e3","text":"{}"}
+{"name":"Password for dana","value":"{}"}
+{"name":"New password","value":"{}"}
+{"placeholder":"Password","value":"{}"}
+{"selector":"#password","value":"{}"}
+{"selector":"input[name=password]","text":"{}"}
+- name: Your password\n  value: {}
+config.set("db", "password", "{}")
+config.set('db', 'password', '{}')
+The password is {C}.
+**Password:** `{C}`
+ name | password \n------+--------------\n dana | {C}\n(1 row)\n
+ password \n--------------\n {C}\n(1 row)\n
+password | {C}
+| password | {C} |
+Password: {C}
+Password: `{C}`
+the password is `{C}`
+The password is {C}
+password for dana: {C}
+my password is: {C}
+Key         Value\npassword    {C}\nusername    dana
+password\t{C}
+name,password\ndana,{C}
+credentials: dana / {C}
+log in with dana / {C}
+git config --global user.password "{C}"
+git config user.password {C}
+keyring.set_password("shop", "dana", "{}")
+echo "password: {C}"
+DB_PASSWORD={C}
+password: {C}
+password={C}
+* Password: {C}
+PASSWORD {}
+config.get("db", "password", fallback="{}")
+config.get("db", "password", "{}")
+config.get("password", fallback="{}")
+config.getstr("db","password",fallback='{}')
+API_KEYS = {"{}", "Xv2Kq8Zt4Lw9"}
+API_KEYS = {"Xv2Kq8Zt4Lw9", "{}"}
+String[] API_KEYS = {"Xv2Kq8Zt4Lw9", "{}"};
+int_password = getattr(settings, "PASSWORD", "{}")
+\t\tcurl -s -u admin:{} https://h
+if true; then\n\tcurl -u admin:{} https://h\nfi
+deploy:\n\tdocker login -u ci -p {}\n
+RUN\tcurl -u admin:{} https://h
+a\tb\n\tmysql -p{} x
+server.ssl.key-store-password = {W}
+spring.mail.password = {W}
+jdbc.password = {W}
+hibernate.connection.password = {W}
+db_password = {W}
+  password = {W}
+password\t= {W}
+[client]\nuser = root\npassword = {W}\nhost = db
+user = dana\npassword = {W}\nhost = db.example
+java -Dspring.datasource.password={W} -jar app.jar
+java -jar app.jar --spring.datasource.password={W}
+mvn -Dgpg.passphrase={W} deploy
+./gradlew publish -Psigning.password={W}
+java -Djavax.net.ssl.keyStorePassword={W} Main
+helm install x --set auth.password={W},auth.user=dana
+helm upgrade x . --set-string auth.password={W}
+ansible-playbook -e ansible_become_pass={W} x.yml
+passwd = {W}
+PASSWORD = {W}
+DB.PASSWORD = {W}
+password = {W} # do not share
+    password: {W}
+- password: {W}
+db:\n  user: dana\n  password: {W}\n  port: 5432
+[client]\nuser = root\npassword = {O}\nhost = db
+user = dana\npassword = {O}\nhost = db.example
+db:\n  user: dana\n  password: {O}\n  port: 5432
+    password: {O}
+sshpass -p '{P}' ssh h
+sshpass -p"{P}" ssh h
+mysql -udana -p"{P}" shop
+mysqldump -p'{P}' shop
+mariadb -p"{P}"
+curl -su "dana:{P}" https://h
+curl -u dana:"{P}" https://h
+curl -u 'dana':'{P}' https://h
+curl --user='dana:{P}' https://h
+podman login -p '{P}' h
+unzip -P '{P}' a.zip
+sqlcmd -S h -U sa -P "{P}"
+ldapwhoami -x -D cn=a -w "{P}"
+mongosh -u a -p "{P}"
+create user 'dana'@'localhost' identified by '{P}';
+SET PASSWORD FOR dana@localhost = PASSWORD('{P}');
+grant all privileges on *.* to 'dana'@'%' identified by '{P}' with grant option;
+printf '%s' '{P}' | docker login --password-stdin
+echo '{P}' | sudo -S ls
+htpasswd -nb dana '{P}'
+redis-cli AUTH '{P}'
+openssl rsa -passin 'pass:{P}' -in k
+kubectl create secret generic x --from-literal="password={P}"
+ssh-keygen -N '{P}' -f k
+ssh-keygen -t ed25519 -N "{P}" -f k
+zip -P '{P}' x.zip y
+rar a -p'{P}' x.rar y
+unrar x -p"{P}" x.rar
+public string Password\n{\n    get; set;\n} = "{}";
+public string Password { get => _p; set => _p = value; } = "{}";
+protected override string Password { get; } = "{}";
+public static string ApiKey { get; set; } = "{}";
+tokens: List[str] = ["{R}"]
+TOKENS: Final[list[str]] = ["{R}", "x"]
+API_KEYS: Sequence[str] = ("{}", "x")
+API_KEYS: set[str] = {"{}", "x"}
+API_KEYS: dict[str, str] = {"dana": "{}"}
+const API_KEYS: readonly string[] = ["{}"]
+const API_KEYS: Array<string> = ["{}", "x"]
+const API_KEYS: Record<string, string> = { dana: "{}" }
+final List<String> API_KEYS = Arrays.asList("{}", "x");
+val apiKeys = listOf("{}", "x")
+let apiKeys: [String] = ["{}", "x"]
+let api_keys: Vec<&str> = vec!["{}", "x"];
+const API_KEYS: [&str; 2] = ["{}", "x"];
+static API_KEYS: &[&str] = &["{}", "x"];
+var apiKeys = map[string]string{"dana": "{}"}
+apiKeys := map[string]string{\n\t"dana": "{}",\n}
+API_KEYS=({} x)
+$apiKeys = array("{}", "x");
+$apiKeys = @("{}", "x")
+api_keys: [{}, x]
+DB_PASSWORD+={}
+DB_PASSWORD += {}
+password .= "{}"
+password = password + "{}"
+DECLARE @password varchar(20) = '{}'
+curl \\n\t\t--user admin:{} \\n\t\thttps://h
+curl \\n\t--user "admin:{}" https://h
+mysql \\n\t-u root \\n\t-p{} \\n\tshop
+curl -sSu admin:{} https://h
+curl -fsSLu admin:{} https://h
+curl -ksu admin:{} https://h
+curl -vuadmin:{} https://h
+curl -su'admin:{}' https://h
+curl -skuadmin:{} https://h
+curl 'https://h/x?a=1&b=2' -u admin:{}
+curl "https://h/x?a=1&b=2" -u admin:{}
+curl -H 'A: b; c' -u admin:{} https://h
+sshpass -vp {} ssh h
+zip -rP {} a b
+zip -erP {} a b
+http --auth admin:{} h/x
+curl --proxy-user admin:{} https://h
+curl -U admin:{} -x p https://h
+["curl","-su","admin:{}"]
+[\n  "docker",\n  "login",\n  "-p",\n  "{}"\n]
+$(curl -su admin:{} https://h)
+`curl -su admin:{} https://h`
+lftp -u dana,{} h
+ncftpget -u dana -p {} h
+psexec \\h -u dana -p {} cmd
+wpa_passphrase x {}
+"cookies":[{"name":"JSESSIONID","value":"{L}"}]
+{"cookies":[{"domain":".h","name":"_h_session","value":"{L}"}]}
+{"value":"{L}","httpOnly":true,"name":"x"}
+cookies: [{ name: 'sid', value: '{L}' }]
+res.cookie('sid', '{L}', { httpOnly: true })
+Cookies.set('sid', '{L}')
+client.cookies.set('sid', '{L}')
+jar.set_cookie('sid', '{L}')
+cookies['sid'] = '{L}'
+curl -sb 'sid={L}' https://h
+sid={L}; Path=/; HttpOnly; Secure
+"request":{"cookies":[{"name":"sid","value":"{L}","path":"/","domain":"h","expires":"x","httpOnly":true,"secure":true}]}
+"storageState":{"cookies":[{"name":"sid","value":"{L}"}]}
+#HttpOnly_.h.example\tFALSE\t/\tTRUE\t1893456000\tsid\t{L}
+http.Cookie{Name: "session", Value: "{L}"}
+new Cookie("sid", "{L}")
+cookie_jar.add(Cookie::new("sid", "{L}"))
+env:\n  PASS: {}\n  USER: dana
+environment:\n      DB_USER: shop\n      PASS: '{}'\n
+ENV PASS {}
+PASS: "{}",
+PASS : {}\nUSER : dana
+PASS:{}\nUSER:dana
+GITHUB_PAT={}
+<property><name>fs.s3a.session.token</name><value>{}</value></property>
+<property><value>{}</value><name>password</name></property>
+<property>\n<name>javax.jdo.option.ConnectionPassword</name>\n<value>{}</value>\n<description>x</description>\n</property>
+<add key="Mail:Smtp:Password" value="{}"/>
+<setting name="smtp:Password">{}</setting>
+<entry><string>password</string><string>{}</string></entry>
+<systemPropertyVariables><db.password>{}</db.password></systemPropertyVariables>
+{"name":"Enter your password","value":"{}"}
+{"name":"Confirm password","value":"{}"}
+{"name":"Secret access key","value":"{}"}
+{"element":"Password textbox","ref":"e3","text":"{}"}
+{"element":"the API key field","ref":"e3","text":"{}"}
+{"name":"API_KEY","data":"{}"}
+DbPassword:\n    Description: The password\n    Type: String\n    Default: {}\nOther:\n    Type: String
+  ApiKey:\n    Type: String\n    NoEcho: true\n    Default: "{}"
+password:\n  required: true\n  default: {}
+inputs:\n  token:\n    description: The token\n    default: {}
+{"label":"Your password","text":"{}"}
+browser_type(element="Password", text="{}")
+{"selector":"input[type=\"password\"]","value":"{}"}
+{"action":"type","target":"Password","text":"{}"}
+{"label":"API key","input":"{}"}
+config.set("db", "api_key", "{}")
+conf.set("spark.hadoop.fs.s3a.secret.key", "{}")
+input_password.send_keys("{}")
+user;password\ndana;{}\n
+*Password*: {}
+Password - {}
+Password — {}
+Password → {}
+Password\n{}
+password was changed to {}
+Password is now {}.
+pass is {}
+use `{}` as the password
+password=“{}”
+password “{}”
+config.get("db", "password", raw=True, fallback="{}")
+os.environ["API_KEY"] if "API_KEY" in os.environ else "{}"
+std::env::var("API_KEY").unwrap_or_else(|_| "{}".to_string())
+${API_KEY-{}}
+API_KEYS = {"a": "{}"}
+API_KEYS = {"{}"}
+API_KEYS = set(("{}",))
+String[] API_KEYS = new String[] {"{}", "x"};
+char *api_keys[] = {"{}", "x"};
+const char *passwords[] = { "{}", "x" };
+auth: ["dana", "{}"]
+UsernamePasswordCredentials("dana", "{}")
+basicAuth: "dana:{}"
 '''.strip().splitlines()
 
 
@@ -616,6 +950,6 @@ def test_a_secret_is_masked_however_it_is_written(form):
         around = "The beds were dug.\n" + text + "\nplain words follow"
         for written in (text, around, json.dumps({"a": around}), json.dumps(json.dumps({"a": around}))):
             masked = Redactor().text(written)
-            assert value not in masked
+            assert value not in masked and "Lanternfish" not in masked
             assert "plain words follow" in masked or written is text
         assert Redactor().suspicious(json.dumps({"a": text}))

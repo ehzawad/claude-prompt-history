@@ -6,6 +6,8 @@ under (named.py). Plain substring checks come first; a pattern runs only where o
 """
 from __future__ import annotations
 
+import contextlib
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -18,8 +20,7 @@ VERSION = 1
 
 # --- Keys that are recognisable by their own form ---
 
-# A letter or digit before a key may belong to an escape in JSON text or to a terminal colour.
-_START = re.compile(r"(?<![A-Za-z0-9_\-])|(?<=\\[nrtbf])|(?<=\\u00[01][0-9a-f])|(?<=[0-9\[]m)")
+_START = re.compile(r"(?<![A-Za-z0-9_\-])")
 
 _FORMS = (
     ("anthropic-key", r"sk-ant-[A-Za-z0-9_\-]{20,}"),
@@ -108,10 +109,17 @@ class Redactor:
         if "PRIVATE KEY" in text:
             text = self._pem(text)
         meant, place = plain(text)
-        flat_text = flat(meant)
-        lower = flat_text.lower()
-        spans = (*named.spans_of(name, meant), *_spans(meant, flat_text, lower), *named.spans(meant, lower))
-        return self._cut(text, [(place(start), place(end), rule) for start, end, rule in spans])
+        spans = *named.spans_of(name, meant), *_all_spans(meant)
+        return self._cut(text, [(*place(start, end), rule) for start, end, rule in spans])
+
+    def item(self, text: str, secrets: dict[str, str]) -> str:
+        """A string of a row without the secret at its end, one of those that `secrets_in` found in the row."""
+        for secret, rule in secrets.items():
+            head = text.removesuffix(secret)
+            if head != text and (not head or head[0] == "-" or not head[-1].isalnum()):
+                self.counts[rule] += 1
+                return f"{head}[redacted:{rule}]"
+        return text
 
     def _cut(self, text: str, spans: list[Span]) -> str:
         if not spans:
@@ -119,9 +127,11 @@ class Redactor:
         out, at = [], 0
         for start, end, rule in sorted(spans, key=lambda span: (span[0], -span[1])):
             if start >= at:
-                out += text[at:start], self._mask(rule)
-                at = end
+                self.counts[rule] += 1
+                out += text[at:start], f"[redacted:{rule}]"
+            at = max(at, end)
         return "".join(out) + text[at:]
+
 
     def _mask(self, rule: str) -> str:
         self.counts[rule] += 1
@@ -134,6 +144,23 @@ class Redactor:
             out += text[at:begin.start()], self._mask("private-key") if stop else begin[0]
             at = stop or begin.end()
         return "".join(out) + text[at:]
+
+
+def secrets_in(data: str) -> dict[str, str]:
+    """The secrets that only their place in a row gives away, with their rules: ["docker", "login", "-p", "..."]."""
+    meant, _ = plain(data)
+    found = {}
+    for start, end, rule in _all_spans(meant):
+        with contextlib.suppress(ValueError):
+            found[json.loads(f'"{meant[start:end]}"')] = rule
+    return found
+
+
+def _all_spans(text: str) -> Iterator[Span]:
+    flat_text = flat(text)
+    lower = flat_text.lower()
+    yield from _spans(text, flat_text, lower)
+    yield from named.spans(text, lower)
 
 
 def _pem_stop(text: str, at: int) -> int:
@@ -168,8 +195,7 @@ def _spans(text: str, flat_text: bytes, lower: bytes) -> Iterator[Span]:
                 yield *match.span(), match.lastgroup.replace("_", "-")
     yield from _in_addresses(text, flat_text, lower)
     yield from ((*span, "authorization") for span in headers.signs_in(text, lower))
-    yield from ((*span, "named-secret") for span in options.as_arguments(text, flat_text))
-    for start, end, name in options.in_options(text, flat_text):
+    for start, end, name in options.arguments(text, flat_text):
         yield from ((start + first, start + last, rule) for first, last, rule in named.spans_of(name, text[start:end]))
 
 

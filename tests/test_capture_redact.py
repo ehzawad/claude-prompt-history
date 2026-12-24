@@ -98,6 +98,15 @@ def test_a_key_is_masked_by_its_form(rule, around):
     # Fields and elements around a name
     '{"name":"password","type":"string","description":"The password of db2"}', '[{"key":"password"},{"key":"color","value":"green2x"}]',
     "<th>Token</th><td>Meaning2</td>", '<setting name="Password"><description>The password of db2</description></setting>',
+    '{"name":"Reset password","value":"Send a link"}', '{"label":"Forgot password","text":"Send me a new one"}', "<string>password</string><string>username</string>",
+    # What only looks like a value
+    "password - resets the thing", "Password \u2014 see docs/setup-2.md", "Password\nforgot it?", "pass to shed2. Then go", "first pass is O2-level work",
+    "the password is now optional", "the token is in vault2.", "`north-2` for the password field", "ask.password('Password:', shop.password)",
+    'LETTERS_PAT = r"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789._"', 'r"beds://[^ ]*secret=[A-Z2-7]{16,}"', "bed_key_value: int|str|float|bytes|list|Flower",
+    "name: Required. The name of the API key of the shop.\n  value: Garden-specific words", "password = row.password2", "'--auth-token':\n  'garden.bedToken.accountEmail,'\n  'garden.bed'",
+    "password varchar(20) NOT NULL", "API_KEYS = {'provider': 'openai-2'}", 'auth: ["basic", "bearer"]', 'config.get("db", "host", fallback="db2.example")',
+    "token:\n  description: The token2 of the shop\n  required: true", "PASS: test_beds2\nFAIL: test_rows2", "docker run -p 8080:80 img-2",
+    'res.cookie("theme", "dark-2")', "--set auth.enabled=true,image.tag=v2.3.1", "https://h.example/hooks/use-garden-state-2031-v2",
     # Words of a page about a password, also in other languages
     '"password": "At least 8 characters"', '"password": "Mot de passe"', '"token": "Jeton d\'acc\u00e8s"', '"newPassword": "Neues Passwort"'])
 def test_ordinary_text_survives(text):
@@ -208,7 +217,9 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
     "cookie: a=b;" * 30_000, "cookie: " + "a=b;" * 100_000, "curl -u a:b " * 30_000, "curl " + " -u" * 100_000,
     "https://hook/" + "/a1" * 100_000, "https://a?sig=" * 30_000, 'auth=("a",' * 40_000, "eyJ" + "aB3." * 100_000,
     "-----BEGIN PRIVATE KEY-----\n" + "A: b\n" * 50_000, "${PASSWORD:-" * 30_000, "password" + "\\t" * 150_000,
-    "identified with " * 30_000, "token = a || " * 30_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000])
+    "identified with " * 30_000, "token = a || " * 30_000, "\\n" * 200_000, "%26" * 100_000, "\x1b[3" * 100_000, "https%3A%2F%2F" * 30_000,
+    "PASS: a\n" * 50_000, "password = a\n" * 30_000, "echo a | docker login --password-stdin " * 10_000, " -uuuuuuuu" * 40_000, 'set_password("a","b",' * 20_000,
+    "-Dpassword=a " * 30_000, "password:\n  a: b\n" * 20_000, '{"value":"a","httpOnly":true}' * 10_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000])
 def test_no_input_is_slow(text):
     started = time.process_time()
     redact(text)

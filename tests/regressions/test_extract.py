@@ -96,9 +96,11 @@ def test_a_secret_under_a_quoted_name_is_masked(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
 
-@forms(assignment="password\t=\t'{}'", option="deploy --token\t{}", header="Authorization:\tBearer {}")
+@forms(assignment="password\t=\t'{}'", option="deploy --token\t{}", header="Authorization:\tBearer {}",
+       command_behind_a_tab="\tdocker login -u ci -p {}", coloured_command="\x1b[32mdocker login -u ci -p {}\x1b[0m",
+       command_in_a_makefile="deploy:\n\tcurl -u admin:{} https://h.example")
 def test_a_secret_beside_a_tab_is_masked_in_short_texts_too(leaks, form):
-    assert leaks(form) == []
+    assert leaks(form, NAMELIKE) == []
 
 
 @pytest.mark.parametrize("form, secret", [
@@ -113,6 +115,25 @@ def test_a_token_without_a_scheme_is_masked_whatever_follows_it(leaks, form, sec
        everyday_words='export DB_PASSWORD="my {} is at home"', full_stop='PASSWORD="correct horse {}."')
 def test_a_passphrase_with_spaces_is_masked_to_its_end(leaks, form):
     assert leaks(form, "Lanternfish") == []
+
+
+@forms(sql="create user dana identified by '{}';", sshpass='sshpass -p "{}" ssh h', mysql='mysql -p"{}"', curl='curl -u "dana:{}" https://h.example',
+       input_of_a_command='echo "{}" | docker login -u ci --password-stdin')
+def test_a_passphrase_given_to_a_command_is_masked_to_its_end(leaks, form):
+    assert leaks(form.replace("{}", "walk to the {} barn"), "Lanternfish") == []
+
+
+@pytest.mark.parametrize("secret", ["Summer2031!", "hunter2", "marigold"])
+@forms(spring="spring.datasource.password = {}", mysql="[client]\nuser = root\npassword = {}\nhost = db", environment="DB_PASSWORD = {}",
+       yaml="db:\n  user: dana\n  password: {}", java="java -Ddb.password={} -jar shop.jar")
+def test_a_password_without_quotes_is_masked_in_settings(leaks, form, secret):
+    assert leaks(form, secret) == []
+
+
+@forms(set='config.set("db", "password", "{}")', prose="The password is {}.", markdown="**Password:** `{}`",
+       psql=" name | password \n------+--------------\n dana | {}\n(1 row)\n")
+def test_a_password_of_special_characters_is_masked(leaks, form):
+    assert leaks(form, "aB3$kL9xZ!q") == []
 
 
 @forms(mongodb="mongodb://app:{}@db.example/garden", rediss="rediss://:{}@cache.example:6380",
@@ -148,7 +169,8 @@ def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form)
 @forms(password="docker login -u ci --password {} registry.example", token="deploy --token {}", user="curl -u admin:{} https://api.example",
        mysql="mysql -u root -p{} garden", user_in_the_next_line="curl -s \\\n  -u admin:{} \\\n  https://api.example",
        mysql_in_the_next_line="mysql -h db.example \\\n  -p{} \\\n  garden", docker_in_the_next_line="docker login \\\n  -u ci \\\n  -p {}",
-       powershell="curl -s `\n  -u admin:{} `\n  https://api.example")
+       powershell="curl -s `\n  -u admin:{} `\n  https://api.example", tabs="curl \\\n\t-u admin:{} \\\n\thttps://api.example",
+       option_behind_a_tab="docker login \\\n\t-p {}", joined_options="curl -su admin:{} https://api.example")
 def test_a_secret_given_as_an_option_is_masked(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
@@ -190,7 +212,10 @@ def test_the_signature_of_an_address_is_masked(leaks, form):
 
 @forms(kubernetes="env:\n- name: DB_PASSWORD\n  value: {}\n", ecs='{"name": "API_KEY", "value": "{}"}',
        cloudformation='{"OutputKey":"DbPassword","OutputValue":"{}"}', a_list_of_values='{"key":"API_KEY","scopes":["builds"],"values":[{"id":"1","value":"{}"}]}',
-       words_about_it='{"name":"API_KEY","description":"Stripe key for payments","value":"{}"}', inside='{"secret":{"value":"{}"}}')
+       words_about_it='{"name":"API_KEY","description":"Stripe key for payments","value":"{}"}', inside='{"secret":{"value":"{}"}}',
+       form='{"fields":[{"name":"Your password","type":"textbox","ref":"e3","value":"{}"}]}', form_of_a_key='{"name":"API key","type":"textbox","value":"{}"}',
+       default="Parameters:\n  DbPassword:\n    Type: String\n    Default: {}", hadoop="<property><name>fs.s3a.secret.key</name><value>{}</value></property>",
+       net='<add key="smtp:Password" value="{}"/>', compose='environment:\n  USER: shop\n  PASS: "{}"', compose_without_quotes="environment:\n  USER: shop\n  PASS: {}")
 def test_a_secret_whose_name_stands_in_a_field_of_its_own_is_masked(leaks, form):
     assert leaks(form) == []
 
@@ -208,7 +233,9 @@ def test_a_secret_is_masked_without_an_equals_sign_after_its_name(leaks, form):
 @forms(python='SECRET_KEY = os.environ.get("SECRET_KEY", "{}")', javascript='const token = process.env.API_TOKEN || "{}"',
        list='API_KEYS = ["first", "{}"]', pair='requests.get(url, auth=("dana", "{}"))',
        default_of_django='SECRET_KEY = env("SECRET_KEY", default="{}")', default_of_python='os.getenv("API_KEY", default="{}")',
-       default_after_a_type='config("SECRET_KEY", cast=str, default="{}")', keys_of_a_container="docker run -e API_KEYS=first,{} img",
+       default_after_a_type='config("SECRET_KEY", cast=str, default="{}")', fallback='config.get("db", "password", fallback="{}")',
+       set='API_KEYS = {"{}", "Xv2Kq8Zt4Lw9"}', java='String[] API_KEYS = {"Xv2Kq8Zt4Lw9", "{}"};', typed_list='API_KEYS: list[str] = ["{}", "Xv2Kq8Zt4Lw9"]',
+       property_of_net='public string Password { get; set; } = "{}";', added_to_a_makefile="DB_PASSWORD ?= {}", keys_of_a_container="docker run -e API_KEYS=first,{} img",
        keys_of_an_option="serve --api-keys first,{}")
 def test_a_secret_is_masked_where_it_is_not_the_first_word(leaks, form):
     assert leaks(form) == []
@@ -221,6 +248,18 @@ def test_a_secret_is_masked_where_it_is_not_the_first_word(leaks, form):
     pytest.param("https://api.telegram.org/bot123456789:{}/sendMessage", LETTERS[:35], id="telegram")])
 def test_an_address_that_is_a_secret_itself_is_masked(leaks, form, secret):
     assert leaks(form, secret) == []
+
+
+@pytest.mark.parametrize("cookies", [
+    pytest.param({"cookies": [{"name": "sessionid", "value": LETTERS, "domain": "h.example", "path": "/"}], "origins": []}, id="saved_by_a_browser"),
+    pytest.param([{"name": "x", "value": LETTERS, "httpOnly": True}], id="without_a_telling_name")])
+def test_the_cookies_of_a_browser_are_masked(main, tell, cookies):
+    main.prompt("Who is signed in?")
+    made, = main.reply(call("mcp__browser__state", state=cookies))
+    main.result(made, json.dumps(cookies))
+    main.reply("Dana is.")
+    told = tell()
+    assert LETTERS not in told.record + told.page + told.digest
 
 
 ENV = "DB_PASS=tulips\nSTRIPE_KEY=marigold\nSMTP_PWD=crocus\n"

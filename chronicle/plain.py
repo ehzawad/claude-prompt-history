@@ -1,46 +1,85 @@
-"""Text in the form in which it is searched for secrets.
+r"""Text in the form in which it is searched for secrets.
 
-JSON, HTML and the shell write some characters in other ways than they are meant, which would hide a secret.
+JSON, HTML, addresses, the shell and terminals write some characters in other ways than they are meant, which would hide
+a secret: "\n" and "\t" become a break and a tab, a command that goes on in the next line becomes one line, "&amp;" and
+"%26" become "&", and colours go away.
 
-A backslash before a quote, a tab or a line break stays: it tells which text a quote belongs to.
+A backslash before a quote stays: it tells which text the quote belongs to.
 """
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 
-_MARKS = ("\\/", "\\u00", "\\\n", "\\\r", "\\\\\\n", "\\\\\\r", " `", " ^", "&quot;", "&amp;", "&lt;", "&#")
+type Place = Callable[[int, int], tuple[int, int]]
+
+# Breaks and tabs, which become as many characters as they were. "\token" in a path begins with no tab.
+_WHITE = re.compile(
+    r"\\(?<!\\\\)(?P<more>\\*+)(?:(?:r\\++)?(?P<n>n)|r|(?P<t>t)(?!oken)|\r?\n)"
+    r"|\r\n?|`(?<=[ \t]`)(?:\r?\n|\\+n)|\^(?<=[ \t]\^)(?:\r?\n|\\+n)")
+# Of the backslashes before an "n" in JSON, how many there are when the first of them ends a line of a command. Inside
+# JSON in JSON each is doubled.
+_GOES_ON = (3, 6, 12)
+
+# By its first character, what every text has that is written in another way than it is meant.
+_MARKS = {"\x1b": ("\x1b",), "\\": ("\\/", "\\u", "\\x1", "\\033", "\\e[", "\\&", "\\?", "\\="),
+          "&": ("&quot;", "&amp;", "&lt;", "&#"), "%": ("%26", "%3", "%25")}
 _HTML = {"amp": "&", "quot": '"', "lt": "<", "gt": ">", "apos": "'", "#39": "'", "#x27": "'", "#34": '"'}
-# Each alternative begins with a plain character, which makes the search fast.
+_STYLE = r"\[[\d;?]{0,20}[A-Za-z]"
 _ESCAPED = re.compile(
-    r"\\(?<!\\\\)(?:"
-    r"\\*(?:(?P<slash>/)|u00(?P<code>[2-7][0-9a-fA-F]))"
-    # A command that goes on in the next line. Inside JSON each backslash is doubled, once or more often.
-    r"|\r?\n|(?:\\{2}|\\{5}|\\{11})(?:r\\+)?n)"
+    rf"\x1b(?:{_STYLE}|\][^\x07\x1b]{{0,2000}}(?:\x07|\x1b\\)|\([0AB])"
+    rf"|\\(?<!\\\\)\\*(?:(?P<sign>[/&?=])|(?:u001b|x1b|033|e){_STYLE}|u(?P<code>(?!00[89]|d[89a-f])[0-9a-f]{{4}}))"
     r"|&(?P<html>" + "|".join(_HTML) + r");"
-    r"|`(?<=[ \t]`)(?:\r?\n|\\+n)|\^(?<=[ \t]\^)(?:\r?\n|\\+n)")
+    r"|(?P<address>%(?:25)*3a%(?:25)*2f%(?:25)*2f[^\s\"'<>&\\]*)"
+    r"|%(?:25)*(?P<percent>26|3[df])(?=[\w%/.-])", re.I)
+_PERCENT = re.compile(r"%(?:25)*([2-7][0-9a-fA-F])")
+_OF_ADDRESS = ":/?#[]@&=+"
 
 
-def plain(text: str) -> tuple[str, Callable[[int], int]]:
-    """The text without such escapes, and what tells where a place in it stands in the text as it was."""
-    if not any(mark in text for mark in _MARKS):
-        return text, int
-    out, at, size, places, shifts = [], 0, 0, [0], [0]
-    for escaped in _ESCAPED.finditer(text):
-        out += text[at:escaped.start()], _meant(escaped)
-        size += escaped.start() - at + 1
-        at = escaped.end()
-        places.append(size)
-        shifts.append(at - size)
+def plain(text: str) -> tuple[str, Place]:
+    """The text as it is meant, and what tells where a part of it stands in the text as it was."""
+    if "\\" in text or "\r" in text or "`\n" in text or "^\n" in text:
+        text = _WHITE.sub(_white, text)
+    if not any(first in text and any(mark in text for mark in marks) for first, marks in _MARKS.items()):
+        return text, lambda start, end: (start, end)
+    out, at, size, before, after, shifts = [], 0, 0, [], [], [0]
+    for start, end, meant in _escapes(text):
+        out += text[at:start], meant
+        before.append(size + start - at)
+        size = before[-1] + len(meant)
+        after.append(size)
+        shifts.append(end - size)
+        at = end
     out.append(text[at:])
-    return "".join(out), lambda place: place + shifts[bisect_right(places, place) - 1]
+    return "".join(out), lambda start, end: (
+        start + shifts[bisect_right(after, start)], end + shifts[bisect_left(before, end)])
 
 
-def _meant(escaped: re.Match) -> str:
-    if escaped["code"]:
-        return chr(int(escaped["code"], 16))
-    return escaped["slash"] or _HTML.get(escaped["html"], " ")
+def _white(found: re.Match) -> str:
+    if found["more"] is None:
+        goes_on = found[0][0] in "`^"
+    else:
+        goes_on = found[0][-1] == "\n" or bool(found["n"]) and 1 + len(found["more"]) in _GOES_ON
+    return (" " if goes_on else "\t" if found["t"] else "\n").rjust(len(found[0]))
+
+
+def _escapes(text: str) -> Iterator[tuple[int, int, str]]:
+    """(start, end, what is meant) of each."""
+    for found in _ESCAPED.finditer(text):
+        if found["address"]:
+            for code in _PERCENT.finditer(text, *found.span()):
+                if (char := chr(int(code[1], 16))) in _OF_ADDRESS:
+                    yield *code.span(), char
+        elif code := found["code"] or found["percent"]:
+            yield *found.span(), chr(int(code, 16))
+        else:
+            yield *found.span(), found["sign"] or _HTML.get((found["html"] or "").lower(), "")
+
+
+def on_one_line(text: str) -> str:
+    """The text as it is meant, without its breaks, which stand elsewhere wherever it is quoted or wrapped."""
+    return " ".join(plain(text)[0].split())
 
 
 def flat(text: str) -> bytes:
@@ -48,7 +87,7 @@ def flat(text: str) -> bytes:
     return text.encode("latin-1", "replace")
 
 
-def places(data: bytes, mark: bytes) -> Iterator[int]:
+def places[T: (str, bytes)](data: T, mark: T) -> Iterator[int]:
     at = data.find(mark)
     while at >= 0:
         yield at

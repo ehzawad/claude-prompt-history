@@ -14,6 +14,7 @@ from functools import lru_cache
 
 PASSWORD, KEY, WORD, MAYBE = "password", "key", "word", "maybe"  # from sure to unsure
 AUTHORIZATION, COOKIE, LOGIN = "authorization", "cookie", "login"  # what they hold has parts
+SIGNATURE = "signature"  # of an address: whoever has it may read what is there
 
 _PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 # What may stand behind the word that says what a name holds: API_KEY_2, passwordProd, client-key-data.
@@ -29,8 +30,8 @@ _TOKENS = re.compile(
 _KEYS = re.compile(
     r"(?:access|account|api|app|auth|client|encryption|hmac|master|private|secret|service|shared|signing|ssh)key")
 _ACCOUNTS = frozenset(
-    "admin auth bind database db email ftp http imap key keystore login mail mongo mysql pg redis root smtp ssh store"
-    " user".split())
+    "admin auth become bind database db email ftp http imap key keystore login mail mongo mysql pg redis root smtp ssh store"
+    " sudo user".split())
 # Before "key" or "token": what is looked up, sorted or counted by, not what opens a door.
 _ORDINARY = frozenset(
     "alt arrow bos cache child cls column composite continuation count ctrl current cursor dedup dedupe dict end eos"
@@ -46,6 +47,8 @@ def kind_of(name: str) -> str | None:
     words = [word.lower() for word in _PARTS.findall(name)]
     if words[:1] == ["identified"]:  # by, in SQL
         return PASSWORD
+    if len(name) > 24 and looks_random(name):  # an id that ends in "Pw"
+        return None
     while len(words) > 1 and (words[-1].isdigit() or words[-1] in _ADDED):
         words.pop()
     last, before = words[-1] if words else "", words[-2] if len(words) > 1 else ""
@@ -56,10 +59,16 @@ def kind_of(name: str) -> str | None:
         return last
     if name.lower() in ("log in", "sign in"):
         return LOGIN
+    if words == ["http", "only"]:  # a field that only the cookies of a browser have
+        return COOKIE
+    if last == SIGNATURE:
+        return SIGNATURE if before in ("amz", "goog") else None
     if _PASSWORDS.fullmatch(last):
         return PASSWORD
     if last == "pass":
         return PASSWORD if name == "--pass" or before and (marked or before in _ACCOUNTS) else MAYBE if before else WORD
+    if last == "pat":  # a personal access token
+        return KEY if name.isupper() and before in ("access", "azure", "ext", "gh", "git", "github", "gitlab") else None
     if last == "auth":
         return None if before == "o" else KEY if name.isupper() and before else MAYBE
     if before in _ORDINARY:
@@ -81,11 +90,11 @@ def is_plural(name: str) -> bool:
 
 # How much a text looks like a secret: any word; with digits or special characters; not even a name of code; random.
 NOTHING, ANY, MIXED, ODD, RANDOM = range(5)
-_LEAST = {PASSWORD: ANY, KEY: ANY, WORD: MIXED, MAYBE: RANDOM}
+_LEAST = {PASSWORD: ANY, KEY: ANY, WORD: MIXED, MAYBE: RANDOM, SIGNATURE: RANDOM}
 
 # What stands in the place of a value: a variable, a gap to fill in, a pattern, the name of a type.
 _PLACEHOLDER = re.compile(
-    r"(?i)[<{\[]|\$(?:[a-z_]\w*[\])}]?$|\W|$)|%(?![0-9a-f]{2})|--|\*\*|\?+$"
+    r"(?i)[<{\[]|\$(?:[a-z_]\w*[\])}]?$|\W|$)|%(?![0-9a-f]{2})|--|\*\*|\?+$|[&*][a-z_-]+$"
     r"|.*(?:&lt;|[$#]\{|\{[a-z_][^{}]*\}|\{\d?\}|\{\{|<[a-z_ -]+>|\*\*\*|xxxx|\[redacted)"
     r"|.*(?:\[[a-z0-9^]+-|\(\?[:=!<]|\\[dswb][+*{)|]|\\[$.(\[]|\\[nrt].)"
     r"|.{0,24}(?:\.\.\.|\u2026).{0,12}$"
@@ -97,14 +106,13 @@ _PLACEHOLDER = re.compile(
 _DATA = re.compile(
     r"(?i)[-+]?(?:0x[0-9a-f_]{1,16}|0b[01_]+|0o[0-7]+|[\d_]*\.?\d+e[-+]?\d+)"
     r"|[~^<>= ]{0,3}v?\d+(?:\.\d+)+(?:[-+.]?[a-z][\w.+-]*)?|\d{4}-\d\d-\d\d(?:[t ]\d\d:\d\d.*)?|#[0-9a-f]{3,8}"
-    r"|(?:arn|blob|data|file|magnet|mailto|urn):.*|(?:\\u[0-9a-f]{4}|\\x[0-9a-f]{2})+")
+    r"|(?:[a-z\d]-[a-z\d])+|(?:arn|blob|data|file|magnet|mailto|urn):.*|(?:\\u[0-9a-f]{4}|\\x[0-9a-f]{2})+")
 _OPERATORS = re.compile(r"(?:!|&|\*|\+|~|\.\.\.)+(?=[A-Za-z_$])")
 _CODE = re.compile(
     r"[A-Za-z_$][\w$]*(?:(?:(?:[?!]?\.|::?|->)[A-Za-z_$][\w$]*|\[[^\[\]]*\])+(?:\([^()]*\)?)?|\([^()]*\)|=+[^=].*)[,;:]?")
-_TYPE = re.compile(
-    r"(?i)(?:\w+\.)?(?:list|dict|set|tuple|map|array|optional|union|sequence|option|secret|vec)\w*[\[<].*[\]>]")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _SYNTAX = re.compile(r"[()\[\]{}|<>\\;*]|\$[A-Za-z_]")
+_CALL = re.compile(r"[A-Za-z_][\w.]*(?:\(.*\)|\[.*\]|<.*>)")  # next_token(), rows[2], list[str]
 _NAME_OF_SECRET = re.compile(r"[A-Z0-9_]+|[a-z0-9_]+|[A-Za-z][a-z]+(?:[A-Z][a-z]+|API)*\d{0,2}")
 _CHOSEN = re.compile(r"(?i)[a-z](?<!_)\d{3,}$|^[a-z]*(?:passwor[dt]|passwd|pwd?)\d+$")
 _TAILS = frozenset(
@@ -113,7 +121,7 @@ _FILE = re.compile(
     r"(?i)/[^/]*\.[a-z]{1,5}(?::\d+)*$|[\w@.-]+\.(?:pem|key|crt|cer|der|p8|p12|pfx|jks|json|ya?ml|toml|ini|txt|env|conf"
     r"|pub|asc|gpg|py|js|ts|go|rb|sh|html?|md|xml|csv|log)$")
 _PATH_START = re.compile(r"@?(?:~\w*/|\.\.?/|[A-Za-z]:\\)|@/")
-_NAMELIKE = re.compile(r"[\w.:@#/-]+")
+_NAMELIKE = re.compile(r"[\w.:@#/|=-]+")
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _CHECKSUM = re.compile(r"(?:[a-z0-9]+[:-])?[0-9a-f]+")
@@ -129,7 +137,8 @@ _ABOUT = re.compile(
     r"|\u043f\u0430\u0440\u043e\u043b|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638")
 _SAYS = re.compile(
     r"(?i)\b(?:enter|your|please|must|requires?d?|invalid|incorrect|wrong|missing|characters?|choose|forgot|reset"
-    r"|confirm|minimum|at least|optional|cannot|should|here|expired|not (?:\w+ )?(?:found|set|match|allowed|valid|specified)|change (?:me|this)"
+    r"|confirm|minimum|at least|optional|cannot|should|here|expired|change (?:me|this)"
+    r"|not (?:\w+ )?(?:found|set|match|allowed|valid|specified)"
     r"|too (?:short|long|weak|common)|fields?|does not|do not|don't|goes)\b")
 # Names of what somebody chose, perhaps some words. A token or the key of an API is given, and has no spaces.
 _FREE = re.compile(r"(?i)pass|pwd|pw$|secret|encrypt|sign|master|hmac")
@@ -180,14 +189,14 @@ def _look(value: str, sure: bool) -> int:
     value = value[:200]
     if len(value) < 4 or value != value.strip() or _PLACEHOLDER.match(value) or _DATA.fullmatch(value):
         return NOTHING
-    if _TYPE.fullmatch(value) or _names_secret(value) or value[-1] == "=" and _is_name(value.rstrip("=")):
+    if _CALL.fullmatch(value) or _names_secret(value.rstrip(":")) or value[-1] == "=" and _is_name(value.rstrip("=")):
         return NOTHING
     if not sure:
         value = _OPERATORS.sub("", value, count=1)
-        if _SYNTAX.search(value):
+        if _SYNTAX.search(value) and not _is_strong(value):
             return NOTHING
     digits = any(map(str.isdigit, _TECHNICAL.sub("", value)))
-    if _is_path(value, sure) or _CODE.fullmatch(value) and not (sure and (digits or not _tells_of_secrets(value))):
+    if _is_path(value, sure) or _CODE.fullmatch(value) and not (sure and _is_chosen(value)):
         return NOTHING
     if any(map(str.isspace, value)):
         return ANY if sure else NOTHING
@@ -196,6 +205,19 @@ def _look(value: str, sure: bool) -> int:
     if len(value) < 6 or not any(map(str.isalpha, value)) or not (digits or _SPECIAL.search(value)):
         return ANY
     return ODD if digits and not _IDENTIFIER.fullmatch(value) else MIXED
+
+
+def _is_chosen(value: str) -> bool:
+    """Whether a text that could be code, as Trail.Mix, is not about secrets, as row.password2 and config.api_key are."""
+    return not _tells_of_secrets(value) or bool(_CHOSEN.search(value)) or looks_random(value.rstrip(",;:"))
+
+
+def _is_strong(value: str) -> bool:
+    """Whether special characters are those of a password and not of code: aB3$kL9xZ!q, but not List[Row2]."""
+    if len(value) < 8 or not value.isascii() or _is_name(re.sub(r"\W+", "-", value).strip("-")):
+        return False
+    return bool(re.search(r"[A-Za-z]\d[A-Za-z]", value)) or all(
+        any(map(kind, value)) for kind in (str.isupper, str.islower, str.isdigit))
 
 
 def looks_random(text: str) -> bool:
@@ -252,7 +274,8 @@ def _tells_of_secrets(value: str) -> bool:
 
 def _is_told(name: str, value: str) -> bool:
     """Whether words under the name of a secret tell about it. In the environment they mostly are the secret itself."""
-    about, says, is_free = _ABOUT.search(value), _SAYS.search(value), _FREE.search(name)
+    about, says = _ABOUT.search(value), _SAYS.search(value)
+    is_free = kind_of(name) == PASSWORD or _FREE.search(name)
     if name.isupper() and not _FAULT.search(name):
         return bool(about and says) if is_free else bool(about or says)
     return bool(not is_free or about or says or _SENTENCE.fullmatch(value) or _FAULT.search(name))
