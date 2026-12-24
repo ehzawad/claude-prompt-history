@@ -194,7 +194,7 @@ def _say_summaries() -> None:
     state = gate.status()
     say(f"Automatic summaries are on: {state.automatic_today} of at most {state.daily_cap} Claude calls made today.")
     for pause in state.pauses:
-        say(wrap(f"They wait until {listing.when(pause.until).strip()}: {pause.message.rstrip('.')}. {pause.hint}"))
+        say(wrap(f"They {doctor.waiting(pause)}"))
 
 
 def configure(given: Namespace) -> int:
