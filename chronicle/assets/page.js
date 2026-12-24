@@ -741,17 +741,28 @@ async function highlight(element, pattern) {
     for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
     ranges = matches(element, pattern);
   }
+  // The words were found with their Markdown.
+  if (!ranges.length) ranges = matches(element, pattern, true);
   if (globalThis.Highlight) CSS.highlights.set("found", new Highlight(...ranges));
   return ranges[0];
 }
 
-function matches(element, pattern) {
+// The text in an element as it reads, or with the marks of its Markdown, and where in it each text node begins.
+function written(element, hasMarks = false) {
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), places = [];
   let text = "";
   while (walker.nextNode()) {
-    places.push([text.length, walker.currentNode]);
-    text += walker.currentNode.data;
+    const {data, parentElement} = walker.currentNode;
+    if (hasMarks || !parentElement.closest(".sign")) {
+      places.push([text.length, walker.currentNode]);
+      text += data;
+    } else if (data.includes("|")) text += " ";  // the border of a cell
   }
+  return {text, places};
+}
+
+function matches(element, pattern, hasMarks) {
+  const {text, places} = written(element, hasMarks);
   const at = position => {
     let low = 0, high = places.length - 1;
     while (low < high) {
@@ -781,13 +792,19 @@ let search = null, hits = [], listed = 100, current = -1;
 const tools = {};
 
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+const packed = text => JSON.stringify(text).slice(1, -1);
 
+// `raw` finds at least all that `pattern` does, in packed text: there line breaks and quotes are escaped, names have "_"
+// for a space, and Markdown has marks between words and inside them.
 function patterns(query) {
-  const words = query.trim().split(/\s+/);
-  // The second one looks at packed lines, where line breaks and quotes are escaped and names have "_" for a space.
-  return {pattern: new RegExp(words.map(escaped).join("\\s+"), "giu"),
-    raw: new RegExp(words.map(word => escaped(JSON.stringify(word).slice(1, -1))).join("(?:[\\s_]|\\\\[nrt])+"), "iu")};
+  const words = query.split(/[\s_*`~#>|[\]:\\-]+/).filter(Boolean);
+  const between = "(?:[\\s_*`~#>|[\\]:-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
+  return {pattern: new RegExp(query.trim().split(/\s+/).map(escaped).join("\\s+"), "giu"),
+    raw: new RegExp(words.map(word => [...word].map(letter => escaped(packed(letter))).join(within)).join(between), "iu")};
 }
+
+// Markdown as the page shows it.
+const reading = text => written(prose(text)).text;
 
 function* leaves(value) {
   if (isText(value)) yield value;
@@ -795,7 +812,7 @@ function* leaves(value) {
   else if (value && typeof value === "object") for (const item of Object.values(value)) yield* leaves(item);
 }
 
-// Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened].
+// Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened, call]. Replies and thinking are Markdown.
 function* spoken(node) {
   const texts = parts => (parts ?? []).filter(part => isText(part.text)).map(part => part.text);
   if (node.t === "turn") {
@@ -826,19 +843,23 @@ async function* hitsIn(script, query) {
     if (query && !query.raw.test(line)) continue;
     const node = JSON.parse(line);
     for (const [id, kinds, texts, part, call] of spoken(node)) {
-      const hit = match(texts, kinds, query);
+      const hit = match(texts, kinds, query, ["reply", "thinking"].includes(kinds[0]));
       if (hit) yield {...hit, id, kinds, part, at: node.at, thread: script.dataset.thread, name: call ? toolName(call.tool) : null};
     }
   }
 }
 
-function match(texts, kinds, query) {
+function match(texts, kinds, query, isMarkdown) {
   if (chosen.size && !kinds.some(kind => chosen.has(kind))) return null;
   if (!query) return texts.some(text => text.trim()) ? {text: texts.find(text => text.trim()), from: 0, to: 0} : null;
-  for (const text of texts) {
+  const find = text => {
     query.pattern.lastIndex = 0;
     const found = query.pattern.exec(text);
-    if (found) return {text, from: found.index, to: found.index + found[0].length};
+    return found && {text, from: found.index, to: found.index + found[0].length};
+  };
+  for (const text of texts) {
+    const found = find(text) ?? (isMarkdown && query.raw.test(packed(text)) ? find(reading(text)) : null);
+    if (found) return found;
   }
   return null;
 }
@@ -851,9 +872,9 @@ async function agentHits(query) {
     const kinds = card.querySelector(".state.bad") ? ["agent", "error"] : ["agent"];
     const found = [
       [null, [[...card.children].slice(0, 3).map(one => one.textContent).join(" ")]],
-      ["report", [...reports, ...leaves(said.result)]], ["ran", [...leaves(ranWith(said))]],
-    ].flatMap(([part, texts]) => {
-      const hit = match(texts, kinds, query);
+      ["report", [...reports, ...leaves(said.result)], reports.length > 0], ["ran", [...leaves(ranWith(said))]],
+    ].flatMap(([part, texts, isMarkdown]) => {
+      const hit = match(texts, kinds, query, isMarkdown);
       return hit ? [{...hit, id: entry.id, kinds, part, at: null, thread: entry.id}] : [];
     });
     return query ? found : found.slice(0, 1);

@@ -120,3 +120,28 @@ def test_a_pipe_in_a_table_cell_is_only_a_pipe(home, made):
                          {"run": "document.querySelector('.reply .text').textContent"})
     assert results[1] == ["a | b", "cat x | wc | nl"] and results[2] == words
     assert log == []
+
+
+def test_search_finds_the_words_as_they_read(home, made):
+    main = home.session().main
+    main.prompt("Plan it")
+    main.result(*main.reply(main.thinking("The **compost** heap is `hot`"), "First the **north**ern bed", call("Bash", command="dig")), "dug")
+    helper, = main.reply(call("Agent", prompt="Weed", description="Weed beds"))
+    child = main.session.agent(helper)
+    child.reply("Weeded.")
+    main.notification(child.agent_id, result="No **thistle** is left", tool_use_id=helper.id)
+    main.reply("Some **bold** text, *slanted* text, `code` and a [link](https://example.invalid/x)\n\n"
+               "|Bed|Rows|\n|:--|--:|\n|north|3 \\| 4|\n\n> Plant the\n> **bean**s-and-peas")
+    _, address = made()
+    wanted = ["Some bold text", "slanted text, code", "and a link", "link(https://example.invalid/x)", "bed rows north 3 | 4", "Plant the beans-and-peas",
+              "some **bold** text", "north|3 \\|", "the compost heap is hot", "northern bed", "no thistle is left"]
+    steps = []
+    for words in wanted:
+        steps += [*search(words), {"click": "#found a"}, {"until": f"!/nothing|out of/.test({MARKED})", "within": 3000}, {"run": MARKED},
+                  {"press": "Escape"}]
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *steps, *search("bold slanted"), *search("text code"))
+    assert [results[place] for place in range(4, len(results) - 6, 7)] == ["1 result"] * len(wanted)
+    bare = lambda words: re.sub(r"[\s*`|>\[\]:\\-]+", "", words).lower()
+    assert [bare(results[place]) for place in range(7, len(results) - 6, 7)] == [bare(words) for words in wanted]
+    assert (results[-4], results[-1]) == ("Nothing found", "Nothing found")
+    assert log == []
