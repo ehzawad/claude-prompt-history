@@ -218,6 +218,11 @@ def test_a_key_is_masked_to_its_last_line_whatever_stands_before_each(dress, hea
             assert LETTERS not in masked and "Qz7Rt5" not in masked and "beds follow." in masked and "rows2" in masked
 
 
+def test_a_key_in_one_line_that_is_cut_off_in_a_page_is_masked():
+    assert redact(f"<pre>-----BEGIN PRIVATE KEY-----<br>{LETTERS * 2}</pre>\nThe beds follow.")[0].endswith("\nThe beds follow.")
+    assert LETTERS not in redact(f"<pre>-----BEGIN PRIVATE KEY-----<br>{LETTERS * 2}</pre>\nThe beds follow.")[0]
+
+
 def test_json_stays_json_and_masking_twice_changes_nothing():
     value = {"a": "x " + KEYS["jwt"], "env": {"password": 'pa"ss\\w0rd', "note": "PASSWORD=hunter2"}}
     text, _ = redact(json.dumps(value))
