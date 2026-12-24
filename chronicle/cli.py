@@ -16,8 +16,8 @@ from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_w
 
 ABOUT = "Keeps a readable record of every Claude Code session on this computer."
 WORDS = (
-    "ID is a number from the last `chronicle list`, the first 4 or more characters of a session's id, or words of its title, "
-    "several of them in quotes.",
+    "ID is a number from the last `chronicle list`, the first 4 or more characters of a session's id, or words of its title in "
+    "quotes.",
     "P is a project: its folder, the last part of that, or `.` for the current one.")
 MORE = "`chronicle COMMAND -h` explains a command, `chronicle --version` prints the version."
 
@@ -26,6 +26,8 @@ class _Parser(argparse.ArgumentParser):
     """Says what is wrong in one line, without repeating the whole usage."""
 
     def error(self, message: str):
+        if re.match("unrecognized arguments: (?!-)", message) and any(action.metavar in ("ID", "P") for action in self._actions):
+            message += ". A title or name of several words needs quotes"
         warn(f"{message}\nSee `{self.prog} -h`.")
         raise SystemExit(USAGE)
 
@@ -58,7 +60,7 @@ class Command:
         return parser
 
 
-_ID = _argument("id", metavar="ID", help="number from the last list, start of an id, or words of a title, several in quotes")
+_ID = _argument("id", metavar="ID", help="number from the last list, start of an id, or words of a title in quotes")
 _PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="only this project; without P the current folder's")
 
 COMMANDS = {
@@ -117,7 +119,6 @@ COMMANDS = {
         _argument("--purge", action="store_true", help="also delete what it recorded, after asking"),)),
     "daemon": Command("", "do what the background service does, in this terminal", lambda _: daemon.run()),
 }
-_TAKES_TITLE = {"process", "show", "open"}  # one, while `delete` takes each word for a session of its own
 _WITHOUT_INDEX = {"config", "service", "doctor", "update", "uninstall", "daemon"}
 _WITHOUT_HOME_LOCK = {"uninstall", "daemon"}  # the first takes it alone, and stops the second
 
@@ -204,10 +205,7 @@ def _run(words: list[str]) -> int:
         if name not in COMMANDS:
             return _unknown(name)
         parser = COMMANDS[name].parser(name)
-        given, left = parser.parse_known_args(_with_dashes(rest, COMMANDS[name], parser))
-        if left:
-            hint = ". Put a title of several words in quotes." if name in _TAKES_TITLE and not left[0].startswith("-") else ""
-            parser.error(f"unrecognized arguments: {' '.join(left)}{hint}")
+        given = parser.parse_args(_with_dashes(rest, COMMANDS[name], parser))
         if name in _WITHOUT_HOME_LOCK or name in _WITHOUT_INDEX and not paths.home().is_dir():
             return COMMANDS[name].run(given)
         with locks.home_lock() as free:

@@ -34,6 +34,8 @@ def session(text: str) -> db.Stored | legacy.Old:
             raise library.Ambiguous(text, found) from None
         if found:
             return found[0]
+        if why := _why_not_recorded(text):
+            raise library.NotFound(why) from None
         if not library.index(db.list_sessions):
             raise library.NotFound("nothing is recorded yet. See `chronicle list`") from None
         raise library.NotFound(f"no recorded session fits {text!r}. `chronicle list` shows them, `chronicle search` finds words "
@@ -41,24 +43,34 @@ def session(text: str) -> db.Stored | legacy.Old:
 
 
 def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
-    """The session that `text` names, where it is not recorded yet among those that Claude Code has. Raises like `session`."""
+    """Like `session`, but where that finds nothing that 1.0 recorded, the one of Claude Code's that will be recorded now."""
     try:
         named = session(text)
         if isinstance(named, db.Stored):
             return named
-        prefix, unknown = named.id, library.NotFound(f"session {named.id[:8]} is known from Chronicle 0.12 only. Claude Code no longer has it")
+        start, unknown = named.id, library.NotFound(_why_not_recorded(named.id) or f"session {named.id[:8]} is known from Chronicle "
+                                                    "0.12 only, and Claude Code no longer has it")
     except library.NotFound as error:
-        prefix, unknown = text.strip().lower(), error
-    removed = library.removed()
-    waiting = [one for one in found if len(prefix) >= 4 and one.id.startswith(prefix) and one.id not in removed]
-    if not waiting:
+        start, unknown = text.strip().lower(), error
+    config, removed = settings.load(), library.removed()
+    waiting = [one for one in found if len(start) >= 4 and one.id.startswith(start) and one.id not in removed]
+    if len(waiting) != 1 or pipeline.is_left_out(waiting[0], config):
         raise unknown
-    if len(waiting) > 1:
-        raise library.NotFound(f"{text!r} fits {len(waiting)} sessions that are not recorded yet. Give more of the id of one: "
-                               f"{', '.join(one.id for one in waiting)}")
-    if pipeline.is_left_out(waiting[0], settings.load()):
-        raise library.NotFound(f"session {waiting[0].id[:8]} is not recorded, because the setting skip_projects leaves it out")
     return waiting[0]
+
+
+def _why_not_recorded(start: str) -> str:
+    """Why nothing is recorded of the session whose id starts so, and what to do. "" if no such session is known."""
+    if not re.fullmatch("[0-9a-f-]{4,36}", start := start.strip().lower()):
+        return ""
+    if deleted := next((one for one in library.removed() if one.startswith(start)), None):
+        return f"session {deleted[:8]} was deleted. `chronicle restore {deleted[:8]}` records it again"
+    session = next((one for one in sources.discover() if one.id.startswith(start)), None)
+    if session is None:
+        return ""
+    if pipeline.is_left_out(session, settings.load()):
+        return f"session {session.id[:8]} is not recorded, because the setting skip_projects leaves it out"
+    return f"session {session.id[:8]} is not recorded yet. `chronicle process --no-summaries` records what is new"
 
 
 def listed(number: str) -> db.Stored | legacy.Old:

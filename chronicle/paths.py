@@ -14,6 +14,7 @@ import sys
 import unicodedata
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
@@ -83,6 +84,11 @@ def hooked_file() -> Path:
 
 def database() -> Path:
     return home() / "chronicle.db"
+
+
+def database_uri(query: str) -> str:
+    """For sqlite3. Path.as_uri would load all of urllib.request."""
+    return f"file:{quote(os.fsencode(database()))}?{query}"
 
 
 LOG_MARK = "chronicle: "  # in each line, because users cut a log anywhere, and other programs have a daemon.log too

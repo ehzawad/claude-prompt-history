@@ -222,12 +222,15 @@ def _calls() -> Iterator[Check]:
         if config["summaries"] or not pause.automatic_only:
             yield Check("calls", PROBLEM if pause.hint else NOTE,
                         f"{'automatic calls' if pause.automatic_only else 'calls'} to Claude {waiting(pause)}")
+        elif pause.hint:  # nothing waits, but whatever asks Claude next fails for the same reason
+            yield Check("calls", PROBLEM, f"Claude could not be used the last time: {pause.message.rstrip('.')}. {pause.hint} "
+                                          "`chronicle process` tries again.")
 
 
 def waiting(pause: gate.Pause) -> str:
     """How long calls wait, why, and what to do."""
     end = "Claude accepts your login again (`chronicle process` tries at once)" if pause.kind == Outcome.AUTH else when(pause.until).strip()
-    return f"wait until {end}: {pause.message.rstrip('.')}. {pause.hint}"
+    return f"wait until {end}: {pause.message.rstrip('.')}. {process.NO_END if pause.guessed else pause.hint}"
 
 
 # --- --verify ---

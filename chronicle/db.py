@@ -95,7 +95,9 @@ CREATE INDEX calls_by_day ON calls (day);
 CREATE TABLE pauses (
   kind TEXT PRIMARY KEY,
   automatic_only INTEGER NOT NULL,
+  noted REAL NOT NULL,            -- when, by a clock that may have been wrong
   until REAL NOT NULL,
+  guessed INTEGER NOT NULL,       -- nobody knows when the limit ends
   settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all; for auth the login that failed
   message TEXT NOT NULL,
   hint TEXT NOT NULL
@@ -173,7 +175,7 @@ class Summary:
 
     @property
     def failed(self) -> bool:
-        """Whether Claude could not write it, and not only because no call could work then."""
+        """Whether the last attempt failed. After a limit or without a login, which stop every session, there is no time to wait for."""
         return bool(self.note and self.retry_at)
 
     @property
@@ -304,7 +306,7 @@ def is_of_others() -> bool:
     A file that tells nothing, because it is empty, no database or cannot be opened, is Chronicle's only where sessions are
     recorded, which nothing does without the database.
     """
-    uri = f"{paths.database().as_uri()}?mode=ro&immutable=1"
+    uri = paths.database_uri("mode=ro&immutable=1")
     with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.execute("PRAGMA writable_schema = ON")  # or SQLite does not look at the head when pages are missing, as also while the file grows
         if conn.execute("PRAGMA page_count").fetchone()[0]:
@@ -345,8 +347,8 @@ def _create(replacing: int | None = None) -> None:
 
 def _expect_rebuild(conn: sqlite3.Connection) -> None:
     set_meta(conn, "rebuild", "1")
-    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, '', ?, '')",
-                 (tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
+    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, ?, 0, '', ?, '')",
+                 (time.time(), tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
 
 
 def tomorrow() -> float:
@@ -539,15 +541,16 @@ def list_sessions(conn: sqlite3.Connection, project: str | None = None, states: 
     return [_stored(row) for row in rows]
 
 
-def find_sessions(conn: sqlite3.Connection, text: str) -> list[Stored]:
-    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title."""
-    prefix = text.strip().lower()
-    if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
-        rows = conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (prefix + "*",)).fetchall()
-        if rows:
-            return [_stored(row) for row in rows]
-    words = text.split()
-    return [s for s in list_sessions(conn) if words and holds(s.called, words)]
+def folders(conn: sqlite3.Connection, project: str) -> list[str]:
+    """Where the sessions of a project ran, as far as that is known."""
+    return [row["cwd"] for row in conn.execute("SELECT cwd FROM sessions WHERE project = ? AND cwd != ''", (project,))]
+
+
+def sessions_by_id(conn: sqlite3.Connection, start: str) -> list[Stored]:
+    """Those whose id starts so, if that is 4 characters or more."""
+    if not re.fullmatch(r"[0-9a-f-]{4,36}", start := start.lower()):
+        return []
+    return [_stored(row) for row in conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (start + "*",))]
 
 
 def forget_session(conn: sqlite3.Connection, session_id: str) -> None:

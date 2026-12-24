@@ -10,7 +10,7 @@ from itertools import chain
 from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
 from .digest import has_work
-from .facts import output
+from .facts import lines, output
 from .markdown import unmarked
 from .speaker import as_typed
 from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn, width, wrap
@@ -34,8 +34,12 @@ def when(at: str | float | None) -> str:
 
 def folder(session: Any) -> str:
     """What a person calls the project of a session."""
-    place = session.cwd if isinstance(session, db.Stored) else session.directory
-    return one_line(projects.called(session.project, [place]))
+    return project_called(session.project, session.cwd if isinstance(session, db.Stored) else session.directory)
+
+
+def project_called(project: str, place: str) -> str:
+    """What a person calls it. `place` is where a session ran; while that is not known, the other sessions there tell."""
+    return one_line(projects.called(project, [place] if place else library.index(db.folders, project)))
 
 
 def has_content(session: db.Stored) -> bool:
@@ -263,7 +267,7 @@ def compared(first: db.Stored, second: db.Stored) -> str:
     return "\n".join(text)
 
 
-_COMPARED = ("Session", "Started", "Prompts", "Steps", "Tool calls", "Failed calls", "Agents", "Workflows", "Files changed",
+_COMPARED = ("Session", "Started", "Prompts", "Steps", "Tool calls", "Failed calls", "Denied calls", "Agents", "Workflows", "Files changed",
              "Lines", "Commits", "Models", "Output tokens", "Claude worked")
 
 
@@ -275,7 +279,7 @@ def _figures(session: db.Stored) -> tuple[str, ...]:
         return f"{count:,}" if count else ""
 
     return (session.id[:8], when(session.started_at), number(facts["prompts"]), number(facts["steps"]), number(facts["calls"]),
-            number(facts["failed_calls"]), number(facts["agents"]["count"]), number(facts["workflows"]["count"]), number(len(files)),
-            f"+{sum(file['added'] for file in files):,} -{sum(file['removed'] for file in files):,}" if files else "",
+            number(facts["failed_calls"]), number(facts["denied_calls"]), number(facts["agents"]["count"]),
+            number(facts["workflows"]["count"]), number(len(files)), lines(files) if files else "",
             number(len(facts["commits"])), ", ".join(one["model"] for one in facts["models"]),
             number(facts["usage"]["output_tokens"]), many(minutes, "minute") if minutes else "")

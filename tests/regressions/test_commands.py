@@ -143,8 +143,8 @@ def test_what_force_left_as_it_was_is_not_called_missing(shell):
     three(shell)
     shell("process")
     done = said(shell("process", "--force", "--limit", 1))
-    assert "Wrote 1 summary with 1 Claude call. Skipped 2 sessions whose summary was not written again, to stay within the limit of 1. " \
-           "`chronicle process --force --all` writes all 3 again, one Claude call each." in done
+    assert "Wrote 1 summary with 1 Claude call. Skipped 2 sessions to stay within the limit of 1. " \
+           "`chronicle process --force --all` summarizes them again too, one Claude call each." in done
     assert "Wrote 3 summaries with 3 Claude calls." in shell("process", "--force", "--all").out
 
 
@@ -157,7 +157,7 @@ def test_one_summary_is_not_announced_as_several(shell):
     assert "then writing up to 1 summary, one Claude call." in done
     assert "Writing 1 summary with Claude (sonnet, effort medium), one call, more only if" in done
     assert "Skipped 1 session without an up-to-date summary, to stay within the limit of 1. " \
-           "`chronicle process --project=-work-shed --all` writes it too, with one Claude call." in done
+           "`chronicle process --project=-work-shed --all` summarizes it too, one Claude call." in done
     assert "each" not in foreseen + done
 
 
@@ -262,7 +262,7 @@ def test_an_unrecorded_session_that_0_12_knows_can_be_named(shell):
     assert done.code == 0 and f"summary ok: -work-garden/{session.id}" in done.out
     by_0_12(shell, "Fence", letters="0d0d0d0d")
     gone = shell("process", "--session", "fence")
-    assert gone.code == 2 and "session 0d0d0d0d is known from Chronicle 0.12 only. Claude Code no longer has it" in said(gone)
+    assert gone.code == 2 and "session 0d0d0d0d is known from Chronicle 0.12 only, and Claude Code no longer has it" in said(gone)
 
 
 def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
@@ -277,12 +277,12 @@ def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
     shell("process", "--no-summaries")
     shell("delete", broken.id, "--yes")
     deleted = shell("process", "--session", broken.id)
-    assert deleted.code == 2 and "no recorded session fits" in said(deleted)
+    assert deleted.code == 2 and f"`chronicle restore {broken.id[:8]}` records it again" in said(deleted)
     alike = [broken.main.path.with_name(f"cafe000{number}-0000-4000-8000-000000000000.jsonl") for number in (1, 2)]
     for path in alike:
         path.write_bytes(broken.main.path.read_bytes())
     several = shell("process", "--session", "cafe")
-    assert several.code == 2 and f"'cafe' fits 2 sessions that are not recorded yet. Give more of the id of one: {alike[0].stem}, {alike[1].stem}" in said(several)
+    assert several.code == 2 and "is not recorded yet. `chronicle process --no-summaries` records what is new" in said(several)
 
 
 def test_a_dry_run_foresees_what_force_does(shell):
@@ -357,12 +357,11 @@ def test_a_title_of_several_words_needs_quotes_and_the_help_says_so(shell):
     shell("process", "--no-summaries")
     for words in (["show"], ["open"], ["process", "--session"], ["show", session.id, "--diff"]):
         done = shell(*words, "Garden", "work")
-        assert done.code == 2 and "unrecognized arguments: work. Put a title of several words in quotes." in said(done), words
+        assert done.code == 2 and "unrecognized arguments: work. A title or name of several words needs quotes" in said(done), words
     assert "Garden work" in shell("show", "Garden work").out
     for words in (["-h"], ["show", "-h"], ["open", "-h"], ["delete", "-h"]):
         assert "in quotes" in said(shell(*words)), words
-    for words in (["show", session.id, "--fast"], ["restore", "Garden", "work"], ["list", "work"]):
-        assert "quotes" not in said(shell(*words)), words
+    assert "quotes" not in said(shell("show", session.id, "--fast"))
 
 
 def fits(done, width: int) -> bool:

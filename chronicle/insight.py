@@ -15,7 +15,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
 from pathlib import Path
@@ -26,7 +26,8 @@ from . import charts, db, gate, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .facts import INPUT, short_path
+from .facts import INPUT, lines, short_path
+from .listing import has_content
 from .story import ToClaude, Written, ask, data_line, written_of_what_is_there
 from .wording import many
 
@@ -54,7 +55,7 @@ def write(project: str | None = None, before_call: Callable[[], None] = lambda: 
             return Written(None, message=f"there is no session{f' of {project}' if project else ''} with anything in it to write about")
         used = Use(sessions, project)
         if seen:
-            kept, why = {"on": long_date(date.today()), "model": reply.model, "observations": seen}, ""
+            kept, why = {"on": long_date(date.fromtimestamp(reply.at)), "model": reply.model, "observations": seen}, ""
         else:
             kept = _kept(path, _figures(used))
             why = f"Claude did not write {'new observations' if kept else 'observations'}: {reply.message}"
@@ -105,7 +106,7 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
     config = library.with_named(settings.load(), project)
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and not library.is_left_out(stored, config) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and has_content(stored) and not library.is_left_out(stored, config):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
@@ -121,10 +122,15 @@ class File:
     path: str
     name: str      # as short as it can be told
     project: str
-    changes: int = 0
-    sessions: int = 0
-    added: int = 0
-    removed: int = 0
+    changed: list[dict] = field(default_factory=list)  # what the facts of each session say of it
+
+    @property
+    def sessions(self) -> int:
+        return len(self.changed)
+
+    @property
+    def changes(self) -> int:
+        return sum(len(one["calls"]) for one in self.changed)
 
 
 class Use:
@@ -145,7 +151,7 @@ class Use:
         self.tools = self._tools()
         self.models = self._models()
         self.files = self._files()
-        self.lines = sum(file.added for file in self.files), sum(file.removed for file in self.files)
+        self.changed = [one for file in self.files for one in file.changed]
 
     def total(self, *names: str) -> int:
         """The sum of one fact over all sessions; for a list, of its length."""
@@ -182,16 +188,10 @@ class Use:
         """The files that changed, most often first."""
         files: dict[str, File] = {}
         for session in self.sessions:
-            touched = set()
             for one in session.facts["files"]:
                 path = one["path"]
-                file = files.setdefault(path, File(path, _short_path(path, session.facts["directories"]), session.project))
-                file.changes += len(one["calls"])
-                file.added += one["added"]
-                file.removed += one["removed"]
-                touched.add(path)
-            for path in touched:
-                files[path].sessions += 1
+                file = File(path, _short_path(path, session.facts["directories"]), session.project)
+                files.setdefault(path, file).changed.append(one)
         return sorted(files.values(), key=lambda file: (-file.changes, file.path))
 
 
@@ -253,7 +253,7 @@ def _figures(used: Use) -> list[Figure]:
 
 
 def _named(used: Use) -> Iterator[tuple[str, str]]:
-    calls, failed = used.total("calls"), used.total("failed_calls")
+    calls, failed = used.total("calls"), used.total("failed_calls") + used.total("denied_calls")
     yield "Sessions", f"{len(used.sessions):,}"
     yield "First day", long_date(used.first)
     yield "Last day", long_date(used.last)
@@ -268,8 +268,8 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
         yield name, f"{used.total(*fact):,}"
     yield "Time Claude worked, without agents in the background", duration(used.total("worked_ms"))
     yield "Files changed", f"{len(used.files):,}"
-    added, removed = used.lines
-    yield "Lines added and removed", f"{added:,} added, {removed:,} removed"
+    if changed := lines(used.changed):
+        yield "Lines added and removed", changed
     yield "Share of the input read from the cache", _cached(used)
     if cost := _cost(used):
         yield "Estimated cost", cost
@@ -307,7 +307,7 @@ def _lately(used: Use) -> Iterator[tuple[str, str]]:
     if (used.last - used.first).days < 45:
         return
     for what, days in (("Prompts", used.prompts),
-                       ("Failed or denied tool calls", used.by_day(lambda one: one.facts["failed_calls"])),
+                       ("Failed or denied tool calls", used.by_day(lambda one: one.facts["failed_calls"] + one.facts["denied_calls"])),
                        ("Output tokens", used.by_day(lambda one: one.facts["usage"]["output_tokens"]))):
         last, before = (sum(count for day, count in days.items() if start <= (used.last - day).days < start + 30)
                         for start in (0, 30))
@@ -379,12 +379,12 @@ def _hash(text: str) -> str:
 
 
 def _numbers_shown(used: Use) -> str:
-    added, removed = used.lines
+    changed = lines(used.changed, compact)
     rows = [
         ("Sessions", f"{len(used.sessions):,}", ""), ("Prompts", f"{used.total('prompts'):,}", ""),
         ("Claude worked", duration(used.total("worked_ms")), ""), ("Tool calls", compact(used.total("calls")), ""),
         ("Agents", f"{used.total('agents', 'count'):,}", ""),
-        ("Files changed", f"{len(used.files):,}", f"lines +{compact(added)} −{compact(removed)}"),
+        ("Files changed", f"{len(used.files):,}", changed and f"lines {changed}"),
         ("Commits", f"{used.total('commits'):,}", ""), ("Tokens written", compact(used.total("usage", "output_tokens")), "")]
     return '<dl class="figures">' + "".join(
         f"<div><dt>{name}</dt><dd>{value}{f' <small>{note}</small>' if note else ''}</dd></div>"
@@ -458,20 +458,20 @@ def _cost(used: Use) -> str:
 
 
 def _used_tools(used: Use, axis: Axis) -> str:
-    calls, failed, denied = used.total("calls"), used.total("failed_calls"), used.total("denied_calls")
+    calls, failed, denied = (used.total(name) for name in ("calls", "failed_calls", "denied_calls"))
     errors = used.total("api_errors")
     if not calls and not errors:
         return ""
     said = f"{failed:,} of {many(calls, 'tool call')} failed ({share(failed, calls)})" + (
-        f", {denied:,} of them because {'it was' if denied == 1 else 'they were'} denied." if denied else ".")
+        f", {denied:,} {'was' if denied == 1 else 'were'} denied." if denied else ".")
     if errors:
         said += f" Claude's servers answered with an error {many(errors, 'time')}."
-    rows = [Row(escape(name), count, f"{count:,}", f"{bad:,} failed, {share(bad, count)}" if bad else "", bad)
+    rows = [Row(escape(name), count, f"{count:,}", f"{bad:,} failed or denied, {share(bad, count)}" if bad else "", bad)
             for name, count, bad in used.tools]
     troubles = axis.sums(used.by_day(lambda session: session.facts["failed_calls"] + session.facts["api_errors"]))
     chart = f"<h3>Failed calls and API errors by {axis.unit}</h3>\n" + charts.columns(
         axis, [Series("Failures", "failed", troubles)], "failure") if any(troubles) else ""
-    key = charts.legend((("Calls", "one"), ("Failed or denied", "failed"))) if failed else ""
+    key = charts.legend((("Calls", "one"), ("Failed or denied", "failed"))) if failed or denied else ""
     return f"<p>{said}</p>\n<h3>Calls by tool</h3>\n{key}{charts.ranking(rows, _SHOWN, _MOST)}{chart}"
 
 
@@ -495,8 +495,9 @@ def _changed(used: Use) -> str:
     rows = []
     for file in used.files:
         where = "" if used.project else f"{used.names[file.project]}, "
+        changed = lines(file.changed)
         rows.append(Row(f"<code>{escape(file.name).replace('/', '/<wbr>')}</code>", file.changes, many(file.changes, "change"),
-                        f"{where}{many(file.sessions, 'session')}, lines +{file.added:,} −{file.removed:,}"))
+                        f"{where}{many(file.sessions, 'session')}" + (f", lines {changed}" if changed else "")))
     return charts.ranking(rows, _SHOWN, _MOST) if rows else ""
 
 

@@ -226,7 +226,7 @@ def test_calls_that_cost_extra_are_named_once(shell, words):
     assert shell("process").code == 0
     shell.claude.plan("overage")
     shell.session("/work/garden", "And onions?")
-    note = "calls are billed as extra usage now"
+    note = "calls are billed as extra usage"
     first = " ".join(shell(*words, *(("--force",) if words == ("process",) else ())).out.split())
     assert first.count(note) == 1, first
     before = len(shell.claude.calls)
@@ -236,6 +236,19 @@ def test_calls_that_cost_extra_are_named_once(shell, words):
     assert len(shell.claude.calls) > before
     shell("config", "summaries", "on")
     assert "would be billed as extra usage" in " ".join(shell("doctor").out.split())
+
+
+def test_what_is_not_billed_as_extra_usage_any_more_is_not_called_so(shell):
+    """The user moved to a bigger plan."""
+    for number in range(3):
+        shell.session("/work/garden", f"Bed {number}, please", hours=number + 1)
+    shell.claude.plan("extra_usage", "ok")
+    said = [" ".join(shell("process", "--limit", 1).out.split()) for _ in range(3)]
+    assert "so calls are billed as extra usage now" in said[0]
+    assert "at the last call the usage of your plan was used up" in said[1] and "billed as extra usage now" not in said[1]
+    assert "extra usage" not in said[2] and "Wrote 1 summary" in said[2]
+    shell("config", "summaries", "on")
+    assert "wait until" not in shell("service").out + shell("doctor").out
 
 
 @pytest.mark.parametrize("content", ["", "not json", "[1]", '{"env": [1]}'])

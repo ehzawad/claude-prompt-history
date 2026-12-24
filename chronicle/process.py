@@ -14,9 +14,9 @@ from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 
-from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, projects, settings, sources, summary
+from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, settings, sources, summary
 from .claude_cli import Outcome
-from .listing import folder, has_content, when
+from .listing import folder, has_content, project_called, when
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, one_line, say, width, wrap
 from .wording import many
 
@@ -25,6 +25,9 @@ AT_ONCE = 2  # calls to Claude
 GIVE_UP = 4  # after so many failures in a row, for example without a network
 _LONG = ", more only if a session is too long to be read at once"
 _EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
+_PERHAPS_EXTRA = "Note: at the last call the usage of your plan was used up. As long as it is, calls are billed as extra usage."
+
+NO_END = "It is not known when it ends."
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,9 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
                 say(wrap("Stopped before everything was recorded. `chronicle process` goes on where it stopped."))
                 return INTERRUPTED
             code = SOME_FAILED if any(result.error for result in scan.results) else OK
+            if not (scan.results or scan.left_out or library.index(db.list_sessions)):
+                say(nothing_waits(found))
+                return code
             return max(code, _summaries(wanted, scan, for_claude)) if wanted.limit != 0 else code
         except BrokenPipeError:
             return INTERRUPTED  # whoever read the output has left
@@ -113,6 +119,16 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
             due += [] if skipped else [session]
         left_out += bool(skipped and changed)
     return due, left_out
+
+
+def nothing_waits(found: list[sources.Session], left_out: int = 0) -> str:
+    """Why nothing is recorded, although no session that Claude Code has is still to be recorded."""
+    deleted = len({session.id for session in found}.intersection(library.removed()))
+    return wrap("; ".join(filter(None, (
+        f"Nothing is recorded, and nothing waits to be. Claude Code has {many(len(found), 'session')} here",
+        left_out and f"the setting skip_projects leaves out {left_out:,}",
+        deleted and (f"{deleted:,} {'was' if deleted == 1 else 'were'} deleted from Chronicle, and `chronicle restore` lists "
+                     f"{'it' if deleted == 1 else 'them'}")))) + ".")
 
 
 def with_named(project: str | None, config: dict) -> dict:
@@ -238,10 +254,10 @@ class Calls:
             said = [self._text]
             if "extra" in pauses:
                 self._extra = True
-                said.append(_EXTRA)
+                said.append(_PERHAPS_EXTRA)
             if "limit" in pauses:
-                said.append(f"The usage limit of your plan was reached before and ends {when(pauses['limit'].until).strip()}. One call "
-                            "is tried all the same, in case that has changed.")
+                ends = ", and it is not known when it ends" if pauses["limit"].guessed else f" and ends {when(pauses['limit'].until).strip()}"
+                said.append(f"The usage limit of your plan was reached before{ends}. One call is tried all the same, in case that has changed.")
             try:
                 self._progress.say("\n".join(map(wrap, said)))
             except BrokenPipeError:
@@ -321,18 +337,17 @@ def _why_stopped(outcome: summary.Outcome) -> str:
 
 
 def after_the_limit() -> str:
-    ends = [pause.until for pause in gate.status().pauses if pause.kind == "limit"]
-    return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
+    limit = next((pause for pause in gate.status().pauses if pause.kind == "limit"), None)
+    if limit is None:
+        return "Try again when it has ended."
+    then = when(limit.until).strip()
+    return f"{NO_END} Automatic calls wait until {then}, the next command tries at once." if limit.guessed else f"Try again after {then}."
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
-    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") \
-        + (" --failed" if wanted.failed else "") + (" --force" if wanted.force else "")
-    later = f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes " \
-            f"{'it too, with' if choice.later == 1 else 'them too,'} {_one_each(choice.later, 'Claude call')}"
-    if wanted.force:  # which begins with the newest every time
-        later = f"whose summary was not written again, to stay within the limit of {wanted.limit}. `{command} --all` writes all " \
-                f"{len(choice.now) + choice.later:,} again, one Claude call each"
+    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + "".join(
+        f" --{option}" for option in ("force", "failed") if getattr(wanted, option))
+    these = "it" if choice.later == 1 else "them"
     busy, who = (choice.busy[0][:8], "it") if len(choice.busy) == 1 else ("ID", "they")
     for count, why in (
             (len(choice.busy), f"written to in the last 5 minutes, because {who} may still go on. `chronicle process --session {busy}` "
@@ -340,7 +355,8 @@ def _say_skipped(choice: Choice, wanted: Wanted) -> None:
             (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
             (choice.empty, "in which nothing was asked or done"),
             (choice.left_out, "that the setting skip_projects keeps from Claude"),
-            (choice.later, later)):
+            (choice.later, f"{'' if wanted.force else 'without an up-to-date summary, '}to stay within the limit of {wanted.limit}. "
+                           f"`{command} --all` summarizes {these} {'again ' if wanted.force else ''}too, {_one_each(choice.later, 'Claude call')}")):
         if count:
             say(wrap(f"Skipped {many(count, 'session')} {why}."))
 
@@ -396,7 +412,7 @@ def _preview(found: list[sources.Session], due: list[sources.Session], most: int
     for session in due:
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "
-        name = projects.called(session.project, [sources.folder(session)])
+        name = project_called(session.project, sources.folder(session))
         say(begin + cut(f"{folder(stored)}: {stored.called}" if stored else f"{name} (new)", width() - len(begin)))
     if most and not claude_cli.find_claude():
         _say_no_claude(most)

@@ -43,7 +43,7 @@ class Project:
         source = random.Random(f"{self.name} {self.count}")
         return str(uuid.UUID(int=source.getrandbits(128), version=4)), START + timedelta(days=day)
 
-    def add(self, day: float, title: str = "Plant beans", notes: dict | None | str = "made up", prompts: int = 3, files: int = 1,
+    def add(self, day: float, title: str = "Plant beans", notes: dict | None | str = "made up", prompts: int = 3, files: int | list[dict] = 1,
             calls: int = 10, failed: int = 1, models: dict[str, int] | None = None, stale: bool = False,
             hours: float = 1, **facts) -> str:
         """A captured session, in the index and on disk; its id."""
@@ -59,10 +59,11 @@ class Project:
             "compactions": 0, "api_errors": 0, "usage": tokens(steps), "models": used, "recorded_cost_usd": None,
             "calls": calls, "failed_calls": failed, "denied_calls": 0,
             "tools": [{"tool": "Bash", "calls": calls, "failed": failed}] if calls else [],
-            "files": [{"path": f"{self.directory}/bed{number}.py", "state": "changed", "added": 5, "removed": 2, "exact": True,
-                       "calls": [f"c-{number}"]} for number in range(files)],
+            "files": files if isinstance(files, list) else [
+                {"path": f"{self.directory}/bed{number}.py", "state": "changed", "added": 5, "removed": 2, "exact": True,
+                 "calls": [f"c-{number}"]} for number in range(files)],
             "commits": [], "pushes": [], "pull_requests": [], "agents": {"count": 0, "in_workflows": 0, "outcomes": {}},
-            "workflows": {"count": 0, "outcomes": {}}, "missing": {}} | facts
+            "workflows": {"count": 0, "outcomes": {}}, "missing": {}, "not_counted": {}} | facts
         given = made_up(title) if notes == "made up" else notes
         row = db.Session(session, self.name, self.directory, title, started, ended, ended, prompts=prompts, tool_calls=calls,
                          facts=facts, record_sha256="ab" * 32)

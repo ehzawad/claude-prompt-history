@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -152,8 +151,8 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     sha256, effort = record.sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
-    if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
-        return settle(Outcome("empty", old, NOTHING_DONE))
+    if not digest.has_work(facts):
+        return settle(Outcome("empty", old))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:
         return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
@@ -168,7 +167,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
                               asking.calls))
     answer = _checked(reply.answer, told)
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
-            "input_hash": told.hash, "at": iso(time.time()), "model": reply.model, "effort": effort,
+            "input_hash": told.hash, "at": iso(reply.at), "model": reply.model, "effort": effort,
             **answer, "unknown_numbers": _unknown_numbers(answer, told), "facts": facts}
     return settle(Outcome("ok", data, calls=asking.calls))
 
@@ -310,7 +309,7 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
     """How many numbers Claude did not read anywhere: it may have counted, or be wrong."""
     decided = [text for one in answer["decisions"] for text in (one["what"], one["why"] or "", *one["alternatives"])]
     text = " ".join((answer["title"], answer["outcome"], *answer["what_happened"], *decided, *answer["open_items"]))
-    return len({digest.digits(number) for number in digest.NUMBER.findall(digest.AN_ID.sub("", text))} - told.numbers)
+    return told.unknown_numbers(text)
 
 
 # --- Markdown ---
@@ -318,7 +317,6 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
 _FILES_SHOWN = 15
 
 NONE_YET = "There is no summary yet."
-NOTHING_DONE = "nothing was asked or done in this session"
 PAGE = "[the detail page](detail.html)"
 
 
@@ -330,9 +328,10 @@ def render(data: dict | None, facts: dict, why: str = "") -> str:
 def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
         yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
-        why = why or (f"write one with `chronicle process --session {facts['session'][:8]}`" if digest.has_work(facts) else NOTHING_DONE)
+        why = why or f"write one with `chronicle process --session {facts['session'][:8]}`"
         reason = prose(sentence(why[:1].upper() + why[1:]))
-        yield f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n"
+        yield (f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n" if digest.has_work(facts) else
+               f"\nNothing was asked or done in this session, so it needs no summary. What was recorded of it is in {PAGE}.\n")
         yield from _table(facts)
         return
     yield f"# {prose(data['title'])}\n\n{prose(data['outcome'])}\n"
@@ -378,8 +377,8 @@ def _changed_files(facts: dict) -> Iterator[str]:
         return
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
-        lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        lines = counted.lines([file])
+        yield f"- {code(shown(file))}{lines and f' {lines}'}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in {PAGE}"
 
@@ -423,8 +422,8 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "Agents", _outcomes(facts["agents"])
     yield "Workflows", _outcomes(facts["workflows"])
     if files := facts["files"]:
-        yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
-                                f"−{sum(file['removed'] for file in files):,}")
+        lines = counted.lines(files)
+        yield "Files changed", f"{len(files):,}" + (f", lines {lines}" if lines else "")
     if commits := facts["commits"]:
         named = [f"{code(one['hash'])} {prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""

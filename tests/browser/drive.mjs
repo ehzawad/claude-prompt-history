@@ -22,9 +22,20 @@ setTimeout(() => {
   stop(1);
 }, 60000);
 
+// Chrome's helpers may still write there for a moment after it has ended.
+async function removeProfile() {
+  for (let i = 0; i < 50; i++) {
+    try {
+      return rmSync(profile, {recursive: true, force: true});
+    } catch {
+      await new Promise(done => setTimeout(done, 100));
+    }
+  }
+}
+
 function stop(code) {
-  chrome.once("exit", () => {
-    rmSync(profile, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
+  chrome.once("exit", async () => {
+    await removeProfile();
     process.exit(code);
   });
   chrome.kill();

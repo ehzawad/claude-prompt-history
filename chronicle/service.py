@@ -104,8 +104,9 @@ def problems() -> list[str]:
     if now.file is None or not now.installed:
         return []
     if not is_ours():
-        owner = f"belongs to the Chronicle in {now.home}" if now.home else "was not written by Chronicle"
-        return [f"The service file {now.file} {owner}."]
+        whose = (f"belongs to the Chronicle in {now.home}. To use this one instead, run `{_off(now.home)}`" if now.home else
+                 "was not written by Chronicle. To use Chronicle's, move it away")
+        return [f"The service file {now.file} {whose}, then run `chronicle service on`."]
     found = []
     program = Path(_manager().parse(now.file.read_bytes())[0][0])
     if not os.access(program, os.X_OK):
@@ -279,9 +280,14 @@ def _refuse_foreign() -> None:
         return
     owner = installed_for()
     if owner:
-        raise ServiceError(f"The background service of this account works for the Chronicle in {owner}. "
-                           f"Turn that one off first (CHRONICLE_HOME={shlex.quote(str(owner))} chronicle service off).")
+        raise ServiceError(f"The background service of this account works for the Chronicle in {owner}, not for this one. "
+                           f"`{_off(owner)}` turns it off.")
     raise ServiceError(f"{file} was not written by Chronicle. Move it away and try again.")
+
+
+def _off(home: Path) -> str:
+    """The command that turns off the service of the Chronicle in `home`."""
+    return f"CHRONICLE_HOME={shlex.quote(str(home))} chronicle service off"
 
 
 def _stop_process() -> None:
