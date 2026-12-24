@@ -91,6 +91,13 @@ class _Run:
         self.say({"type": "rate_limit_event", "rate_limit_info": {
             "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour", "isUsingOverage": False}})
 
+    def stay(self) -> None:
+        """Until a signal comes, or whoever called has been gone for a while because a test killed it."""
+        caller = os.getppid()
+        while os.getppid() == caller:
+            time.sleep(0.2)
+        time.sleep(3)
+
     def usage(self) -> dict:
         def use(output: int, cost: float) -> dict:
             return {"inputTokens": 12, "outputTokens": output, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 200,
@@ -144,7 +151,7 @@ class _Run:
         try:
             self.finish(structured_output=answer, result=json.dumps(answer))
         except SystemExit:
-            time.sleep(300)
+            self.stay()
 
     # --- modes: answers that must not be used ---
 
@@ -249,7 +256,7 @@ class _Run:
 
     def hangs(self) -> None:
         self.init()
-        time.sleep(300)
+        self.stay()
 
     def stubborn(self) -> None:
         """Ignores SIGTERM and has started a process of its own, whose id is in `child`."""
@@ -257,7 +264,14 @@ class _Run:
         child = subprocess.Popen(["/bin/sleep", "300"])
         (self.state / "child").write_text(str(child.pid))
         self.init()
-        time.sleep(300)
+        self.stay()
+
+
+def take_turn(state: Path) -> int:
+    """The number of this call since the last plan, from 1."""
+    turns = os.open(state / "turn", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.write(turns, b".")
+    return os.lseek(turns, 0, os.SEEK_CUR)  # behind its own mark, whatever others wrote since
 
 
 def _main() -> None:
@@ -267,10 +281,8 @@ def _main() -> None:
                         "files": os.listdir("."), "pid": os.getpid(), "at": time.time()}) + "\n"
     log = os.open(state / "calls", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     os.write(log, entry.encode())
-    turn = os.open(state / "turn", os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
-    os.write(turn, b".")
     plan = json.loads((state / "plan").read_text())
-    mode = plan[min(os.fstat(turn).st_size, len(plan)) - 1]
+    mode = plan[min(take_turn(state), len(plan)) - 1]
     getattr(_Run(state, args, prompt), mode)()
 
 
