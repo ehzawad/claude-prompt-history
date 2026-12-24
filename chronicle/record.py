@@ -298,7 +298,8 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False, sho
                 sources.clear_stash(out_dir, session.files)
                 return Result("unchanged", capture=previous.header["capture"], problems=tuple(previous.header.get("unread", ())))
             work.plan()
-            if previous.problems and not work.has_news() and (work.lost() and (out_dir / paths.DETAIL_NAME).exists() or not work.parts):
+            if previous.problems and not work.has_news() and (
+                    work.lost() and (out_dir / paths.DETAIL_NAME).exists() or work.is_empty()):
                 return Result("damaged", problems=(*previous.problems, *work.unread, work.said_lost()))
             work.read_all()
             now = sources.with_stash(sources.refresh(session), out_dir)
@@ -341,18 +342,23 @@ def repair(session: sources.Session, out_dir: Path, done: Result, shown: Shown) 
                                                      for name, (state, _) in harm.files.items())))
 
 
-def beyond_repair(session: sources.Session, out_dir: Path, harm: Damage, shown: Shown) -> list[str] | None:
-    """What `repair` cannot bring back: sources of which only a damaged record has all rows, or damaged files.
+@dataclass(frozen=True)
+class Loss:
+    """What `repair` cannot bring back."""
+    # Sources of which only a damaged record has all rows, or damaged files. None when nothing says what the record held.
+    names: list[str] | None
+    is_total: bool = False  # not one row can be read any more, so `repair` leaves everything as it is
 
-    None when nothing says any more what a damaged record held.
-    """
+
+def beyond_repair(session: sources.Session, out_dir: Path, harm: Damage, shown: Shown) -> Loss:
     work = _Capture(sources.with_stash(session, out_dir), out_dir, _Previous(out_dir / paths.RECORD_NAME, True, shown))
     work.plan()
     if harm.record:
-        known = None if work.previous.is_unknown else work.lost()
-        return known if work.parts else [f"{session.project}/{session.id}.jsonl"]
+        if work.is_empty():
+            return Loss(work.lost() or [f"{session.project}/{session.id}.jsonl"], is_total=True)
+        return Loss(None if work.previous.is_unknown else work.lost())
     recorded = {(part.before["i"], item["h"]) for part in work.from_record for _, item in part.kept}
-    return [name for name, (_, holders) in harm.files.items() if holders <= recorded]
+    return Loss([name for name, (_, holders) in harm.files.items() if holders <= recorded])
 
 
 def holds_more(session: sources.Session, out_dir: Path) -> bool:
@@ -514,6 +520,10 @@ class _Capture:
     def has_news(self) -> bool:
         """Whether a file holds anything that was not in the last record."""
         return any(part.file and not _is_as_before(part) for part in self.parts)
+
+    def is_empty(self) -> bool:
+        """Whether neither a file nor the last record gives a single row. Known after `plan`."""
+        return not any(part.file or part.kept for part in self.parts)
 
     def lost(self) -> list[str]:
         """The sources whose rows only the last record held, if it is damaged. Known after `plan`."""

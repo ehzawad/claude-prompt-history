@@ -57,6 +57,12 @@ def read(row: dict | str, in_agent: bool) -> Said:
         return Said("notice", label, content) if content else Said("state", f"system/{label}")
     if isinstance(kind, str) and kind in STATE:
         return Said("state", kind)
+    return as_it_is(row)
+
+
+def as_it_is(row: dict) -> Said:
+    """A row with all of its own fields."""
+    kind = row.get("type")
     rest = {name: value for name, value in row.items() if name not in _ENVELOPE}
     return Said("notice", kind if isinstance(kind, str) else "unknown row", [rest])
 

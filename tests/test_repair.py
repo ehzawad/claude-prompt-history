@@ -1,11 +1,12 @@
 """Damage to what is stored: it is made good from Claude Code's files, and never at the cost of what only Chronicle still has."""
 import gzip
 import json
+import shutil
 import zlib
 
 import pytest
 
-from chronicle import db, library, page, paths, record, remains
+from chronicle import db, doctor, library, page, paths, record, remains
 from tests.support.library import home, rows, stored  # noqa: F401
 from tests.support.sessions import call, image, png
 
@@ -18,9 +19,14 @@ def in_the_head(data):
     return data[:end - 6] + bytes([data[end - 6] ^ 0xFF]) + data[end - 5:]
 
 
+def before_the_first_row(data):
+    return gzip.compress(gzip.decompress(data).partition(b'{"k":"event"')[0])
+
+
 HARM = {
     "cut": lambda data: data[:len(data) * 2 // 3],
     "head": in_the_head,
+    "no row": before_the_first_row,
     "one byte": lambda data: data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 0xFF]) + data[len(data) // 2 + 1:],
     "zeros": lambda data: bytes(len(data)),
     "empty": lambda data: b"",
@@ -188,6 +194,37 @@ def test_with_a_damaged_page_too_everything_stays_as_it_is(garden, harm, all_gon
     result, = library.scan(force=True).results
     assert result.status == "failed" and "shows everything" not in result.error and files(directory) == before
     assert found("Plant beans")
+
+
+def problems():
+    return [one.text for one in doctor._records() if one.state == doctor.PROBLEM]
+
+
+@pytest.mark.parametrize("harm", HARM)
+@pytest.mark.parametrize("page_harm", ["none", "cut", "missing"])
+@pytest.mark.parametrize("gone", ["nothing", "main", "digger", "everything"])
+def test_doctor_promises_a_repair_exactly_where_one_happens(garden, harm, page_harm, gone):
+    if gone == "everything":
+        garden.main.path.unlink()
+        shutil.rmtree(garden.dir)
+    elif gone != "nothing":
+        getattr(garden, gone).path.unlink()
+    library.scan()
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME, harm)
+    if page_harm != "none":
+        damage(directory / paths.DETAIL_NAME, page_harm)
+    before, (told,) = files(directory), problems()
+    library.scan(force=True)
+    if "--force" in told:
+        assert files(directory) != before and problems() == []
+        return
+    assert files(directory) == before and problems() == [told] and "cannot be recorded again" in told
+    if (page_harm, gone) == ("missing", "everything"):
+        assert told.endswith(f" Nothing brings it back. `chronicle delete {garden.id}` removes what is left of it.")
+        assert not library.remove([garden.id]) and problems() == []
+        return
+    assert "Nothing brings it back" not in told and ("still shows everything" in told) == (page_harm == "none")
 
 
 @pytest.mark.parametrize("harm", ["zeros", "empty", "missing"])

@@ -112,6 +112,16 @@ def with_a_reply_made_again(rows):
     rows.reply(text("Second answer, made again."), ask=False)
 
 
+def with_work_done_again(rows):
+    begun(rows)
+    asked = rows.typed("List them")
+    for command, words in (("ls", "Listed."), ("ls -l", "Listed better.")):
+        call, rows.last = rows.call("Bash", {"command": command}), asked["uuid"]
+        rows.reply(call, stop="tool_use", ask=False)
+        rows.result(call["id"], "one two")
+        rows.reply(text(words), ask=False)
+
+
 def with_a_prompt_in_the_middle_of_a_reply(rows):
     begun(rows)
     said, _ = rows.reply(text("I look at it."), rows.call("Bash", {"command": "ls"}), ask=False)
@@ -146,6 +156,24 @@ def with_copies_of_another_session(rows):
             row["forkedFrom"] = {"sessionId": other, "messageUuid": row["uuid"]}
     rows.typed("New question")
     rows.reply(text("New answer."))
+
+
+def with_a_pull_request_from_before_a_branch(rows):
+    def note(number):
+        rows.plain("pr-link", prNumber=number, prUrl=f"https://example.invalid/pull/{number}", prRepository="invented/place",
+                   timestamp=rows.now())
+        rows.plain("cost-state", totalCostUSD=number / 8)
+
+    begun(rows)
+    note(1)
+    rows.reply(text("Opened."), ask=False)
+    note(2)
+    for row in rows.lines:
+        if row.get("uuid"):
+            row["forkedFrom"] = {"sessionId": "0f7e2c1a-aaaa-4bbb-8ccc-123456789abc", "messageUuid": row["uuid"]}
+    rows.typed("New question")
+    rows.reply(text("New answer."))
+    note(3)
 
 
 def with_work_from_before_a_branch(rows):
@@ -245,9 +273,10 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
     assert person.report()["faults"] == []
 
 
-SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
+SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_work_done_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
-            with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
+            with_a_pull_request_from_before_a_branch, with_work_from_before_a_branch,
+            with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
             with_a_search_for_a_word_that_is_no_file, with_a_short_document)
 
 

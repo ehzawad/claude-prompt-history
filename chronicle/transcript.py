@@ -10,7 +10,6 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from itertools import takewhile
 
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
@@ -108,10 +107,7 @@ class Transcript:
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
         self._results: set[str] = set()  # calls whose result is in the file as it is now
-        # What has no uuid has no mark either that /branch copied it, but it came with the rows around it.
-        linked_rows = ((position, event.row) for position, event in enumerate(self._events) if dig(event.row, "uuid"))
-        copies = takewhile(lambda one: copied_from(one[1], self.shared.record), linked_rows)
-        self._copied = max((position for position, _ in copies), default=-1)
+        self._copied = copied_rows(self._events, self.shared.record)
         seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
         links, linked, replies, leaf = [], [], [], None
         for position, event in enumerate(self._events):
@@ -124,7 +120,7 @@ class Transcript:
                 self._results.update(string(block.get("tool_use_id")) for block in _results(row))
             if uuid and not event.old:
                 parent = row.get("parentUuid") or row.get("logicalParentUuid")
-                links.append(Link(uuid, string(parent), self._starts_turn(row), _message_id(row)))
+                links.append(Link(uuid, string(parent), self._is_prompt(row), _message_id(row)))
                 linked.append(position)
             elif row.get("type") == "last-prompt" and not event.old and row.get("leafUuid"):
                 leaf = len(links), string(row["leafUuid"])
@@ -160,8 +156,9 @@ class Transcript:
         """What the rows of one step have in common. Its rows on an abandoned branch are a step of their own."""
         return event.row["message"]["id"], event.old, self._position[id(event)] in self._gone
 
-    def _starts_turn(self, row: dict) -> bool:
-        return not _is_reply(row) and not _results(row) and speaker.read(row, self.in_agent).what == "turn"
+    def _is_prompt(self, row: dict) -> bool:
+        return row.get("type") != "attachment" and not _is_reply(row) and not _results(row) \
+            and speaker.read(row, self.in_agent).what == "turn"
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
@@ -221,6 +218,8 @@ class Transcript:
     def _said(self, event: Event) -> None:
         row = event.row
         said = speaker.read(row, self.in_agent)
+        if said.label == "pr-link" and self._branch(event) == "inherited":
+            said = speaker.as_it_is(row)  # the facts name only the pull requests of this session
         attachment, is_own = dig(row, "attachment"), not copied_from(row, self.shared.record, self.in_agent)
         if dig(attachment, "type") == "structured_output" and string(dig(attachment, "toolUseID")) in self._known_calls:
             said = speaker.Said("state", "structured output, repeats its call")
@@ -554,6 +553,17 @@ def copied_from(row: object, record: Record, of_agent: bool = False) -> str:
     """The other session that a row was copied from, or "". /branch names it, and the rows of agents name the one they belong to."""
     other = string(dig(row, "forkedFrom", "sessionId")) or string(of_agent and dig(row, "sessionId"))
     return other if other != record.header.get("session") else ""
+
+
+def copied_rows(events: list[Event], record: Record) -> int:
+    """How many rows at the beginning of a transcript come from the session that /branch made it from.
+
+    A row without a uuid has no mark of that. It belongs to them as long as no row follows that says it is new.
+    """
+    linked = [(position, event.row) for position, event in enumerate(events) if dig(event.row, "uuid")]
+    if not linked or not copied_from(linked[0][1], record):
+        return 0
+    return next((position for position, row in linked if not copied_from(row, record)), len(events))
 
 
 def _says(row: dict) -> tuple:

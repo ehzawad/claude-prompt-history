@@ -1,14 +1,20 @@
 """The `chronicle` command."""
 from __future__ import annotations
 
+import contextlib
 import signal
 import sys
 
-from . import paths
+from . import links, paths
 
 
 def main() -> int:
     paths.keep_to_ourselves()
+    if sys.argv[1:] == links.TITLES:
+        with contextlib.suppress(BaseException):  # a hook that fails would show up in the user's session
+            from . import hook
+            hook.main()
+        return 0
     try:
         from . import cli  # here, because Ctrl-C can come while it loads
         return cli.main(sys.argv[1:])

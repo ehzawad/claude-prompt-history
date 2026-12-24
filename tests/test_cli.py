@@ -41,7 +41,7 @@ def old_session(shell, project="work-shed", day=1, letter="0a", title="Uploader 
     """A file as Chronicle 0.12 left it."""
     file = shell.chronicle / "projects" / project / "sessions" / f"2026-01-0{day}_1000_{letter * 4}.md"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"# {title}\n\n{text}\n")
+    file.write_text(f"# {title}\n\n**Session**: {letter * 4}\n\n{text}\n")
     return file
 
 
@@ -386,9 +386,9 @@ def test_config(shell):
 def test_session_titles_change_the_hooks_of_claude_code(shell):
     file = shell.home.root / "settings.json"
     assert "Claude Code sessions that start from now on get" in shell("config", "session_titles", "on").out
-    assert "chronicle-hook" in file.read_text()
+    assert "session-titles" in file.read_text()
     assert "no longer get" in shell("config", "session_titles", "off").out
-    assert "chronicle-hook" not in file.read_text()
+    assert "session-titles" not in file.read_text()
     file.write_text("{oops")
     failed = shell("config", "session_titles", "on")
     assert failed.code == 3 and "the setting is saved, but Claude Code's own settings could not be changed: " in failed.err
@@ -496,7 +496,7 @@ def test_what_0_12_wrote_stands_in_until_there_is_a_new_summary(shell):
     compared = shell("show", "dig a bed", "--diff", "onion beds").out
     assert "\nTHE SECOND SESSION, WRITTEN BY CHRONICLE 0.12\nIndigo was the reason for the delay.\n" in compared
     found = shell("search", "Indigo").out
-    assert re.search(r"^  0\.12 +.*Indigo was the reason", found, re.M) and "\n1 session." in found
+    assert re.search(r"^  0\.12 +.*Indigo\s+was\s+the\s+reason", found, re.M) and "\n1 session." in found
     assert "\n1 session." in shell("search", "onion").out  # which both hold
 
     label = session.id[:8]

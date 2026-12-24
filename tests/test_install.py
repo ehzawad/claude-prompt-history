@@ -287,7 +287,9 @@ def test_settings_that_cannot_be_edited(computers, spoil):
 
 @pytest.mark.parametrize("spoil, says", [
     (lambda home: (home / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1")), "Repair the file or delete it"),
-    (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle")])
+    (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle"),
+    (lambda home: (home / "sessions").write_text("mine"), "/sessions: Not a directory"),
+    (lambda home: (home / "chronicle.lock").symlink_to("/"), "Is a directory: ")])
 def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says):
     pc = computers()
     pc.release("1.0.0")
@@ -296,9 +298,42 @@ def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes
     before, daemon = snapshot(pc), pc.holder()
     said = failed(pc.install())
     assert says in said and "Nothing was changed." in said and snapshot(pc) == before and pc.holder() == daemon and alive(daemon)
-    (pc.chronicle / "config.json").unlink()
-    (pc.chronicle / "chronicle.db").unlink(missing_ok=True)
+    for name in ("config.json", "chronicle.db", "sessions", "chronicle.lock"):
+        (pc.chronicle / name).unlink(missing_ok=True)
     assert "service  on" in ok(pc.install())
+
+
+@pytest.mark.parametrize("options", [[], ["--no-service"]])
+def test_a_folder_that_nothing_can_be_stored_in_refuses_a_first_install(computers, options):
+    pc = computers()
+    pc.release("1.0.0")
+    folder = pc.chronicle / "sessions"
+    folder.mkdir(parents=True)
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        said = failed(pc.install(*options))
+    finally:
+        folder.chmod(0o700)
+    assert f"cannot write to {folder}: Permission denied" in said and "Nothing was changed." in said
+    assert not os.path.lexists(pc.command) and os.listdir(pc.chronicle) == ["sessions"]
+
+
+def test_temporary_files_that_somebody_still_writes_survive_an_update(computers):
+    """The new daemon already works while the installer tidies up."""
+    pc = computers()
+    pc.release("1.0.0")
+    ok(pc.install())
+    ended = subprocess.Popen(["true"])
+    ended.wait()
+    live, stale = ([pc.chronicle / name for name in (f".chronicle.db.{pid}.0a1b2c3d.tmp", f"runtime/.current.{pid}.0a1b2c3d.tmp")]
+                   for pid in (os.getpid(), ended.pid))
+    for file in (*live, *stale):
+        file.touch()
+        os.utime(file, (0, 0))
+    ok(pc.install())
+    assert all(file.exists() for file in live) and not stale[1].exists()
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
@@ -497,9 +532,27 @@ def test_daemon_that_does_not_start_is_rolled_back(computers, platform, state):
     said = failed(pc.install())
     assert "The daemon did not start." in said and "the new daemon cannot start" in said
     assert "The installation was undone; everything is as it was before." in said
-    assert snapshot(pc) == before
+    assert snapshot(pc) == before and (state == "new" or not list(pc.chronicle.glob("chronicle.db*")))
     if state != "nothing":
         assert alive(pc.service_pid()) and pc.holder() == pc.service_pid()
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_service_file_that_cannot_be_replaced_leaves_the_old_daemon_running(computers, platform):
+    pc = computers(platform)
+    start_with(pc, "new")
+    before = snapshot(pc)
+    pc.release("1.0.1")
+    folder = pc.service_file().parent
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        said = failed(pc.install())
+    finally:
+        folder.chmod(0o700)
+    assert "cannot write" in said and "everything is as it was before" in said and snapshot(pc) == before
+    assert alive(pc.service_pid()) and pc.holder() == pc.service_pid() and pc.daemon_env()["version"] == "1.0.0"
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)

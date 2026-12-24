@@ -24,7 +24,8 @@ from .terminal import one_line
 
 LOOK_SECONDS = 20         # between two looks at the directories
 SCAN_SECONDS = 10 * 60    # between two scans at most: a look does not notice everything
-TROUBLE_SECONDS = 5 * 60  # before the next scan when one could not do its work
+RETRY_SECONDS = 5         # before the next scan when one could not do its work, and each time twice as long,
+TROUBLE_SECONDS = 5 * 60  # up to this
 STOP_SECONDS = 15         # for the children to end; the service manager kills after 20
 LOG_BYTES, LOG_KEPT = 1_000_000, 250_000
 
@@ -72,6 +73,7 @@ class _Daemon:
     active: list[str] = field(default_factory=list)  # as library.Scan has them
     busy: list[str] = field(default_factory=list)
     trouble: str = ""  # said last; it is not said again
+    retry_in: float = RETRY_SECONDS
 
     def look_first(self) -> None:
         """Say at once whether sessions can be recorded: whoever starts the daemon waits for it, and a first scan can take minutes."""
@@ -112,8 +114,10 @@ class _Daemon:
     def _scanned(self, answer: dict, now: float) -> None:
         self._note(answer.get("trouble", ""))
         if "trouble" in answer:
-            self.look_at, self.scan_at = now + TROUBLE_SECONDS, 0
+            self.look_at, self.scan_at = now + min(self.retry_in, TROUBLE_SECONDS), 0
+            self.retry_in *= 2
             return
+        self.retry_in = RETRY_SECONDS
         if answer["captured"] or answer["busy"] != self.busy:
             self.summary_at = 0
         self.scan_at = now + min(answer["look_again"] - time.time(), SCAN_SECONDS)
@@ -174,13 +178,17 @@ def _unusable(error: settings.SettingsError) -> str:
 # --- What the children do ---
 
 def first_look() -> dict:
-    """Open everything that recording needs. Raises what is in the way."""
+    """Use everything that recording needs. Raises what is in the way."""
     settings.load()
-    if paths.database().exists():
-        with db.connect():
-            pass
     with contextlib.suppress(FileNotFoundError), os.scandir(paths.claude_root() / "projects") as projects:  # Claude Code makes it later
         next(projects, None)
+    for directory in (paths.sessions_dir(), paths.deleted_dir()):
+        if os.path.lexists(directory):
+            paths.check_writable(directory)
+    with contextlib.suppress(FileNotFoundError):
+        os.close(os.open(paths.lock_file(), os.O_RDWR))
+    with db.connect():
+        pass
     return {}
 
 

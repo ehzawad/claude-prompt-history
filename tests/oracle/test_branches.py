@@ -45,6 +45,13 @@ def as_row(name: str, kind: str, above: str) -> dict:
     (["5 m/call 4", "6 m/call 5", "7 result 5", "8 result 6", "9 reply 8"], ""),
     (["5 m/call 4", "6 m/call 5", "7 result 5", "8 result 6", "9 prompt 2"], "3 4 5 6 7 8"),
     (["5 m 4", "6 m/call 5", "7 prompt 5", "8 reply 7"], "6"),
+    (["5 prompt 2", "6 reply 5", "7 prompt 4", "8 reply 7"], "5 6"),
+    (["5 prompt 2", "6 reply 5", "7 prompt 4", "- noted 7"], "5 6"),
+    (["5 remark 2", "6 prompt 5", "7 reply 4"], "6"),
+    (["5 prompt 2", "- noted 3"], "5"),
+    (["5 prompt lost", "6 reply 5"], ""),
+    (["5 prompt lost", "6 reply 5", "7 prompt 4"], ""),
+    (["5 remark 3", "6 remark lost"], ""),
 ], ids=str)
 def test_what_the_user_went_back_from(rows, left, tmp_path):
     path = tmp_path / "project" / f"{invented.SESSION}.jsonl"

@@ -37,7 +37,7 @@ from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record, tally
 from .speaker import as_typed
-from .transcript import Shared, Transcript, copied_from
+from .transcript import Shared, Transcript, copied_from, copied_rows
 
 MAIN, FILES, MODEL_CALLS = "main", "files", "model-calls"
 
@@ -335,8 +335,8 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     rows = [event.row for index in kinds["main"] for event in events[index] if isinstance(event.row, dict)]
     state.origins = {other: "branch" for row in rows if (other := copied_from(row, record))}
     own = [row for row in rows if not copied_from(row, record)]
-    # In a branch the rows without a uuid do not say whether they were copied.
-    times = [at for row in own if (row.get("uuid") or not state.origins) and (at := seconds(row.get("timestamp")))]
+    work = [fields(event.row) for index in kinds["main"] for event in events[index][copied_rows(events[index], record):]]
+    times = [at for row in work if (at := seconds(row.get("timestamp")))]
     if not times:
         own, times = rows, [at for row in rows if (at := seconds(row.get("timestamp")))]
     for row in own:
@@ -344,16 +344,19 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
             if string(row.get(name)):
                 values[row[name]] = None
         kind = row.get("type")
-        if kind in ("custom-title", "ai-title", "cost-state"):
+        if kind in ("custom-title", "ai-title"):
             last[kind] = row
             titles[string(row.get("customTitle") or row.get("aiTitle"))] = None
-        elif kind == "pr-link" and string(row.get("prUrl")):
-            pulls[row["prUrl"]] = {"url": row["prUrl"], "number": row.get("prNumber"),
-                                   "repository": row.get("prRepository"), "at": row.get("timestamp")}
         elif kind == "derived-from" and isinstance(row.get("sessions"), list):
             for other in map(fields, row["sessions"]):
                 if string(other.get("id")) not in ("", record.header.get("session")):
                     state.origins.setdefault(other["id"], string(other.get("via")))
+    for row in work:
+        if row.get("type") == "cost-state":
+            state.cost = row
+        elif row.get("type") == "pr-link" and string(row.get("prUrl")):
+            pulls[row["prUrl"]] = {"url": row["prUrl"], "number": row.get("prNumber"),
+                                   "repository": row.get("prRepository"), "at": row.get("timestamp")}
     for source in (index for kind in ("agent", "workflow-agent") for index in kinds[kind]):
         times += [at for event in events[source] if (at := seconds(dig(event.row, "timestamp")))
                   and not copied_from(event.row, record, of_agent=True)]
@@ -365,7 +368,6 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
     seen["gitBranch"].pop("HEAD", None)  # which only says that there was no branch, or no repository
     state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
-    state.cost = fields(last.get("cost-state"))
     state.pull_requests = list(pulls.values())
     return state
 

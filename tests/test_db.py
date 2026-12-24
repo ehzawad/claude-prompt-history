@@ -383,6 +383,14 @@ def test_work_lock():
         assert held
 
 
+def test_an_error_tells_which_one_of_its_kind_it_is():
+    """SQLite has the same words for thirty kinds of "disk I/O error"."""
+    paths.make_dir(paths.database())
+    with pytest.raises(sqlite3.OperationalError) as error:
+        sqlite3.connect(paths.database()).execute("SELECT 1 FROM x")
+    assert db.explain(error.value) == f"{paths.database()} cannot be used now: unable to open database file, SQLITE_CANTOPEN"
+
+
 def test_a_full_disk_is_named(monkeypatch):
     """SQLite says "unable to open database file" or "disk I/O error" instead."""
     paths.make_dir(paths.home())

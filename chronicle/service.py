@@ -144,9 +144,9 @@ def turn_off() -> bool:
         return False
     try:
         file.unlink()
+        _manager().forget()
     except OSError as error:
         raise ServiceError(f"cannot remove {file}: {error}") from error
-    _manager().forget()
     return True
 
 
@@ -206,9 +206,12 @@ def remember() -> Before:
 
 
 def put_back(before: Before) -> None:
+    if remember() == before:
+        return
     if before.file is not None:
         stop()
-        paths.write_atomic(service_file(), before.file)
+        if not service_file().exists() or service_file().read_bytes() != before.file:  # it may be in a folder that cannot be written to
+            paths.write_atomic(service_file(), before.file)
         if before.running:
             start()
     elif is_ours():

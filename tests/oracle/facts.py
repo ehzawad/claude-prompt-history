@@ -120,9 +120,10 @@ class Facts(Reported):
                     found.setdefault(fork["sessionId"], "branch")
         return {session: way for session, way in found.items() if session not in own}
 
-    def last_of(self, kind: str) -> dict | None:
+    def last_of(self, kind: str, copied: bool = True) -> dict | None:
         old = [source for source in self.session.transcripts if source.old and source.kind == "main"]
-        rows = [(source, p) for source in [*old, *self.session.mains] for p, row in enumerate(source.rows) if row.type == kind]
+        rows = [(source, p) for source in [*old, *self.session.mains] for p, row in enumerate(source.rows)
+                if row.type == kind and (copied or not row.copied)]
         return self.session.row(*rows[-1]) if rows else None
 
     def bad_calls(self) -> Counter:
@@ -221,7 +222,7 @@ class Facts(Reported):
             self.fault("wrong-fact", "title")
         versions = {value for source in self.session.transcripts if source.kind == "main" or source.agent
                     for value in self.versions(source)}
-        cost = (self.last_of("cost-state") or {}).get("totalCostUSD")
+        cost = (self.last_of("cost-state", copied=False) or {}).get("totalCostUSD")
         branches = [name for name in self.values_of("gitBranch") if name != "HEAD"]  # what git says when there is none
         for label, wanted in {"Session": [session[0]], "Project folder": [project], "Claude Code": sorted(versions),
                               "Git branches": branches, "Directories": self.values_of("cwd"),

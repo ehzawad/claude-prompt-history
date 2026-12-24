@@ -34,6 +34,7 @@ OTHERS = [
     {"type": "command", "command": "my-tool --config /opt/chronicle-hook"},
     {"type": "command", "command": "chronicle-hook --mine"},
     {"type": "command", "command": "chronicle-hook", "args": ["mine"]},
+    {"type": "command", "command": "~/.local/bin/chronicle", "args": ["list"]},
     {"type": "prompt", "prompt": "chronicle-hook"},
     {"type": "http", "url": "http://localhost/chronicle-hook"},
     "not even an object",
@@ -191,7 +192,7 @@ def test_titles_on_and_off(home, file):
     settings.save("session_titles", True)
     assert "outdated" in install_hooks.problems()[0]
     assert install_hooks.sync() == 2
-    entry = {"type": "command", "command": str(home / ".local/bin/chronicle-hook"), "args": [], "timeout": 5}
+    entry = {"type": "command", "command": str(home / ".local/bin/chronicle"), "args": ["session-titles"], "timeout": 5}
     assert json.loads(file.read_text()) == {"hooks": {"SessionStart": [
         {"hooks": [OTHERS[0]]}, {"matcher": "startup|clear|compact", "hooks": [entry]}]}}
     inode = file.stat().st_ino
@@ -275,7 +276,7 @@ def test_hooks_of_a_chronicle_in_another_home_stay(home, file, monkeypatch):
     monkeypatch.setenv("CHRONICLE_HOME", str(home / "trial"))
     assert install_hooks.count() == install_hooks.sync() == install_hooks.remove() == 0 and install_hooks.problems() == []
     settings.save("session_titles", True)
-    with pytest.raises(HooksError, match="chronicle-hook belongs to the Chronicle in .*/.chronicle"):
+    with pytest.raises(HooksError, match="bin/chronicle belongs to the Chronicle in .*/.chronicle"):
         install_hooks.sync()
     assert "belongs to the Chronicle in" in install_hooks.problems()[0]
     assert file.read_text() == before

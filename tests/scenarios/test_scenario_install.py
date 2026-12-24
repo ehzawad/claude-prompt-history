@@ -252,12 +252,12 @@ def test_uninstall_keeps_what_was_recorded(newcomer):
     person.computer.settings.write_text('{\n  "model": "x"\n}\n')
     person.installs("service")
     session = person.works("Plant beans")
-    assert person("config", "session_titles", "on").code == 0 and "chronicle-hook" in person.computer.settings.read_text()
+    assert person("config", "session_titles", "on").code == 0 and "session-titles" in person.computer.settings.read_text()
     assert person("process").code == 0
     before = hashes(person)
     done = person("uninstall")
     assert (done.code, done.err) == (0, "") and program_is_gone(person) and hashes(person) == before
-    assert "chronicle-hook" not in person.computer.settings.read_text() and '"model": "x"' in person.computer.settings.read_text()
+    assert "session-titles" not in person.computer.settings.read_text() and '"model": "x"' in person.computer.settings.read_text()
     assert person.page(session).endswith("</html>\n") and "sessions" in said(done)
 
     assert person.runs_installer().code == 0
