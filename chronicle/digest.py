@@ -101,6 +101,7 @@ _NOTICES = {  # what says why Claude went on: who speaks, and the kind of text w
 }
 _PRINTED = re.compile(r"</?(?:local-command|bash)-std(?:out|err)>")
 _CHANGED = re.compile(r"\ANote: (.*?) (?:changed on disk|was modified)\b.*")  # the changed lines follow, if they are told
+_ADDED = re.compile(r"\n?(?:Shell cwd was reset to .*|\(Bash completed with no output\))\s*\Z")  # by Claude Code to an output
 _ROUTINE = re.compile(r"\s*(?:<|\[Image: )")  # reminders of Claude Code itself, and the sizes of pictures
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
@@ -276,14 +277,25 @@ class _Told:
             return " → no result recorded"
         if denial := string(dig(call, "permission", "denial")):
             return f" → NOT RUN ({_line(denial, 40)}): {_line(output(call), self.level.error)}"
-        # Of an output that was too long for Claude, or that came later, the result has only a part or nothing.
-        said = self._saved.get(string(dig(call, "result", "saved", "file"))) or output(call)
         if call["result"]["error"]:
-            return f" → FAILED: {_line(said, self.level.error, tail=call['tool'] in _SHELL)}"
+            return f" → FAILED: {_line(self._output(call), self.level.error, tail=call['tool'] in _SHELL)}"
         if call["tool"] in _SILENT or not self.level.output:
             return ""
-        text = _line(said, self.level.output, tail=call["tool"] in _SHELL)
+        text = _line(self._output(call), self.level.output, tail=call["tool"] in _SHELL)
         return f" → {text}" if text else ""
+
+    def _output(self, call: dict) -> str:
+        """All that a call gave back: when that was too long for Claude or came later, the result has only a part or nothing."""
+        return _ADDED.sub("", self._saved.get(string(dig(call, "result", "saved", "file"))) or output(call))
+
+    def _last_line(self, calls: tuple[dict, ...]) -> str:
+        """The last line that the last command printed: a short one with words in it often is its result."""
+        last = next((call for call in reversed(calls) if call["tool"] in _SHELL), None)
+        saved = dig(last, "result", "saved")
+        if last is None or dig(last, "result", "error") or saved and saved["file"] not in self._saved:
+            return ""
+        line = self._output(last).rstrip().rpartition("\n")[2]
+        return f". Last output: {_line(line, 200)}" if len(line) <= self.level.call and re.search(r"[^\W\d_]{2}", line) else ""
 
     def _run(self) -> None:
         """Tell the calls that waited, all in one line."""
@@ -292,7 +304,7 @@ class _Told:
         steps, calls = zip(*self._calls)
         self._calls = []
         if len(calls) == 1:
-            self._add(f"{self._id(steps[0])} {self._what(calls[0], self.level.call)}{self._came(calls[0])}")
+            self._add(f"{self._id(steps[0])} {self._what(calls[0], self.level.call)}{self._came(calls[0])}{self._last_line(calls)}")
             return
         groups: dict[str, list[dict]] = defaultdict(list)
         for call in calls:
@@ -302,12 +314,11 @@ class _Told:
             each = self.level.run // len(groups) // self.level.call or 1
             what = [self._what(call, self.level.call).partition(": ")[2] for call in group[:each]]
             said.append(f"{tool} ×{len(group)} ({'; '.join(what)}{'; …' if len(group) > each else ''})")
-        failed = [call for call in calls if dig(call, "result", "error")]
         line = f"{self._id(steps[0])} {len(calls)} calls: {', '.join(said)}"
+        failed = [f"{self._what(call, self.level.call)}{self._came(call)}" for call in calls if dig(call, "result", "error")]
         if failed:
-            last = f"{self._what(failed[-1], self.level.call)}{self._came(failed[-1])}"
-            line += f". {len(failed)} of them failed, the last one: {last}"
-        self._add(line)
+            line += f". {len(failed)} of them failed: {failed[0]}" + (f"; the last one: {failed[-1]}" if len(failed) > 1 else "")
+        self._add(line + self._last_line(calls))
 
     def _question(self, call: dict) -> None:
         self._run()

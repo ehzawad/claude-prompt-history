@@ -372,6 +372,25 @@ def test_details_go_first_when_there_is_much(home, build):
         assert f"ask{number}begin" in told.text and f"ask{number}end" in told.text and f"told{number} " in told.text
 
 
+def test_a_run_of_calls_keeps_its_first_and_last_failure_and_its_result(home, build):
+    main = long_session(home, prompts=60, words=400, steps=20, output=60)
+    main.prompt("Run the tests")
+    outputs = ["2 failed: beans, peas", "1 failed: beans", "1 failed: peas", "collected 9 items\n9 passed in 0.4s\nShell cwd was reset to /work"]
+    for number, output in enumerate(outputs):
+        made, = main.reply(call("Bash", command=f"make test{number}"))
+        main.result(made, output, error=number < 3)
+    main.reply("They pass.")
+    single, = main.reply(call("Bash", command="make sure"))
+    main.result(single, "All is sure.\n")
+    seen, = main.reply("One more look.", call("Read", file_path="/work/garden/log.md"))
+    main.result(seen, "Nothing new")
+    told = build().text
+    line, = re.findall(r"^\S+ 4 calls: .*", told, re.M)
+    assert line.endswith(". 3 of them failed: Bash: make test0 → FAILED: 2 failed: beans, peas; "
+                         "the last one: Bash: make test2 → FAILED: 1 failed: peas. Last output: 9 passed in 0.4s")
+    assert "Bash: make sure. Last output: All is sure.\n" in told and "Nothing new" not in told
+
+
 def test_the_last_reply_is_never_short(home, build):
     main = long_session(home, prompts=50, words=1_400)
     main.prompt("And now?")
