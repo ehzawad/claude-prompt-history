@@ -121,9 +121,16 @@ const actions = {
   },
   type: text => send("Input.insertText", {text}),
   async click(selector) {
-    const point = await run(`(() => { const one = document.querySelector(${JSON.stringify(selector)});
-      one.scrollIntoView({block: "center"}); const box = one.getBoundingClientRect();
-      return {x: box.x + Math.min(box.width / 2, 40), y: box.y + box.height / 2}; })()`);
+    // Something that is still moving into its place would be missed, so it has to stand still for three frames.
+    const point = await run(`(async () => { const one = document.querySelector(${JSON.stringify(selector)});
+      one.scrollIntoView({block: "center"});
+      for (let still = 0, last = "", box; ;) {
+        box = one.getBoundingClientRect();
+        still = JSON.stringify(box) === last ? still + 1 : 0;
+        if (still === 3) return {x: box.x + Math.min(box.width / 2, 40), y: box.y + box.height / 2};
+        last = JSON.stringify(box);
+        await new Promise(requestAnimationFrame);
+      } })()`);
     for (const type of ["mousePressed", "mouseReleased"]) {
       await send("Input.dispatchMouseEvent", {type, ...point, button: "left", clickCount: 1});
     }
