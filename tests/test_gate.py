@@ -1,4 +1,5 @@
 import json
+import math
 import multiprocessing
 import os
 import signal
@@ -223,7 +224,7 @@ def test_a_failed_call_is_repeated_later_and_less_and_less(fake):
     while auto().called:
         reply = auto()
         assert not reply.called and reply.outcome is Outcome.TRANSIENT
-        if reply.not_before is None:
+        if reply.not_before == math.inf:
             break
         waits.append(round(reply.not_before - time.time(), -1))
         pass_time(waits[-1] - 60)

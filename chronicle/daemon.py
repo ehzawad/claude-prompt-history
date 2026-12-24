@@ -222,7 +222,8 @@ def _summarize_one(busy: list[str]) -> dict:
     if blocked := gate.blocked(automatic=True):
         return {"next": blocked.not_before or math.inf}
     outcome = library.summarize(paths.sessions_dir() / session.project / session.id, automatic=True)
-    _say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
+    if outcome.calls or not outcome.not_before:  # else the gate only said that it is too early to ask again, or too late
+        _say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
     return {"next": (outcome.not_before or math.inf) if outcome.stops_all else 0}
 
 

@@ -53,7 +53,7 @@ _unwritten: dict[int, tuple] = {}  # how calls of this process ended, while the 
 @dataclass(frozen=True)
 class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
-    not_before: float | None = None  # when to try again, if that can be known
+    not_before: float | None = None  # when to try again, if that can be known; infinite: not by itself
     calls: int = 0                   # how many were started for it
 
 
@@ -318,7 +318,7 @@ def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
     # Only what may be about the question counts, and the user began anew by asking it by hand.
     failed = [row for row in history[:by_hand + 1] if row["outcome"] == "transient" and row["spent"]]
     if len(failed) > len(RETRY_DELAYS):
-        return _no_call(Outcome.TRANSIENT, f"failed {len(failed)} times: {failed[0]['message']}")
+        return _no_call(Outcome.TRANSIENT, f"failed {len(failed)} times: {failed[0]['message']}", not_before=math.inf)
     if failed:
         again = failed[0]["ended_at"] + RETRY_DELAYS[min(len(failed), len(RETRY_DELAYS)) - 1]
         if now < again and failed[0]["ended_at"] <= now:  # else the clock was ahead then

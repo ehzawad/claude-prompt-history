@@ -554,8 +554,6 @@ def _retry_at(outcome: summary.Outcome) -> float:
         return time.time() + RETRY_DELAYS[-1]
     if outcome.state != claude_cli.Outcome.TRANSIENT:
         return math.inf
-    if outcome.not_before is None and not outcome.calls:
-        return math.inf  # the gate has given up on it
     return outcome.not_before or time.time() + gate.RETRY_DELAYS[0]
 
 

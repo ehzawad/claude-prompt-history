@@ -308,7 +308,7 @@ def test_a_summary_reaches_the_index(home, monkeypatch):
 
 @pytest.mark.parametrize("state, options, retry", [
     ("transient", {"calls": 1}, gate.RETRY_DELAYS[0]), ("transient", {"calls": 0, "not_before": 50}, 50),
-    ("transient", {"calls": 0}, math.inf), ("refused", {"calls": 1}, math.inf), ("too_long", {"calls": 1}, math.inf),
+    ("transient", {"calls": 0, "not_before": math.inf}, math.inf), ("transient", {"calls": 0}, gate.RETRY_DELAYS[0]), ("refused", {"calls": 1}, math.inf), ("too_long", {"calls": 1}, math.inf),
     ("limit", {"not_before": 50}, None), ("cancelled", {"calls": 1}, None)])
 def test_a_failed_summary_says_why_and_when_to_try_again(home, monkeypatch, state, options, retry):
     session = sessions.small(home)
