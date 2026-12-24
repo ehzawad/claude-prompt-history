@@ -19,9 +19,10 @@ esac
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# Folders and terminals are UTF-8 also where LANG says otherwise, such as LANG=en_US on some Linux systems.
 "$python" -m PyInstaller --name chronicle --onedir --noupx --noconfirm --log-level WARN \
     --paths "$repo" --collect-submodules chronicle --add-data "$repo/chronicle/assets:chronicle/assets" \
-    --distpath "$work" --workpath "$work/build" --specpath "$work" chronicle/_entrypoint.py
+    --python-option "X utf8=1" --distpath "$work" --workpath "$work/build" --specpath "$work" chronicle/_entrypoint.py
 mv "$work/chronicle" "$work/$name"
 
 diff -r "$repo/chronicle/assets" "$work/$name/_internal/chronicle/assets"

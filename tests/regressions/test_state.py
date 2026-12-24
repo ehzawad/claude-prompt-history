@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from chronicle import cli, daemon, db, digest, facts, gate, insight, library, locks, model, paths, record, removing, settings, sources, story, summary
+from chronicle.claude_cli import Outcome, Result
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.library import age, home, rows, stored  # noqa: F401
@@ -612,14 +613,44 @@ def test_after_a_try_by_hand_failures_count_from_the_beginning(home, fake):
     assert len(fake.calls) == given_up + 2 and states() == {session.id: "ok"}
 
 
+def test_the_daemon_logs_one_line_for_a_failed_call_and_none_for_a_call_it_did_not_make(home, fake, monkeypatch):
+    session = told(home)
+    settings.save("summaries", True)
+    library.scan()
+    fake.plan("crash")
+    said, waits = [], 0
+    monkeypatch.setattr(daemon, "_say", said.append)
+    while (again := daemon._summarize_one([])["next"]) < math.inf:
+        if again:
+            waits += 1
+            with db.connect() as conn:
+                conn.execute("UPDATE pauses SET noted = noted - ?1, until = until - ?1", (again - time.time() + 1,))
+                conn.execute("UPDATE calls SET ended_at = ended_at - ?", (again - time.time() + 1,))
+                conn.execute("UPDATE sessions SET summary_retry_at = 0 WHERE summary_retry_at < 9e99")
+    lines = [line for line in said if "summary " in line]
+    assert waits and len(fake.calls) == 1 + len(gate.RETRY_DELAYS) == len(lines), lines
+    assert all(f"summary transient: {session.project}/{session.id}: " in line and "internal trouble" in line for line in lines)
+    assert library.index(db.get_session, session.id).summary.given_up
+
+
+def test_a_claude_that_could_not_be_started_for_a_moment_is_tried_again(home, fake, monkeypatch):
+    session = told(home)
+    settings.save("summaries", True)
+    library.scan()
+    monkeypatch.setattr(gate, "call_claude", lambda *_, **__: Result(Outcome.TRANSIENT, message="too many processes", called=False, spent=False))
+    assert summarize(session, automatic=True).state == "transient"
+    assert not library.index(db.get_session, session.id).summary.given_up
+
+
 def test_a_locale_without_the_letters_of_a_title(shell):
     shell.claude.answer = {"title": "Сад — весной", "outcome": "Посажено.", "what_happened": ["Посев"], "decisions": [], "open_items": []}
     shell.session("/work/сад", "Посади бобы — сегодня")
-    env = {"LC_ALL": "en_US.ISO8859-1", "LANG": None, "PYTHONUTF8": "0"}
+    env = {"LC_ALL": "en_US.ISO8859-1", "LANG": None}
     assert shell("process", env=env).code == 0
     for words in (("process",), ("list",), ("story", "/work/сад"), ("search", "бобы")):
         done = shell(*words, env=env)
         assert done.code < 2 and not re.search("Traceback|mistake in Chronicle|codec", done.err)
+        assert "сад" in done.out or words[0] in ("process", "story")
     assert asked_for(shell.claude, "Посади бобы") == 1
     summary_file, = shell.chronicle.glob("sessions/*/*/summary.md")
     assert "Сад — весной" in summary_file.read_text("utf-8")
@@ -665,10 +696,9 @@ def test_memory_does_not_grow_with_the_backlog(shell):
     for count in (3, 15):
         for place in range(count):
             large(shell, f"{count}.{place}")
-        running = shell.start("process", "--all", stdout=subprocess.DEVNULL)
-        _, running.returncode, used = os.wait4(running.pid, 0)
-        assert running.returncode == 0
-        peaks.append(used.ru_maxrss)
+        done = shell.measured("process", "--all")
+        assert done.code == 0
+        peaks.append(done.megabytes)
     assert len(shell.claude.calls) == 18 and peaks[1] < 1.3 * peaks[0]
 
 

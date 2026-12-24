@@ -213,8 +213,8 @@ def test_a_name_means_the_same_project_in_every_command_before_and_after_it_is_r
     assert " api " in row
 
 
-ODD = {"decomposed": unicodedata.normalize("NFD", "café-app"), "emoji": "\N{ROCKET}-rocket", "long": f"{'a' * 120}/{'b' * 120}",
-       "no-latin": "家計簿"}
+ODD = {"decomposed": unicodedata.normalize("NFD", "café-app"), "emoji": "\N{ROCKET}-rocket", "no-latin": "家計簿",
+       "long": f"{'a' * 200}/{'b' * 120}"}  # cut among the a, wherever the tests run
 
 
 @pytest.mark.parametrize("name", ODD.values(), ids=ODD)
@@ -1127,15 +1127,18 @@ def test_an_old_file_that_cannot_be_read_hides_no_other(shell):
 
 # --- Settings and places ---
 
-@pytest.mark.parametrize("name, value", [("skip_projects", "secret"), ("skip_projects", [1]), ("daily_cap", "30"), ("daily_cap", 1.5),
-                                         ("model", 5), ("summaries", "yes"), ("session_titles", 1)])
-def test_a_setting_of_the_wrong_type_is_named_and_not_used(shell, name, value):
+@pytest.mark.parametrize("name, value, allowed", [
+    ("skip_projects", "secret", 'a list in brackets, such as ["garden"]'), ("skip_projects", [1], "a list in brackets"),
+    ("daily_cap", "30", "a whole number of 0 or more, without quotes"), ("daily_cap", 1.5, "a whole number of 0 or more"),
+    ("model", 5, 'the name of a model, such as "sonnet"'), ("effort", 2, "one of low, medium, high, xhigh, max"),
+    ("summaries", "on", "true or false, without quotes"), ("session_titles", 1, "true or false")])
+def test_a_setting_of_the_wrong_type_is_named_and_not_used(shell, name, value, allowed):
     recorded(shell, "/work/shop")
     (shell.chronicle / "config.json").write_text(json.dumps({name: value}))
     checked = shell("doctor")
     assert checked.code == 1 and f"PROBLEM settings {name} cannot be {value!r}" in said(checked) and "ok index 1 session" in said(checked)
     done = shell("process")
-    assert done.code == 3 and f"{name} cannot be {value!r}" in done.err and not shell.claude.calls
+    assert done.code == 3 and f"{name} cannot be {value!r}, only {allowed}" in done.err and not shell.claude.calls
 
 
 def test_settings_set_to_null_are_the_defaults(shell):

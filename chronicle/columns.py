@@ -5,10 +5,10 @@ import re
 from collections.abc import Iterator
 from itertools import chain
 
-from .judge import ANY, MIXED, ODD, PASSWORD, RANDOM, kind_of
+from .judge import ANY, KEY, MIXED, ODD, PASSWORD, RANDOM, SIGNATURE, kind_of
 from .syntax import CLOSE, QUOTED, inside
 
-_INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}})?\)\s{{0,20}}values(?=\s{{0,20}}\()")
+_INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}}+)?\)\s{{0,20}}values(?=\s{{0,20}}\()")
 _STRING = r"'(?:[^'\\]|\\.)*'"
 _CELL = re.compile(rf"(?:{_STRING}|\((?:{_STRING}|[^()'])*+\)|[^,'()])++")
 _ROW = re.compile(rf",?\s{{0,20}}\(((?:{_CELL.pattern}|,)*+)\)")
@@ -83,8 +83,9 @@ def _aligned(text: str, start: int, size: int, head: str, end: int) -> Iterator[
     lines = _lines(text, end)
     first = next(lines)
     ruled = len(first[1].strip()) > 3 and bool(_RULE.fullmatch(first[1]))
-    if not ruled and len(heads) == 1 and kind_of(heads[0]) == PASSWORD and (alone := _CELL_ALONE.match(first[1])):
-        yield first[0] + alone.start(1), first[0] + alone.end(1), ODD  # "Password", and the line below it
+    least = {PASSWORD: ODD, KEY: RANDOM, SIGNATURE: RANDOM}.get(kind_of(heads[0])) if len(heads) == 1 and not ruled else None
+    if least and (alone := _CELL_ALONE.match(first[1])):  # "Password", and the line below it
+        yield first[0] + alone.start(1), first[0] + alone.end(1), least
     if not ruled and (len(heads) < 2 or not all(map(_TITLE.match, heads))):
         return
     left = 0 if len(heads) == 1 else start - margin

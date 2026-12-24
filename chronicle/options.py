@@ -50,6 +50,7 @@ _NAMES = re.compile(r"--(?:src-|dest-)?(?P<name>user|proxy-user|auth|creds)(?![\
 # What may stand before an option becomes a space, so that one search finds them all.
 _BEFORE_OPTION = bytes(32 if chr(code) in "\t\"'`,[" else code for code in range(256))
 _COMMAND_END = re.compile(r"(?<![,\[\s])[ \t]*\n|[;|&](?=[\s;|&])")
+_LINES_BEFORE = re.compile(r"(?s:.*)(?<![,\[\s])[ \t]*\n")  # up to the last line that a command does not go on behind
 _IN_QUOTES = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
 _BETWEEN_WORDS = re.compile(r"[\"'`,\[\]\s\\]+")
 _LONGEST = 1000  # of a command up to its option
@@ -106,14 +107,17 @@ def _behind_option(text: str, at: int, found: re.Match) -> Iterator[tuple[int, i
             secret = option.holds.fullmatch(text, *span) if span else None
             if not secret or len(secret[1]) < SHORTEST or secret[1][0] == "-":
                 continue
-            commands = commands or _commands(text[max(0, at - _LONGEST):at], _COMMAND_BEHIND.match(text, span[1]))
+            commands = commands or _commands(text, at, _COMMAND_BEHIND.match(text, span[1]))
             if any(map(option.commands.search, commands)):
                 yield *secret.span(1), option.name
 
 
-def _commands(before: str, behind: re.Match | None) -> set[str]:
-    """The command that a text ends with, as it is and without what stands in quotes, or the one named behind its arguments."""
-    return {_BETWEEN_WORDS.sub(" ", _COMMAND_END.split(text)[-1]) for text in (before, _IN_QUOTES.sub("", before))} | (
+def _commands(text: str, at: int, behind: re.Match | None) -> set[str]:
+    """The command before `at`, as it is and without what stands in quotes, or the one named behind its arguments."""
+    start = max(0, at - _LONGEST)
+    lines = _LINES_BEFORE.match(text, start, at)
+    before = text[lines.end() if lines else start:at]
+    return {_BETWEEN_WORDS.sub(" ", _COMMAND_END.split(part)[-1]) for part in {before, _IN_QUOTES.sub("", before)}} | (
         {behind[1]} if behind else set())
 
 

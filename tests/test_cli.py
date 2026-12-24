@@ -1,5 +1,7 @@
 """Every command as a user types it, in its own process: what it prints, where, and how it ends."""
+import errno
 import json
+import os
 import re
 import time
 import webbrowser
@@ -7,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import __version__, commands
+from chronicle import __version__, cli, commands
 from chronicle.cli import _OLD_NAMES, COMMANDS
+from tests.support.computer import wait_for
 from tests.support.sessions import call, everything
 from tests.support.shell import Shell, from_source
 
@@ -291,7 +294,8 @@ def test_story_and_insight(garden):
 
 @pytest.mark.parametrize("mode, code, says", [
     ("signed_out", 3, "Sign in with `claude auth login`"), ("limit", 3, "Try again after"), ("offline", 1, "Unable to connect"),
-    ("crash", 1, "internal trouble")])
+    ("crash", 1, "internal trouble"), ("quiet_refusal", 1, ": Claude refused without saying why."),
+    ("terminated", 130, ": claude was stopped.")])
 @pytest.mark.parametrize("words", [("story", "api"), ("insight",)])
 def test_story_and_insight_without_an_answer(garden, words, mode, code, says):
     garden("process")
@@ -402,6 +406,23 @@ def test_session_titles_change_the_hooks_of_claude_code(shell):
     assert file.read_text() == "{oops"
 
 
+@pytest.mark.parametrize("number, says", [(errno.ENOSPC, "No space left on device"), (errno.EDQUOT, os.strerror(errno.EDQUOT))])
+def test_a_full_disk_is_named_and_not_the_file_that_could_not_be_written(tmp_path, monkeypatch, capsys, number, says):
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "new"))
+
+    def full(path, *_):
+        raise OSError(number, os.strerror(number), str(path.with_name(f".{path.name}.1234.tmp")))
+
+    monkeypatch.setattr("chronicle.paths.write_atomic", full)
+    assert cli.main(["config", "effort", "low"]) == 1
+    assert capsys.readouterr().err == (f"chronicle: the disk is full, so nothing can be stored in {tmp_path / 'new'} ({says}). "
+                                       "Make room, then try again.\n")
+    monkeypatch.setattr("chronicle.paths.make_dir", lambda path: full(path / "x"))
+    assert cli.main(["process", "--no-summaries"]) == 1
+    told = capsys.readouterr().err
+    assert "the disk is full, so nothing can be stored in " in told and "Make room" in told and "Errno" not in told and ".tmp" not in told
+
+
 def test_unusable_settings(garden):
     file = garden.chronicle / "config.json"
     file.write_text("{oops")
@@ -444,6 +465,25 @@ def test_service(shell):
 
 
 @from_source
+def test_a_claude_that_moved_is_found_by_the_service_once_it_is_turned_on_again(shell):
+    """Another version of Node, which has a folder of its own."""
+    shell.session("/work/garden")
+    shell("config", "summaries", "on")
+    elsewhere = shell.root / "node-24/bin"
+    elsewhere.mkdir(parents=True)
+    shell.claude.command.rename(elsewhere / "claude")
+    shell("service", "on")
+    wait_for(lambda: "the claude command was not found" in " ".join(shell("service").out.split()))
+    assert "`chronicle service on` tells the background service a new PATH." in " ".join(shell("service").out.split())
+    shell.env["PATH"] = f"{elsewhere}:{shell.env['PATH']}"
+    advice = "The background service does not find `claude`, because it looks where the PATH led when the service was turned on. `chronicle service on`"
+    assert advice in " ".join(shell("service").out.split()) and advice in " ".join(shell("doctor").out.split())
+    renewed = " ".join(shell("service", "on").out.split())
+    assert advice not in renewed and "wait until" not in renewed
+    wait_for(lambda: shell.claude.calls)
+    assert "No problem found." in shell("doctor").out
+
+
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")

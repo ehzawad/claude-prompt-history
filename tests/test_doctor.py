@@ -83,6 +83,31 @@ def test_a_claude_that_cannot_be_used(shell, body, check, says):
     assert says in doctor(shell)[check]
 
 
+def only_with(shell, name):
+    """A `claude` that is signed in only where this variable is set."""
+    command = shell.claude.command
+    command.rename(command.with_name("signed-in"))
+    script = f'[ -z "${name}" ] && [ "$1" = auth ] && echo \'{{"loggedIn": false}}\' && exit 1\nexec "$0/../signed-in" "$@"\n'
+    command.write_text("#!/bin/sh\n" + script.replace("$0/..", str(command.parent)))
+    command.chmod(0o755)
+
+
+@pytest.mark.parametrize("name, billing", [("CLAUDE_CODE_OAUTH_TOKEN", "off"), ("ANTHROPIC_API_KEY", "on")])
+def test_a_login_that_only_this_shell_has_does_not_help_the_service(shell, name, billing):
+    only_with(shell, name)
+    shell("config", "api_key_billing", billing)
+    shell("service", "on")
+    shell.env[name] = "invented"
+    advice = f"The background service is not signed in: it does not get the {name} of this shell. Sign in with `claude auth login`, or put"
+    assert advice not in " ".join(shell("service").out.split())
+    for words in (("config", "summaries", "on"), ("service",), ("service", "on")):
+        assert advice in " ".join(shell(*words).out.split())
+    done = json.loads(shell("doctor", "--json").out)
+    assert advice in " ".join(one["text"] for one in done["checks"] if one["name"] == "service" and one["state"] == "problem")
+    (shell.home.root / "settings.json").write_text(json.dumps({"env": {name: "invented"}}))
+    assert advice not in " ".join(shell("service").out.split()) and advice not in json.dumps(json.loads(shell("doctor", "--json").out))
+
+
 def test_a_login_that_ends_soon(shell):
     ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
     shell.claude.signed_in(loginExpiresAt=ends)

@@ -17,9 +17,9 @@ _TEE = re.compile(r"\b(?:tee|sponge|(?:Set|Add)-Content|Out-File)\s([^|;&<>\n]+)
 _EDITOR = re.compile(r"\b(?:sed|perl|yq)(?=\s)")
 _TAKEN_AS_IT_IS = re.compile(r"<<-?[ \t]*[\\\"']")  # a here-document in which $PIN stands for itself
 _MOVES = re.compile(r"\b(?:mv|cp|install)\s")
-_GIVEN = re.compile(r"(?<![\w$\-])([A-Za-z_]\w*)=[\"']?([\w./~-]+)")
+_GIVEN = re.compile(r"(?<![\w$\-])([A-Za-z_]\w*)=[\"']?(?:\$\{\w+:?[-=])?([\w./~-]+)")
 _USED = re.compile(r"(?:\$ENV\.|\$\{?|\b(?:str)?env[(.])([A-Za-z_]\w*)")  # variables, in jq and yq too
-_ASSIGNED = re.compile(r"(?<![\w$\-])([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
+_ASSIGNED = re.compile(r"(?<![\w$\-])(?!(?:if|of|bs)=)([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
 _FILLED = re.compile(  # for v in ...; read v <<< ...; v=$(echo ...)
     r"(\b(?:for\s+(\w+)\s+in|read\s+(?:-\w+\s+)*(\w+)\s*<<<|(\w+)=\$\((?:echo|printf))\s+)([^;\n)]+)")
 _ARGUMENT = re.compile(r"\"(?:[^\"\\]|\\.)*+(?:\"|\Z)|'[^']*+(?:'|\Z)", re.S)
@@ -70,9 +70,14 @@ class _Command:
             out.append(part)
         text = "".join(out)
         names = self._written - self._paths
-        while names and (more := {name for given, value in _ASSIGNED.findall(text) if given[:-1] in names
-                                  for name in _USED.findall(value)} - self._paths - names):
+        made_of: dict[str, set[str]] = {}
+        for given, value in _ASSIGNED.findall(text) if names else ():
+            made_of.setdefault(given[:-1], set()).update(_USED.findall(value))
+        found = list(names)
+        while found:
+            more = made_of.get(found.pop(), set()) - self._paths - names
             names |= more
+            found += more
         if not names:
             return text
         text = _ASSIGNED.sub(lambda given: self._hide(given) if given[1][:-1] in names else given[0], text)

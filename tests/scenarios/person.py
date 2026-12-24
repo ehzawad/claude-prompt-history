@@ -16,13 +16,11 @@ import hashlib
 import json
 import os
 import re
-import resource
 import shutil
 import subprocess
 import sys
 import tarfile
 import time
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -126,21 +124,8 @@ class Person(Shell):
 
     def start(self, *words: object, **options) -> subprocess.Popen:
         env = self.env | options.pop("env", {})
-        return subprocess.Popen([str(self.command), *map(str, words)], cwd=options.pop("cwd", self.root),
+        return subprocess.Popen([*options.pop("by", ()), str(self.command), *map(str, words)], cwd=options.pop("cwd", self.root),
                                 env={name: value for name, value in env.items() if value is not None}, start_new_session=True, **options)
-
-    def measured(self, *words: object, patience: float = 600) -> Measured:
-        """Run a command and say how long it took and how much memory it had at most. `.out` also holds the errors."""
-        with open(self.root / "measured", "w+b") as output:
-            begun = time.monotonic()
-            process = self.start(*words, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
-            while not (ended := os.wait4(process.pid, os.WNOHANG))[0]:
-                if time.monotonic() - begun > patience:
-                    process.kill()
-                time.sleep(0.01)
-            process.returncode = os.waitstatus_to_exitcode(ended[1])
-            output.seek(0)
-            return Measured(process.returncode, output.read().decode(), "", time.monotonic() - begun, _megabytes(ended[2]))
 
     # --- Claude Code ---
 
@@ -225,13 +210,3 @@ class Person(Shell):
 
     def shut_down(self) -> None:
         self.computer.shut_down()
-
-
-@dataclass(frozen=True)
-class Measured(Done):
-    seconds: float = 0.0
-    megabytes: float = 0.0
-
-
-def _megabytes(usage: resource.struct_rusage) -> float:
-    return usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)

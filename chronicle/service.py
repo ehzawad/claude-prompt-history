@@ -91,6 +91,11 @@ def installed_for() -> Path | None:
     return Path(root[1]) if root else Path.home() / ".chronicle"
 
 
+def given() -> dict[str, str]:
+    """The environment that the installed service of this home has, {} without one."""
+    return _manager().parse(service_file().read_bytes())[1] if is_ours() else {}
+
+
 def is_ours() -> bool:
     found = installed_for()
     return found is not None and os.path.realpath(found) == os.path.realpath(paths.home())
