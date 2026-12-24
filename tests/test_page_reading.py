@@ -170,3 +170,26 @@ def test_a_result_opens_the_closed_part_that_holds_the_words(home, made, monkeyp
         ("1 result", "quokka", ["The input"]), ("1 result", "wombat", ["FeedFeed "]), ("1 result", "numbat", ["FeedFeed "]),
         ("1 result", '\\"for\\"\\nthe numbat', ["FeedFeed "])]
     assert log == []
+
+
+def test_right_to_left_text_begins_at_the_right(home, made):
+    main = home.session().main
+    main.prompt("השקיתי את הגינה.")
+    main.reply("השקיתי את הגינה. הקובץ `plan.md` עודכן (3 שורות).\n\n1. ערוגה ראשונה.\n2. ערוגה שנייה.\n\n"
+               "| ערוגה | שורות |\n|---|---|\n| צפון | 3 |\n\nWatered the garden.\n\n- north bed.")
+    _, address = made()
+    # From left to right: where the first and the last letter of a line are.
+    order = """(selector, number = 0) => { const line = document.querySelectorAll(selector)[number], box = line.getBoundingClientRect();
+        const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), letters = [];
+        while (texts.nextNode()) [...texts.currentNode.data].forEach((letter, at) => {
+          const range = new Range(); range.setStart(texts.currentNode, at); range.setEnd(texts.currentNode, at + 1);
+          const [place] = range.getClientRects(); if (letter.trim() && place?.width) letters.push(place.left); });
+        return [letters[0] < letters.at(-1) ? "to the right" : "to the left", box.right - Math.max(...letters) < 60 ? "at the right" : "at the left"]; }"""
+    lines = ".reply .text > div:not(.gap, .wide)"
+    results, log = drive({"open": address}, *({"run": f"({order})({json.dumps(selector)}, {number})"} for selector, number in [
+        (".said .text", 0), (lines, 0), (lines, 1), (lines, 2), ("nav li a", 0), (".reply .text th", 0), (lines, 3), (lines, 4)]),
+        {"run": "[...document.querySelectorAll('.reply .text th')].map(one => one.getBoundingClientRect().left)"})
+    assert results[1:7] == [["to the left", "at the right"]] * 6
+    assert results[7:9] == [["to the right", "at the left"]] * 2
+    assert results[9][0] > results[9][1]
+    assert log == []

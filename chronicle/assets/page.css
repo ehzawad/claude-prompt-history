@@ -30,6 +30,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; text-align: s
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
 [tabindex="-1"]:focus { outline: none; }
 summary { cursor: pointer; }
+h1, nav li a, .told, .back a, .card strong, .text td, .text th, .text code { unicode-bidi: plaintext; }  /* the direction of their own words */
 mark, ::highlight(found) { background: var(--mark); color: inherit; }
 
 .skip { position: absolute; left: -100rem; }

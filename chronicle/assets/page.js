@@ -588,7 +588,7 @@ const INLINE = /(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|\[([^\]\n
 const sign = text => span("sign", text);
 const outside = (url, ...children) => h("a", {href: url, rel: "noreferrer noopener", target: "_blank"}, ...children);
 
-// Styles Markdown in place: every character stays in the text, and only the marks are hidden.
+// Styles Markdown in place: every character stays in the text, and only the marks are hidden. Each line has its own direction.
 function prose(text) {
   const parts = document.createDocumentFragment();
   const lines = text.split("\n").map((line, number, all) => number < all.length - 1 ? line + "\n" : line);
@@ -618,17 +618,17 @@ function prose(text) {
 function proseLine(line) {
   if (!line.trim()) return h("div", {class: "gap"}, line);
   const heading = /^#{1,6} +/.exec(line);
-  if (heading) return h("div", {class: "heading", role: "heading", "aria-level": Math.min(6, heading[0].trim().length + 4)}, sign(heading[0]), ...inline(line.slice(heading[0].length)));
+  if (heading) return h("div", {class: "heading", dir: "auto", role: "heading", "aria-level": Math.min(6, heading[0].trim().length + 4)}, sign(heading[0]), ...inline(line.slice(heading[0].length)));
   if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) return h("div", {class: "rule"}, sign(line));
   const quote = /^\s*> ?/.exec(line);
-  if (quote) return h("div", {class: "quote"}, sign(quote[0]), ...inline(line.slice(quote[0].length)));
+  if (quote) return h("div", {class: "quote", dir: "auto"}, sign(quote[0]), ...inline(line.slice(quote[0].length)));
   const item = /^(\s*)([-*+]|\d{1,4}[.)]) +/.exec(line);
   if (item) {
-    const made = h("div", {class: /\d/.test(item[2]) ? "item numbered" : "item"}, sign(item[1]), span("point", item[0].slice(item[1].length)), ...inline(line.slice(item[0].length)));
-    made.style.marginLeft = `${Math.min(item[1].replaceAll("\t", "    ").length, 12) * .6}em`;
+    const made = h("div", {class: /\d/.test(item[2]) ? "item numbered" : "item", dir: "auto"}, sign(item[1]), span("point", item[0].slice(item[1].length)), ...inline(line.slice(item[0].length)));
+    made.style.marginInlineStart = `${Math.min(item[1].replaceAll("\t", "    ").length, 12) * .6}em`;
     return made;
   }
-  return h("div", {}, ...inline(line));
+  return h("div", {dir: "auto"}, ...inline(line));
 }
 
 function table(lines) {
@@ -648,7 +648,7 @@ function table(lines) {
     mark.splitText(1);
     mark.replaceWith(sign("\\"));
   }
-  return h("div", {class: "wide"}, made);
+  return h("div", {class: "wide", dir: "auto"}, made);
 }
 
 function inline(text) {
