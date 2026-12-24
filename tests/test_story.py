@@ -328,14 +328,6 @@ def test_hostile_text_stays_text(garden, fake):
     assert prompt.count("</sessions>") == 1 and json.loads(between(prompt, "sessions")[0])["outcome"] == f"{HOSTILE} is done."
 
 
-@pytest.mark.parametrize(("given", "shown"), [
-    ("a_b -> c * d < e & f", "a_b -> c * d < e & f"), ("*a* _b_", r"\*a\* \_b\_"), ("`a_[b]` [c]", r"`a_[b]` \[c\]"), ("a ` b", r"a \` b"),
-    ("1. a", r"1\. a"), ("1.5 a", "1.5 a"), ("- a", r"\- a"), ("# a", r"\# a"), ("a\n\n# b", "a # b"), ("&amp; <b>", r"\&amp; \<b>"),
-    ("~~a~~ ~/b", r"\~\~a\~\~ ~/b"), ("", "")])
-def test_markdown(given, shown):
-    assert story.markdown(given) == shown
-
-
 # --- Long histories ---
 
 def test_a_long_history_is_told_in_parts_that_are_paid_once(garden, monkeypatch):

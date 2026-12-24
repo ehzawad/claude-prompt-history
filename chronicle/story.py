@@ -9,7 +9,6 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import re
 import shlex
 import time
 from collections.abc import Callable, Iterable
@@ -22,6 +21,7 @@ from . import db, gate, legacy, library, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .digest import REQUESTS
+from .markdown import one_line, prose
 from .redact import Redactor
 
 BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"  # the last line of such a file
@@ -156,7 +156,7 @@ def _sessions(project: str) -> list[Session]:
     short = {}
     for session in sorted(found.values(), key=lambda session: (session.at, session.id)):
         label = session.id[:8] if session.id[:8] not in short else session.id
-        short[label] = replace(session, label=label, title=_plain(session.title)[:200] or f"Session {session.id[:8]}")
+        short[label] = replace(session, label=label, title=one_line(session.title)[:200] or f"Session {session.id[:8]}")
     return list(short.values())
 
 
@@ -389,6 +389,7 @@ def _begin(passage: Passage) -> str:
 
 # --- The file ---
 
+_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
 _WRITTEN_AGAIN = "*`chronicle story` writes this whole file again. Keep your own notes in another one.*"
 
 
@@ -407,17 +408,17 @@ def _render(project: str, sessions: list[Session], story: Story | None, message:
     span = f", {_period(dates[0], dates[-1])}" if dates else ""
     if story:
         noted = sum(bool(session.notes) for session in sessions)
-        made = f"Written by Claude ({markdown(story.model)}) on {day(time.time())} from the notes on {many(noted, 'session')}{span}."
-        body = [markdown(story.overview), *_section("What is still open", map(_point, story.still_open)),
+        made = f"Written by Claude ({prose(story.model)}) on {day(time.time())} from the notes on {many(noted, 'session')}{span}."
+        body = [prose(story.overview), *_section("What is still open", map(_point, story.still_open)),
                 *_section("Turning points", map(_turn, story.turning_points)), *itertools.chain(*map(_chapter, story.chapters))]
     else:
         made = f"{many(len(sessions), 'session')}{span}."
         recent = [session for session in reversed(sessions) if session.notes and session.notes["open_items"]][:_RECENT]
         body = _section("Left open in the latest sessions, perhaps finished since",
                         (_point(Passage(item, [session])) for session in recent for item in session.notes["open_items"]))
-    missing = [f"*{markdown(message)}.*"] if message else []
-    links = "\n".join(f'[{session.label}]: {session.link} "{_plain(session.title).translate(_IN_QUOTES)}"' for session in sessions)
-    parts = [f"# The story of {markdown(name)}", f"*{made}*", *missing, *body, "## All sessions",
+    missing = [f"*{prose(message)}.*"] if message else []
+    links = "\n".join(f'[{session.label}]: {session.link} "{one_line(session.title).translate(_IN_QUOTES)}"' for session in sessions)
+    parts = [f"# The story of {prose(name)}", f"*{made}*", *missing, *body, "## All sessions",
              *_all(sessions, outcomes=not story), links, _WRITTEN_AGAIN]
     return "\n\n".join(parts) + "\n" + (f"\n{BY_CLAUDE}" if story else "")
 
@@ -429,16 +430,16 @@ def _section(title: str, points: Iterable[str]) -> list[str]:
 
 def _chapter(chapter: Chapter) -> list[str]:
     period = _period(day(chapter.sessions[0].at), day(chapter.sessions[-1].at))
-    return ["## " + ": ".join(filter(None, (period, markdown(chapter.title)))),
-            *(f"{markdown(passage.text)} {_links(passage)}" for passage in chapter.passages)]
+    return ["## " + ": ".join(filter(None, (period, prose(chapter.title)))),
+            *(f"{prose(passage.text)} {_links(passage)}" for passage in chapter.passages)]
 
 
 def _turn(passage: Passage) -> str:
-    return " ".join(filter(None, (f"- **{markdown(passage.text)}**", markdown(passage.why), _links(passage))))
+    return " ".join(filter(None, (f"- **{prose(passage.text)}**", prose(passage.why), _links(passage))))
 
 
 def _point(passage: Passage) -> str:
-    return f"- {markdown(passage.text)} {_links(passage)}"
+    return f"- {prose(passage.text)} {_links(passage)}"
 
 
 def _links(passage: Passage) -> str:
@@ -459,8 +460,8 @@ def _all(sessions: list[Session], outcomes: bool) -> list[str]:
         lines = []
         for session in group:
             about = ", ".join(filter(None, (session.about, "" if session.notes else "no summary")))
-            lines.append(f"- {_dated(session)} {markdown(session.title)}" + (f" ({about})" if about else ""))
-            if outcomes and session.notes and (outcome := markdown(session.notes["outcome"])):
+            lines.append(f"- {_dated(session)} {prose(session.title)}" + (f" ({about})" if about else ""))
+            if outcomes and session.notes and (outcome := prose(session.notes["outcome"])):
                 lines.append(f"  {outcome}")
         parts.append("\n".join(lines))
     return parts
@@ -468,19 +469,3 @@ def _all(sessions: list[Session], outcomes: bool) -> list[str]:
 
 def _period(first: str, last: str) -> str:
     return first if first == last else f"{first} to {last}"
-
-
-_MARKS = re.compile(r"[\\`\[\]]|\*(?=\S)|(?<=\S)\*|~(?=~)|(?<=\S)~|(?<!\w)_|_(?!\w)|<(?=[A-Za-z/!?])|&(?=#?\w+;)")
-_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
-_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
-
-
-def markdown(text: str) -> str:
-    """Text on one line that a Markdown reader shows as it is; only `code` keeps its meaning."""
-    parts = re.split(r"(`[^`]+`)", _plain(text))
-    shown = "".join(part if place % 2 else _MARKS.sub(r"\\\g<0>", part) for place, part in enumerate(parts))
-    return re.sub(r"^(\d+)(?=[.)](?:\s|$))|^(?=[#>+~-])", r"\1\\", shown)
-
-
-def _plain(text: str) -> str:
-    return " ".join(_CONTROL.sub(" ", text).split())

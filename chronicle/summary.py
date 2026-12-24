@@ -20,6 +20,7 @@ from urllib.parse import quote
 from . import claude_cli, db, digest, facts as counted, gate, locks, model, paths, record, settings
 from .bodies import iso, seconds
 from .digest import Digest
+from .markdown import code, one_line, prose
 
 SCHEMA_VERSION = 1
 
@@ -289,7 +290,6 @@ def _retold(answer: dict, told: Digest) -> str:
 
 # --- The answer ---
 
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]+")
 _NOT_THERE = "[number not in the record]"
 
 
@@ -299,7 +299,7 @@ def _checked(answer: dict, told: Digest) -> dict:
         return found[0] if digest.digits(found[0]) in told.numbers else _NOT_THERE
 
     def line(text: str) -> str:
-        return digest.NUMBER.sub(number, _one_line(text))
+        return digest.NUMBER.sub(number, one_line(text))
 
     def lines(texts: list[str]) -> list[str]:
         return list(filter(None, map(line, texts)))
@@ -313,17 +313,10 @@ def _checked(answer: dict, told: Digest) -> dict:
             "decisions": decisions, "open_items": lines(answer["open_items"])}
 
 
-def _one_line(text: str) -> str:
-    return " ".join(_CONTROL.sub(" ", text).split())
-
-
 # --- Markdown ---
 
 _WRITTEN_AGAIN = "\n*Chronicle writes this whole file again when the session changes. Keep your own notes in another one.*\n"
 _FILES_SHOWN = 15
-_CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-_MARKUP = re.compile(r"[\\<\[\]`*]")
-_BLOCK_START = re.compile(r"[#>+=~|-]|\d+[.)](?=\s|$)")
 
 
 def render(data: dict | None, facts: dict, why: str = "") -> str:
@@ -333,19 +326,19 @@ def render(data: dict | None, facts: dict, why: str = "") -> str:
 
 def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
-        yield f"# {_prose(facts['title'] or f'Session {facts['session'][:8]}')}"
-        reason = _prose(why[:1].upper() + why[1:]).rstrip(".") + "." if why else "Write one with `chronicle process`."
+        yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
+        reason = prose(why[:1].upper() + why[1:]).rstrip(".") + "." if why else "Write one with `chronicle process`."
         yield f"\nThere is no summary yet. {reason} Everything that was said and done is in [the detail page](detail.html).\n"
         yield from _table(facts)
         return
-    yield f"# {_prose(data['title'])}\n\n{_prose(data['outcome'])}\n"
+    yield f"# {prose(data['title'])}\n\n{prose(data['outcome'])}\n"
     until = data["facts"]["ended"]
     if until != facts["ended"]:
         yield f"**The session went on after this was written: it covers everything up to {_when(until)}.**\n"
     yield from _table(facts)
     if data["what_happened"]:
         yield "\n## What happened\n"
-        yield from (f"- {_prose(point)}" for point in data["what_happened"])
+        yield from (f"- {prose(point)}" for point in data["what_happened"])
     if data["decisions"]:
         yield "\n## Decisions\n"
         yield from map(_decision, data["decisions"])
@@ -354,7 +347,7 @@ def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
 def _open_items(data: dict | None) -> Iterator[str]:
     if data:
         yield "\n## Still open\n"
-        yield from [f"- {_prose(item)}" for item in data["open_items"]] or ["Nothing that the session shows."]
+        yield from [f"- {prose(item)}" for item in data["open_items"]] or ["Nothing that the session shows."]
 
 
 def _decision(one: dict) -> str:
@@ -362,13 +355,13 @@ def _decision(one: dict) -> str:
     if one["why"]:
         text += f" {_sentence(one['why'])}"
     if one["alternatives"]:
-        text += f" Instead of: {'; '.join(map(_prose, one['alternatives']))}."
+        text += f" Instead of: {'; '.join(map(prose, one['alternatives']))}."
     links = ", ".join(f"[{name}](detail.html#{quote(name)})" for name in one["evidence"])
     return f"{text} ({links})" if links else text
 
 
 def _sentence(text: str) -> str:
-    return _prose(text) + ("" if text.endswith((".", "!", "?")) else ".")
+    return prose(text) + ("" if text.endswith((".", "!", "?")) else ".")
 
 
 def _changed_files(facts: dict) -> Iterator[str]:
@@ -385,13 +378,13 @@ def _changed_files(facts: dict) -> Iterator[str]:
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
         lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {_code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        yield f"- {code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in [the detail page](detail.html)"
 
 
 def _origin(data: dict | None) -> str:
-    who = f"Written by {_prose(data['model'])}, effort {_prose(data['effort'])}, on {_when(data['at'])}. " if data else ""
+    who = f"Written by {prose(data['model'])}, effort {prose(data['effort'])}, on {_when(data['at'])}. " if data else ""
     return (f"---\n{who}The table and the list of files are counted by Chronicle; files that commands changed may be missing. "
             "Every step: [detail.html](detail.html)")
 
@@ -412,8 +405,8 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "When", when + (f"; Claude worked {_duration(worked / 1000)}" if worked else "") \
         + ("; still open when this was captured" if facts["open"] else "")
     places = facts["directories"]
-    yield "Folder", (_code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
-    yield "Git branches", ", ".join(_code(name) for name in facts["git_branches"][:6] if name != "HEAD")
+    yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
+    yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6] if name != "HEAD")
     failed, denied = facts["failed_calls"], facts["denied_calls"]
     yield "Work", ", ".join(filter(None, (
         _many(facts["prompts"], "prompt"), _many(facts["steps"], "step"), _many(facts["calls"], "tool call"),
@@ -424,11 +417,11 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
                                 f"−{sum(file['removed'] for file in files):,}")
     if commits := facts["commits"]:
-        named = [f"{_code(one['hash'])} {_prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
+        named = [f"{code(one['hash'])} {prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
         yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
-    yield "Pull requests", ", ".join(_prose(pull["url"]) for pull in facts["pull_requests"][:5])
-    yield "Models", ", ".join(f"{_prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
+    yield "Pull requests", ", ".join(prose(pull["url"]) for pull in facts["pull_requests"][:5])
+    yield "Models", ", ".join(f"{prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
     usage = facts["usage"]
     yield "Tokens", (f"{usage['input_tokens']:,} in, {usage['output_tokens']:,} out, {usage['cache_creation_input_tokens']:,} "
                      f"written to the cache, {usage['cache_read_input_tokens']:,} read from it")
@@ -439,7 +432,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
 def _outcomes(group: dict) -> str:
     if not group["count"]:
         return ""
-    return f"{group['count']:,}: " + ", ".join(f"{count:,} {_prose(name)}" for name, count in group["outcomes"].items())
+    return f"{group['count']:,}: " + ", ".join(f"{count:,} {prose(name)}" for name, count in group["outcomes"].items())
 
 
 def _many(count: int, what: str) -> str:
@@ -461,26 +454,3 @@ def _duration(time: float) -> str:
 
 def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
-
-
-def _code(text: str) -> str:
-    """Any text as inline code."""
-    text = _one_line(text)
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
-
-
-def _prose(text: str) -> str:
-    """A text as one line of Markdown: code stays code, and no hidden link, image, tag or block can come of the rest."""
-    parts, end = [], 0
-    text = _one_line(text)
-    for code in _CODE_SPAN.finditer(text):
-        parts += [_MARKUP.sub(r"\\\g<0>", text[end:code.start()]), code[0]]
-        end = code.end()
-    line = "".join((*parts, _MARKUP.sub(r"\\\g<0>", text[end:])))
-    if start := _BLOCK_START.match(line):
-        # A number is escaped at its dot, everything else at its first character.
-        place = start.end() - 1 if line[0].isdigit() else 0
-        line = f"{line[:place]}\\{line[place:]}"
-    return line
