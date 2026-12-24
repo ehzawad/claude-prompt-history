@@ -254,6 +254,36 @@ def test_sessions_that_ran_in_the_root_folder_are_found(shell):
         assert "Work in /" in row and "shop" not in row
 
 
+def test_the_root_folder_is_not_the_project_of_every_other_folder(shell):
+    recorded(shell, "/", "/work/shop")
+    assert "no session of" in shell("list", "--project", cwd=shell.root).err
+    row, = rows(shell("list", "--project", "-"))  # Claude Code's name for it
+    assert "Work in /" in row
+
+
+def test_a_mistyped_option_is_not_a_project(shell):
+    recorded(shell, "/work/shop")
+    for words in (["list", "--al"], ["process", "--dry"], ["process", "--project", "shop", "--fore"], ["story", "--shop"], ["insight", "--al"]):
+        done = shell(*words)
+        assert done.code == 2 and words[-1] in done.err and not shell.claude.calls, words
+
+
+def test_a_name_that_claude_code_was_given_for_every_project_is_understood(shell):
+    here, elsewhere = shell.root / "jobs/one", shell.root / "jobs/two"
+    for folder in (here, elsewhere):
+        folder.mkdir(parents=True)
+        session = shell.home.session(project="tenant")
+        session.main.prompt(f"Work in {folder.name}")
+        shell.settle(session, str(folder))
+    recorded(shell, "/work/shop")
+    chosen = {"CLAUDE_CODE_PROJECT_DIR_NAME": "tenant"}
+    for done in (shell("list", "--project", cwd=here), shell("list", "--project", cwd=shell.root, env=chosen), shell("list", "--project", "tenant")):
+        assert len(rows(done)) == 2 and all(" tenant " in row for row in rows(done))
+    assert "Wrote 2 summaries" in shell("process", "--project", cwd=shell.root, env=chosen).out
+    row, = rows(shell("list", "--project", "/work/shop", env=chosen))
+    assert "Work in /work/shop" in row
+
+
 def test_folders_that_share_one_name_are_marked_in_the_list(shell):
     recorded(shell, "/work/shop/web", "/work/shop-web")
     first, second = rows(shell("list", "--project", "/work/shop/web"))
