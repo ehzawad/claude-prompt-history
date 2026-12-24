@@ -337,10 +337,13 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state, last, titles = State(), {}, {}
     seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}, "permissionMode": {}}
     pulls: dict[str, dict] = {}
-    rows = [event.row for index in kinds["main"] for event in events[index] if isinstance(event.row, dict)]
+    copied = {index: copied_rows(events[index], record) for index in kinds["main"]}
+    places = [(event.row, position in copied[index]) for index in copied for position, event in enumerate(events[index])
+              if isinstance(event.row, dict)]
+    rows = [row for row, _ in places]
     state.origins = {other: "branch" for row in rows if (other := copied_from(row, record))}
-    own = [row for row in rows if not copied_from(row, record)]
-    work = [fields(event.row) for index in kinds["main"] for event in events[index][copied_rows(events[index], record):]]
+    own = [row for row, is_copied in places if not is_copied or not row.get("uuid")]  # a branch keeps the titles and settings
+    work = [row for row, is_copied in places if not is_copied]
     times = [at for row in work if (at := seconds(row.get("timestamp")))]
     if not times:
         own, times = rows, [at for row in rows if (at := seconds(row.get("timestamp")))]

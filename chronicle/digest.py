@@ -22,7 +22,7 @@ from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
 from .facts import PROMPTS, folders, output, short_path
-from .model import MAIN, Session, every_call
+from .model import MAIN, Session, every_call, is_repeated
 from .speaker import as_typed
 
 PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
@@ -173,7 +173,7 @@ class _Told:
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
         self._last_words = next((node["id"] for node in reversed(main) if _speaks(node) and node["branch"] == "live"), None)
-        self._copied([node for node in session.threads[0].nodes if node["branch"] == "inherited"])
+        self._copied([node for node in session.threads[0].nodes if node["branch"] == "inherited" and not is_repeated(node)])
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
         self._run()

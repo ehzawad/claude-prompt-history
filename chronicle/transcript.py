@@ -6,6 +6,7 @@ A node's "turn", "ref" and saved "file" hold the node they point to until
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -107,7 +108,7 @@ class Transcript:
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
         self._results: set[str] = set()  # calls whose result is in the file as it is now
-        self._copied = copied_rows(self._events, self.shared.record)
+        self._copied = copied_rows(self._events, self.shared.record, self.in_agent)
         seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
         links, linked, replies, leaf = [], [], [], None
         for position, event in enumerate(self._events):
@@ -164,7 +165,7 @@ class Transcript:
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
-        if copied_from(row, self.shared.record, self.in_agent) or not row.get("uuid") and self._position[id(event)] < self._copied:
+        if self._position[id(event)] in self._copied:
             return "inherited"
         if event.old:
             return "old"
@@ -305,15 +306,13 @@ class Transcript:
             self._step(key, event)
 
     def _branch_here(self, event: Event) -> str:
-        """The branch of a row that is linked to no other: that of the last row that is."""
-        if event.old or self.set_aside:
-            return "old"
-        for position in range(self._position[id(event)] - 1, -1, -1):
-            row = self._events[position].row
-            if isinstance(row, dict) and row.get("uuid"):
-                return "inherited" if copied_from(row, self.shared.record, self.in_agent) \
-                    else "rewound" if position in self._gone else "live"
-        return "live"
+        """The branch of a row that is linked to no other: that of the last row before it that is."""
+        branch = self._branch(event)
+        if branch != "live":
+            return branch
+        linked = (position for position in range(self._position[id(event)] - 1, -1, -1)
+                  if dig(self._events[position].row, "uuid") and not self._events[position].old)
+        return "rewound" if next(linked, None) in self._gone else "live"
 
     def _request(self, event: Event | None, branch: str) -> dict:
         if event is None:
@@ -570,15 +569,29 @@ def copied_from(row: object, record: Record, of_agent: bool = False) -> str:
     return other if other != record.header.get("session") else ""
 
 
-def copied_rows(events: list[Event], record: Record) -> int:
-    """How many rows at the beginning of a transcript come from the session that /branch made it from.
+def copied_rows(events: list[Event], record: Record, of_agent: bool = False) -> set[int]:
+    """The positions of the rows that come from the session that /branch made this one from.
 
-    A row without a uuid has no mark of that. It belongs to them as long as no row follows that says it is new.
+    /branch marks those with a uuid, which they keep when compaction writes them again. A row without one belongs to them
+    as long as no row of this session stands before it. Old rows are of earlier states of the file. Where the numbers begin
+    again, so does another state.
     """
-    linked = [(position, event.row) for position, event in enumerate(events) if dig(event.row, "uuid")]
-    if not linked or not copied_from(linked[0][1], record):
-        return 0
-    return next((position for position, row in linked if not copied_from(row, record)), len(events))
+    linked = {position: uuid for position, event in enumerate(events) if (uuid := dig(event.row, "uuid"))}
+    marked = {position for position, event in enumerate(events) if copied_from(event.row, record, of_agent)}
+    names = {linked.get(position) for position in marked}
+    copied = marked | {position for position, uuid in linked.items() if uuid in names}
+    if min(linked, default=None) not in copied:
+        return copied
+    first = min((events[position].n for position in linked.keys() - copied), default=math.inf)  # row of this session in any state
+    begun = {True: math.inf, False: math.inf}  # and in the state that a row is of, by whether it is old
+    for position, event in enumerate(events):
+        if event.n > begun[event.old]:
+            continue
+        is_own = position in linked and position not in copied
+        begun[event.old] = event.n if is_own else math.inf
+        if not is_own and (event.n < first or not event.old or begun[False] == math.inf):
+            copied.add(position)
+    return copied
 
 
 def _says(row: dict) -> tuple:

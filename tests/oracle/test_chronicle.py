@@ -201,6 +201,20 @@ def with_a_pull_request_from_before_a_branch(rows):
     note(3)
 
 
+def with_a_compaction_that_keeps_rows_from_before_a_branch(rows):
+    with_a_pull_request_from_before_a_branch(rows)
+    linked = [row for row in rows.lines if row["type"] in ("user", "assistant")]
+    rows.row("system", subtype="compact_boundary", content="Conversation compacted", logicalParentUuid=rows.last, isMeta=False,
+             level="info", compactMetadata={"trigger": "auto", "preTokens": 90000})
+    rows.lines[-1]["parentUuid"] = None
+    rows.user("All of it in short", isCompactSummary=True, isVisibleInTranscriptOnly=True)
+    for row in linked[-4:]:
+        rows.lines.append({**row, "parentUuid": rows.last})
+        rows.last = row["uuid"]
+    rows.typed("And then?")
+    rows.reply(text("Then nothing."), ask=False)
+
+
 def with_work_from_before_a_branch(rows):
     """What the agent and the workflow did is with the other session, and one more agent goes on in this one."""
     notice = "<task-notification><task-id>{}</task-id><status>completed</status><result>{}</result></task-notification>"
@@ -300,8 +314,8 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_work_done_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
-            with_a_pull_request_from_before_a_branch, with_work_from_before_a_branch,
-            *map(with_a_reply_made_again_after, ("command", "midturn", "notification", "message")),
+            with_a_pull_request_from_before_a_branch, with_a_compaction_that_keeps_rows_from_before_a_branch,
+            with_work_from_before_a_branch, *map(with_a_reply_made_again_after, ("command", "midturn", "notification", "message")),
             with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
             with_a_search_for_a_word_that_is_no_file, with_a_short_document)
 
@@ -331,6 +345,19 @@ def test_files_too_long_to_be_kept_whole(person):
     page = person.stored() / "detail.html"
     page.write_bytes(page.read_bytes().replace(b"2 files of which only the start was kept", b""))
     assert "wrong-fact" in Oracle([person.transcript], person.stored()).report()["faults_by_code"]
+
+
+@pytest.mark.parametrize("write", [with_a_pull_request_from_before_a_branch, with_work_from_before_a_branch,
+                                   with_a_compaction_that_keeps_rows_from_before_a_branch], ids=lambda write: write.__name__)
+def test_a_branch_that_was_written_anew(write, person):
+    """Its facts stay what they were. A copied row says of itself that it is copied, but not in which state it was read."""
+    person.writes(write)
+    for number in range(2):
+        person.records()
+        lines = [json.loads(line) for line in person.transcript.read_text().splitlines()]
+        person.transcript.write_text("".join(json.dumps({**row, "touched": number}) + "\n" for row in lines))
+    faults = person.report()["faults_by_code"]
+    assert not {code for code in faults if code.startswith(("static-", "wrong-")) and code not in ("wrong-order", "wrong-workflow-fact")}
 
 
 def test_a_transcript_that_was_written_anew(person):
