@@ -95,7 +95,9 @@ CREATE INDEX calls_by_day ON calls (day);
 CREATE TABLE pauses (
   kind TEXT PRIMARY KEY,
   automatic_only INTEGER NOT NULL,
+  noted REAL NOT NULL,            -- when, by a clock that may have been wrong
   until REAL NOT NULL,
+  guessed INTEGER NOT NULL,       -- nobody knows when the limit ends
   settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all; for auth the login that failed
   message TEXT NOT NULL,
   hint TEXT NOT NULL
@@ -156,6 +158,11 @@ class Session:
     record_sha256: str = ""
     look_at: float = 0.0  # when to capture it again though no file changes, 0 for never
 
+    @property
+    def called(self) -> str:
+        """The title, or what stands in for it everywhere when nobody said a word that could be one."""
+        return self.title.strip() or f"Session {self.id[:8]}"
+
 
 @dataclass
 class Summary:
@@ -167,9 +174,14 @@ class Summary:
     retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
 
     @property
+    def failed(self) -> bool:
+        """Whether the last attempt failed. After a limit or without a login, which stop every session, there is no time to wait for."""
+        return bool(self.note and self.retry_at)
+
+    @property
     def given_up(self) -> bool:
-        """Whether Claude could not write it and is asked again only when somebody says so."""
-        return bool(self.note) and self.retry_at == math.inf
+        """Whether Claude is asked again only when somebody says so."""
+        return self.failed and self.retry_at == math.inf
 
 
 @dataclass
@@ -335,8 +347,8 @@ def _create(replacing: int | None = None) -> None:
 
 def _expect_rebuild(conn: sqlite3.Connection) -> None:
     set_meta(conn, "rebuild", "1")
-    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, '', ?, '')",
-                 (tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
+    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, ?, 0, '', ?, '')",
+                 (time.time(), tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
 
 
 def tomorrow() -> float:
@@ -529,15 +541,16 @@ def list_sessions(conn: sqlite3.Connection, project: str | None = None, states: 
     return [_stored(row) for row in rows]
 
 
-def find_sessions(conn: sqlite3.Connection, text: str) -> list[Stored]:
-    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title."""
-    prefix = text.strip().lower()
-    if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
-        rows = conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (prefix + "*",)).fetchall()
-        if rows:
-            return [_stored(row) for row in rows]
-    words = text.split()
-    return [s for s in list_sessions(conn) if words and holds(s.title, words)]
+def folders(conn: sqlite3.Connection, project: str) -> list[str]:
+    """Where the sessions of a project ran, as far as that is known."""
+    return [row["cwd"] for row in conn.execute("SELECT cwd FROM sessions WHERE project = ? AND cwd != ''", (project,))]
+
+
+def sessions_by_id(conn: sqlite3.Connection, start: str) -> list[Stored]:
+    """Those whose id starts so, if that is 4 characters or more."""
+    if not re.fullmatch(r"[0-9a-f-]{4,36}", start := start.lower()):
+        return []
+    return [_stored(row) for row in conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (start + "*",))]
 
 
 def forget_session(conn: sqlite3.Connection, session_id: str) -> None:
@@ -567,9 +580,8 @@ def _clean(text: str) -> str:
 
 # --- Search ---
 
-def search(conn: sqlite3.Connection, text: str, project: str | None = None,
-           limit: int = 50, per_session: int = 5) -> list[Hit]:
-    """Entries that hold every word of `text`, newest session first. "Quoted words" stay together."""
+def search(conn: sqlite3.Connection, text: str, project: str | None = None, per_session: int = 5) -> list[Hit]:
+    """Entries that hold every word of `text`, the first few of every session, newest session first. "Quoted words" stay together."""
     wanted = terms(text)
     if not wanted:
         return []
@@ -590,9 +602,17 @@ def search(conn: sqlite3.Connection, text: str, project: str | None = None,
         "SELECT * FROM (SELECT e.*, s.project, s.title, s.ended_at, count(*) OVER session AS in_session, "
         "row_number() OVER (session ORDER BY e.id) AS place FROM entries e JOIN sessions s ON s.id = e.session_id "
         f"WHERE {' AND '.join(where)} WINDOW session AS (PARTITION BY s.id)) "
-        "WHERE place <= ? ORDER BY ended_at DESC, session_id, id LIMIT ?", [*values, per_session, limit])
+        "WHERE place <= ? ORDER BY ended_at DESC, session_id, id", [*values, per_session])
     return [Hit(row["session_id"], row["project"], row["title"], row["kind"], row["ref"], row["at"],
                 snippet(row["text"], wanted[0]), row["in_session"]) for row in rows]
+
+
+def entries(conn: sqlite3.Connection, session_id: str, kinds: Iterable[str]) -> list[Entry]:
+    """The searchable texts of these kinds that a session has."""
+    kinds = list(kinds)
+    rows = conn.execute(f"SELECT kind, text, ref, at FROM entries WHERE session_id = ? AND kind IN ({', '.join('?' * len(kinds))}) "
+                        "ORDER BY id", [session_id, *kinds])
+    return [Entry(*row) for row in rows]
 
 
 def terms(text: str) -> list[str]:

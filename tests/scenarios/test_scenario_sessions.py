@@ -134,6 +134,24 @@ def shown_row(person, name: str) -> str:
     return " ".join(re.search(rf"^{name} .*(?:\n {{10,}}.*)*", text, re.M)[0].split())
 
 
+def test_agents_that_hand_their_reports_back(person):
+    session = person.works("Look after the garden")
+    main = session.main
+    for background in (False, True):
+        made, = main.reply(call("Agent", description="Dig", prompt="Dig"))
+        child = session.agent(made, background=background)
+        refused, = child.reply(call("SubagentHandback", message="Half of it"))
+        child.result(refused, "A hook said no", error=True)
+        deeper, = child.reply(call("Agent", description="Look", prompt="Look"))
+        session.hand_back(deeper, session.agent(deeper, parent=child, background=False), "The shed is locked.", parent=child)
+        session.hand_back(made, child, "All is dug.\nThe gate is stuck.", background=background)
+        main.reply("Dug.")
+    assert person("process", "--no-summaries").code == 0
+    is_whole(person, session)
+    page = person.page(session)
+    assert page.count("<h3>Message from an agent of this session") == 2 and "Message from another session" not in page.partition("<script>")[0]
+
+
 def test_moved_to_another_project(person):
     """/cd and worktrees put the transcript into the folder of another project."""
     session = person.works("Plant beans", "Planted.")

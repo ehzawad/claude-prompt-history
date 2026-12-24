@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1602" width="920" height="1602" role="img" aria-label="A session page" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<title>A session page</title>
+<style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<clipPath id="c"><rect width="920" height="1602" rx="10"/></clipPath>
+<g clip-path="url(#c)"><rect width="920" height="1602" fill="rgb(252, 252, 251)"/>
+<rect x="0" y="0" width="920" height="54.4" fill="rgb(252, 252, 251)"/>
+<path d="M0 53.9L920 53.9" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<rect x="16.5" y="9.2" width="200" height="35" rx="6" fill="rgb(243, 245, 246)" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<text x="28" y="31.7" font-size="16" fill="rgb(117, 117, 117)">Search this session</text>
+<rect x="225.5" y="9.2" width="65.1" height="35" rx="6" fill="none" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<text x="235.6" y="31.5" textLength="45" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Search</text>
+<text x="307.1" y="31.5" textLength="23.2" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">List</text>
+<text x="341.9" y="31.5" textLength="54.3" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Prompts</text>
+<text x="417.3" y="31.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Replies</text>
+<text x="485.3" y="31.5" textLength="60" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Tool calls</text>
+<text x="566.5" y="31.5" textLength="38.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Errors</text>
+<text x="626.5" y="31.5" textLength="45.1" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Agents</text>
+<rect x="730.3" y="9.2" width="173.2" height="35" rx="6" fill="none" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<text x="740.4" y="31.5" textLength="153" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Open all steps and calls</text>
+<path d="M49.2 76.3l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="65.6" y="85.4" textLength="57.2" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(29, 34, 38)">Prompts</text>
+<text x="126.4" y="85.4" font-size="11.9" font-weight="600" fill="rgb(86, 96, 106)">3</text>
+<text x="44" y="144.7" textLength="471.5" lengthAdjust="spacingAndGlyphs" font-size="26" font-weight="650" fill="rgb(29, 34, 38)">Fix lost amounts when importing recipes</text>
+<text x="44" y="175.2" textLength="220.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">November 12, 2026 at 9:14:02 AM</text>
+<text x="264.8" y="175.2" textLength="75.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">, over 4 min</text>
+<text x="44" y="197.6" textLength="147.5" lengthAdjust="spacingAndGlyphs" font-size="12.3" class="m" fill="rgb(86, 96, 106)">/home/sam/recipe-box</text>
+<text x="44" y="220.2" textLength="65.1" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">Summary:</text>
+<text x="112.9" y="220.2" textLength="83" lengthAdjust="spacingAndGlyphs" font-size="14" text-decoration="underline" fill="rgb(10, 90, 134)">summary.md</text>
+<text x="195.9" y="220.2" textLength="148.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">, a file beside this page</text>
+<text x="44" y="261.6" textLength="50.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Prompts</text>
+<text x="44" y="286.4" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">3</text>
+<text x="126.8" y="261.6" textLength="34.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Steps</text>
+<text x="126.8" y="286.4" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">9</text>
+<text x="193.5" y="261.6" textLength="56.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Tool calls</text>
+<text x="193.5" y="286.4" textLength="21.5" lengthAdjust="spacingAndGlyphs" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">10</text>
+<text x="219.1" y="286.4" textLength="44.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(171, 36, 25)">1 failed</text>
+<text x="296" y="261.6" textLength="42.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Agents</text>
+<text x="296" y="286.4" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">1</text>
+<text x="370.2" y="261.6" textLength="83.9" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Files changed</text>
+<text x="370.2" y="286.4" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">2</text>
+<text x="385.1" y="286.4" textLength="36" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">+6 −1</text>
+<text x="486.1" y="261.6" textLength="53.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Commits</text>
+<text x="486.1" y="286.4" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">1</text>
+<text x="44" y="329.5" textLength="74.9" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Input tokens</text>
+<text x="44" y="354.3" textLength="69.7" lengthAdjust="spacingAndGlyphs" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">204,468</text>
+<text x="117.8" y="354.3" textLength="418.4" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">194,075 from the cache, 10,345 written to the cache, 48 not cached</text>
+<text x="568.2" y="329.5" textLength="86.1" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Output tokens</text>
+<text x="568.2" y="354.3" textLength="48.2" lengthAdjust="spacingAndGlyphs" font-size="17" font-weight="600" fill="rgb(29, 34, 38)">1,892</text>
+<path d="M44 383L876 383" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<path d="M44 427.2L876 427.2" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<path d="M49.2 400.8l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="65.6" y="409.9" textLength="321.3" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Files changed, commits, tools, models and tokens</text>
+<text x="44" y="491.7" textLength="25.1" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(29, 34, 38)">You</text>
+<text x="79" y="491.7" textLength="98.2" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Nov 12, 9:14 AM</text>
+<rect x="44" y="504.5" width="832" height="78.4" rx="10" fill="rgb(233, 240, 244)"/>
+<text x="61.6" y="536.1" textLength="775.3" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">Importing a recipe from a link drops the amounts for some sites: “½ cup butter” arrives as “butter”. Find out</text>
+<text x="61.6" y="561.7" textLength="426.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">why and fix it. Don’t change recipes that are already saved.</text>
+<path d="M47.2 610.5l4 4l4-4" fill="none" stroke="rgb(86, 96, 106)" stroke-width="1.4" opacity=".7"/>
+<text x="65.6" y="615.7" textLength="47.5" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">2 steps</text>
+<text x="119.3" y="615.7" font-size="14" fill="rgb(86, 96, 106)">·</text>
+<text x="129.6" y="615.7" textLength="69.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">5 tool calls</text>
+<text x="205.7" y="615.7" font-size="14" fill="rgb(86, 96, 106)">·</text>
+<text x="216" y="615.7" textLength="45.4" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(171, 36, 25)">1 failed</text>
+<text x="267.7" y="615.7" font-size="14" fill="rgb(86, 96, 106)">·</text>
+<text x="278" y="615.7" textLength="46.9" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">1 agent</text>
+<text x="331.2" y="615.7" font-size="14" fill="rgb(86, 96, 106)">·</text>
+<text x="341.5" y="615.7" textLength="28.2" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">33 s</text>
+<path d="M44.5 630.8L44.5 946.3" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<text x="59.4" y="650.8" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(86, 96, 106)">9:14:09 AM</text>
+<text x="59.4" y="667.6" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(86, 96, 106)">prompt</text>
+<text x="155.4" y="655.2" textLength="586.6" lengthAdjust="spacingAndGlyphs" font-size="15" font-style="italic" fill="rgb(86, 96, 106)">The amounts vanish on import, so I should look at the parser before the storage code.</text>
+<text x="155.4" y="685.6" textLength="500.7" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(29, 34, 38)">I’ll look at how amounts are parsed, and reproduce it with a failing import.</text>
+<path d="M160.6 708.4l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="715.6" textLength="32.5" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Grep</text>
+<text x="219" y="715.6" textLength="93.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">parse_amount</text>
+<text x="837.7" y="715.6" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">4.0 s</text>
+<path d="M160.6 740.8l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="748" textLength="33.7" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Read</text>
+<text x="220.2" y="748" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">recipes/amounts.py</text>
+<text x="837.7" y="748" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">4.0 s</text>
+<text x="59.4" y="782.7" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(86, 96, 106)">9:14:35 AM</text>
+<text x="59.4" y="799.5" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(86, 96, 106)">prompt</text>
+<text x="155.4" y="787.1" textLength="702.3" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(29, 34, 38)">The number pattern only knows ASCII digits, so “½” never matches. I’ll check that with a test, and have</text>
+<text x="155.4" y="811.1" textLength="363.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(29, 34, 38)">an agent see which characters real recipe pages use.</text>
+<path d="M160.6 833.9l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="841.1" textLength="26" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Edit</text>
+<text x="212.5" y="841.1" textLength="164.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">tests/test_amounts.py</text>
+<text x="837.7" y="841.1" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">4.0 s</text>
+<path d="M160.6 866.3l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="873.5" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Bash</text>
+<text x="219.6" y="873.5" textLength="108.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Run the new test</text>
+<text x="332" y="873.5" textLength="399.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">python -m pytest tests/test_amounts.py -k &quot;half&quot; -q</text>
+<rect x="780.2" y="858.5" width="47.9" height="20.8" rx="4" fill="rgb(251, 236, 235)"/>
+<text x="786.5" y="873.5" textLength="35.1" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" fill="rgb(171, 36, 25)">failed</text>
+<text x="837.7" y="873.5" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">5.0 s</text>
+<path d="M177.2 885.1L177.2 905.9" stroke="rgb(171, 36, 25)" stroke-width="2"/>
+<text x="187.8" y="900.1" textLength="528" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(171, 36, 25)">FAILED tests/test_amounts.py::test_half - assert None == Fraction(1, 2) 1 failed in 0.21s</text>
+<path d="M160.6 924.3l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="931.5" textLength="39.6" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Agent</text>
+<text x="226.2" y="931.5" textLength="103.9" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Survey amounts</text>
+<text x="333.9" y="931.5" font-size="13" class="m" fill="rgb(86, 96, 106)">List every way the 40 saved sample pages in tests/pa…</text>
+<text x="763.8" y="931.5" textLength="64.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(37, 100, 69)">completed</text>
+<text x="837.7" y="931.5" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">4.0 s</text>
+<text x="44" y="1010.3" textLength="207.1" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(29, 34, 38)">You, while Claude was working</text>
+<text x="261" y="1010.3" textLength="97.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Nov 12, 9:15 AM</text>
+<rect x="44" y="1023" width="832" height="83.2" rx="10" fill="rgb(233, 240, 244)"/>
+<text x="61.6" y="1054.6" textLength="605.8" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">Keep the text as the site wrote it. Only the number we calculate with should change.</text>
+<path d="M66.8 1077.7l4 4l-4 4" fill="none" stroke="rgb(86, 96, 106)" stroke-width="1.4" opacity=".7"/>
+<text x="83.2" y="1086.8" textLength="106.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">As sent to Claude</text>
+<path d="M47.2 1133.8l4 4l4-4" fill="none" stroke="rgb(86, 96, 106)" stroke-width="1.4" opacity=".7"/>
+<text x="65.6" y="1139" textLength="47.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">3 steps</text>
+<text x="119.7" y="1139" font-size="14" fill="rgb(86, 96, 106)">·</text>
+<text x="130" y="1139" textLength="69.9" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">3 tool calls</text>
+<text x="206.2" y="1139" font-size="14" fill="rgb(86, 96, 106)">·</text>
+<text x="216.5" y="1139" textLength="25.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(86, 96, 106)">51 s</text>
+<path d="M44.5 1154.2L44.5 1352.8" stroke="rgb(221, 225, 228)" stroke-width="1"/>
+<text x="59.4" y="1174.2" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(86, 96, 106)">9:15:42 AM</text>
+<text x="59.4" y="1191" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(86, 96, 106)">prompt</text>
+<text x="155.4" y="1178.6" textLength="690.3" lengthAdjust="spacingAndGlyphs" font-size="15" font-style="italic" fill="rgb(86, 96, 106)">They want the original text kept. So parsing returns the number, and the shown text stays untouched.</text>
+<text x="155.4" y="1209" textLength="567.3" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(29, 34, 38)">Understood: the shown text stays as written, and only the parsed number changes.</text>
+<path d="M160.6 1231.7l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="1238.9" textLength="26" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Edit</text>
+<text x="212.5" y="1238.9" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">recipes/amounts.py</text>
+<text x="837.7" y="1238.9" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">4.0 s</text>
+<text x="59.4" y="1273.7" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(86, 96, 106)">9:15:59 AM</text>
+<text x="59.4" y="1290.5" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(86, 96, 106)">prompt</text>
+<path d="M160.6 1270.5l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="1277.7" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Bash</text>
+<text x="219.6" y="1277.7" textLength="126.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Run the whole suite</text>
+<text x="350" y="1277.7" textLength="148.7" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">python -m pytest -q</text>
+<text x="837.7" y="1277.7" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">7.0 s</text>
+<text x="59.4" y="1323.3" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(86, 96, 106)">9:16:12 AM</text>
+<text x="59.4" y="1340.1" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(86, 96, 106)">prompt</text>
+<path d="M160.6 1320.1l4 4l-4 4" fill="none" stroke="rgb(29, 34, 38)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="1327.3" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(29, 34, 38)">Bash</text>
+<text x="219.6" y="1327.3" textLength="50.3" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(29, 34, 38)">Commit</text>
+<text x="273.7" y="1327.3" textLength="477.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(86, 96, 106)">git commit -am &quot;Read vulgar fractions when importing amounts&quot;</text>
+<text x="837.7" y="1327.3" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">4.0 s</text>
+<text x="44" y="1388.8" textLength="47.2" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(29, 34, 38)">Claude</text>
+<text x="101.1" y="1388.8" textLength="98.1" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">Nov 12, 9:16 AM</text>
+<text x="44" y="1418.8" textLength="706" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">Fixed. The importer only recognised the digits 0–9, so “½” was thrown away together with its unit.</text>
+<text x="44" y="1455.6" font-size="16" fill="rgb(86, 96, 106)">-</text>
+<text x="64" y="1455.6" textLength="669.9" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">Amounts such as ½, 1½ and 1 ½ now give the right number; the text stays as the site wrote it.</text>
+<text x="44" y="1481.2" font-size="16" fill="rgb(86, 96, 106)">-</text>
+<text x="64" y="1481.2" textLength="215" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">Saved recipes are untouched.</text>
+<text x="44" y="1506.8" font-size="16" fill="rgb(86, 96, 106)">-</text>
+<text x="64" y="1506.8" textLength="373.6" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">All 214 tests pass, and the fix is in commit 4e1c09a.</text>
+<text x="44" y="1543.6" textLength="663.1" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(29, 34, 38)">Ranges like “2–3 eggs” still use only the first number. 11 of the 40 sample pages have them.</text>
+<path d="M49.2 1567.8l4 4l-4 4" fill="none" stroke="rgb(86, 96, 106)" stroke-width="1.4" opacity=".7"/>
+<text x="65.6" y="1575" textLength="114" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(86, 96, 106)">prompt and tokens</text>
+</g>
+<rect x=".5" y=".5" width="919" height="1601" rx="9.5" fill="none" stroke="#dde1e4"/>
+</svg>

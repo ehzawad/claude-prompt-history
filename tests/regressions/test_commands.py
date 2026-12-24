@@ -1,0 +1,390 @@
+"""What the commands found, said or advised wrongly in earlier versions, tried again."""
+import re
+import shlex
+import subprocess
+
+import pytest
+
+from chronicle import paths
+from chronicle.cli import COMMANDS
+from tests.support.sessions import call, everything, image
+from tests.support.shell import PROGRAM, Shell, from_source
+
+
+@pytest.fixture
+def shell(tmp_path):
+    shell = Shell(tmp_path)
+    yield shell
+    shell.shut_down()
+
+
+def said(done) -> str:
+    return " ".join((done.out + done.err).split())
+
+
+def rows(done) -> list[str]:
+    """The sessions of a list."""
+    assert done.code == 0, done.err
+    return [line for line in done.lines if re.match(r" *\d+  ", line)]
+
+
+def three(shell, *names: str):
+    """A finished session in each of these folders, the first one the newest."""
+    return [shell.session(f"/work/{name}", f"Work on the {name}", hours=10 + place) for place, name in enumerate(names or ("beds", "shed", "roof"))]
+
+
+def by_0_12(shell, title: str, text: str = "Nothing else.", letters: str = "0c0c0c0c", key: str = "work-garden", day: str = "2026-01-02"):
+    """A file as Chronicle 0.12 left it."""
+    file = shell.chronicle / "projects" / key / "sessions" / f"{day}_1000_{letters}_{title.lower().replace(' ', '-')}.md"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"# {title}\n\n**Session**: {letters} | **Date**: {day} 10:00:00 | **Branch**: main | **Turns**: 2\n"
+                    f"**Project**: /work/garden\n\n## Summary\n\n{text}\n")
+    return file
+
+
+def test_a_session_without_words_in_its_first_prompt_has_one_name(shell):
+    session = shell.home.session()
+    session.main.prompt([image()])
+    session.main.reply("A gate.")
+    shell.settle(session)
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    name = f"Session {session.id[:8]}"
+    shell("list")
+    shell.claude.plan("refusal")
+    for words in (["list"], ["show", 2], ["search", "gate"], ["process", "--session", session.id], ["process", "--force", "--dry-run"],
+                  ["show", 1, "--diff", 2], ["show", name], ["delete", session.id, "--yes"], ["restore", session.id]):
+        done = shell(*words)
+        assert name in done.out and "without a title" not in done.out, words
+
+
+def test_search_and_list_call_a_session_the_same(shell):
+    session, = three(shell, "garden")
+    by_0_12(shell, "Beans by old", "Tie them to the trellis.", letters=session.id[:8])
+    shell("process", "--no-summaries")
+    row, = rows(shell("list"))
+    found = shell("search", "trellis").out
+    assert "Work on the garden" in row and "garden: Work on the garden\n" in found and "Beans by old" not in found.split("\n")[0]
+
+
+def test_show_prints_the_title_of_the_list_and_what_it_prints_finds_the_session(shell):
+    session = shell.home.session()
+    session.main.prompt("Look into it")
+    session.main.reply("Done.")
+    session.title("API retries")
+    shell.settle(session)
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    assert shell("show", "api retries").out.count("API retries") == 1
+    shell.claude.answer = {"title": "The uploader waits longer", "outcome": "It works.", "what_happened": ["It was changed."],
+                           "decisions": [], "open_items": []}
+    shell("process", "--project", "garden")
+    shown = shell("show", "api retries")
+    assert shown.out.startswith("The uploader waits longer\n") and re.search("^Title +API retries$", shown.out, re.M)
+    assert shell("show", "uploader waits").out == shown.out
+    assert shell("show", "uploader", "--diff", "shed").code == 0
+
+
+def test_search_shows_every_session_that_it_finds(shell):
+    for number in range(130):
+        session = shell.home.session(project="-work-api", requests=False)
+        session.main.prompt("Look at the uploader")
+        made, = session.main.reply("The uploader starts.", call("Bash", command="run uploader"))
+        session.main.result(made, "")
+        session.main.reply("The uploader works.")
+        shell.settle(session, "/work/api", hours=1 + number)
+    shell("process", "--no-summaries")
+    for words in ([], ["--full"]):
+        done = shell("search", "uploader", *words)
+        assert len(re.findall(r"^[0-9a-f]{8}  ", done.out, re.M)) == 130 and "\n130 sessions. " in done.out, words
+
+
+def test_a_full_search_finds_all_that_the_plain_one_finds(shell):
+    session = shell.home.session(requests=False)
+    session.title("Autumn cleaning")
+    session.main.prompt("Tidy up")
+    made, = session.main.reply("First the beans.", "Then the peas.", call("Bash", command="sed -i s/a/b/ it"))
+    session.main.result(made, "", structured={"bashEditDiff": {"changedFiles": ["/work/garden/trellis.txt"], "files": [
+        {"filePath": "/work/garden/trellis.txt", "hunks": [{"oldStart": 1, "lines": ["-a", "+b"]}]}]}})
+    shell.settle(session)
+    shell.settle(everything(shell.home), hours=30)
+    shell.claude.answer = {"title": "Tidy beds", "outcome": "Leaves were composted.", "what_happened": ["It was raked."],
+                           "decisions": [], "open_items": []}
+    assert shell("process").code == 0
+    for words, count in ((["autumn"], 1), (["composted"], 2), (["trellis"], 1), (["beans", "peas"], 1), (["Autumn", "cleaning"], 1),
+                         (["beds/north"], 1), (["pots"], 1), (["overloaded"], 1), (["Exit code 1"], 1), (["short rows"], 1)):
+        for how in ([], ["--full"]):
+            assert f"\n{count} session" in shell("search", *words, *how).out, (words, how)
+
+
+def test_a_full_search_still_looks_at_the_title_of_a_session_whose_record_is_damaged(shell):
+    session, = three(shell, "shed")
+    session.title("Paint it")
+    shell.settle(session, "/work/shed")
+    shell("process", "--no-summaries")
+    next(shell.chronicle.glob(f"sessions/*/{session.id}/record.jsonl.gz")).write_bytes(b"no record")
+    next(shell.chronicle.glob(f"sessions/*/{session.id}/detail.html")).unlink()
+    done = shell("search", "--full", "paint")
+    assert "one session cannot be searched" in done.err and "\n1 session" in done.out
+
+
+def test_failed_means_what_the_list_calls_failed(shell):
+    three(shell, "beds", "shed")
+    shell.claude.plan("offline")
+    assert shell("process").code == 1
+    assert [row.split()[5] for row in rows(shell("list"))] == ["failed"] * 2
+    shell.claude.plan("ok")
+    shell.session("/work/roof", "Work on the roof")
+    assert "Wrote 2 summaries with 2 Claude calls." in shell("process", "--failed").out
+    assert sorted(row.split()[5] for row in rows(shell("list"))) == ["no", "yes", "yes"]
+
+
+def test_what_force_left_as_it_was_is_not_called_missing(shell):
+    three(shell)
+    shell("process")
+    done = said(shell("process", "--force", "--limit", 1))
+    assert "Wrote 1 summary with 1 Claude call. Skipped 2 sessions to stay within the limit of 1. " \
+           "`chronicle process --force --all` summarizes them again too, one Claude call each." in done
+    assert "Wrote 3 summaries with 3 Claude calls." in shell("process", "--force", "--all").out
+
+
+def test_one_summary_is_not_announced_as_several(shell):
+    for hours in (20, 21):
+        shell.session("/work/shed", "Work on the shed", hours=hours)
+    foreseen = said(shell("process", "--limit", 1, "--dry-run"))
+    done = said(shell("process", "--project=-work-shed", "--limit", 1))
+    assert "Then up to 1 summary would be written with Claude (sonnet, effort medium), one call, more only if" in foreseen
+    assert "then writing up to 1 summary, one Claude call." in done
+    assert "Writing 1 summary with Claude (sonnet, effort medium), one call, more only if" in done
+    assert "Skipped 1 session without an up-to-date summary, to stay within the limit of 1. " \
+           "`chronicle process --project=-work-shed --all` summarizes it too, one Claude call." in done
+    assert "each" not in foreseen + done
+
+
+def in_two_projects(shell):
+    """A folder with a long path, and its two projects: as Claude Code names it now, and with the hash of an older version."""
+    folder = shell.root.resolve() / ("b" * 130) / ("c" * 90) / "diary"
+    folder.mkdir(parents=True)
+    now = paths.project_of(str(folder))
+    names = [now, f"{now[:200]}-1x2y3z4a5b6c"]
+    for hours, (name, prompt) in enumerate(zip(names, ("Write a page", "Read an old page")), 20):
+        session = shell.home.session(project=name)
+        session.main.prompt(prompt)
+        session.main.reply("Done.")
+        shell.settle(session, str(folder), hours)
+    return folder, names
+
+
+@pytest.mark.parametrize("deeper", ["", "drafts"])
+def test_a_folder_that_has_two_projects_is_not_taken_for_one_of_them(shell, deeper):
+    folder, names = in_two_projects(shell)
+    (folder / "drafts").mkdir()
+    shell("process", "--no-summaries")
+    for words in (["list", "--project"], ["search", "page", "--project"], ["story"], ["insight", "."], ["process", "--project", "--dry-run"]):
+        done = shell(*words, cwd=folder / deeper)
+        assert (done.code, done.out) == (2, "") and "fits 2 projects. Give the whole name of one:" in done.err, words
+        assert all(f"\n  {name}" in done.err for name in names), words
+    for name, title in zip(names, ("Write a page", "Read an old page")):
+        row, = rows(shell("list", f"--project={name}"))
+        assert title in row
+    assert "Give the whole name of one:" in shell("list", "--project", "diary").err
+
+
+def test_a_file_of_a_long_folder_that_is_left_out_keeps_a_session_out_also_under_an_older_name(shell):
+    folder = "/" + "/".join(["long" * 30] * 2) + "/diary"
+    session, = three(shell, "garden")
+    file = shell.home.projects / f"{paths.project_of(folder)[:200]}-1x2y3z4a5b6c" / session.id / "tool-results/abc.txt"
+    file.parent.mkdir(parents=True)
+    file.write_text("Dear diary")
+    shell.settle(session, "/work/garden")
+    told = said(shell("config", "skip_projects", folder))
+    assert "sessions that were there for a time are left out" in told and "Nothing is left out" not in told
+    done = shell("process")
+    assert "Not recorded: 1 session that the setting skip_projects leaves out." in said(done) and not shell.claude.calls
+    shell("config", "skip_projects", "")
+    assert "1 new" in shell("process", "--no-summaries").out
+    shell("config", "skip_projects", folder)
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
+
+
+@pytest.mark.parametrize("day", ["2026-01-10", "2026-01-12"])
+def test_a_session_that_0_12_kept_twice_is_one_session(shell, day):
+    first = by_0_12(shell, "Gate first", "Oak was bought.", key="-work-garden", day=day)
+    last = by_0_12(shell, "Gate finished", "Oak was painted.", day="2026-01-12")
+    by_0_12(shell, "Fence", letters="0d0d0d0d", day="2026-01-11")
+    listed = rows(shell("list"))
+    assert ["Gate finished" in listed[0], "Fence" in listed[1], len(listed)] == [True, True, 2]
+    for name in (1, "0c0c", "gate"):
+        assert "Oak was painted." in shell("show", name).out, name
+    assert "Fence" in shell("show", 2).out
+    assert "\n1 session" in shell("search", "gate").out
+    assert f"Delete them yourself: {first}, {last}" in said(shell("delete", 1, "--yes")) and first.exists() and last.exists()
+
+
+def test_every_file_of_0_12_that_still_tells_of_a_deleted_session_is_named(shell):
+    session, = three(shell, "garden")
+    files = [by_0_12(shell, title, letters=session.id[:8], key=key) for title, key in (("Gate first", "-work-garden"), ("Gate finished", "work-garden"))]
+    shell("process", "--no-summaries")
+    done = said(shell("delete", session.id, "--yes"))
+    assert all(f"Still tells of what you deleted: {file} Chronicle 0.12 wrote this file" in done for file in files)
+
+
+def test_a_project_in_which_nothing_was_asked_is_not_said_to_have_its_summaries(shell):
+    session = shell.home.session(project="-work-empty")
+    session.main.command("/exit")
+    shell.settle(session, "/work/empty")
+    three(shell, "shed")
+    shell("process")
+    for words in (["--project", "empty"], ["--session", session.id]):
+        assert shell("process", *words).out.endswith("No summary to write.\nSkipped 1 session in which nothing was asked or done.\n"), words
+    assert "Every session has its summary.\n" in shell("process").out
+
+
+def test_a_session_that_is_not_recorded_yet_can_be_named(shell):
+    three(shell)
+    shell("process", "--no-summaries")
+    new = [shell.session(f"/work/{name}", f"Work on the {name}") for name in ("gate", "pond")]
+    assert f"\n  {new[0].id[:8]}  " in shell("process", "--dry-run").out
+    foreseen = shell("process", "--session", new[0].id[:8], "--dry-run")
+    assert foreseen.code == 0 and "Then up to 1 summary would be written" in said(foreseen)
+    done = shell("process", "--session", new[0].id[:8].upper())
+    assert done.code == 0 and "Recorded 2 sessions: 2 new." in done.out and f"summary ok: -work-gate/{new[0].id}" in done.out
+    assert "Wrote 1 summary with 1 Claude call." in done.out
+    last = shell.session("/work/well", "Work on the well")
+    assert f"summary ok: -work-well/{last.id}" in shell("process", "--session", last.id).out
+    assert "no recorded session fits 'cafe'" in shell("process", "--session", "cafe").err
+
+
+def test_an_unrecorded_session_that_0_12_knows_can_be_named(shell):
+    session, = three(shell, "garden")
+    by_0_12(shell, "Gate first", letters=session.id[:8])
+    done = shell("process", "--session", "gate first")
+    assert done.code == 0 and f"summary ok: -work-garden/{session.id}" in done.out
+    by_0_12(shell, "Fence", letters="0d0d0d0d")
+    gone = shell("process", "--session", "fence")
+    assert gone.code == 2 and "session 0d0d0d0d is known from Chronicle 0.12 only, and Claude Code no longer has it" in said(gone)
+
+
+def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
+    session, broken, _ = three(shell, "diary", "shed", "roof")
+    shell("config", "skip_projects", "diary")
+    done = shell("process", "--session", session.id[:8])
+    assert done.code == 2 and f"session {session.id[:8]} is not recorded, because the setting skip_projects leaves it out" in said(done)
+    broken.main.path.chmod(0)
+    failed = shell("process", "--session", broken.id)
+    broken.main.path.chmod(0o600)
+    assert failed.code == 1 and "No summary to write." in failed.out and not shell.claude.calls
+    shell("process", "--no-summaries")
+    shell("delete", broken.id, "--yes")
+    deleted = shell("process", "--session", broken.id)
+    assert deleted.code == 2 and f"`chronicle restore {broken.id[:8]}` records it again" in said(deleted)
+    alike = [broken.main.path.with_name(f"cafe000{number}-0000-4000-8000-000000000000.jsonl") for number in (1, 2)]
+    for path in alike:
+        path.write_bytes(broken.main.path.read_bytes())
+    several = shell("process", "--session", "cafe")
+    assert several.code == 2 and "is not recorded yet. `chronicle process --no-summaries` records what is new" in said(several)
+
+
+def test_a_dry_run_foresees_what_force_does(shell):
+    three(shell)
+    shell("process", "--no-summaries")
+    foreseen = said(shell("process", "--force", "--dry-run", "--no-summaries"))
+    assert "3 sessions would be looked into, changed or not: " in foreseen and "would be recorded" not in foreseen
+    assert "Looking into 3 sessions, changed or not." in said(shell("process", "--force", "--no-summaries"))
+    shell.claude.plan("refusal", "ok")
+    shell("process", "--limit", 1)
+    assert "Then up to 1 summary would be written" in said(shell("process", "--failed", "--force", "--dry-run"))
+    assert "Wrote 1 summary" in shell("process", "--failed", "--force").out
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_dry_run_foresees_that_a_session_which_may_go_on_is_skipped(shell, recorded):
+    session = shell.session("/work/shed", "Work on the shed", hours=0)
+    if recorded:
+        shell("process", "--no-summaries")
+    foreseen, done = shell("process", "--dry-run"), shell("process")
+    assert "No summary would be written." in foreseen.out and "No summary to write." in done.out
+    skipped = f"Skipped 1 session written to in the last 5 minutes, because it may still go on. `chronicle process --session {session.id[:8]}` does not wait."
+    assert skipped in said(foreseen) and skipped in said(done)
+    for words in (["--session", session.id], ["--force"]):
+        assert "Then up to 1 summary would be written" in said(shell("process", "--dry-run", *words)), words
+    assert not shell.claude.calls
+
+
+def test_search_names_the_command_that_shows_what_it_found(shell):
+    by_0_12(shell, "Mend it", "The roof leaks.")
+    only_old = said(shell("search", "leaks"))
+    assert only_old.endswith("1 session. `chronicle show ID` prints what Chronicle 0.12 wrote.")
+    three(shell, "roof")
+    shell("process", "--no-summaries")
+    both = said(shell("search", "roof"))
+    assert both.endswith("2 sessions. `chronicle open ID` opens one; the page has a search of its own. "
+                         "1 of them has no page: `chronicle show ID` prints what Chronicle 0.12 wrote.")
+    assert said(shell("search", "on the roof")).endswith("1 session. `chronicle open ID` opens one; the page has a search of its own.")
+
+
+def test_ctrl_c_at_a_question_ends_its_line(shell):
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    done = shell.terminal("delete", "shed", interrupt=lambda out: "confirm:" in out)
+    assert done.code == 130 and re.search(r"confirm: \^C\r\n$", done.out), done.out[-60:]
+
+
+@pytest.mark.parametrize("closing", ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"])
+def test_a_question_that_nobody_can_read_or_answer_is_a_no(shell, closing):
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    done = subprocess.run(["bash", "-c", f"{shlex.join(PROGRAM)} delete shed {closing}"], cwd=shell.root, env=shell.env, input=b"",
+                          capture_output=True, timeout=60)
+    assert done.returncode == 2 and b"mistake" not in done.stderr and len(rows(shell("list"))) == 1
+    if ">&-" not in closing.split():
+        assert "Nothing was deleted. There was nobody to ask; `--yes` deletes without asking." in " ".join(done.stdout.decode().split())
+
+
+@pytest.mark.parametrize("typed, meant", [
+    ("install", ""), ("undelete", "restore"), ("remove", "delete"), ("lst", "list"), ("serch", "search"), ("stop", "service off"),
+    ("start", "service on"), ("unrelated", "")])
+def test_an_unknown_command_is_not_answered_with_another_one_that_does_the_opposite(shell, typed, meant):
+    done = shell(typed)
+    assert done.code == 2 and re.findall("Did you mean `chronicle ([^`]+)`", done.err) == ([meant] if meant else [])
+
+
+def test_a_title_of_several_words_needs_quotes_and_the_help_says_so(shell):
+    session = shell.home.session()
+    session.title("Garden work")
+    session.main.prompt("Dig")
+    shell.settle(session)
+    shell("process", "--no-summaries")
+    for words in (["show"], ["open"], ["process", "--session"], ["show", session.id, "--diff"]):
+        done = shell(*words, "Garden", "work")
+        assert done.code == 2 and "unrecognized arguments: work. A title or name of several words needs quotes" in said(done), words
+    assert "Garden work" in shell("show", "Garden work").out
+    for words in (["-h"], ["show", "-h"], ["open", "-h"], ["delete", "-h"]):
+        assert "in quotes" in said(shell(*words)), words
+    assert "quotes" not in said(shell("show", session.id, "--fast"))
+
+
+def fits(done, width: int) -> bool:
+    """Whether every line fits, but for those with a path, which stays whole."""
+    return all(len(line) <= width or "/" in line for line in done.lines)
+
+
+@from_source
+def test_what_service_says_fits_the_terminal(shell):
+    for words, width in ((["on"], 80), (["status"], 60), (["off"], 80), (["status"], 60), (["off"], 60)):
+        done = shell.terminal("service", *words, columns=width)
+        assert done.code == 0 and fits(done, width), (words, done.lines)
+
+
+def test_what_commands_say_fits_a_narrow_terminal(shell):
+    three(shell)
+    for words in (["process", "--dry-run"], ["process"], ["process", "--force", "--limit", 1], ["process"], ["search", "zeppelins at the fence"],
+                  ["config", "summaries", "on"], ["service"], ["delete", "beds", "--yes"], ["restore", "beef"]):
+        assert fits(done := shell.terminal(*words, columns=40), 40), (words, done.lines)
+
+
+@pytest.mark.parametrize("width", [50, 60, 80])
+def test_every_help_fits_the_terminal(shell, width):
+    for words in ([], *([name] for name in COMMANDS)):
+        done = shell.terminal(*words, "-h", columns=width)
+        assert done.code == 0 and max(map(len, done.lines)) <= width, (words, max(done.lines, key=len))

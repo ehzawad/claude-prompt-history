@@ -331,7 +331,9 @@ class Facts(Reported):
             *total, sure = in_all(changes)
             stated = [shown.get("+", 0), shown.get("\u2212", 0)]
             self.unknown("changed_lines_not_known", "Files changed", not sure)
-            if not {"+", "\u2212"} <= shown.keys() or stated != total or lines.endswith(" or more") == sure:
+            told = lines == "not recorded" if not sure and not any(total) else (
+                {"+", "\u2212"} <= shown.keys() and lines.endswith(" or more") != sure)
+            if not told or stated != total:
                 self.fault("wrong-table", "Files changed", why="changed", source=str(total), page=lines[:30])
         if left:
             self.fault("wrong-table", "Files changed", why="missing", files=len(left))

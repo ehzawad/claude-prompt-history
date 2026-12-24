@@ -10,7 +10,6 @@ import itertools
 import json
 import os
 import shlex
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -21,8 +20,8 @@ from urllib.parse import quote
 from . import db, deletions, gate, legacy, library, locks, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
-from .digest import has_work
-from .markdown import one_line, prose
+from .listing import has_content
+from .markdown import one_line, prose, sentence
 from .redact import Redactor
 from .wording import many
 
@@ -85,6 +84,7 @@ class Story:
     turning_points: list[Passage] = field(default_factory=list)
     still_open: list[Passage] = field(default_factory=list)
     model: str = ""
+    at: float = 0  # when Claude wrote it
 
 
 def write(project: str, before_call: Callable[[], None] = lambda: None) -> Written:
@@ -181,7 +181,7 @@ def _sessions(project: str) -> list[Session]:
     found = []
     for stored in library.index(db.list_sessions, project):
         old = kept.get(stored.id)
-        if library.is_left_out(stored, config) or _is_empty(stored) and not old:
+        if library.is_left_out(stored, config) or not has_content(stored) and not old:
             continue
         session = _stored(stored, project)
         if old and not session.notes:
@@ -198,11 +198,6 @@ def _sessions(project: str) -> list[Session]:
         label = session.id[:8] if session.id[:8] not in short else session.id
         short[label] = replace(session, label=label, title=one_line(session.title)[:200] or f"Session {session.id[:8]}")
     return list(short.values())
-
-
-def _is_empty(stored: db.Stored) -> bool:
-    """Whether nothing was asked or done, so that summary.py will never have anything to write either."""
-    return stored.summary.state == "empty" or not has_work(stored.facts)
 
 
 def _stored(stored: db.Stored, project: str) -> Session:
@@ -322,7 +317,7 @@ def _tell(sessions: list[Session], to_claude: ToClaude) -> tuple[Story | None, g
         prompt = _prompt(_OUTLINE_GIVEN, _ASK_WHOLE, chapters=_outline(chapters), open_items=_left_open(sessions))
         story, reply = ask(to_claude, prompt, _object(**_WHOLE), "story", lambda answer: _story(answer, sessions, chapters))
     if story:
-        story.model = reply.model
+        story.model, story.at = reply.model, reply.at
     return story, reply
 
 
@@ -418,7 +413,7 @@ def _read_chapters(answer: dict, sessions: list[Session]) -> list[Chapter]:
 
 def _passages(items: list[dict], name: str, known: dict[str, Session]) -> list[Passage]:
     """What rests on at least one session of this project; nobody could check the rest."""
-    found = [Passage(item[name], [known[label] for label in dict.fromkeys(item["sessions"]) if label in known], item.get("why") or "")
+    found = [Passage(item[name], [known[label] for label in dict.fromkeys(item["sessions"]) if label in known], (item.get("why") or "").strip())
              for item in items if item[name].strip()]
     return [passage for passage in found if passage.sessions]
 
@@ -440,15 +435,15 @@ def _keep(path: Path) -> bool:
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
     name = projects.called(project, (session.directory for session in sessions))
-    dates = [day(session.at) for session in sessions if session.at]
-    span = f", {_period(dates[0], dates[-1])}" if dates else ""
+    used = [session for session in sessions if session.notes or not story]
+    dates = [day(session.at) for session in used if session.at]
+    span = many(len(used), "session") + (f", {_period(dates[0], dates[-1])}" if dates else "")
     if story:
-        noted = sum(bool(session.notes) for session in sessions)
-        made = f"Written by Claude ({prose(story.model)}) on {day(time.time())} from the notes on {many(noted, 'session')}{span}."
+        made = f"Written by Claude ({prose(story.model)}) on {day(story.at)} from the notes on {span}."
         body = [prose(story.overview), *_section("What is still open", map(_point, story.still_open)),
                 *_section("Turning points", map(_turn, story.turning_points)), *itertools.chain(*map(_chapter, story.chapters))]
     else:
-        made = f"{many(len(sessions), 'session')}{span}."
+        made = f"{span}."
         recent = [session for session in reversed(sessions) if session.notes and session.notes["open_items"]][:_RECENT]
         body = _section("Left open in the latest sessions, perhaps finished since",
                         (_point(Passage(item, [session])) for session in recent for item in session.notes["open_items"]))
@@ -471,7 +466,8 @@ def _chapter(chapter: Chapter) -> list[str]:
 
 
 def _turn(passage: Passage) -> str:
-    return " ".join(filter(None, (f"- **{prose(passage.text)}**", prose(passage.why), _links(passage))))
+    why = f" {prose(sentence(passage.why))}" if passage.why else ""
+    return f"- **{prose(sentence(passage.text))}**{why} {_links(passage)}"
 
 
 def _point(passage: Passage) -> str:

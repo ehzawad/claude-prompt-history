@@ -299,9 +299,11 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
             run.outcome = _STATES.get(state, over if flow.status != "running" else "running")
         if run.outcome == "running":
             run.outcome = "killed" if name in calls.stopped else files.idle(max(mine)) if mine else "unknown"
-        if not run.report:
-            run.report, run.reported = _last_words([node for node in nodes if node["t"] == "step"
-                                                    and begin - 1 <= (seconds(node["at"]) or 0) < (later or 1e12)])
+        words, found = _last_words([node for node in nodes if node["t"] == "step"
+                                    and begin - 1 <= (seconds(node["at"]) or 0) < (later or 1e12)])
+        # To the parent Claude Code then only says that the report was handed back.
+        if not run.report or found == "handback" and run.outcome == "completed":
+            run.report, run.reported = words, found
     flow = flows.get(agent.workflow)
     is_from_before = all(_is_copy(call.step) for _, call in launches) if launches else bool(flow and flow.copied)
     agent.copied = is_from_before and not times and len(copies) == len(woken) \
@@ -339,7 +341,8 @@ def _finish(run: Run, launch: Call | None, told: _Told | None, returned: object)
     if launch and launch.answered and launch.block["result"]["error"]:
         run.outcome, run.report, run.reported = "failed", launch.block["result"]["body"], "result"
     elif launch and launch.details.get("status") == "completed":
-        run.outcome, run.report, run.reported = "completed", body(launch.details.get("content")), "result"
+        report = dig(launch.details, "handbackReport", "text") or launch.details.get("content")
+        run.outcome, run.report, run.reported = "completed", body(report), "result"
     elif told:
         run.outcome, run.report, run.notice = told.status, told.report, told.node
         run.reported, run.ended = "notification" if told.report else None, run.ended or told.node["at"]
@@ -353,7 +356,7 @@ def _last_words(steps: list[dict]) -> tuple[list[dict], str | None]:
     steps = sorted(steps, key=lambda step: step["branch"] != "old")
     for step in reversed(steps):
         for block in reversed(step["blocks"]):
-            if block["t"] == "call" and block["tool"] == "SubagentHandback":
+            if block["t"] == "call" and block["tool"] == "SubagentHandback" and not dig(block, "result", "error"):
                 return body(dig(block["input"], "message")), "handback"
     for step in reversed(steps):
         for block in reversed(step["blocks"]):

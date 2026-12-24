@@ -4,6 +4,7 @@ import os
 import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,11 @@ def small_disk(tmp_path):
                    check=True)
     subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", place, image], check=True)
     yield place
-    subprocess.run(["hdiutil", "detach", "-quiet", "-force", place], check=True)
+    for _ in range(20):  # macOS may still be busy with it
+        if subprocess.run(["hdiutil", "detach", "-quiet", "-force", place]).returncode == 0:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"cannot let go of {place}")
 
 
 @pytest.fixture

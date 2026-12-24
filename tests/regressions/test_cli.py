@@ -532,7 +532,7 @@ def test_no_command_is_suggested_for_a_session_in_which_nothing_was_done(shell):
     recorded(shell, "/work/web", "/work/api")
     page = shell.chronicle / "sessions/-work-shop" / session.id / "summary.md"
     for text in (said(shell("show", session.id)), " ".join(page.read_text().split())):
-        assert "There is no summary yet. Nothing was asked or done in this session." in text and "chronicle process" not in text
+        assert "Nothing was asked or done in this session, so it needs no summary." in text and "chronicle process" not in text
 
 
 @pytest.mark.parametrize("look", ["story", "show"])
@@ -1211,3 +1211,11 @@ def test_running_the_tests_touches_nothing_of_the_person_who_runs_them(tmp_path)
                           cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout[-3000:]
     assert notes.tree(tmp_path) == before and not (tmp_path / "opened").exists()
+
+
+@pytest.mark.parametrize("entry", ["/", "//"])
+def test_the_folder_that_holds_everything_leaves_out_every_project(shell, entry):
+    shell("config", "summaries", "on")
+    recorded(shell, "/work/garden", "/work/shop")
+    assert "Left out by skip_projects: 2 of 2 projects (shop, garden)." in said(shell("config", "skip_projects", entry))
+    assert "Skipped 2 sessions that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls

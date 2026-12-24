@@ -54,6 +54,7 @@ class Result:
     hint: str = ""                   # what the user can do
     resets_at: float | None = None   # when the usage limit ends, if Claude said so
     limit_reached: bool = False      # also true for a call paid for with extra usage
+    in_plan: bool = False            # Claude said that no extra usage paid for it
     bad_answer: bool = False         # Claude answered, but not as the schema demands
     called: bool = True              # False when claude did not start
     spent: bool = True               # False when nobody can have read the question: no login, no network
@@ -309,6 +310,7 @@ class _Events:
         self._rest = b""
         self.result: dict | None = None
         self.limit: dict = {}      # what was said last of a usage limit that is reached
+        self.in_plan = False       # whether it was said that no extra usage pays
         self.error = ""            # Claude Code's own category for a failed request
         self.started = False       # False after a bad option or schema: nothing was sent
         self.api_key = ""          # where an API key came from, if one is used
@@ -332,6 +334,8 @@ class _Events:
                 self.result = event
             case {"type": "rate_limit_event", "rate_limit_info": ({"status": "rejected"} | {"isUsingOverage": True}) as info}:
                 self.limit = info
+            case {"type": "rate_limit_event", "rate_limit_info": {"isUsingOverage": False}}:
+                self.in_plan = True
             case {"type": "assistant", "error": str(error)}:
                 self.error = error
             case {"type": "system", "subtype": "init"}:
@@ -365,6 +369,8 @@ _BY_CATEGORY = {
     "billing_error": Outcome.CONFIG, "model_not_found": Outcome.CONFIG, "cloud_credential_error": Outcome.CONFIG,
     "max_output_tokens": Outcome.TOO_LONG, "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
 }
+# Of the reasons that Claude Code names when it does not start, those that a lost network or a trouble of the server can have.
+_STARTS_LATER = {"org_config_required_unavailable", "remote_settings_required_unavailable", "org_verify_failed"}
 _BY_STATUS = {401: Outcome.AUTH, 402: Outcome.CONFIG, 404: Outcome.CONFIG, 413: Outcome.TOO_LONG}
 
 SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
@@ -396,7 +402,8 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
         return _failure(events, f"unusable answer: {problem or 'it is empty'}", bad_answer=True)
-    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(events))
+    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit),
+                  in_plan=events.in_plan and not events.limit, **_usage(events))
 
 
 def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
@@ -440,7 +447,9 @@ def _why(events: _Events, reason: str) -> Outcome | None:
         return Outcome.CONFIG if _CONFIG.search(reason) else Outcome.TRANSIENT
     if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
         return Outcome.TOO_LONG
-    if result.get("startup_failure_reason") or _CONFIG.search(reason):
+    if startup := result.get("startup_failure_reason"):
+        return Outcome.AUTH if _AUTH.search(reason) else Outcome.TRANSIENT if startup in _STARTS_LATER else Outcome.CONFIG
+    if _CONFIG.search(reason):
         return Outcome.CONFIG
     if known := _BY_CATEGORY.get(events.error):
         return known
