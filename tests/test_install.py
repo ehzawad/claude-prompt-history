@@ -178,6 +178,20 @@ def test_home_that_is_not_absolute(computers, given, place):
     assert (pc.chronicle / "runtime/current/chronicle").exists()
 
 
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_the_folder_that_the_installer_ran_in_is_not_needed_later(computers, platform):
+    """Such as an unpacked download, when the data goes beside it."""
+    pc = computers(platform)
+    pc.release("1.0.0")
+    pc.chronicle = pc.root / "data"
+    ok(pc.run("/bin/bash", "-c", f"mkdir unpacked && cd unpacked && CHRONICLE_HOME=../data CLAUDE_CONFIG_DIR=../claude bash '{REPO}/install.sh'"))
+    env = pc.daemon_env()
+    assert (env["CHRONICLE_HOME"], env["CLAUDE_CONFIG_DIR"]) == (str(pc.chronicle), str(pc.root / "claude"))
+    (pc.root / "unpacked").rmdir()
+    ok(pc.run(pc.command, "service", "on"))
+    assert pc.service_pid() == pc.holder() is not None and alive(pc.holder())
+
+
 def test_second_home_does_not_take_over(computers):
     pc = computers()
     pc.release("1.0.0")
@@ -572,6 +586,23 @@ def test_daemon_that_does_not_start_is_rolled_back(computers, platform, state):
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("daemon, flag", [("crash", ""), ("ok", "reject")])
+def test_a_first_install_that_is_undone_leaves_nothing(computers, platform, daemon, flag):
+    pc = computers(platform)
+    pc.release("1.0.0", daemon=daemon)
+    pc.set_flag(flag or "nothing")
+    before = sorted(pc.home.rglob("*"))
+    assert "The installation was undone; everything is as it was before." in failed(pc.install())
+    assert sorted(pc.home.rglob("*")) == before
+    mine = pc.chronicle / "notes.txt"
+    mine.parent.mkdir()
+    mine.touch()
+    before = sorted(pc.home.rglob("*"))
+    failed(pc.install())
+    assert sorted(pc.home.rglob("*")) == before, "in a folder that was in use"
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
 def test_a_service_file_that_cannot_be_replaced_leaves_the_old_daemon_running(computers, platform):
     pc = computers(platform)
     start_with(pc, "new")
@@ -619,6 +650,26 @@ def test_interrupted_install_is_undone(computers, number, state):
         assert alive(pc.service_pid())
 
 
+@pytest.mark.parametrize("word, loads", [("finish-install", "chronicle.paths"), ("finish-install", "chronicle.install"), ("finish-install", "chronicle.db"),
+                                         ("list", "chronicle.paths"), ("list", "chronicle.__main__"), ("list", "chronicle.db")])
+def test_ctrl_c_while_the_program_still_loads(tmp_path, word, loads):
+    start = f"""
+import os, signal, sys
+class Terminal:
+    def find_spec(name, *_):
+        if name == {loads!r}:
+            os.kill(os.getpid(), signal.SIGINT)
+sys.meta_path.insert(0, Terminal)
+from chronicle import loading
+loading.begin()
+from chronicle._entrypoint import main
+sys.exit(main())"""
+    done = subprocess.run([sys.executable, "-c", start, word], cwd=REPO, env={"HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"},
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (130, "")
+    assert done.stderr == ("Interrupted.\nNothing was changed.\n" if word == "finish-install" else "")
+
+
 @pytest.mark.parametrize("platform", PLATFORMS)
 @pytest.mark.parametrize("state", ["nothing", "old", "new"])
 def test_killed_install_can_be_repeated(computers, platform, state):
@@ -652,7 +703,22 @@ def test_two_installs_at_once(computers):
     ok(pc.install())
 
 
-# --- No service manager ---
+# --- Another folder for units, and no service manager ---
+
+def test_a_systemd_that_looks_for_units_elsewhere(computers):
+    """XDG_CONFIG_HOME is set for the user's systemd, and not in the terminal."""
+    pc = computers("linux")
+    pc.release("1.0.0")
+    pc.set_flag("other-config")
+    for _ in range(2):
+        assert "service  on" in ok(pc.install()) and pc.service_pid() == pc.holder() is not None
+    ok(pc.run(pc.command, "service", "off"))
+    assert pc.service_pid() is None and not list(pc.home.rglob("*chronicle-daemon*"))
+    ok(pc.run(pc.command, "service", "on"))
+    assert pc.service_pid() == pc.holder() is not None
+    ok(pc.run(pc.command, "uninstall"))
+    assert pc.service_pid() is None and not list(pc.home.rglob("*chronicle-daemon*"))
+
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_without_a_service_manager(computers, platform):

@@ -425,9 +425,9 @@ def test_a_full_disk_is_named(monkeypatch):
     assert "the disk is full" in db.explain(error)
 
 
-@pytest.mark.parametrize("name", ["100% of it", "a?b#c", "Jürgen", "two words"])
-def test_a_home_with_signs_that_mean_something_in_an_address(name, tmp_path, monkeypatch):
-    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / name))
+@pytest.mark.parametrize("home", ["{}/100% of it", "{}/a?b#c", "{}/Jürgen", "{}/two words", "/{}/two slashes in front"])
+def test_a_home_with_signs_that_mean_something_in_an_address(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("CHRONICLE_HOME", home.format(tmp_path))
     with db.connect():
         pass
     with contextlib.closing(sqlite3.connect(paths.database_uri("mode=ro"), uri=True)) as conn:

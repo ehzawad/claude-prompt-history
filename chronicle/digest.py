@@ -567,9 +567,9 @@ def _about(session: Session, facts: dict) -> str:
     files = facts["files"]
     if files:
         most = sorted(files, key=lambda file: (-file["added"] - file["removed"], file["path"]))[:40]
-        named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({', '.join(filter(None, (file['state'], changed_lines([file]))))})"
-                          for file in most)
-        lines.append(f"Files changed with Claude's tools, {len(files)} in all, most changed first: {named}")
+        named = [f"{_line(short_path(file['path'], facts['directories']), 200)} "
+                 f"({', '.join(filter(None, (file['state'], changed_lines([file]))))})" for file in most]
+        lines.append(f"Files changed with Claude's tools, {len(files)} in all, most changed first: {'; '.join(named)}")
     for commit in facts["commits"][:40]:
         lines.append(f"Commit {_line(commit['hash'], 64)}: {_line(commit['subject'], 200) or 'subject not reported'}")
     if facts["pushes"]:

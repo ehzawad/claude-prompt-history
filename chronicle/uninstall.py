@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import contextlib
 import os
+import signal
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .wording import many
 
 _SHOWN = 10  # problems
 _BUSY = "Another `chronicle` command is running. Uninstall again when it is done."
+_INTERRUPTED = 130
 
 
 @dataclass
@@ -24,7 +26,7 @@ class Plan:
     """What an uninstall would remove."""
     service: Path | None = None
     hooks: int = 0
-    links: dict[Path, str] = field(default_factory=dict)  # and where they lead
+    links: list[Path] = field(default_factory=list)
     runtime: list[Path] = field(default_factory=list)
     data: list[Path] = field(default_factory=list)
     old_data: list[Path] = field(default_factory=list)
@@ -47,7 +49,7 @@ def plan() -> Plan:
     found.hooks = install_hooks.count()
     for link in (links.command(), links.hook()):
         if links.is_ours(link):
-            found.links[link] = links.target(link)
+            found.links.append(link)
         elif os.path.lexists(link):
             found.notes.append(f"{link} is not this Chronicle's; it stays.")
     found.runtime = belongings.found(belongings.PROGRAM)
@@ -73,6 +75,8 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
         left = sorted(item.name for item in home.iterdir())
         print(f"Still in {home}:" if left else f"{home} is empty now" + (f". It is a link to {home.resolve()}." if home.is_symlink() else "."),
               *left, sep="\n  ")
+    if code == _INTERRUPTED:
+        print("Interrupted. The same command deletes the rest.", file=sys.stderr)
     return code
 
 
@@ -97,7 +101,8 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
                 if ask("Delete this for ever?"):
                     unwanted.append((layout, items))
     home, layouts = paths.home(), [*(layout for layout, _ in unwanted), belongings.PROGRAM]
-    if obstacles := [why for layout in layouts for why in belongings.obstacles(home, layout)]:
+    if obstacles := [*(why for layout in layouts for why in belongings.obstacles(home, layout)),
+                     *(why for link in found.links for why in belongings.in_the_way(link))]:
         return _stopped(_some(obstacles)), False
 
     before = service.remember()
@@ -106,18 +111,23 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
         try:
             service.stop()
             if paths.lock_file().exists() and not held.enter_context(locks.work_lock(wait=False)):
-                return _put_back(before, found.links, _BUSY), False
+                return _put_back(before, _BUSY), False
             if found.service:
                 service.turn_off()
-            for link in found.links:
-                link.unlink(missing_ok=True)
             install_hooks.remove()
         except (install_hooks.HooksError, service.ServiceError, OSError) as error:
-            return _put_back(before, found.links, error), False
+            return _put_back(before, error), False
         except KeyboardInterrupt:
-            _put_back(before, found.links, "Interrupted.")
+            _put_back(before, "Interrupted.")
             raise
-        problems = [problem for layout in layouts if home.is_dir() for problem in belongings.delete(home, layout)]
+        problems, interrupted = [], True
+        with contextlib.suppress(KeyboardInterrupt):
+            for layout, _ in unwanted:
+                problems += belongings.delete(home, layout)
+            interrupted = False
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # what is left to do and to say takes an instant
+        if not interrupted:  # The command goes last, because it is what finishes an uninstall that was cut short.
+            problems += _delete_program(home, found.links)
 
     for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
         gone = [item for item in items if not os.path.lexists(item)]
@@ -125,7 +135,17 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
             print(f"{word}:", *gone, sep="\n  ")
     if problems:
         print(f"ERROR: {_some(problems)}", file=sys.stderr)
-    return (1 if problems else 0), True
+    return (_INTERRUPTED if interrupted else 1 if problems else 0), True
+
+
+def _delete_program(home: Path, commands: Iterable[Path]) -> list[str]:
+    problems = belongings.delete(home, belongings.PROGRAM) if home.is_dir() else []
+    for link in commands:
+        try:
+            link.unlink(missing_ok=True)
+        except OSError as error:
+            problems.append(f"cannot remove {link}: {error}")
+    return problems
 
 
 def _some(problems: list[str]) -> str:
@@ -133,11 +153,8 @@ def _some(problems: list[str]) -> str:
     return "\n".join(problems[:_SHOWN] + more)
 
 
-def _put_back(before: service.Before, commands: dict[Path, str], why: object) -> int:
+def _put_back(before: service.Before, why: object) -> int:
     try:
-        for link, target in commands.items():
-            if not os.path.lexists(link):
-                link.symlink_to(target)
         service.put_back(before)
     except (service.ServiceError, OSError) as error:
         why = f"{why}\nThe background service does not run any more: {error}\n`chronicle service on` starts it."

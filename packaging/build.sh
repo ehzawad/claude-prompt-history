@@ -19,10 +19,12 @@ esac
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+echo "from chronicle import loading; loading.begin()" >"$work/first.py"  # before anything of PyInstaller's own
 # Folders and terminals are UTF-8 also where LANG says otherwise, such as LANG=en_US on some Linux systems.
 "$python" -m PyInstaller --name chronicle --onedir --noupx --noconfirm --log-level WARN \
     --paths "$repo" --collect-submodules chronicle --add-data "$repo/chronicle/assets:chronicle/assets" \
-    --python-option "X utf8=1" --distpath "$work" --workpath "$work/build" --specpath "$work" chronicle/_entrypoint.py
+    --runtime-hook "$work/first.py" --python-option "X utf8=1" \
+    --distpath "$work" --workpath "$work/build" --specpath "$work" chronicle/_entrypoint.py
 mv "$work/chronicle" "$work/$name"
 
 diff -r "$repo/chronicle/assets" "$work/$name/_internal/chronicle/assets"

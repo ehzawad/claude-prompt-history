@@ -14,6 +14,8 @@ from . import noted, projects, pushed, sources
 from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
 from .record import is_cut
+from .speaker import as_typed
+from .wording import short
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PROMPTS = ("typed", "midturn", "command", "sdk")
@@ -40,7 +42,7 @@ def compute(session: Session) -> dict:
     agents, workflows = ([one for one in ones if not one.copied] for ones in (session.agents, session.workflows))
     shell = _in_shell(session, calls)
     return {
-        "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
+        "session": session.id, "project": session.project, "title": state.title, "name": _name(session), "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
         "unread": session.unread,
         "captured": session.captured_at, "directories": state.directories, "been_in": _been_in(session),
@@ -63,10 +65,17 @@ def compute(session: Session) -> dict:
     }
 
 
-def naming_prompt(session: Session) -> dict | None:
-    """The prompt by which a session without a title is known: the first that is still part of it, or else the first."""
+def _name(session: Session) -> str:
+    """The title, or how the first prompt begins that is still part of the session, or else the first."""
     prompts = [node for node in session.threads[0].nodes if node["t"] == "turn" and node["origin"] in PROMPTS]
-    return min(prompts, key=lambda node: ("live", "rewound", "old", "inherited").index(node["branch"]), default=None)
+    first = min(prompts, key=lambda node: ("live", "rewound", "old", "inherited").index(node["branch"]), default=None)
+    return session.state.title or (short(typed(first), 90) if first else "")
+
+
+def typed(turn: dict) -> str:
+    """A prompt as the user typed it: commands are recorded in tags."""
+    text = "\n".join(string(part.get("text")) for part in turn["body"])
+    return turn["origin"] == "command" and as_typed(text) or text
 
 
 # --- Tokens ---
