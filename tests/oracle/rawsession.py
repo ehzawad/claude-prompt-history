@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from quiet import rule_of
 from worked import Worked
@@ -44,6 +45,12 @@ INSIDE = ("repl_", "toolu_cc_")  # how the ids of calls begin that a program in 
 COMMAND_TAGS = ("<command-name>", "<command-message>", "<bash-input>")
 INTERRUPTIONS = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")  # all that older versions say
 COMMAND_OUTPUT_TAGS = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
+
+
+class Kept(NamedTuple):
+    number: int
+    row: object
+    digest: str  # of the line as it was, without the masks
 
 
 @dataclass(slots=True)
@@ -98,8 +105,8 @@ class Source:
     outputs: set = field(default_factory=set)
     secrets: list = field(default_factory=list)
     worked: Worked = field(default_factory=Worked)
-    # Rows by number, when only the record has them: the whole file has gone, or these are `old` rows of it.
-    held: list[tuple[int, object]] | None = None
+    # Rows that only the record has: the whole file has gone, or these are `old` rows of it.
+    held: list[Kept] | None = None
     old: bool = False
     size: int | None = None
     sha256: str = ""
@@ -107,8 +114,8 @@ class Source:
     def lines(self):
         """(number of the row, where it is, the line)"""
         if self.held is not None:
-            for at, (number, row) in enumerate(self.held):
-                yield number - 1, at, as_line(row)
+            for at, kept in enumerate(self.held):
+                yield kept.number - 1, at, as_line(kept.row)
             return
         at = 0
         with open(self.path, "rb") as handle:
@@ -126,10 +133,14 @@ class Source:
 
     def whole(self) -> bytes:
         """A file that has no rows, up to the size that was captured, or as the record kept it."""
-        return self.path.read_bytes()[: self.limit] if self.held is None else as_line(self.held[0][1])
+        return self.path.read_bytes()[: self.limit] if self.held is None else as_line(self.held[0].row)
 
     def read(self, row: Row):
-        return parse(self.raw(row)) if self.held is None else self.held[row.at][1]
+        return parse(self.raw(row)) if self.held is None else self.held[row.at].row
+
+
+def line_digest(line: bytes) -> str:
+    return hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()[:32]
 
 
 def as_line(row) -> bytes:
@@ -372,7 +383,8 @@ class Prompts:
 
     def __init__(self, source: Source, elsewhere: list[Source]):
         self.source, self.elsewhere = source, elsewhere
-        self.known: dict[str, tuple[bytes, object]] = {}
+        # Each message by its digest: how it was sent, and all places where it stands.
+        self.known: dict[str, tuple[bytes, list]] = {}
         self.shapes: dict[str, dict] = {}
         self.lists: dict[str, list[str]] = {}
         self.pending: list[tuple[int, list]] = []
@@ -380,7 +392,12 @@ class Prompts:
 
     def learn(self, role: str, content, where) -> None:
         data = sent_form({"role": role, "content": content})
-        self.known.setdefault(hashlib.sha256(data).hexdigest(), (data, where))
+        self.put(hashlib.sha256(data).hexdigest(), data, where)
+
+    def put(self, key: str, data: bytes, where) -> None:
+        places = self.known.setdefault(key, (data, []))[1]
+        if where not in places[-1:]:
+            places.append(where)
 
     def feed(self, n: int, row: dict) -> None:
         kind, message = row.get("type"), row.get("message")
@@ -388,7 +405,7 @@ class Prompts:
             data = sent_form(message)
             if hashlib.sha256(data).hexdigest() != row.get("hash"):
                 data = sent_form({**message, "content": as_blocks(message.get("content"))})
-            self.known[row.get("hash")] = (data, ("blob", self.source.name, n))
+            self.known[row.get("hash")] = (data, [("blob", self.source.name, n)])
         elif kind == "api-request-shape":
             self.shapes[row["shapeHash"]] = row["shape"]
             self.source.shapes.setdefault(row["shapeHash"], n)
@@ -418,8 +435,18 @@ class Prompts:
                 if b'"api-request-blob"' in line:
                     row = parse(line)
                     if isinstance(row, dict) and row.get("type") == "api-request-blob":
-                        self.known.setdefault(row["hash"], (sent_form(row["message"]), ("blob", source.name, n)))
+                        self.put(row["hash"], sent_form(row["message"]), ("blob", source.name, n))
         return key in self.known
+
+    def places_of(self, n: int, keys: list[str]) -> list:
+        """Where the messages of the request in row `n` stand. Of equal ones each is the last that stands before the next message."""
+        found, end = [], n
+        for key in reversed(keys):
+            places = self.known[key][1] if key in self.known else [None]
+            found.append(next((place for place in reversed(places) if place and place[0] == "rows"
+                               and place[1][0] < end), places[-1]))
+            end = found[-1][1][0] if found[-1] and found[-1][0] == "rows" else end
+        return found[::-1]
 
     def request(self, n: int, row: dict) -> None:
         if len(self.pending) > 1:
@@ -439,7 +466,7 @@ class Prompts:
                 proven = body_digest(body, messages, row.get("cacheControl") or []) == row.get("requestDigest")
         self.source.requests[row["id"]] = Request(
             row["id"], n, row.get("shapeHash"),
-            [self.known[key][1] if key in self.known else None for key in tail],
+            self.places_of(n, tail),
             None if lost_base else len(base) - min(keep, len(base)), reset, proven, first=not self.source.requests)
 
 
@@ -486,7 +513,7 @@ def load(source: Source, elsewhere: list[Source] = ()) -> Source:
         size += len(line)
         row = parse(line)
         note = Row(n, at, str(row.get("type")) if isinstance(row, dict) else "unparsed")
-        note.digest = hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()[:32]
+        note.digest = line_digest(line) if source.held is None else source.held[at].digest
         classify(row, note, source)
         if isinstance(row, dict):
             collect(row, source, position)
@@ -633,11 +660,12 @@ def files_of(transcripts: list[Path], extra_files: list[Path]) -> list[Source]:
 class Session:
     """All sources of one session, with the links between them that the files prove.
 
-    `kept` are the rows of files that only the record still has, and `proofs` what it says of the requests in them.
+    `kept` are the rows of files that only the record still has, and `proofs` what it says of the requests in them, by
+    the digest of the request's row.
     """
 
     def __init__(self, files: list[Source], limits: dict[str, int] | None = None, jobs: int = 1,
-                 kept: dict[str, list] | None = None, proofs: dict[str, dict] | None = None):
+                 kept: dict[str, list[Kept]] | None = None, proofs: dict[str, dict] | None = None):
         self.proofs = proofs or {}
         for name, rows in (kept or {}).items():
             files = [*files, known_by_name(name, Path(name))]
@@ -714,22 +742,29 @@ class Session:
     def trust(self, source: Source) -> None:
         """A hash cannot be made again from rows with masks in them, so there the record says what it proved."""
         for request in source.requests.values() if source.held is not None else ():
-            proof = self.proofs.get(request.id, {})
+            proof = self.proofs.get(source.rows[request.n].digest, {})
             request.proven = proof.get("result") == "verified"
-            request.tail = [origin or self.origin_of(source, rows)
-                            for origin, rows in itertools.zip_longest(request.tail, proof.get("sent", []))]
+            request.tail = [origin or self.origin_of(source, digests)
+                            for origin, digests in itertools.zip_longest(request.tail, proof.get("sent", []))]
+
+    def sent_rows(self, source: Source, request: Request) -> list[list[str]]:
+        """The digests of the rows of each message that a request added."""
+        return [[] if origin is None else
+                [self.sources[origin[1]].rows[origin[2]].digest] if origin[0] == "blob" else
+                [source.rows[place].digest for place in origin[1]] for origin in request.tail]
 
     @staticmethod
-    def origin_of(source: Source, numbers: list[int] | None) -> tuple | None:
-        places = [p for p, row in enumerate(source.rows) if row.n + 1 in (numbers or ())]
+    def origin_of(source: Source, digests: list[str] | None) -> tuple | None:
+        """The rows of a message that was sent, by the digests of their lines."""
+        places = [p for p, row in enumerate(source.rows) if row.digest in (digests or ())]
         if places and source.rows[places[0]].want == "blob":
             return ("blob", source.name, places[0])
         return ("rows", tuple(places)) if places else None
 
-    def add_old(self, name: str, rows: list[tuple[int, object]]) -> None:
+    def add_old(self, name: str, rows: list[Kept]) -> None:
         """Rows only the record still has, kept apart from the current rows of the same file."""
         source = known_by_name(name, Path(name))
-        source.name, source.held, source.old = f"{name}#old", sorted(rows, key=lambda item: item[0]), True
+        source.name, source.held, source.old = f"{name}#old", sorted(rows, key=lambda kept: kept.number), True
         if source.kind != "side":
             self.trust(load(source))
         for note in source.rows:

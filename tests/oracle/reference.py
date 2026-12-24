@@ -456,8 +456,12 @@ class Builder(Stated):
                     put({"k": "event", "s": number, "n": row.n + 1, "h": row.digest, "row": held(source.read(row)), **gone})
                 if source.kind == "side":
                     put({"k": "event", "s": number, "n": 1, "h": self.sha(data)[:32], "row": held(self.one_row(source))})
-                for n, row in self.old.get(source.name, []):
-                    put({"k": "event", "s": number, "n": n, "h": "0" * 32, "row": held(row), "old": True})
+                for kept in self.old.get(source.name, []):
+                    put({"k": "event", "s": number, "n": kept.number, "h": kept.digest, "row": held(kept.row), "old": True})
+                for request in source.requests.values():
+                    put({"k": "proof", "s": number, "h": source.rows[request.n].digest, "request": request.id,
+                         "result": "verified" if request.proven else "unresolved", "why": "",
+                         "sent": self.session.sent_rows(source, request)})
             put({"k": "end", "events": self.put["event"], "values": self.put["value"], "redactions": {"key": 3}})
 
     @staticmethod

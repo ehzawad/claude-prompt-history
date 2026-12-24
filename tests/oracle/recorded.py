@@ -9,6 +9,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from rawsession import Kept
 from unmasked import forms_in
 
 # Fields the record leaves out, each with the reason it gives.
@@ -48,9 +49,10 @@ class Record:
         self.header: dict = {}
         self.sources: dict[int, dict] = {}
         self.digests: dict[int, list[str]] = {}
-        # Rows that are no longer in their file, and the rows of files that are not there, by number.
-        self.old: dict[int, list[tuple[int, object]]] = defaultdict(list)
-        self.kept: dict[int, list[tuple[int, object]]] = defaultdict(list)
+        # Rows that are no longer in their file, and the rows of files that are not there.
+        self.old: dict[int, list[Kept]] = defaultdict(list)
+        self.kept: dict[int, list[Kept]] = defaultdict(list)
+        # What was proved of each request, by the digest of its row.
         self.proofs: dict[str, dict] = {}
         # What stands apart from its rows: texts, those of them with a mask or a broken character, and files.
         self.texts: set[str] = set()
@@ -67,23 +69,23 @@ class Record:
             elif kind == "source":
                 self.sources[item["i"]] = item
             elif kind == "event" and item.get("old") and not item.get("gone"):
-                self.old[item["s"]].append((item["n"], item.get("row")))
+                self.old[item["s"]].append(Kept(item["n"], item.get("row"), item.get("h")))
             elif kind == "event" and self.sources[item["s"]]["path"] not in present:
-                self.kept[item["s"]].append((item["n"], item.get("row")))
+                self.kept[item["s"]].append(Kept(item["n"], item.get("row"), item.get("h")))
             elif kind == "event":
                 self.digests.setdefault(item["s"], []).append(item.get("h"))
             elif kind == "value":
                 self.keep(item)
             elif kind == "proof":
-                self.proofs[item["request"]] = item
+                self.proofs[item.get("h")] = item
             elif kind == "end":
                 self.end = item
             self.counted[kind] += 1
         values = self.values(wanted_by([row for held in (self.old, self.kept) for rows in held.values()
-                                        for _, row in rows]))
+                                        for _, row, _ in rows]))
         for held in (self.old, self.kept):
             for source, rows in held.items():
-                held[source] = [(n, whole(row, values)) for n, row in rows]
+                held[source] = [kept._replace(row=whole(kept.row, values)) for kept in rows]
 
     def lines(self, look=None):
         """Every line as an object. `look` gets it as it stands there."""

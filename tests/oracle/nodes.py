@@ -453,7 +453,7 @@ class Nodes(Beside):
                 self.hide(spans, where)
         elif not any(s is side for s, _ in self.referenced(name) or []):
             self.fault("saved-output", where, why="points to something else")
-        elif saved.get("bytes") not in (len(data), len(clean("".join(self.bodies.get(name, []))).encode())):
+        elif saved.get("bytes") not in (len(data) if side.held is None else side.limit, len(clean("".join(self.bodies.get(name, []))).encode())):
             self.fault("saved-output", where, why="wrong size")
         else:
             self.expected_side.setdefault(side.name, where)
