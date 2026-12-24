@@ -166,6 +166,14 @@ def standing(node: dict) -> int:
     return {"old": 1, "inherited": 2}.get(node["branch"], 0)
 
 
+def _that_count(nodes: list[dict]) -> list[dict]:
+    """The nodes without those of whose row a version that counts more is there too."""
+    best: dict[str, int] = {}
+    for node in nodes:
+        best[node["id"]] = min(standing(node), best.get(node["id"], standing(node)))
+    return [node for node in nodes if standing(node) == best[node["id"]]]
+
+
 def _is_copy(node: dict) -> bool:
     return node["branch"] == "inherited"
 
@@ -183,7 +191,7 @@ def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[
     found: dict[str, list[_Told]] = defaultdict(list)
     turns = [node for transcripts in threads.values() for one in transcripts for node in one.nodes
              if node.get("origin") == "notification"]
-    for node in sorted(turns, key=_is_copy):
+    for node in sorted(_that_count(turns), key=_is_copy):
         for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
             tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
             told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and result[1]), node)
@@ -260,13 +268,12 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         flow = flows[agent.workflow]
         agent.parent, agent.call = flow.parent, next(iter(flow.calls), None)
 
-    nodes = [node for one in own for node in one.nodes if node["branch"] != "inherited"]
-    now = {node["id"] for node in nodes if node["branch"] != "old"}
-    nodes = [node for node in nodes if node["branch"] != "old" or node["id"] not in now]
+    copied = {node["id"] for one in own for node in one.nodes if _is_copy(node)}
+    nodes = _that_count([node for one in own for node in one.nodes if node["id"] not in copied])
     agent.task = body(dig(launch.block["input"], "prompt")) if launch else _task(nodes)
     ran = dict.fromkeys(node["model"] for node in nodes if node["t"] == "step" and node["blocks"] and node["model"])
     agent.model = ", ".join(ran) or string(launch and launch.details.get("resolvedModel")) or agent.model
-    times = sorted(at for one in own for at in one.times)
+    times = sorted({at for one in own for at in one.times})
     if agent.workflow and not launch:
         # The first row may repeat the user's own prompt, with the time of that.
         first = seconds(progress.get("startedAt")) or next(iter(times[1:2] or times), None)
@@ -274,7 +281,7 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         first = next(iter(times), launch.at if launch else None)
     woken = sorted(_each_once(calls.woken.get(name, [])), key=lambda call: call.at or 0)
     copies = [None for call in woken if _is_copy(call.step)]
-    wakes = [*copies, *(at for one in own for at in one.wakes)]
+    wakes = [*copies, *(at for one in own for at in one.wakes.values())]
     agent.runs = [Run(launch.block if launch else None, iso(first))]
     agent.runs += [Run(call.block if call else None, iso(at or (call.at if call else None)))
                    for call, at in zip_longest(woken, wakes)]

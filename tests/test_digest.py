@@ -560,6 +560,30 @@ def test_what_a_foreground_agent_returned_is_told_as_it_is_now(home, build):
     assert told == before.replace("twelve old", "thirty new") and "AGENT ENDED, completed: Count. It reported:\n| There are thirty new pots." in told
 
 
+@pytest.mark.parametrize("requests", [False, True])
+def test_a_session_whose_files_were_all_rewritten_is_told_like_a_new_one(home, tmp_path, requests):
+    session = sessions.everything(home, requests=requests)
+    main = session.main
+    main.prompt("Look for new pots")
+    main.reply({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "pots"}},
+               {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [text("Red pots")]}, "Found red pots.")
+    made, = main.reply(call("Agent", description="Buy pots", prompt="Buy pots"))
+    buyer = session.agent(made)
+    main.notification(buyer.agent_id, result="Bought pots.", tool_use_id=made.id)
+    again = session.resume(buyer, "Buy more pots")
+    main.notification(buyer.agent_id, result="Bought more pots.", tool_use_id=again.id)
+    lost, = main.reply("Now the pots go out.", call("Agent", description="Paint pots", prompt="Paint pots"))
+    session.agent(lost, fork=True)  # its transcript begins with a copy of this one, and it wrote nothing yet
+    derive(home, tmp_path / "out")
+    for path in home.projects.rglob("*.jsonl"):
+        path.write_bytes(path.read_bytes().replace(b"pots", b"jars").replace(b"}\n", b',"rewritten":true}\n'))
+    kept, new = derive(home, tmp_path / "out"), derive(home, tmp_path / "new")
+    told, wanted = (digest.build(one, facts.compute(one)) for one in (kept, new))
+    assert [one for one in entries(told) if "(no longer in the transcript)" not in one] == entries(wanted)
+    assert "web_search: jars → Red jars" in wanted.text and "red pots" not in told.text
+    assert [[run.started for run in agent.runs] for agent in kept.agents] == [[run.started for run in agent.runs] for agent in new.agents]
+
+
 def test_a_message_that_was_rewritten_later_is_told_once(home, build):
     main = home.session().main
     main.prompt("Plant beans")

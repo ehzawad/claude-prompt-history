@@ -234,7 +234,7 @@ def _join_strays(transcripts: dict[str, list[Transcript]]) -> None:
 
 def _undelivered(record: Record, events: dict[int, list[Event]]) -> set[tuple[int, int]]:
     """Queue rows whose text never became a turn. Their number is known, not which of equal texts they are."""
-    waiting: dict[str, dict[str, list[tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+    waiting: dict[str, dict[str, dict[str, tuple[bool, int, int]]]] = defaultdict(lambda: defaultdict(dict))
     delivered: Counter = Counter()
     said: list[str] = []
     seen: set[tuple[str, str]] = set()
@@ -251,13 +251,17 @@ def _undelivered(record: Record, events: dict[int, list[Event]]) -> set[tuple[in
             else:
                 continue
             text = plain(content).strip()
+            if not text or any(block.get("type") == "tool_result" for block in blocks(content)):
+                continue
+            if kind == "queue-operation":
+                places = waiting[text][string(row.get("operation"))]
+                place, at = (event.old, source, position), string(row.get("timestamp")) or event.h
+                places[at] = min(place, places.get(at, place))  # one row may be here in several versions
+                continue
             version = string(row.get("uuid")) or event.h, text  # a row may stand here again, also with another text
-            if not text or version in seen or any(block.get("type") == "tool_result" for block in blocks(content)):
+            if version in seen:
                 continue
             seen.add(version)
-            if kind == "queue-operation":
-                waiting[text][string(row.get("operation"))].append((source, position))
-                continue
             for said_so in {text, as_typed(content)} - {None}:
                 delivered[said_so] += 1
                 said.append(f"\n{said_so}\n")
@@ -265,7 +269,7 @@ def _undelivered(record: Record, events: dict[int, list[Event]]) -> set[tuple[in
     for text, places in waiting.items():
         entries, line = max(places.values(), key=len), f"\n{text}\n"
         if len(entries) > delivered[text] and not any(line in longer and line != longer for longer in said):
-            lost.update(entries[delivered[text]:])
+            lost.update((source, position) for _, source, position in list(entries.values())[delivered[text]:])
     return lost
 
 

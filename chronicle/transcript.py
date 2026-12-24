@@ -77,7 +77,7 @@ class Transcript:
         self.strays: list[tuple[dict, Event, dict]] = []  # results whose call is not here
         self.times: list[float] = []  # when its own rows were written
         self.worked_ms = 0  # how long the turns took, as Claude Code measured them
-        self.wakes: list[float] = []  # when a message woke this agent for another run
+        self.wakes: dict[str, float] = {}  # when a message, by its id, woke this agent for another run
         self.model_calls: list[dict] = []  # requests of Claude Code's own, such as for a compaction
         self._turn: dict | None = None
         self._repl: Call | None = None
@@ -132,7 +132,9 @@ class Transcript:
             if _is_reply(row):
                 replies.append(event)
             elif row.get("type") == "api-request":
-                self._requests.setdefault(string(row.get("id")), event)
+                name = string(row.get("id"))
+                if name not in self._requests or self._requests[name].old and not event.old:
+                    self._requests[name] = event
             elif row.get("type") == "call-started":
                 self._started[string(row.get("toolUseId"))] = seconds(row.get("timestamp"))
         self._own_uuids = {link.uuid for link in links}
@@ -166,12 +168,15 @@ class Transcript:
             return "inherited"
         if event.old:
             return "old"
-        if string(row.get("uuid")) in self.shared.uuids or _is_reply(row) \
-                and row["message"]["id"] in self.shared.messages:
+        if self._is_elsewhere(row):
             return "inherited"
         if self.set_aside:
             return "old"
         return "rewound" if self._position[id(event)] in self._gone else "live"
+
+    def _is_elsewhere(self, row: dict) -> bool:
+        """Whether another transcript has the row too, perhaps in another version."""
+        return string(row.get("uuid")) in self.shared.uuids or _is_reply(row) and row["message"]["id"] in self.shared.messages
 
     # --- Reading ---
 
@@ -184,7 +189,8 @@ class Transcript:
             self._shown[position] = first
             return
         kind = row.get("type") if isinstance(row, dict) else None
-        if isinstance(row, dict) and self._branch(event) != "inherited" and (at := seconds(row.get("timestamp"))):
+        if isinstance(row, dict) and self._branch(event) != "inherited" and not self._is_elsewhere(row) \
+                and (at := seconds(row.get("timestamp"))):
             self.times.append(at)
         if _is_reply(row):
             key = self._reply_of(event)
@@ -248,8 +254,8 @@ class Transcript:
         if said.what == "turn":
             self._turn = node
             if said.label == "coordinator" and row.get("type") == "user" and row.get("isMeta") \
-                    and node["branch"] != "inherited" and (at := seconds(node["at"])):
-                self.wakes.append(at)
+                    and node["branch"] != "inherited" and not self._is_elsewhere(row) and (at := seconds(node["at"])):
+                self.wakes[node["id"]] = at
         for block in sent:
             self._texts.add(string(block.get("text")), self._position[id(event)], node)
 
@@ -430,7 +436,7 @@ class Transcript:
             return {"t": "note" if note else "reasoning", "text": note}
         if kind in _CALLS:
             return self._call(block, wire, step, event)
-        call = next(iter(self.calls.get(string(dig(block, "tool_use_id")), ())), None)
+        call = next(reversed(self.calls.get(string(dig(block, "tool_use_id")), ())), None)  # of the reply that it stands in
         if call and not call.answered:
             self._answer(call, event, block)
             return None
