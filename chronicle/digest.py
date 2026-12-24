@@ -499,7 +499,7 @@ def _about(session: Session, facts: dict) -> str:
                           for file in most)
         lines.append(f"Files changed with Claude's tools, {len(files)} in all, those with most changes first: {named}")
     for commit in facts["commits"][:40]:
-        lines.append(f"Commit {commit['hash']}: {_line(commit['subject'], 200) or 'subject not reported'}")
+        lines.append(f"Commit {_line(commit['hash'], 64)}: {_line(commit['subject'], 200) or 'subject not reported'}")
     if facts["pushes"]:
         lines.append(f"Pushed to: {_line(', '.join(dict.fromkeys(push['ref'] for push in facts['pushes'])), 300)}")
     lines += [f"Pull request: {_line(pull['url'], 300)}" for pull in facts["pull_requests"][:10]]

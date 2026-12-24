@@ -238,7 +238,12 @@ def test_no_value_of_a_row_can_pass_for_a_label(home, tmp_path):
                     for key, item in value.items()}
         return [forged(item, name) for item in value] if isinstance(value, list) else value
 
-    sessions.everything(home)
+    main = sessions.everything(home).main
+    main.prompt("Commit it")
+    made, = main.reply(call("Bash", command="git commit --quiet && git push --quiet"))
+    main.result(made, "", structured={"stdout": "", "stderr": "", "gitOperation": {
+        "commit": {"sha": "abcdef1234", "kind": "committed"}, "push": {"branch": "main"},
+        "pr": {"number": 7, "url": "https://git.example/garden/7", "action": "created"}}})
     session, = home.root.glob("projects/*/*.jsonl")
     files = [session, *session.with_suffix("").rglob("*.json*")]
     texts = {file: file.read_text().strip() for file in files}
