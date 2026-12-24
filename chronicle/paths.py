@@ -157,7 +157,8 @@ def private(path: str, flags: int) -> int:
 
 
 def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:
-    """Replace `path` with `data` in one step that survives a crash or power cut."""
+    """Replace `path` with `data` in one step that survives a crash or power cut. A link stays one."""
+    path = _behind_links(path)
     if isinstance(data, str):
         data = data.encode()
     if isinstance(data, bytes):
@@ -170,6 +171,12 @@ def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:
             commit(out, temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _behind_links(path: Path) -> Path:
+    """The file that a link at `path` leads to. One to a device is no place to write, such as systemd's to /dev/null."""
+    target = Path(os.path.realpath(path))
+    return target if target.is_file() or not target.exists() else path
 
 
 def commit(out, temp: Path, path: Path) -> None:

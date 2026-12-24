@@ -62,6 +62,18 @@ def test_a_failed_write_leaves_the_old_file_and_no_other(home, monkeypatch):
     assert (directory / "file").read_text() == "old"
 
 
+def test_writing_keeps_a_link_to_a_file_and_replaces_one_to_a_device(home):
+    directory, elsewhere = paths.make_dir(home), paths.make_dir(home / "elsewhere")
+    (elsewhere / "old").write_text("old")
+    os.mkfifo(elsewhere / "device")
+    for name in ("old", "missing", "device"):
+        (directory / name).symlink_to(elsewhere / name)
+        paths.write_atomic(directory / name, "new")
+        assert (directory / name).read_text() == "new"
+    assert [(directory / name).is_symlink() for name in ("old", "missing", "device")] == [True, True, False]
+    assert (elsewhere / "device").is_fifo()
+
+
 def test_only_temporary_files_of_dead_processes_are_removed(home):
     directory = paths.make_dir(home)
     dead = subprocess.Popen([sys.executable, "-c", ""])
