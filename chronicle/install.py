@@ -303,7 +303,7 @@ def _path_advice() -> str:
         return "Run this once, then open a new terminal:\n  fish_add_path ~/.local/bin"
     file = "~/.profile"
     if shell == "zsh":
-        file = "~/.zshrc"
+        file = '"${ZDOTDIR:-$HOME}/.zshrc"'  # for zsh to fill in, because the variable need not be exported
     elif shell == "bash":
         file = _bash_login_file() if sys.platform == "darwin" else "~/.bashrc"
     return ("Run this once, then open a new terminal:\n"
