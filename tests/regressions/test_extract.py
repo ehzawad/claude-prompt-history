@@ -364,7 +364,8 @@ def test_what_claude_code_tells_of_a_changed_file_of_secrets_is_masked(main, tel
 @pytest.mark.parametrize("command", ["ssh h 'cat /srv/app/.env'", "bash -c 'cat .env'", "(cd app; cat .env)", "docker exec shop sh -c 'cat .env'", "F=.env; cat $F",
                                      "ls; grep PIN .env | cut -d= -f2", "while read -r line; do echo ${line#*=}; done < .env", 'echo "It is $(grep PIN .env | cut -d= -f2)"',
                                      "cat \\\n  .env", "source .env; printenv PIN", "cat app/{.env,.env.local}", "perl -ne 'print if /PIN/' .env",
-                                     "sops -d secrets.yaml", "cat .env > /dev/stderr"])
+                                     "sops -d secrets.yaml", "cat .env > /dev/stderr", "python3 -m json.tool credentials.json", 'cat ".env.$STAGE"',
+                                     "eval $(cat .env); echo $PIN", "docker compose --env-file .env config"])
 def test_what_a_command_shows_of_a_file_of_secrets_is_masked_however_it_is_run(main, tell, command):
     main.prompt("Which pin is it?")
     made, = main.reply(call("Bash", command=command))
@@ -378,6 +379,7 @@ def test_what_a_command_shows_of_a_file_of_secrets_is_masked_however_it_is_run(m
     ("cat .env", "Exit code 1\ncat: .env: No such file or directory"),
     ("for name in Credential Token; do grep -n $name count.py | cut -c1-80; done", "12:    seen: Counter[str] = Counter()\n13:    seen.update(words)"),
     ("sed -i 's/a/b/' .env; ls beds", "north\nBED=south"), ("cat .env > copy; ls beds", "north\nBED=south"),
+    ("dd if=/dev/zero of=.env count=1; ls beds", "north\nBED=south"),
     ("ssh -i ~/.ssh/id_rsa dana@h 'cat beds.md'", "north\nBED=south"), ("curl -H \"X-Pin: $(cat .vault-token)\" https://h.example", "north\nBED=south")])
 def test_what_a_command_shows_of_other_files_is_kept(main, tell, command, shown):
     main.prompt("Look")

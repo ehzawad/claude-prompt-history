@@ -6,15 +6,17 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import takewhile
 
+_LONG_NAME = r"\$\{(?P<long>\w+)(?::?[-=](?P<default>[^{}]*))?[^{}]*\}"  # ${STAGE:-dev}
 _PIECE = re.compile(
     r"(?P<space>(?:[ \t]|\\\r?\n)+)|(?P<comment>(?<![^\s;&|()])#[^\n]*)"
     r"|(?P<document>\d?<<-?[ \t]*\\?[\"']?\w+[\"']?)|(?P<output>(?:\d|&)?>[>|&]?)|(?P<input>\d?<(?:<<|&|>)?)"
     r"|(?P<end>\n|&&|\|\||;+|\|&?|&|[()])|'(?P<single>[^']*)'|(?P<double>\")|(?P<opens>\$\(|`)"
-    r"|\$\{(?P<long>\w+)[^{}]*\}|\$(?P<name>\w+)|\\(?P<escaped>.)|(?P<plain>[^\s\\'\"`$;&|<>()]+|.)", re.S)
+    rf"|{_LONG_NAME}" r"|\$(?P<name>\w+)|\\(?P<escaped>.)|(?P<plain>[^\s\\'\"`$;&|<>()]+|.)", re.S)
 _IN_QUOTES = re.compile(
-    r"(?P<double>\")|(?P<opens>\$\(|`)|\$\{(?P<long>\w+)[^{}]*\}|\$(?P<name>\w+)|\\(?P<escaped>.)|(?P<plain>[^\\\"`$]+|.)", re.S)
+    rf"(?P<double>\")|(?P<opens>\$\(|`)|{_LONG_NAME}" r"|\$(?P<name>\w+)|\\(?P<escaped>.)|(?P<plain>[^\\\"`$]+|.)", re.S)
 _BRACES = re.compile(r"(.*?)\{([^{}]*,[^{}]*)\}(.*)", re.S)  # app/{.env,.env.local}
-_VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)[^{}]*\})")
+_VARIABLE = re.compile(rf"{_LONG_NAME}|\$(?P<name>\w+)")
+_FUNCTION = re.compile(r"(?:^|[\s;&(])(?:function\s+([\w-]+)|([\w-]+)\s*\(\))\s*(?:\(\)\s*)?\{")
 _ASSIGNMENT = re.compile(r"(\w+)=(.*)", re.S)
 _KEYWORDS = frozenset("do then else elif if while until ! { } time".split())
 _DECLARES = frozenset("export declare local readonly typeset".split())
@@ -22,7 +24,7 @@ _HEREDOC = re.compile(r"^[^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*\n", re.M)
 _SHELL = re.compile(r"\b(?:ba|da|k|z|s)?sh\b")
 _SSH_WITH_VALUE = re.compile(r"-\w*[bcDEeFIiJLlmOoPpQRSWw]")  # the next word belongs to such an option
 INTERPRETER = re.compile(r"\b(?:python[\d.]*|node|ruby|perl|php|deno|bun)\b")
-IN_PLACE = re.compile(r"\s-\w*i\b")  # sed and perl change a file
+IN_PLACE = re.compile(r"\s(?:-\w*i\b|--in-?place\b)")  # sed, perl and yq change a file
 _MOST_VALUES = 100  # of a word with variables
 _LONGEST_PIPE = 20
 _LONGEST_VALUE = 1000  # a file has no longer name
@@ -40,21 +42,36 @@ class Command:
 
 
 def commands(script: str) -> list[Command]:
-    return _Reader(script).until("")
+    return _read(script)[0]
 
 
 def variables(script: str) -> dict[str, list[str]]:
-    """The values that a script gives to its variables."""
+    """The values that a script gives to its variables, and to $1 and so on in its functions."""
+    return _read(script)[1]
+
+
+def _read(script: str) -> tuple[list[Command], dict[str, list[str]]]:
     reader = _Reader(script)
-    reader.until("")
-    return reader.values
+    found = reader.until("")
+    functions = {name or other for name, other in _FUNCTION.findall(script)}
+    if called := [one.words for one in found if one.words[:1] and one.words[0] in functions and one.words[1:]]:
+        reader = _Reader(script)
+        reader.values = {str(at): [words[at] for words in called if words[at:]] for at in range(1, 10)}
+        found = reader.until("")
+    return found, reader.values
 
 
 def expanded(word: str, values: dict[str, list[str]]) -> list[str]:
     """What a word with variables or with {a,b} may be."""
-    most = max((len(values.get(name or long, ())) for name, long in _VARIABLE.findall(word)), default=0)
-    return [_VARIABLE.sub(lambda found: given[at % len(given)] if (given := values.get(found[1] or found[2])) else found[0], one)
+    most = max((len(_given(found, values)) for found in _VARIABLE.finditer(word)), default=0)
+    return [_VARIABLE.sub(lambda found: given[at % len(given)] if (given := _given(found, values)) else found[0], one)
             for one in _in_braces(word) for at in range(max(most, 1))]
+
+
+def _given(found: re.Match, values: dict[str, list[str]]) -> list[str]:
+    """What a variable may be: the values that are known, and what stands for it when it has none."""
+    default = (found["default"] or "").strip("\"'")
+    return [*values.get(found["long"] or found["name"], ()), *([default] if default else [])]
 
 
 def _in_braces(word: str) -> list[str]:
@@ -138,7 +155,7 @@ class _Reader:
         name = piece["long"] or piece["name"]
         if len(now.inner) < _MOST_VALUES:
             now.inner += self._outputs.get(name, ())
-        more = self.values.get(name) or [piece[piece.lastgroup] if not name else piece[0]]
+        more = _given(piece, self.values) or [piece[0]] if name else [piece[piece.lastgroup]]
         most = _MOST_VALUES if len(word[0]) < _LONGEST_VALUE else 1
         return [start + end for start in word for end in more][:most]
 
@@ -158,10 +175,12 @@ class _Reader:
             self.values[words[-1]] = [word for one in before[-len(pipe) - 1:] for word in one.words][:_MOST_VALUES]
         elif words[:1] and words[0] in ("read", "mapfile", "readarray") and command.reads:
             self._outputs[words[-1]] = [Command(["cat", *command.reads])]
-        for name, value in given if is_declared or not words else ():
-            self._outputs[name] = command.inner
-            if len(value) < _LONGEST_VALUE:
-                self.values[name] = [value]
+        if is_declared or not words:
+            self._outputs |= dict.fromkeys((name for name, _ in given), command.inner)
+            values: dict[str, list[str]] = {}  # more than one of a variable with a default
+            for name, value in given:
+                values.setdefault(name, []).append(value[:_LONGEST_VALUE])
+            self.values |= values
 
 
 def parts(command: str) -> Iterator[tuple[str, bool]]:
