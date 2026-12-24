@@ -83,6 +83,7 @@ _SHOWN = {  # the inputs that say what a call did
     "Glob": ("pattern", "path"), "WebFetch": ("url", "prompt"), "WebSearch": ("query",), "Skill": ("skill", "args"),
     "SendMessage": ("to", "message"), "REPL": ("description", "code"),
 }
+_PATHS = ("file_path", "notebook_path", "path")  # the inputs that are a path and nothing else
 _SILENT = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep", "Glob", "Skill", "ToolSearch"}  # output not told
 _SHELL = {"Bash", "BashOutput", "REPL"}  # what matters stands at the end of the output
 _SPEAKERS = {
@@ -288,14 +289,17 @@ class _Told:
     def _what(self, call: dict, limit: int) -> str:
         """The tool and what it was asked, in one line."""
         given = call["input"]
-        shown = [_line(string(dig(given, name)), limit) for name in _SHOWN.get(call["tool"], ()) if dig(given, name)]
+        shown = [_line(text, limit) for name in _SHOWN.get(call["tool"], ()) if (text := self._input(given, name))]
         # Where there is room for one thing only, a description says more than the start of a command.
         if call["tool"] not in _SHOWN and isinstance(given, dict):  # words say more than coordinates and switches
             shown = [_line(value, limit) for value in given.values() if isinstance(value, str) and value]
         text = " · ".join(shown[:1] if self.level.run else shown) or (dump(given) if given else "")
-        for place in self.session.state.directories:
-            text = text.replace(f"{place}/", "")
         return f"{_line(call['tool'], 80) or 'A tool without a name'}: {_line(text, limit)}"
+
+    def _input(self, given: object, name: str) -> str:
+        """A text that a call was given. Only a path is told from the folder of the session: a command may be about that folder."""
+        text = string(dig(given, name))
+        return name in _PATHS and short_path(text, self.session.state.directories) or text
 
     def _came(self, call: dict) -> str:
         """How a call went, where that says something."""

@@ -148,6 +148,34 @@ def test_calls_say_what_they_did(home, build):
     assert "Bash: sleep 9 → no result recorded" in text
 
 
+@pytest.mark.parametrize("folder, command", [
+    ("/work/garden", "rsync -a /work/garden/ /mnt/disk/"), ("/work/garden", "rm -rf /work/garden/"),
+    ("/work/garden", "find /srv/work/garden/ -name '*.txt'"), ("/work/garden", "cd /tmp && rm -r /work/garden/* host:/work/garden/x"),
+    ("/home/kim", "rsync -a /home/kim/Documents/ /mnt/backup/home/kim/Documents/"), ("/", "curl https://example.com//beans")])
+def test_a_command_is_told_as_it_ran(home, build, folder, command):
+    main = home.session().main
+    main.prompt("Copy the project, then empty the old folder")
+    made, = main.reply(call("Bash", command=command))
+    main.result(made, "")
+    main.reply("Done.")
+    main.path.write_text(main.path.read_text().replace('"cwd":"/work/garden"', f'"cwd":"{folder}"'))
+    assert f"] Bash: {command}\n" in build().text
+
+
+@pytest.mark.parametrize("folder, given, shown", [
+    ("/work/garden", call("Read", file_path="/work/garden/beds/north.md"), "Read: beds/north.md"),
+    ("/home/kim", call("Read", file_path="/mnt/backup/home/kim/plan.md"), "Read: /mnt/backup/home/kim/plan.md"),
+    ("/work/garden", call("Grep", pattern="/work/garden/", path="/work/garden/"), "Grep: /work/garden/ · /work/garden/"),
+    ("/", call("WebFetch", url="https://example.com/beans"), "WebFetch: https://example.com/beans")])
+def test_only_a_path_in_the_folder_of_the_session_is_told_from_there(home, build, folder, given, shown):
+    main = home.session().main
+    main.prompt("Look")
+    main.result(main.reply(given)[0], "")
+    main.reply("Seen.")
+    main.path.write_text(main.path.read_text().replace('"cwd":"/work/garden"', f'"cwd":"{folder}"'))
+    assert f"] {shown}\n" in build().text
+
+
 def test_what_a_command_of_the_user_tells_claude_is_told_and_what_claude_code_adds_as_always_is_not(home, build):
     main = home.session().main
 
