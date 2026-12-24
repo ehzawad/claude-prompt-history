@@ -678,7 +678,7 @@ def test_sessions_in_which_nothing_was_asked_do_not_push_real_titles_out(shell, 
         shell.settle(idle, hours=20 - number)
     assert shell("process", "--no-summaries").code == 0
     monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
-    titles = hook.recent_titles("-work-garden", "")
+    titles = hook.recent_titles("-work-garden", "/work/garden", "")
     assert {"Plant bed 0", "Plant bed 1", "Plant bed 2"} <= set(titles), titles
 
 

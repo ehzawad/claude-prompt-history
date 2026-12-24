@@ -127,7 +127,9 @@ def test_by_hand_a_long_session_goes_on(home, claude):
 
 
 def tells(session):
-    return {"overview": "Lavender everywhere.", "turning_points": [], "still_open": [], "chapters": [
+    """For a story and for the page of insight."""
+    return {"observations": [{"title": "Lavender", "text": "Lavender again.", "figures": ["f1"]}],
+            "overview": "Lavender everywhere.", "turning_points": [], "still_open": [], "chapters": [
         {"title": "Lavender", "paragraphs": [{"text": "Lavender was planted.", "sessions": [session.id[:8]]}]}]}
 
 
@@ -139,13 +141,24 @@ def test_a_story_or_page_does_not_bring_back_what_was_deleted_while_it_was_writt
     library.summarize(directory(session))
     claude.answer = ANSWER | {"title": "Beans", "outcome": "Beans.", "what_happened": []}
     library.summarize(directory(other))
-    claude.answer = tells(session) if write is not insight.write else {
-        "observations": [{"title": "Lavender", "text": "Lavender again.", "figures": ["f1"]}]}
+    claude.answer = tells(session)
     claude.at, claude.meanwhile = 3, deletes(session, restore)
     written = write()
     assert written.outcome is Outcome.TRANSIENT and "deleted" in written.message and len(claude.prompts) == 3
     text = written.path.read_text()
     assert "avender" not in text and (session.id in text) == restore and other.id in text and not left_of("lavender")
+
+
+@pytest.mark.parametrize("write", [lambda: story.write("-work-garden"), insight.write], ids=["story", "insight"])
+def test_a_session_whose_deletion_was_cut_short_is_not_told_of(home, claude, write):
+    session, other = told(home), told(home, "Water the beans")
+    library.scan()
+    for one in (session, other):
+        library.summarize(directory(one))
+    deletions.mark(session.id)
+    claude.answer = tells(other)
+    text = write().path.read_text()
+    assert session.id not in text and other.id in text
 
 
 def test_a_long_story_stops_at_the_next_part(home, claude, monkeypatch):

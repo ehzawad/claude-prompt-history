@@ -7,12 +7,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import db, legacy, library, paths
-from .story import project_name
+from . import db, legacy, library, paths, projects, settings, sources, story
 
 HERE = "."  # the project of the current folder
 
@@ -47,62 +46,110 @@ def numbered(text: str) -> str | None:
     return listed[int(text) - 1] if re.fullmatch("[1-9][0-9]*", text) and int(text) <= len(listed) else None
 
 
-def project(text: str, others: Iterable[str] = ()) -> str:
-    """The project that `text` names: a folder, its last part, or any part of the name Claude Code gives the project.
+# --- Projects ---
 
-    The answer is that name, as under `sessions/`. `others` are such names of projects that are not recorded yet.
-    """
-    folders = _folders()
-    for name in others:
-        folders[name]
-    if not text:
-        raise library.NotFound("no project has an empty name" + _known(folders))
-    if text in folders:
-        return text
-    if text == HERE or "/" in text or text.startswith("~"):
-        return _of_folder(Path(os.path.abspath(os.path.expanduser(text))), folders)
-    word = text.casefold()
-    called = {name: project_name(places, name).casefold() for name, places in folders.items()}
-    for fits in ((name for name in folders if called[name] == word),
-                 (name for name in folders if word in name.casefold() or word in called[name])):
-        if found := sorted(fits):
-            return _only(text, found, folders)
-    raise library.NotFound(f"no project fits {text!r}" + _known(folders))
+@dataclass
+class Project:
+    """What is known of a project that Claude Code or Chronicle has sessions of."""
+    name: str  # Claude Code's, as under `sessions/`
+    folders: list[str] = field(default_factory=list)  # one for each session: the project's own where the session tells it
+    recorded: bool = False
+    waiting: int = 0  # sessions that are not recorded
+
+    @property
+    def called(self) -> str:
+        return projects.called(self.name, self.folders)
+
+    def left_out(self, entries: Iterable[str]) -> dict[str, bool]:
+        """Whether skip_projects means it, for each of the folders that share its name, such as shop/web and shop-web."""
+        ran_in: dict[str, list[str]] = {}
+        for folder in self.folders or [""]:
+            ran_in.setdefault(projects.folder_of(self.name, [folder]), []).append(folder)
+        return {projects.called(self.name, [own, *folders]): projects.leaves_out(entries, projects.places([self.name], filter(None, folders)))
+                for own, folders in ran_in.items()}
 
 
-def _folders() -> dict[str, list[str]]:
-    """The folders that the sessions of each project ran in, the projects used last first."""
-    folders: dict[str, list[str]] = defaultdict(list)
+def every_project() -> dict[str, Project]:
+    """All of them by their names, first those with the newest recorded sessions."""
+    known: dict[str, Project] = {}
+
+    def of(name: str, folder: str) -> Project:
+        project = known.setdefault(name, Project(name))
+        project.folders += [folder] if folder else []
+        return project
+
     for stored in library.index(db.list_sessions):
-        folders[stored.project].append(stored.cwd)
+        of(stored.project, stored.cwd).recorded = True
     for old in legacy.sessions():
-        folders[old.project].append(old.directory)
-    return folders
+        of(old.project, old.directory).recorded = True
+    settled = library.index(db.states).keys() | set(library.removed())
+    for session in sources.discover():
+        if session.id not in settled:
+            of(session.project, sources.folder(session)).waiting += 1
+    return known
 
 
-def _of_folder(folder: Path, folders: dict[str, list[str]]) -> str:
-    """The project of a folder or, inside a project, of the nearest folder above."""
+def project(text: str, to_record: bool = False) -> str:
+    """The project that `text` names, by its folder, the last part of that, or any part of either; see projects.fits.
+
+    The answer is Claude Code's name for it, as under `sessions/`. One of which nothing is recorded is an answer only
+    `to_record`; otherwise the error says what to do.
+    """
+    known = every_project()
+    recorded = [one for one in known.values() if one.recorded]
+    if not text:
+        raise library.NotFound("no project has an empty name" + _names(recorded))
+    folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
+    if text in known and not folder:
+        found = [known[text]]
+    elif folder:
+        found = _of_folder(folder, known, text == HERE)
+    else:
+        how_well = {name: projects.fits(text, name, one.folders) for name, one in known.items()}
+        best = max(how_well.values(), default=projects.NO)
+        found = [known[name] for name in sorted(known) if how_well[name] == best != projects.NO]
+    choice = found if to_record else [one for one in found if one.recorded]
+    if len(choice) == 1:
+        return choice[0].name
+    if choice:
+        raise _ambiguous(str(folder or text), choice)
+    if found and recorded:
+        raise library.NotFound(_why_not(found) + _names(recorded))
+    raise library.NotFound((f"no session of {folder} is recorded" if folder else f"no project fits {text!r}") + _names(recorded))
+
+
+def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Project]:
+    """The projects of a folder or, inside a project, of the nearest folder above."""
+    if here and (chosen := paths.chosen_project()) in known:
+        return [known[chosen]]
     for place in (folder, *folder.parents):
-        if place == Path.home() and place != folder or place == Path("/"):
+        if place in (Path.home(), Path("/")) and place != folder:
             break
-        names = {str(place), os.path.realpath(place)}
-        encoded = set(map(paths.project_of, names))
-        if found := sorted(name for name, places in folders.items() if name[:paths.PROJECT_LENGTH] in encoded or names.intersection(places)):
-            return _only(str(folder), found, folders)
-    raise library.NotFound(f"no session of {folder} is recorded" + _known(folders))
+        spellings = projects.spelled(str(place))
+        names = set(map(paths.project_of, spellings))
+        if found := ([one for name, one in sorted(known.items()) if name[:paths.PROJECT_LENGTH] in names]
+                     or [one for _, one in sorted(known.items()) if spellings.intersection(one.folders)]):
+            return found
+    return []
 
 
-def _only(text: str, found: list[str], folders: dict[str, list[str]]) -> str:
-    if len(found) == 1:
-        return found[0]
-    longest = max(map(len, found))
-    choices = "".join(f"\n  {name:{longest}}  {max(places, key=places.count, default='')}".rstrip()
-                      for name, places in ((name, folders[name]) for name in found))
-    raise AmbiguousProject(f"{text!r} fits {len(found)} projects. Give the whole name or the folder of one:{choices}")
+def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
+    longest = max(len(one.name) for one in found)
+    choices = "".join(f"\n  {one.name:{longest}}  {max(one.folders, key=one.folders.count, default='')}".rstrip() for one in found)
+    return AmbiguousProject(f"{text!r} fits {len(found)} projects. Give the whole name or the folder of one:{choices}")
 
 
-def _known(folders: dict[str, list[str]], most: int = 12) -> str:
-    if not folders:
+def _why_not(found: list[Project]) -> str:
+    """Why nothing is recorded of these projects, and what to do."""
+    skipped, names = settings.load()["skip_projects"], " or ".join(one.called for one in found)
+    if all(all(one.left_out(skipped).values()) for one in found):
+        return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
+    count = story.many(sum(one.waiting for one in found), "session")
+    return f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process --no-summaries` records what is new"
+
+
+def _names(recorded: list[Project], most: int = 12) -> str:
+    if not recorded:
         return ", because nothing is recorded yet. See `chronicle list`"
-    names = list(dict.fromkeys(project_name(places, name) for name, places in folders.items()))
+    names = list(dict.fromkeys(one.called for one in recorded))
     return f". Recorded projects: {', '.join(names[:most])}" + (f" and {len(names) - most} more" if len(names) > most else "")

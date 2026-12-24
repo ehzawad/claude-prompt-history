@@ -12,14 +12,13 @@ import os
 import re
 import shlex
 import time
-from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, deletions, gate, legacy, library, locks, paths
+from . import db, deletions, gate, legacy, library, locks, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .digest import REQUESTS
@@ -54,6 +53,7 @@ class Session:
     about: str            # a few numbers
     notes: dict | None    # title, outcome, what_happened, decisions and open_items, or None without a summary
     stale: bool = False   # it went on after its summary
+    given_up: bool = False  # Claude could not write one
 
 
 @dataclass(frozen=True)
@@ -116,20 +116,21 @@ def written_of_what_is_there[Told](
 
     When the user deletes one of them meanwhile, nothing of the telling is used, and the file is written from the others.
     """
-    deleted = deletions.known()
-    sessions = material()
+    def read() -> tuple[dict[str, str], list]:
+        deleted = deletions.known()
+        return deleted, [session for session in material() if session.id not in deleted]  # a deletion may have been cut short
 
     def gone() -> bool:
         return deletions.any_since(deleted, (session.id for session in sessions))
 
+    deleted, sessions = read()
     told, reply = tell(sessions, gone) if sessions else (None, None)
     while True:
         with locks.work_lock():  # which a deletion holds
             if not gone():
                 return put(sessions, told, reply)
-        deleted, told = deletions.known(), None
-        reply = gate.Reply(Outcome.TRANSIENT, message="a session was deleted meanwhile. The same command asks again")
-        sessions = material()
+        deleted, sessions = read()
+        told, reply = None, gate.Reply(Outcome.TRANSIENT, message="a session was deleted meanwhile. The same command asks again")
 
 
 def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Read | None],
@@ -145,12 +146,6 @@ def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Re
         if useful := read(reply.answer):
             return useful, reply
     return None, replace(reply, outcome=Outcome.TRANSIENT, message="the answer did not refer to what it was given")
-
-
-def project_name(directories: Iterable[str], project: str) -> str:
-    """What a person calls the project: the last part of the directory most sessions ran in."""
-    names = Counter(filter(None, (Path(place).name for place in directories)))
-    return names.most_common(1)[0][0] if names else project
 
 
 def day(at: str | float | None) -> str:
@@ -178,10 +173,13 @@ _NOTES = {
 
 def _sessions(project: str) -> list[Session]:
     """The sessions in which something happened, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
-    found = {stored.id: _stored(stored, project)
-             for stored in library.index(db.list_sessions, project) if not _is_empty(stored)}
+    config, known = library.with_named(settings.load(), project), library.index(db.list_sessions, project)
+    left_out = [stored.id for stored in known if library.is_left_out(stored, config)]
+    found = {stored.id: _stored(stored, project) for stored in known if not _is_empty(stored) and stored.id not in left_out}
     masked = Redactor()  # 0.12 did not mask anything
     for old in legacy.sessions(project, covered=True):
+        if any(name.startswith(old.id) for name in left_out):
+            continue
         same = next((session for name, session in found.items() if name.startswith(old.id)), None)
         if same and same.notes:
             continue
@@ -209,7 +207,7 @@ def _stored(stored: db.Stored, project: str) -> Session:
     return Session(
         stored.id, stored.id, notes["title"] if notes else stored.title, stored.started_at, stored.cwd,
         _link(page if page.exists() else directory / paths.DETAIL_NAME, project),
-        ", ".join(many(count, what) for count, what in counts if count), notes, stored.summary.state == "stale")
+        ", ".join(many(count, what) for count, what in counts if count), notes, stored.summary.state == "stale", stored.summary.given_up)
 
 
 def _notes(file: Path) -> dict | None:
@@ -236,12 +234,14 @@ def _each_text(value: object, change: Callable[[str], str]) -> object:
 
 
 def _missing(project: str, sessions: list[Session]) -> list[str]:
-    """What more summaries would add, as one sentence, or nothing."""
-    without, stale = (sum(map(which, sessions)) for which in (lambda one: not one.notes, lambda one: one.stale))
+    """What more summaries would add, in sentences, or nothing."""
+    command = shlex.join(("chronicle", "process", f"--project={project}"))
+    without, stale, given_up = (sum(map(which, sessions)) for which in (
+        lambda one: not one.notes and not one.given_up, lambda one: one.stale and not one.given_up, lambda one: one.given_up))
     parts = [f"{without:,} of {many(len(sessions), 'session')} {'has' if without == 1 else 'have'} no summary"] if without else []
     parts += [f"{many(stale, 'session')} went on after the summary was written"] if stale else []
-    command = shlex.join(("chronicle", "process", f"--project={project}", "--all"))
-    return [f"{' and '.join(parts)}: `{command}` writes what is missing"] if parts else []
+    return [*([f"{' and '.join(parts)}: `{command} --all` writes what is missing"] if parts else []),
+            *([f"Claude could not summarize {many(given_up, 'session')}: `{command} --failed` tries again"] if given_up else [])]
 
 
 # --- What Claude is asked ---
@@ -435,7 +435,7 @@ def _keep(path: Path) -> bool:
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
-    name = project_name((session.directory for session in sessions), project)
+    name = projects.called(project, (session.directory for session in sessions))
     dates = [day(session.at) for session in sessions if session.at]
     span = f", {_period(dates[0], dates[-1])}" if dates else ""
     if story:

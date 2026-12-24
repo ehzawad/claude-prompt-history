@@ -14,8 +14,9 @@ from worked import Change, in_repository
 
 OWN_WORDS = {"typed", "midturn", "command", "sdk"}
 AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+\u2212\u00b7][^\d\n,;+\u2212\u00b7]*)?")
-TOKENS = dict(zip(COUNTERS, ("Tokens in", "Tokens out", "Cache written", "Cache read")))
-MODEL_TABLE = ["", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"]
+INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
+         "input_tokens": "not cached"}
+MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
            "unlisted": "commands whose changes to files are not known"}
@@ -133,8 +134,8 @@ class Facts(Reported):
         self.figure("Workflows", {"": len(self.session.runs | self.launches.keys())})
         self.figure("Files changed", {"": len(files)}, leave=("+", "\u2212"))
         self.figure("Tools", {"": len({source.worked.names[call] for source, call in self.live_calls})}, needed=False)
-        for key, label in TOKENS.items():
-            self.figure(label, {"": totals[key]})
+        self.figure("Input tokens", {"": sum(totals[key] for key in INPUT), **{how: totals[key] for key, how in INPUT.items()}})
+        self.figure("Output tokens", {"": totals["output_tokens"]})
         self.figure("Models and tokens", {"": sum(not name.startswith(("All agents", "Not counted", "Claude Code's"))
                                                   for name in self.usage)})
         self.figure("Prompts sent", dict(self.sent_status))
@@ -151,8 +152,7 @@ class Facts(Reported):
             self.figure("Masked", self.record.redactions)
         self.check_words()
         self.check_tables(files)
-        known = {*TOKENS.values(), *self.compared}
-        for label in self.page_figures.keys() - known:
+        for label in self.page_figures.keys() - self.compared:
             self.gaps[f"fact_not_compared:{label if len(label) < 30 else 'a long label'}"] += 1
 
     def figure(self, label: str, wanted: dict, needed: bool = True, leave: tuple = ()) -> None:
@@ -173,8 +173,11 @@ class Facts(Reported):
     def phrase(label: str, words: str) -> str:
         if label != "Not there":
             return words
-        return next((phrase for phrase in MISSING.values() if words.startswith(phrase) or words.endswith(phrase)),
-                    words)
+        def one(text: str) -> str:
+            return re.sub(r"s\b", "", text)
+
+        return next((phrase for phrase in MISSING.values()
+                     if one(words).startswith(one(phrase)) or one(words).endswith(one(phrase))), words)
 
     def check_words(self) -> None:
         """Facts that are words: names, versions, folders, the cost."""
@@ -230,7 +233,7 @@ class Facts(Reported):
     # The tables
 
     def check_tables(self, files: dict) -> None:
-        checks = {"Files changed": (["File", "Lines", "Calls"], lambda rows: self.check_file_table(rows, files)),
+        checks = {"Files changed": (["File", "Lines", "When"], lambda rows: self.check_file_table(rows, files)),
                   "Tools": (["Tool", "Calls", "Failed or denied"], self.check_tool_table),
                   "Models and tokens": (MODEL_TABLE, self.check_model_table), "Commits": (COMMITS, self.check_commits),
                   "Pushes": (PUSHES, self.check_pushes), "Pull requests": (PULLS, self.check_pull_requests)}
@@ -262,7 +265,7 @@ class Facts(Reported):
                        dict(wanted))
 
     def check_model_table(self, rows: list) -> None:
-        keys = ("steps", *COUNTERS, "thinking")
+        keys = ("steps", *INPUT, "output_tokens", "thinking")
         wanted = {name: [amount[key] for key in keys] for name, amount in self.usage.items()}
         shown = {name: [amounts(cell).get("") for cell in cells] for name, *cells in rows}
         for name in ("All agents", "Claude Code's own requests"):

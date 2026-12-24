@@ -9,6 +9,7 @@ import pytest
 
 from tests.scenarios.checks import is_quiet_failure, is_whole, listed, rows, said
 from tests.scenarios.person import DOES_NOT_START, OLD_RELEASE, VERSION
+from tests.support import sessions
 
 NEWER, BROKEN = "1.0.8", "1.0.9"
 
@@ -276,7 +277,7 @@ def test_uninstall_purge(newcomer):
     done = person("uninstall", "--purge", input="yes\nno\n")
     assert done.code == 0 and program_is_gone(person) and done.out.count("Type yes to confirm") == 2
     assert not (person.chronicle / "sessions").exists() and not list(person.chronicle.glob("chronicle.db*"))
-    assert person.computer.hashes() == {name: value for name, value in old.items() if name != "config.json"}
+    assert person.computer.hashes() == old
     assert {path: path.read_bytes() for path in transcripts} == transcripts  # these are Claude Code's
 
 
@@ -284,11 +285,18 @@ def test_uninstall_purge_leaves_nothing(newcomer):
     person = newcomer
     person.installs("service")
     session = person.works("Plant beans")
+    person.settle(sessions.everything(person.home, project="-work-shed"), "/work/shed", hours=30)
     person("process")
     person.claude_tells("The garden.", session.id)
     person("story", "garden")
+    person.claude_observes("Beans came first.")
+    person("insight")
+    person("insight", "shed")
+    person("config", "session_titles", "on")
     person("delete", session.id[:8], "--yes")
     home = person.computer.home
+    kept = {path.name for path in person.chronicle.rglob("*")}
+    assert {"files", "story.md", "insight.html", "summary.json", "hooked.json", session.id} <= kept
     done = person("uninstall", "--purge", input="yes\n")
     assert done.code == 0 and program_is_gone(person) and not person.chronicle.exists()
     assert [str(path.relative_to(home)) for path in home.rglob("*") if path.is_file() and ".claude" not in path.parts] == []
