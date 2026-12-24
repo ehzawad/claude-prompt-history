@@ -152,6 +152,8 @@ class Placing(Findings):
         self.shape_match: dict[tuple[str, str, str], bool] = {}
         self.files: dict[str, bool] = {}
         self.said: list[tuple[str, str, str]] = []
+        # Lines that rows store beside what was sent, by where they were not shown.
+        self.stored: dict[str, tuple] = {}
         self.saved_shown: set[str] = set()
         self.expected_side: dict[str, str] = {}
         self.sent_status: Counter = Counter()

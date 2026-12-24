@@ -29,7 +29,8 @@ SENSITIVE_FILE = re.compile(
 )
 # How a result says that Claude Code put its text, or the file it fetched, beside the transcript. The same words
 # anywhere else in a result are only a quotation.
-SPILLED = re.compile(r"\A(?:<persisted-output>\n|Error: result \()[^\n]*saved to:? [^\n]*/tool-results/([^/\n]+)")
+SPILLED = re.compile(r"\A(?:<persisted-output>\n(?:<[\w-]+/>\n)?|Error: result \()"
+                     r"[^\n]*saved to:? [^\n]*/tool-results/([^/\n]+)")
 FETCHED = re.compile(r"\[Binary content [^\]\n]*saved to [^\]\n]*/tool-results/([^/\]\n]+)\]\s*\Z")
 # How a result says that a command goes on without it, and the task whose output file it writes to. What the command
 # printed before that stands above it, and nothing but a line on the working directory below.

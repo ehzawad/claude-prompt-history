@@ -363,6 +363,7 @@ def write_session(project: Path) -> Path:
     main.user(notice.format(direct, "Eight files now"), origin={"kind": "task-notification"}, promptSource="system")
     main.reply(text("It counted eight."))
     write_and_ship(main)
+    ship_the_rest(main)
 
     run, others = "wf_12345678-abc", ("a4444444444444444", "a5555555555555555")
     flow = main.call("Workflow", {"name": "invented-flow"})
@@ -432,6 +433,11 @@ def write_session(project: Path) -> Path:
     return transcript
 
 
+def hunk(*lines: str) -> dict:
+    old, new = (sum(line[0] != sign for line in lines) for sign in "+-")
+    return {"oldStart": 1, "oldLines": old, "newStart": 1, "newLines": new, "lines": list(lines)}
+
+
 def write_and_ship(main: Transcript) -> None:
     """Calls the facts of a page add up: files, commits, a push, a test run, and an output that is gone."""
     creating = main.call("Write", {"file_path": "/invented/new", "content": "one\ntwo\nthree"})
@@ -442,9 +448,9 @@ def write_and_ship(main: Transcript) -> None:
     main.result(creating["id"], "File created successfully at: /invented/new",
                 toolUseResult={"type": "create", "filePath": "/invented/new", "structuredPatch": []})
     main.result(editing["id"], "The file has been updated", toolUseResult={
-        "filePath": "/invented/new", "structuredPatch": [{"lines": [" one", "-two", "+2", " three"]}]})
+        "filePath": "/invented/new", "structuredPatch": [hunk(" one", "-two", "+2", " three")]})
     main.result(shell["id"], "", toolUseResult={"stdout": "", "stderr": "", "bashEditDiff": {
-        "files": [{"filePath": "/invented/other", "hunks": [{"lines": ["-a", "+b"]}]}],
+        "files": [{"filePath": "/invented/other", "hunks": [hunk("-a", "+b")]}],
         "changedFiles": ["/invented/other"], "deletedFiles": ["/invented/old"]}})
     trying = main.call("Bash", {"command": "pytest -q"})
     noting = main.call("Bash", {"command": 'git add . && git commit -m "Say two as a number"'})
@@ -471,6 +477,43 @@ def write_and_ship(main: Transcript) -> None:
     main.result(failing["id"], "1 failed, 3 passed in 0.2s")
     main.result(looking["id"], "notes: git push after pytest, 9 passed")
     main.reply(text("All of it is done."))
+
+
+def ship_the_rest(main: Transcript) -> None:
+    """What the same facts take a closer look for: several runs in one call, a commit that git tells of twice, a branch
+    that only git names, pull requests, and what Claude Code itself noted about a call or changed in a file."""
+    main.typed("Now the rest of it")
+    main.attach("skill_listing", reminder("- drawing: Draws with ...\n- sorting: Sorts"),
+                content="- drawing: Draws with ...\n- sorting: Sorts",
+                contentWithoutServedSkills="- drawing: Draws with a pencil, a brush or the A&B tool\n- sorting: Sorts\n"
+                                           f"- the drawing key: {SECRET}")
+    commands = {
+        "often": "for n in 1 2 3; do pytest -q | tail -1; done", "elsewhere": "npm --prefix web test",
+        "again": 'git commit -m "Count in fives" && git commit --amend --no-edit; git cherry-pick topic',
+        "sending": "git push", "merging": "gh pr merge 5 --squash", "opening": "gh pr create --fill",
+        "none": "grep -c nothing notes", "hidden": "./convert", "hidden too": "./convert --all"}
+    calls = {name: main.call("Bash", {"command": command}) for name, command in commands.items()}
+    noting = main.call("Write", {"file_path": "/invented/memory.md", "content": "Count aloud\n"})
+    part = main.call("Edit", {"file_path": "/invented/new", "old_string": "thr", "new_string": "Thr"})
+    main.reply(*calls.values(), noting, part, stop="tool_use")
+    unknown = {"bashEditDiff": {"files": [], "unavailable": True}}
+    for name, printed, details in (
+            ("often", "5 passed in 0.3s\n1 failed, 4 passed in 0.4s\n5 passed in 0.50s", {}),
+            ("elsewhere", "Tests  12 passed (12)\nDone", {}),
+            ("again", "[main def5678] Count in fives\n 1 file changed\n[main def5678] Count in fives\n"
+                      " Date: today\n[main 9abcdef] Count in sixes", {}),
+            ("sending", "To example.invalid\n * [new branch]      topic -> topic", {}),
+            ("merging", "Merged", {"gitOperation": {"pr": {"number": 5, "action": "merged"}}}),
+            ("opening", "Opened", {"gitOperation": {"pr": {"number": 6, "action": "created"}}}),
+            ("none", "0", {"returnCodeInterpretation": "No matches found"}), ("hidden", "", unknown),
+            ("hidden too", "", unknown)):
+        main.result(calls[name]["id"], printed, toolUseResult={"stdout": printed, "stderr": "", **details})
+    main.result(noting["id"], "File created successfully at: /invented/memory.md", toolUseResult={
+        "type": "create", "filePath": "/invented/memory.md", "content": "---\nkind: note\n---\nCount aloud\n",
+        "structuredPatch": []})
+    main.result(part["id"], "The file has been updated", toolUseResult={
+        "filePath": "/invented/new", "structuredPatch": [hunk(" one", " 2", "-three", "+Three")]})
+    main.reply(text("The rest is done."))
 
 
 def write_meta(folder: Path, agent: str, **fields) -> None:

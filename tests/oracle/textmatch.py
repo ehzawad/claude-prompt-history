@@ -45,6 +45,12 @@ def hidden(shown: str, source: str) -> list[tuple[str, str]] | None:
     return [(rule, text) for rule, text in spans if text != f"[redacted:{rule}]"]
 
 
+def masks_a_part(shown: str, source: str) -> bool:
+    """Whether `shown` is `source` with less than half of it masked, so that it still says which text it is."""
+    spans = hidden(shown, source)
+    return spans is not None and 2 * sum(len(masked) for _, masked in spans) < len(source)
+
+
 def hidden_in(shown, source, name: str = "") -> list[tuple[str, str, bool]] | None:
     """The same for JSON values: [(rule, text, whether a secret field name explains it)]."""
     if isinstance(source, str) and isinstance(shown, str):

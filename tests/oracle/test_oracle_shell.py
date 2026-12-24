@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from called import misquoted
 from deeds import after, of_command, outcome
 from running import MANY, commands
 from shell import UNKNOWN, Unreadable
@@ -84,6 +85,9 @@ echo "$first" >> "{tmp_path}/log"
     ("$PY -W error -m pytest -q", True), ("/x/bin/python3.14 -m unittest", True), ("npx -y vitest run a", True),
     ("uv run --with pytest --python 3.13 pytest -q", True), ("npm run test:unit", True), ("swift test", True),
     ("xcodebuild -scheme A test", True), ("go test ./...", True), ("node --test", True), ("make check", True),
+    ("npm --prefix web test", True), ("npm run --prefix web test:unit -- --run", True), ("npm test --prefix web", True),
+    ("env -u A npm --prefix web --loglevel=error test", True), ("yarn workspace web test", True),
+    ("cargo --config test.toml test", True), ("go -C web test ./...", True), ("npm --unheard-of web test", False),
     ("docker exec box pytest -q", False), ("./test-all.sh", False), ("python tests/test_all.py", False),
     ("./box.sh bash -lc 'cd x && pytest -q'", False)])
 def test_what_runs_tests(command, sure):
@@ -92,6 +96,7 @@ def test_what_runs_tests(command, sure):
 
 @pytest.mark.parametrize("command", [
     "uv pip install pytest", "npm run build", "npm install", "make", "swift build", "python -m venv x", "cat test_a.py",
+    "npm --prefix test install", "yarn --cwd test build", "go -C test build", "npm --prefix web run build -- test",
     "python -c 'import pytest; print(1)'", "ps | grep 'pytest-of'", "git checkout test", "rm -r tests"])
 def test_what_does_not(command):
     assert bounds(command)[2] == (0, 0)
@@ -120,6 +125,15 @@ def test_subjects(command, subject):
     assert of_command(command).subjects == [subject]
 
 
+@pytest.mark.parametrize("command, names", [
+    ("git push origin main", ["main"]), ("git push -q", [UNKNOWN]), ("git push -u origin", [UNKNOWN]),
+    ("git -C x push -q origin a b", ["a", "b"]), ("git push origin +a:refs/heads/b", ["b"]),
+    ("git push -o ci.skip origin :old", ["old"]), ("git push origin HEAD", ["HEAD", UNKNOWN]),
+    ("git push origin HEAD:topic", ["topic"]), ("git push origin \"$name\"", [UNKNOWN, UNKNOWN])])
+def test_branches_that_a_push_names(command, names):
+    assert of_command(command).branches == [names]
+
+
 @pytest.mark.parametrize("command, printed, how, expected", [
     ("git commit -q -m a", "", "", [(1, 1), (0, 0), (0, 0)]),
     ("git commit -q -m a; git push -q", "nothing to commit, working tree clean", "", [(0, 1), (1, 1), (0, 0)]),
@@ -129,6 +143,7 @@ def test_subjects(command, subject):
      [(1, 1), (0, 1), (1, 1)]),
     ("cd nowhere && pytest -q", "cd: no such file or directory: nowhere", "failed", [(0, 0), (0, 0), (0, 1)]),
     ("git cherry-pick abc", "[main abc1234] a", "", [(1, 1), (0, 0), (0, 0)]),
+    ("git cherry-pick a b", "[main abc1234] a\n[main abc1235] b\n[main abc1234] a", "", [(2, 2), (0, 0), (0, 0)]),
     ("git log", "[main abc1234] a", "", [(0, 0)] * 3), ("cat log", "3 passed", "", [(0, 0)] * 3),
     ("python -m pytest", "No module named pytest", "", [(0, 0), (0, 0), (0, 1)]),
     ("pytest -q; git push", "Command running in background", "background", [(0, 0), (0, 1), (1, 1)])])
@@ -143,3 +158,30 @@ def test_what_the_output_says(command, printed, how, expected):
     ("1 failed in 0.1s\n1 passed in 0.1s", None), ("It said 4 passed in 0.1s", None), ("ok", None)])
 def test_outcome_that_pytest_states(printed, expected):
     assert outcome(printed) == expected
+
+
+@pytest.mark.parametrize("printed, runs, expected", [
+    ("1 passed in 1s\n2 passed in 1s", 2, "passed"), ("1 passed in 1s\n2 failed in 1s", 2, "failed"),
+    ("1 passed in 1s\n2 failed in 1s", 3, None), ("1 passed in 1s", 0, None)])
+def test_outcome_of_several_runs(printed, runs, expected):
+    assert outcome(printed, runs) == expected
+
+
+@pytest.mark.parametrize("cell, printed, runs, wrong", [
+    ("4 passed in 0.1s", "..\n4 passed in 0.1s\nDone", 1, None), ("4 passed", "4 passed in 0.1s", 1, None),
+    ("4 passed", "14 passed", 0, "cut inside a word"), ("4 passed", "4 passedly", 0, "cut inside a word"),
+    ("4 passed in 0.1", "4 passed in 0.12s", 1, "cut inside a word"),
+    ("4 passed in 0\u2026", "4 passed in 0.12s", 1, None),
+    ("5 passed", "4 passed in 0.1s", 1, "the call does not say so"),
+    ("1 passed in 1s \u00b7 2 passed in 1s", "1 passed in 1s\n2 passed in 1s", 2, None),
+    ("1 passed in 1s", "1 passed in 1s\n2 passed in 1s", 2, "leaves out a line with counts"),
+    ("1 passed in 1s", "1 passed in 1s\n1 passed in 1s", 2, None),
+    ("2 passed in 1s \u00b7 1 passed in 1s", "1 passed in 1s\n2 passed in 1s", 2, "in another order"),
+    ("1 passed in 1s \u00b7 2 pass\u2026", "1 passed in 1s\n2 passed in 1s\n3 passed in 1s", 3, None),
+    ("1 passed in 1s \u00b7 3 pass\u2026", "1 passed in 1s\n2 passed in 1s\n3 passed in 1s", 3,
+     "leaves out a line with counts"),
+    ("see 3 failed there", "4 passed in 1s\nsee 3 failed there", 1, "leaves out a line with counts"),
+    ("key [redacted:key] of 4 passed", "key abc of 4 passed", 0, None),
+    ("key [redacted:key] of 5 passed", "key abc of 4 passed", 0, "the call does not say so")])
+def test_quoting_the_lines_with_counts(cell, printed, runs, wrong):
+    assert misquoted(cell, printed, runs) == wrong

@@ -199,10 +199,14 @@ class Builder(Stated):
         self.node_of[source.name, p] = name
         self.remember(source, row, name)
         label = kind or (str(row.get("type")) if isinstance(row, dict) else "unreadable row")
+        held = row.get("attachment", {}) if isinstance(row, dict) else {}
+        longer = [line for line in held.get("contentWithoutServedSkills", "").splitlines()
+                  if line not in held["content"].splitlines()]
         self.nodes.append({"t": "notice", "id": name, "thread": self.thread(source), "kind": label,
                            "at": row.get("timestamp") if isinstance(row, dict) else None,
                            "branch": self.branch(source, p) if source.rows else "live",
-                           "src": self.src(source, [p]), "body": body})
+                           "src": self.src(source, [p]), "body": body,
+                           **({"unsent": [{"text": self.redact("\n".join(longer))}]} if longer else {})})
 
     def queue(self, source: Source) -> None:
         """Entries whose text never became a turn."""
@@ -345,8 +349,29 @@ class Builder(Stated):
         body += [{"text": self.redact(b["text"])} for b in self.blocks(row) if b["type"] == "text"]
         shown["result"] = {"src": self.src(source, [p])[0], "error": bool(answer.get("is_error")),
                            "body": body,
-                           "saved": self.saved(json.dumps(answer.get("content")), details.get("backgroundTaskId"))}
+                           "saved": self.saved(json.dumps(answer.get("content")), details.get("backgroundTaskId")),
+                           **self.beside(block, details)}
         return shown
+
+    def beside(self, block: dict, details: dict) -> dict:
+        """What the call itself does not say: lines it changed, and what Claude Code noted about its end."""
+        def change(path: str, state: str, hunks: list[dict]) -> dict:
+            lines = [line for hunk in hunks for line in (
+                "@@ -{oldStart},{oldLines} +{newStart},{newLines} @@".format(**hunk), *hunk["lines"])]
+            return {"path": path, "state": state, "text": self.redact("\n".join(lines))}
+
+        given, patch, seen = block["input"], details.get("structuredPatch"), details.get("bashEditDiff") or {}
+        changes = [change(item["filePath"], "changed", item["hunks"]) for item in seen.get("files", [])]
+        changes += [change(path, "deleted", []) for path in seen.get("deletedFiles", [])]
+        if patch and any(line[1:] not in (given["old_string"], given["new_string"])
+                         for hunk in patch for line in hunk["lines"] if line[0] != " "):
+            changes.append(change(details["filePath"], "changed", patch))
+        if details.get("content", given.get("content")) != given.get("content") and block["name"] == "Write":
+            changes.append({"path": details["filePath"], "state": "created", "text": "\n".join(
+                f"+{line}" for line in self.redact(details["content"]).splitlines())})
+        notes = {key: details[key] for key in ("returnCodeInterpretation",) if key in details}
+        notes |= {"bashEditDiff": "unavailable"} if seen.get("unavailable") else {}
+        return {**({"changes": changes} if changes else {}), **({"notes": notes} if notes else {})}
 
     def saved(self, text: str, background: str | None) -> dict | None:
         spilled = text.startswith(('"<persisted-output>', '"Error: result (')) or "Binary content" in text

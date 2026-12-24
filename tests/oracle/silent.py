@@ -8,7 +8,7 @@ from collections import Counter
 from about import About
 from quiet import SILENT, not_judged
 from rawsession import leaves, plain, prompt_of
-from textmatch import LONG_TEXT_WORDS, hidden
+from textmatch import LONG_TEXT_WORDS, masks_a_part
 
 
 def sentences(value) -> list[str]:
@@ -19,7 +19,7 @@ def sentences(value) -> list[str]:
 
 class Silent(About):
     def check_silent(self) -> None:
-        self.unsaid: dict[str, tuple] = {}
+        self.unsaid: dict[str, tuple] = self.stored
         self.known = {call for _, call in self.calls}
         self.called = {name for source in self.session.sources.values() for name in source.worked.names.values()}
         for source in self.session.sources.values():
@@ -86,14 +86,9 @@ class Silent(About):
             shown = [leaf for text in leaves(value) for leaf in (text, *self.inner(text))]
             whole = "\n".join(" ".join(text.split()) for text in shown)
             marked = [" ".join(text.split()) for text in shown if "[redacted:" in text]
-            for text in [text for text in self.unsaid if text in whole or any(self.masks_a_part(part, text)
-                                                                              for part in marked)]:
-                del self.unsaid[text]
-
-    @staticmethod
-    def masks_a_part(shown: str, text: str) -> bool:
-        spans = hidden(shown, text)
-        return spans is not None and 2 * sum(len(masked) for _, masked in spans) < len(text)
+            for text in list(self.unsaid):
+                if text in whole or any(masks_a_part(part, text) for part in marked):
+                    del self.unsaid[text]
 
     def inner(self, text: str) -> list[str]:
         """The same text read as JSON, or with the escapes of JSON undone when it only quotes some."""

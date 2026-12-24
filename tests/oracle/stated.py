@@ -143,6 +143,8 @@ class Stated:
         gone = [(lost, "saved outputs that are gone"),
                 (sum(node.get("kind", "").startswith("queued") for node in live), "queued texts of unknown fate"),
                 (sum(block["result"] is None for block in calls), "calls without a result"),
+                (sum("bashEditDiff" in (b["result"] or {}).get("notes", {}) for b in calls),
+                 "commands whose changes to files are not known"),
                 (sum(node.get("kind") == "unreadable row" for node in live), "unreadable rows")]
         self.changes = self.changed(calls)
         lines = [sum(change[side] or 0 for changes in self.changes.values() for change in changes) for side in (0, 1)]
@@ -185,8 +187,8 @@ class Stated:
             patch = [line for hunk in details.get("structuredPatch") or [] for line in hunk["lines"]]
             count = (sum(line[0] == "+" for line in patch), sum(line[0] == "-" for line in patch))
             if call["tool"] == "Write":
-                found[call["input"]["file_path"]].append((call["input"]["content"].count("\n") + 1, 0, "created",
-                                                          call["id"]))
+                written = details.get("content") or call["input"]["content"]
+                found[call["input"]["file_path"]].append((len(written.splitlines()), 0, "created", call["id"]))
             elif call["tool"] == "Edit":
                 found[call["input"]["file_path"]].append((*(count if patch else (None, None)), "", call["id"]))
             for item in details.get("bashEditDiff", {}).get("files", []):
@@ -219,11 +221,17 @@ class Stated:
             "Files changed": files,
             "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
                         *[["not printed", "", of("commit()")]] * 2,
-                        ["not printed", "Count in fours for $5", of("-F -")]],
-            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["", of("commit()")]],
-            "Pull requests": [["Pull request", "Repository"], *([r["prUrl"], r["prRepository"]] for r in links)],
+                        ["not printed", "Count in fours for $5", of("-F -")],
+                        ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")]],
+            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["branch not printed", of("commit()")],
+                       ["topic", next(call["id"] for _, call in calls if call["input"].get("command") == "git push")]],
+            "Pull requests": [["Pull request", "Repository", "Calls"],
+                              *([f"{r['prUrl']} (merged)", r["prRepository"], of("pr merge")] for r in links),
+                              ["#6 (created)", "", of("pr create")]],
             "Test runs": [["Result", "Last line", "Call"], ["passed", "4 passed in 0.1s", of("pytest -q")],
-                          ["failed", "1 failed, 3 passed in 0.2s", of("$PY")]],
+                          ["failed", "1 failed, 3 passed in 0.2s", of("$PY")],
+                          ["failed", "5 passed in 0.3s \u00b7 1 failed, 4 passed in 0.4s \u00b7 5 passed in 0.50s",
+                           of("for n in 1 2 3; do pytest")], ["passed", "Tests 12 passed (12)", of("npm --prefix")]],
             "Tools": [["Tool", "Calls", "Failed or denied"], *([name, str(n), str(bad or "")]
                                                               for name, (n, bad) in tools.items())]}
 

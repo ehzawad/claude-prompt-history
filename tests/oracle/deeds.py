@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from running import ELSEWHERE, MANY, Ran, commands
 from shell import UNKNOWN, Unreadable
 
-PRINTED = re.compile(r"^\[[^\]\n]{1,200} [0-9a-f]{7,40}\] (.*)", re.M)
-SENT = re.compile(r"^ [ *+=-] ?(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [^\]\n]+\]|\[deleted\]) +\S+(?: -> \S+)?", re.M)
+PRINTED = re.compile(r"^\[[^\]\n]{1,200} ([0-9a-f]{7,40})\] (.*)", re.M)
+SENT = re.compile(r"^ [ *+=-] ?(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new [^\]\n]+\]|\[deleted\]) +(\S+)(?: -> (\S+))?", re.M)
 # The last line of pytest, the only one whose words are sure to be the outcome.
 SUMMARY = re.compile(r"^(?:=+ )?(\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b", re.M)
 TESTED = re.compile(r"\b\d+ (?:passed|failed|errors?|skipped|deselected)\b|\bRan \d+ tests?\b|\bno tests ran\b"
@@ -32,6 +32,12 @@ TESTING = {"swift": "test", "go": "test", "cargo": "test nextest", "deno": "test
            "make": "test tests check", "just": "test tests", "npm": "test t", "pnpm": "test t", "yarn": "test",
            "playwright": "test", "cypress": "run", "mvn": "test verify", "gradle": "test check", "ng": "test",
            "gradlew": "test check", "xcodebuild": "test test-without-building", "node": "--test", "manage.py": "test"}
+# Options that take the next word, which is then not the subcommand it stands in front of.
+WITH_VALUE = {
+    "npm": "--prefix -C --workspace -w --loglevel --cache --registry --userconfig", "yarn": "--cwd",
+    "pnpm": "--dir -C --filter -F --loglevel --reporter", "bun": "--cwd --filter -F --env-file --config -c",
+    "go": "-C", "cargo": "-C -Z --manifest-path --config --color", "flutter": "-d --device-id", "rake": "-f --rakefile"}
+PUSH_WITH_VALUE = set("-o --push-option --repo --receive-pack --exec".split())
 INTERPRETER = re.compile(r"python[\d.]*|node|bash|sh|zsh|ruby|perl|php|deno|bun|tsx")
 NAMED_LIKE_TESTS = re.compile(r"(?:^|[-_./])(?:tests?|specs?|checks?)(?=$|[-_./])|\w[Tt]ests?\b")
 GIT_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
@@ -42,6 +48,8 @@ class Deeds:
     """(at least, at most) of each kind, and the first line of each commit message, with UNKNOWN in it."""
     counts: dict[str, tuple[int, int]] = field(default_factory=dict)
     subjects: list[str] = field(default_factory=list)
+    # The branches each push names, with UNKNOWN for what it leaves to git or to a variable.
+    branches: list[list[str]] = field(default_factory=list)
     # The kinds of which a command certainly was one, whether it ran or not.
     sure: set[str] = field(default_factory=set)
 
@@ -60,6 +68,8 @@ def of_command(text: str) -> Deeds:
             done.sure |= {kind} if sure else set()
         if kind == "Commits":
             done.subjects.append(subject(ran))
+        elif kind == "Pushes":
+            done.branches.append(branches(ran.words))
     return done
 
 
@@ -78,7 +88,7 @@ def kind_of(words: list[str]) -> tuple[str, bool]:
         return kind, rest[:1] in (["commit"], ["push"])
     if runs_tests(words):
         return "Test runs", True
-    if name in ELSEWHERE and any(runs_tests(words[at:]) for at in range(1, len(words))) \
+    if may_run_tests(words) or name in ELSEWHERE and any(runs_tests(words[at:]) for at in range(1, len(words))) \
             or UNKNOWN in name and len(words) > 1 and runs_tests(words[1:]) \
             or name.endswith((".sh", ".py", ".mjs", ".js", ".ts")) and NAMED_LIKE_TESTS.search(name) \
             or INTERPRETER.fullmatch(name) and any(NAMED_LIKE_TESTS.search(word) for word in words[1:3]
@@ -87,9 +97,24 @@ def kind_of(words: list[str]) -> tuple[str, bool]:
     return "", False
 
 
+def without_options(words: list[str], with_value: set[str]) -> list[str]:
+    """The words that are neither an option nor the value of one. With `--test` node runs tests, so that one stays."""
+    return [word for before, word in zip(["", *words], words)
+            if before not in with_value and (word == "--test" or not word.startswith("-"))]
+
+
+def may_run_tests(words: list[str]) -> bool:
+    """`tool --option X test`, where nobody here knows whether X belongs to the option."""
+    name = words[0].rpartition("/")[2]
+    wanted, rest = set(TESTING.get(name, "").split()), without_options(words[1:], set())
+    return words[1:2] != rest[:1] and bool(wanted & set(rest[1:2]))
+
+
 def runs_tests(words: list[str]) -> bool:
     name = words[0].rpartition("/")[2]
-    rest = [word for word in words[1:] if word == "--test" or not word.startswith("-")]
+    rest = without_options(words[1:], set(WITH_VALUE.get(name, "").split()))
+    if name == "yarn" and rest[:1] == ["workspace"]:
+        rest = rest[2:]
     if "-m" in words and (re.fullmatch(r"python[\d.]*", name) or UNKNOWN in name):
         module = words[words.index("-m") + 1:][:1]
         return module in (["pytest"], ["unittest"], ["nose2"], ["tox"], ["nox"])
@@ -120,24 +145,37 @@ def subject(ran: Ran) -> str:
     return UNKNOWN
 
 
+def branches(words: list[str]) -> list[str]:
+    """What a `git push` names behind the repository, as it is called there."""
+    given = without_options(words[words.index("push") + 1:], PUSH_WITH_VALUE)
+    names = [spec.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/") for spec in given[1:]]
+    return [*names, *([UNKNOWN] if not names or {"HEAD", "@", ""} & set(names) or UNKNOWN in "".join(names) else [])]
+
+
+def printed_commits(printed: str) -> dict[str, str]:
+    """{hash: subject} of the commits git told of. One that it tells of again, as after an amend that changed
+    nothing, is still one commit."""
+    return {name: " ".join(words.split()) for name, words in PRINTED.findall(printed)}
+
+
 def after(done: Deeds, printed: str, failed: bool, background: bool) -> Deeds:
     """The same once the output is known: what it proves, and what it says did not happen."""
     counts = {}
     for kind, (least, most) in done.counts.items():
         # Git prints a line for each commit. The words of tests are plain English, so there a command must be sure.
-        proven = len(PRINTED.findall(printed)) if kind == "Commits" and most else int(
+        proven = len(printed_commits(printed)) if kind == "Commits" and most else int(
             kind in done.sure and bool({"Pushes": SENT, "Test runs": TESTED}[kind].search(printed)))
         if failed or background and kind != "Test runs" or CAME_TO_NOTHING[kind].search(printed):
             least = 0
         counts[kind] = max(least, proven), max(most, proven)
-    return Deeds(counts, done.subjects, done.sure)
+    return Deeds(counts, done.subjects, done.branches, done.sure)
 
 
-def outcome(printed: str) -> str | None:
-    """How the only test run of a call ended, when pytest itself says it."""
+def outcome(printed: str, runs: int = 1) -> str | None:
+    """How the test runs of a call ended, when pytest itself says it of each."""
     found = SUMMARY.findall(printed)
-    if len(found) != 1:
+    if not runs or len(found) != runs:
         return None
-    if re.search(r"\b[1-9]\d* (?:failed|errors?)\b", found[0]):
+    if any(re.search(r"\b[1-9]\d* (?:failed|errors?)\b", line) for line in found):
         return "failed"
-    return "passed" if " passed" in found[0] else None
+    return "passed" if all(" passed" in line for line in found) else None

@@ -7,12 +7,12 @@ import json
 import re
 from collections import Counter
 
+from beside import Beside
 from bodies import FILE_REFERENCE
 from placing import instant
 from rawsession import (
     REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
 )
-from requested import Requested
 from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
@@ -23,7 +23,7 @@ def counted(usage: dict) -> Counter:
     return Counter({key: usage.get(key) or 0 for key in COUNTERS}) + Counter(usage.get("cache_creation") or {})
 
 
-class Nodes(Requested):
+class Nodes(Beside):
     def check_node(self, node: dict) -> None:
         check = {"turn": self.check_turn, "step": self.check_step, "notice": self.check_notice,
                  "shape": lambda _: None}.get(node.get("t"))
@@ -394,6 +394,8 @@ class Nodes(Requested):
         extras = self.check_body(shown.get("body"), expected, rows, where, "result")
         if beside and any(hidden(text, plain(beside)) is not None for text in extras):
             self.claim(source, answered, "beside", where)
+        details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
+        self.check_beside(block, shown, details, bool(given.get("is_error")), where)
         live = node.get("branch") == "live" and source.rows[answered].branch == "live"
         self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, live)
 
@@ -486,6 +488,7 @@ class Nodes(Requested):
         self.at_right_time(node, rows)
         repeated = [part for index, part in enumerate(texts) if part not in texts[:index]]
         self.check_body(node.get("body"), [part for parts in repeated for part in parts], raw, where, "notice")
+        self.check_stored(node, raw, where)
 
     @staticmethod
     def fields(source: Source) -> dict:

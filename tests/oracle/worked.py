@@ -29,6 +29,11 @@ class Worked:
     scripts: dict[str, Deeds] = field(default_factory=dict)
     deeds: dict[str, Deeds] = field(default_factory=dict)
     bad: dict[str, str] = field(default_factory=dict)
+    # Shell commands that may have changed files, though Claude Code could not tell which.
+    unlisted: set[str] = field(default_factory=set)
+    # What Claude Code itself noted that git or GitHub did: the branch a call pushed, and (number, action) of pulls.
+    pushed: dict[str, str] = field(default_factory=dict)
+    pulled: dict[str, tuple[int, str]] = field(default_factory=dict)
     # Result rows that tell of an agent or a workflow.
     told: list[int] = field(default_factory=list)
     # (row, "handback" or "last text", text): of several last texts between two prompts only the last.
@@ -71,10 +76,23 @@ class Worked:
             # A call that was turned down did nothing at all.
             self.deeds[call] = Deeds() if self.bad.get(call) == "denied" else after(
                 self.scripts[call], text, bool(block.get("is_error")), bool(details.get("backgroundTaskId")))
+            self.noted(call, details)
         if block.get("is_error"):
             return
         if found := [*edited(self.names.get(call, ""), given, details, text), *edited_by_command(details)]:
             self.changes[call] = found
+
+    def noted(self, call: str, details: dict) -> None:
+        operation = details.get("gitOperation") if isinstance(details.get("gitOperation"), dict) else {}
+        push, pull = (operation.get(key) if isinstance(operation.get(key), dict) else {} for key in ("push", "pr"))
+        if push.get("branch"):
+            self.pushed[call] = str(push["branch"])
+            least, most = self.deeds[call].counts.get("Pushes", (0, 0))
+            self.deeds[call].counts["Pushes"] = max(least, 1), max(most, 1)
+        if pull.get("number"):
+            self.pulled[call] = pull["number"], str(pull.get("action") or "")
+        if isinstance(details.get("bashEditDiff"), dict) and details["bashEditDiff"].get("unavailable"):
+            self.unlisted.add(call)
 
 
 def edited(name: str, given: dict, details: dict, text: str) -> list[Change]:

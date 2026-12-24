@@ -5,25 +5,20 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-from deeds import PRINTED, Deeds, outcome
-from nodes import COUNTERS, Nodes
+from called import CALL_TABLES, PULL_TABLE, Called
+from nodes import COUNTERS
 from placing import instant
-from rawsession import Source, leaves, plain, result_blocks
-from shell import UNKNOWN
-from textmatch import MARK, hidden
+from rawsession import Source
+from textmatch import hidden
 from worked import Change
 
 OWN_WORDS = {"typed", "midturn", "command", "sdk"}
 AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+\u2212\u00b7][^\d\n,;+\u2212\u00b7]*)?")
 TOKENS = dict(zip(COUNTERS, ("Tokens in", "Tokens out", "Cache written", "Cache read")))
-# Heads of the tables whose rows each end in the id of a call, and the figure that counts them.
-CALL_TABLES = {("Commit", "Subject", "Call"): "Commits", ("To", "Call"): "Pushes",
-               ("Result", "Last line", "Call"): "Test runs"}
 MODEL_TABLE = ["", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"]
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
-# What a shell would have replaced.
-IN_A_SHELL = re.compile(r"\$[\w({@*]|`")
-MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows"}
+MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
+           "unlisted": "commands whose changes to files are not known"}
 
 
 def amounts(text: str) -> dict[str, int]:
@@ -34,7 +29,7 @@ def amounts(text: str) -> dict[str, int]:
     return found
 
 
-class Facts(Nodes):
+class Facts(Called):
     def count_source(self) -> None:
         """Everything the facts add up, over the live rows and each reply and call once."""
         self.models: dict[tuple[str, str], str] = {}
@@ -146,6 +141,8 @@ class Facts(Nodes):
         self.figure("Not there", {MISSING["saved"]: self.lost_outputs, MISSING["queued"]: self.queued_lost,
                                   MISSING["calls"]: sum((source.name, call) not in self.results
                                                         for source, call in self.live_calls),
+                                  MISSING["unlisted"]: sum(call in source.worked.unlisted
+                                                           for source, call in self.live_calls),
                                   MISSING["unreadable"]: sum(
                                       row.type == "unparsed" for source in self.session.sources.values()
                                       if source.kind != "side" for row in source.rows)})
@@ -233,7 +230,7 @@ class Facts(Nodes):
     # The tables
 
     def check_tables(self, files: dict) -> None:
-        unseen = set(CALL_TABLES.values())
+        unseen = {*CALL_TABLES.values(), "Pull requests"}
         for table in self.page.static.tables:
             head, rows = (table[0], table[1:]) if table else ([], [])
             if any(len(row) != len(head) for row in rows):
@@ -244,19 +241,16 @@ class Facts(Nodes):
                 self.check_tool_table(rows)
             elif head == MODEL_TABLE:
                 self.check_model_table(rows)
-            elif head == ["Pull request", "Repository"]:
-                links = [self.session.row(source, p) for source in self.session.sources.values()
-                         for p, row in enumerate(source.rows) if row.type == "pr-link"]
-                self.same_rows("Pull requests", {link: name for link, name in rows},
-                               {row.get("prUrl"): row.get("prRepository") for row in links})
-                self.figure("Pull requests", {"": len({row.get("prUrl") for row in links})})
+            elif head == PULL_TABLE:
+                unseen.discard("Pull requests")
+                self.check_pull_requests(rows)
             elif tuple(head) in CALL_TABLES:
                 unseen.discard(CALL_TABLES[tuple(head)])
                 self.check_call_table(CALL_TABLES[tuple(head)], rows)
             else:
                 self.gaps["table_not_compared"] += 1
         for label in sorted(unseen):
-            self.check_call_table(label, [])
+            self.check_pull_requests([]) if label == "Pull requests" else self.check_call_table(label, [])
 
     def same_rows(self, table: str, shown: dict, wanted: dict) -> None:
         for name in shown.keys() | wanted.keys():
@@ -282,78 +276,6 @@ class Facts(Nodes):
                 wanted[name][0] = None
         self.same_rows("Models and tokens", shown, wanted)
 
-    def check_call_table(self, label: str, rows: list) -> None:
-        """Rows that each name a call. The call must have done what its rows say, and no call may lack its rows."""
-        self.figure(label, {"": len(rows)})
-        live = {call: source for source, call in self.live_calls}
-        of_call: dict[str | None, list] = defaultdict(list)
-        for *cells, node in rows:
-            of_call[self.call_named.get(node)].append(cells)
-        for source, call in self.live_calls:
-            least, most = source.worked.did(call, label)
-            # The table of test runs has one row for a call, however many it was.
-            least, shown = min(least, 1) if label == "Test runs" else least, len(of_call[call])
-            where = (source, self.calls[source.name, call] + 1)
-            if shown < least:
-                self.fault("table-row-missing", where, table=label, source=least, page=shown)
-            elif shown > most:
-                self.fault("wrong-table", label, why="the call does not say so", source=most, page=shown)
-            elif most and not shown:
-                self.gaps[f"perhaps_one_of_the_{label.lower().replace(' ', '_')}"] += 1
-            elif shown > least:
-                self.gaps[f"row_not_proven_by_the_output:{label}"] += shown - least
-        for call, found in of_call.items():
-            if call not in live:
-                for _ in found:
-                    self.fault("wrong-table", label, why="names no live call")
-            else:
-                self.check_quoted(label, found, *self.call_and_result(live[call], call),
-                                  live[call].worked.scripts.get(call, Deeds()))
-
-    def check_quoted(self, label: str, rows: list, given: str, answer: str, script: Deeds) -> None:
-        """What the rows of one call quote has to stand in that call or in its result."""
-        printed = [" ".join(words.split()) for words in PRINTED.findall(answer)] if label == "Commits" else []
-        if label == "Commits" and sum(first != "not printed" for first, *_ in rows) < min(len(printed), len(rows)):
-            self.fault("wrong-table", label, why="its hash was printed")
-        for first, *middle in rows:
-            quoted = [(text, answer) for text in middle]
-            blank = [first, *middle].count("")
-            if label == "Commits":
-                quoted = [(first, answer)] if first != "not printed" else []
-                known = printed + [words for words in script.subjects if UNKNOWN not in words]
-                subject = middle[0]
-                if subject and not any(self.quotes(subject, words) for words in known):
-                    # A shell put something in that the command does not say, and the page cannot know it either.
-                    if len(known) >= len(script.subjects) or IN_A_SHELL.search(subject):
-                        self.fault("wrong-table", label, why="not the subject")
-                    quoted.append((subject, given))
-                elif not subject and len(known) >= max(len(script.subjects), 1):
-                    self.fault("wrong-table", label, why="its subject is known")
-            elif label == "Pushes":
-                quoted += [(first, given + answer)]
-            elif label == "Test runs":
-                ended = outcome(answer) if script.counts.get(label) == (1, 1) else None
-                self.gaps["outcome_of_a_test_run_is_a_reading"] += ended is None
-                if first not in ("passed", "failed", "result not known"):
-                    self.fault("wrong-table", label, why="no outcome")
-                elif ended not in (None, first):
-                    self.fault("wrong-table", label, why="wrong outcome", source=ended, page=first)
-            self.gaps[f"nothing_quoted:{label}"] += blank
-            if not all(self.quotes(text, whole) for text, whole in quoted):
-                self.fault("wrong-table", label, why="the call does not say so")
-
-    @staticmethod
-    def quotes(text: str, whole: str) -> bool:
-        whole = " ".join(whole.split())
-        return text in whole or hidden(text, whole) is not None or bool(MARK.search(text))
-
-    def call_and_result(self, source: Source, call: str) -> tuple[str, str]:
-        content = self.session.row(source, self.calls[source.name, call])["message"]["content"]
-        given = next(block for block in content if isinstance(block, dict) and block.get("id") == call).get("input")
-        answered = self.results.get((source.name, call))
-        blocks = result_blocks(self.session.row(source, answered)) if answered is not None else {}
-        return "\n".join(leaves(given)), plain(blocks[call].get("content")) if call in blocks else ""
-
     def check_file_table(self, rows: list, files: dict) -> None:
         plus = minus = 0
         left = dict(files)
@@ -367,9 +289,7 @@ class Facts(Nodes):
             if known is None:
                 self.fault("wrong-table", "Files changed", why="invented")
                 continue
-            nodes, _, more = calls.partition(" and ")
-            named, calls_of_file = {self.call_named.get(node) for node in nodes.split()}, {c for c, _ in left[known]}
-            if not named or named - calls_of_file or len(named) + amounts(more).get("more", 0) != len(calls_of_file):
+            if not self.names_calls(calls, {call for call, _ in left[known]}):
                 self.fault("wrong-table", "Files changed", why="other calls")
             changes = [change for _, change in left.pop(known)]
             if fate and fate not in {change.fate for change in changes}:

@@ -469,7 +469,7 @@ def dropped_usage(nodes, out):
 
 @fault("wrong-fact")
 def wrong_total_in_the_facts(nodes, out):
-    static(out, "<dd>868</dd>", "<dd>869</dd>")
+    static(out, "<dd>930</dd>", "<dd>931</dd>")
 
 
 @fault("notice-invented")
@@ -660,6 +660,16 @@ def workflow_log_not_shown(nodes, out):
 @fault("text-nowhere", "wrong-workflow-fact")
 def workflow_result_not_shown(nodes, out):
     change_index(out, lambda about: about[FLOW].pop("result"))
+
+
+@fault("over-redaction")
+def lines_of_a_change_masked(nodes, out):
+    call(nodes, "memory.md")["result"]["changes"][0]["text"] = "+---\n[redacted:key]\n+Count aloud"
+
+
+@fault("text-nowhere")
+def stored_text_that_was_not_sent_masked(nodes, out):
+    notice(nodes, "drawing: Draws")["unsent"][0]["text"] = "[redacted:key]"
 
 
 @fault("saved-output")
@@ -943,12 +953,12 @@ def folder_not_listed(nodes, out):
 
 @fault("wrong-fact")
 def wrong_number_of_prompts(nodes, out):
-    static(out, "<dt>Prompts</dt><dd>13", "<dt>Prompts</dt><dd>12")
+    static(out, "<dt>Prompts</dt><dd>14", "<dt>Prompts</dt><dd>12")
 
 
 @fault("wrong-fact")
 def wrong_number_of_changed_files(nodes, out):
-    static(out, "<dt>Files changed</dt><dd>4 ", "<dt>Files changed</dt><dd>5 ")
+    static(out, "<dt>Files changed</dt><dd>5 ", "<dt>Files changed</dt><dd>6 ")
 
 
 @fault("wrong-fact")
@@ -1023,7 +1033,7 @@ def push_not_listed(nodes, out):
 
 @fault("table-row-missing")
 def quiet_push_not_listed(nodes, out):
-    drop_row(out, "Pushes", "")
+    drop_row(out, "Pushes", "branch not printed")
 
 
 @fault("table-row-missing")
@@ -1035,7 +1045,7 @@ def run_of_tests_not_listed(nodes, out):
 def table_of_test_runs_left_out(nodes, out):
     page = out / "detail.html"
     content = re.sub(r"<table><tr><td>Result</td>.*?</table>", "", page.read_text())
-    page.write_text(content.replace("<div><dt>Test runs</dt><dd>2</dd></div>", ""))
+    page.write_text(re.sub("<div><dt>Test runs</dt>.*?</div>", "", content))
 
 
 def relabel(out: Path, call_id: str, **cells: str) -> None:
@@ -1073,12 +1083,209 @@ def known_subject_not_shown(nodes, out):
 def search_for_the_word_pytest_listed_as_a_test_run(nodes, out):
     row = f"<tr><td>passed</td><td>9 passed</td><td>{call(nodes, 'grep -rn')['id']}</td></tr>"
     static(out, "<tr><td>passed</td><td>4 passed", row + "<tr><td>passed</td><td>4 passed")
-    static(out, "<dt>Test runs</dt><dd>2", "<dt>Test runs</dt><dd>3")
+    static(out, "<dt>Test runs</dt><dd>4", "<dt>Test runs</dt><dd>5")
+
+
+COUNTS = ["5 passed in 0.3s", "1 failed, 4 passed in 0.4s", "5 passed in 0.50s"]
+
+
+def recount(out: Path, *counts: str) -> None:
+    static(out, "<td>" + " \u00b7 ".join(COUNTS) + "</td>", "<td>" + " \u00b7 ".join(counts) + "</td>")
+
+
+@fault("wrong-table")
+def one_of_several_counts_changed(nodes, out):
+    recount(out, COUNTS[0], "1 failed, 5 passed in 0.4s", COUNTS[2])
+
+
+@fault("wrong-table")
+def count_between_others_left_out(nodes, out):
+    recount(out, COUNTS[0], COUNTS[2])
+
+
+@fault("wrong-table")
+def last_count_left_out(nodes, out):
+    recount(out, COUNTS[0], COUNTS[1])
+
+
+@fault("wrong-table")
+def counts_in_another_order(nodes, out):
+    recount(out, COUNTS[1], COUNTS[0], COUNTS[2])
+
+
+@fault("wrong-table")
+def last_count_cut_inside_a_number(nodes, out):
+    recount(out, *COUNTS[:2], "5 passed in 0.5")
+
+
+@fault("wrong-table")
+def one_failed_run_of_several_shown_as_passed(nodes, out):
+    relabel(out, call(nodes, "for n in 1 2 3; do pytest")["id"], tests="failed=passed")
+
+
+@fault("wrong-table")
+def last_line_that_was_printed_not_shown(nodes, out):
+    static(out, "<td>1 failed, 3 passed in 0.2s</td>", "<td></td>")
+
+
+@fault("table-row-missing")
+def run_behind_an_option_with_a_value_not_listed(nodes, out):
+    drop_row(out, "Test runs", "passed</td><td>Tests 12 passed \\(12\\)")
+
+
+@fault("wrong-table")
+def branch_that_the_command_names_shown_as_not_printed(nodes, out):
+    static(out, "<tr><td>main</td>", "<tr><td>branch not printed</td>")
+
+
+@fault("wrong-table")
+def branch_that_git_names_shown_as_not_printed(nodes, out):
+    static(out, "<tr><td>topic</td>", "<tr><td>branch not printed</td>")
+
+
+@fault("wrong-table")
+def branch_nobody_names(nodes, out):
+    static(out, "<tr><td>branch not printed</td>", "<tr><td>main</td>")
+
+
+@fault("wrong-table")
+def word_of_the_output_shown_as_the_branch(nodes, out):
+    static(out, "<tr><td>topic</td>", "<tr><td>branch</td>")
+
+
+@fault("wrong-table")
+def subjects_of_two_commits_exchanged(nodes, out):
+    static(out, "<td>def5678</td><td>Count in fives</td>", "<td>def5678</td><td>Count in sixes</td>")
+
+
+@fault("wrong-table")
+def same_commit_twice(nodes, out):
+    static(out, "<td>9abcdef</td><td>Count in sixes</td>", "<td>def5678</td><td>Count in fives</td>")
+
+
+@fault("wrong-table")
+def hash_that_was_printed_not_shown(nodes, out):
+    static(out, "<td>9abcdef</td>", "<td>not printed</td>")
+
+
+@fault("wrong-table")
+def linked_pull_request_not_listed(nodes, out):
+    drop_row(out, "Pull requests", "https://example.invalid/pull/5 .merged.")
+
+
+@fault("wrong-table")
+def pull_request_that_only_a_result_names_not_listed(nodes, out):
+    drop_row(out, "Pull requests", "#6 .created.")
+
+
+@fault("wrong-table")
+def table_of_pull_requests_left_out(nodes, out):
+    page = out / "detail.html"
+    content = re.sub("<table><tr><td>Pull request</td>.*?</table>", "", page.read_text())
+    page.write_text(re.sub("<div><dt>Pull requests</dt>.*?</div>", "", content))
+
+
+@fault("wrong-table")
+def pull_request_invented(nodes, out):
+    static(out, "<td>#6 (created)</td>", "<td>#7 (created)</td>")
+
+
+@fault("wrong-table")
+def opened_pull_request_shown_as_merged(nodes, out):
+    static(out, "<td>#6 (created)</td>", "<td>#6 (merged)</td>")
+
+
+@fault("wrong-table")
+def merge_of_a_pull_request_not_shown(nodes, out):
+    static(out, "pull/5 (merged)", "pull/5")
+
+
+@fault("wrong-table")
+def pull_request_with_another_call(nodes, out):
+    merging, opening = call(nodes, "gh pr merge")["id"], call(nodes, "gh pr create")["id"]
+    static(out, f"<td>{merging}</td></tr><tr><td>#6", f"<td>{opening}</td></tr><tr><td>#6")
+
+
+@fault("wrong-table")
+def pull_request_of_another_repository(nodes, out):
+    static(out, "<td>invented/place</td>", "<td>another/place</td>")
+
+
+@fault("wrong-fact")
+def commands_with_unknown_changes_not_counted(nodes, out):
+    static(out, "2 commands whose changes", "1 commands whose changes")
+
+
+@fault("changed-file-missing")
+def changed_file_not_shown_with_its_command(nodes, out):
+    call(nodes, "sed -i")["result"]["changes"].pop()
+
+
+@fault("changed-file-missing")
+def edit_of_a_part_of_a_line_without_the_line(nodes, out):
+    del next(block for node in nodes for block in node.get("blocks", ())
+             if (block.get("input") or {}).get("new_string") == "Thr")["result"]["changes"]
+
+
+@fault("changed-file-missing")
+def lines_that_claude_code_added_not_shown(nodes, out):
+    del call(nodes, "memory.md")["result"]["changes"]
+
+
+@fault("changed-file")
+def other_lines_changed(nodes, out):
+    change = call(nodes, "sed -i")["result"]["changes"][0]
+    change["text"] = change["text"].replace("+b", "+c")
+
+
+@fault("changed-file")
+def deleted_file_shown_as_changed(nodes, out):
+    call(nodes, "sed -i")["result"]["changes"][1]["state"] = "changed"
+
+
+@fault("changed-file-invented")
+def change_of_a_file_nobody_changed(nodes, out):
+    call(nodes, "pytest -q")["result"]["changes"] = [{"path": "/invented/new", "state": "changed", "text": ""}]
+
+
+@fault("wrong-notes")
+def note_of_claude_code_not_shown(nodes, out):
+    del call(nodes, "grep -c")["result"]["notes"]
+
+
+@fault("wrong-notes")
+def note_of_claude_code_changed(nodes, out):
+    call(nodes, "grep -c")["result"]["notes"]["returnCodeInterpretation"] = "Some matches found"
+
+
+@fault("wrong-notes")
+def note_nobody_wrote(nodes, out):
+    call(nodes, "pytest -q")["result"]["notes"] = {"exitMeaning": "It went well"}
+
+
+@fault("wrong-notes")
+def unknown_changes_not_mentioned(nodes, out):
+    call(nodes, "./convert --all")["result"]["notes"] = {}
+
+
+@fault("text-nowhere")
+def stored_text_that_was_not_sent_left_out(nodes, out):
+    del notice(nodes, "drawing: Draws")["unsent"]
+
+
+@fault("unsent-text")
+def stored_text_that_was_not_sent_changed(nodes, out):
+    notice(nodes, "drawing: Draws")["unsent"][0]["text"] += ", or a stamp"
+
+
+@fault("unsent-text")
+def text_that_was_sent_shown_as_not_sent(nodes, out):
+    notice(nodes, "drawing: Draws")["unsent"].append({"text": "- sorting: Sorts"})
 
 
 @fault("wrong-table")
 def tokens_of_a_model_changed(nodes, out):
-    static(out, "<td>868</td>", "<td>869</td>")
+    static(out, "<td>930</td>", "<td>931</td>")
 
 
 @fault("node-type-unknown")
@@ -1098,13 +1305,13 @@ def test_correct_page_is_accepted(correct):
     assert report["faults"] == []
     page = report["page"]
     assert {key: value for key, value in page.items() if key.startswith(("origin", "turn", "step"))} == {
-        "origin:typed": 13, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
-        "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 25, "turn:rewound": 1, "turn:inherited": 1,
-        "turn:old": 2, "step:live": 30, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
-    assert (page["call"], page["result"], page["result:error"], page["image"]) == (30, 30, 2, 2)
+        "origin:typed": 14, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
+        "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 26, "turn:rewound": 1, "turn:inherited": 1,
+        "turn:old": 2, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
+    assert (page["call"], page["result"], page["result:error"], page["image"]) == (41, 41, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
-    assert report["usage"]["output_tokens"] == 28 * 31
-    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 30)
+    assert report["usage"]["output_tokens"] == 30 * 31
+    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
     assert (report["exceptions"]["background_output_not_kept"], report["exceptions"]["beside:file/agent"],
             report["exceptions"]["beside:file/workflow"]) == (2, 5, 1)
     assert report["redaction"]["sensitive-file"]["times"] == 1
