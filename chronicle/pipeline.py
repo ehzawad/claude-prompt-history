@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 
@@ -37,13 +37,14 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     With `check` damage to what is stored is looked for in every byte, and repaired as far as anything still holds
     what was lost. `result.problems` says what is left of it.
     """
-    # A session stays in the directory it was first stored in, also when its transcript moves.
+    # A session stays in the directory and the project it was first stored in, also when its transcript moves.
     stored = sorted((home / "sessions").glob(f"*/{session.id}"))
     directory = stored[0] if stored else home / "sessions" / session.project / session.id
     if (home / "deleted" / session.id).exists():
         return Captured("deleted", directory)
     if is_left_out(session, settings):
         return Captured("skipped", directory)
+    session = replace(session, project=directory.parent.name)
 
     detail = directory / paths.DETAIL_NAME
     shown = partial(page.sources, detail)

@@ -1,6 +1,8 @@
 """What one output says about a session, all others say too: `list`, `show`, summary.md, the page and what Claude gets."""
 import html
+import json
 import re
+import shutil
 
 import pytest
 
@@ -66,3 +68,22 @@ def test_a_count_of_lines_that_is_only_the_least_is_never_told_as_exact(shell):
     assert '"Lines added and removed","value":"+1 −1 or more"' in shell.claude.calls[-1]["prompt"].replace('": "', '":"').replace('", "', '","')
     charts = (shell.chronicle / "stories/insight.html").read_text()
     assert "lines +1 −1 or more" in charts and "+0 −0" not in charts
+
+
+def test_a_session_that_moved_into_a_worktree_stays_in_one_project(shell):
+    session = shell.session("/work/garden")
+    shell("process", "--no-summaries")
+    tree = "/work/garden/.claude/worktrees/blue"
+    moved = shell.home.projects / "-work-garden--claude-worktrees-blue"
+    moved.mkdir()
+    session.main.path = shutil.move(session.main.path, moved / session.main.path.name)
+    text = session.main.path.read_text()
+    session.main.prompt("And onions?")
+    session.main.reply("Red ones.")
+    session.main.path.write_text(text + session.main.path.read_text().removeprefix(text).replace('"cwd":"/work/garden"', f'"cwd":"{tree}"'))
+    shell.settle(session)
+    shell("process")
+    assert "Red ones." in page(shell, session) and "Project folder -work-garden " in page(shell, session)
+    assert json.loads((stored(shell, session) / "summary.json").read_text())["project"] == stored(shell, session).parent.name == "-work-garden"
+    assert "Folder /work/garden and 1 more " in said(shell("show", session.id))
+    assert re.search(r"^ +1 .+ garden +yes ", shell("list", "--project", "garden").out, re.M)
