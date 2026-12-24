@@ -59,7 +59,7 @@ def test_what_skip_projects_leaves_out_is_said(shell):
 
 
 def test_claude_is_a_problem_only_for_automatic_summaries(shell):
-    shell.signed_in(False)
+    shell.claude.signed_in(False)
     assert checks_login(doctor(shell))
     shell("config", "summaries", "on")
     assert checks_login(doctor(shell, problems=["login"]))
@@ -85,7 +85,7 @@ def test_a_claude_that_cannot_be_used(shell, body, check, says):
 
 def test_a_login_that_ends_soon(shell):
     ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
-    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "loginExpiresAt": ends}))
+    shell.claude.signed_in(loginExpiresAt=ends)
     assert re.search("note: signed in, but only until .+ `claude auth login` renews it.", doctor(shell)["login"])
 
 

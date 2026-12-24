@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import signal
+import sqlite3
 import stat
 import subprocess
 import time
@@ -248,8 +249,21 @@ def test_daemon_that_no_service_manager_started_is_replaced(computers, options):
     pc.old_install(service=False)
     stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
     wait_for(lambda: pc.holder() == stray.pid)
-    ok(pc.install(*options))
+    said = ok(pc.install(*options))
     assert stray.wait(5) == 0 and (options or pc.holder() == pc.service_pid() != stray.pid)
+    assert (f"(process {stray.pid}) was stopped" in said) == bool(options)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_daemon_that_no_service_manager_started_runs_again_after_a_failed_upgrade(computers, platform):
+    pc = computers(platform)
+    pc.old_install(service=False)
+    stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
+    wait_for(lambda: pc.holder() == stray.pid)
+    pc.release("1.0.0", daemon="crash")
+    assert "everything is as it was before" in failed(pc.install())
+    assert stray.wait(5) == 0 and pc.holder() and alive(pc.holder()) and pc.service_pid() is None and not pc.service_file().exists()
+    assert "/runtime/chronicle daemon" in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pc.holder())], capture_output=True, text=True).stdout
 
 
 @pytest.mark.parametrize("spoil", ["invalid", "read-only"])
@@ -271,13 +285,33 @@ def test_settings_that_cannot_be_edited(computers, spoil):
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 
-def test_unreadable_config_does_not_stop_the_update(computers):
+@pytest.mark.parametrize("spoil, says", [
+    (lambda home: (home / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1")), "Repair the file or delete it"),
+    (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle")])
+def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says):
     pc = computers()
     pc.release("1.0.0")
     pc.old_install()
-    (pc.chronicle / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1"))
-    said = ok(pc.install())
-    assert "cannot read" in said and pc.holder() == pc.service_pid() is not None
+    spoil(pc.chronicle)
+    before, daemon = snapshot(pc), pc.holder()
+    said = failed(pc.install())
+    assert says in said and "Nothing was changed." in said and snapshot(pc) == before and pc.holder() == daemon and alive(daemon)
+    (pc.chronicle / "config.json").unlink()
+    (pc.chronicle / "chronicle.db").unlink(missing_ok=True)
+    assert "service  on" in ok(pc.install())
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("state", ["nothing", "old", "new"])
+def test_a_daemon_that_runs_but_can_record_nothing_is_rolled_back(computers, platform, state):
+    """Such as one that may not read a folder which the terminal may."""
+    pc = computers(platform)
+    start_with(pc, state)
+    before = snapshot(pc)
+    pc.release("1.0.1", daemon="trouble")
+    said = failed(pc.install())
+    assert "would record nothing. The daemon cannot work now: no access to the sessions" in said and "undone" in said
+    assert snapshot(pc) == before and (state != "nothing" or not (pc.chronicle / "runtime").exists())
 
 
 # --- Updates ---

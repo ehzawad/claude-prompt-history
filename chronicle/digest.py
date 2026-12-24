@@ -25,7 +25,7 @@ from .facts import PROMPTS, output, short_path
 from .model import MAIN, Session, every_call
 from .speaker import as_typed
 
-PART_TOKENS = 100_000  # of the text for one call, as claude_cli.estimate_tokens counts them
+PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
 NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer
@@ -47,8 +47,9 @@ class Digest:
 
     @cached_property
     def numbers(self) -> frozenset[str]:
-        """Every number in the text, as `digits` gives them."""
-        return frozenset(map(digits, NUMBER.findall(AN_ID.sub("", self.text))))
+        """Every number in the text, as `digits` gives them, and its beginnings: 2.1 is there when 2.1.357 is."""
+        found = set(NUMBER.findall(AN_ID.sub("", self.text)))
+        return frozenset(digits(number[:end.end()]) for number in found for end in re.finditer(r"\d+", number))
 
 
 @dataclass(frozen=True)
@@ -481,8 +482,8 @@ def _ends_turn(node: dict) -> bool:
 
 def _about(session: Session, facts: dict) -> str:
     lines = [f"Folder: {_line(', '.join(facts['directories'][:5]), 600) or 'not recorded'}"]
-    if branches := [name for name in facts["git_branches"] if name != "HEAD"]:  # HEAD: no branch, or no repository
-        lines.append(f"Git branches: {_line(', '.join(branches), 300)}")
+    if facts["git_branches"]:
+        lines.append(f"Git branches: {_line(', '.join(facts['git_branches']), 300)}")
     if facts["title"]:
         lines.append(f"Title in Claude Code: {_line(facts['title'], 200)}")
     files = facts["files"]

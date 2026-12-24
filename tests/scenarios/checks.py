@@ -10,7 +10,7 @@ import sqlite3
 import stat
 from pathlib import Path
 
-from chronicle import record
+from chronicle import paths, record
 from tests.oracle.oracle import Oracle
 from tests.scenarios.person import Person
 from tests.support.sessions import Session
@@ -35,7 +35,7 @@ def is_whole(person: Person, session: Session, transcripts: list[Path] | None = 
     assert f'<meta name="chronicle-record" content="{digest}">' in page and page.endswith("</html>\n")
     assert row(person, session)["record_sha256"] == digest
     text = (directory / "summary.md").read_text()
-    assert text.startswith("# ") and "[detail.html](detail.html)\n" in text and text.endswith("Keep your own notes in another one.*\n")
+    assert text.startswith("# ") and "[detail.html](detail.html)\n" in text and f"\n{paths.WRITTEN_AGAIN}\n" in text
     if (directory / "summary.json").exists():
         assert json.loads((directory / "summary.json").read_text())["session"] == session.id
     transcripts = [session.main.path] if transcripts is None else transcripts
