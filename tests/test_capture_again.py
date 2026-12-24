@@ -104,6 +104,45 @@ def test_a_value_stays_masked_when_the_transcript_that_told_of_it_is_gone(home, 
     assert "And again: [redacted:sensitive-file], beds in rows" in kept_secret(out, secret, in_json)
 
 
+KEYS = [f"sk-ant-api03-{letter * 92}" for letter in "ab"]
+LEAK = "/work/garden/.zshrc:1:export GARDEN_KEY='{}'\n/work/garden/.zshrc:2:export SHED_KEY='{}'"  # short once it is masked
+
+
+def leak(transcript, text):
+    shown, = transcript.reply(call("Bash", command="grep KEY .zshrc"))
+    transcript.result(shown, text, structured={"stdout": text, "stderr": "", "interrupted": False, "isImage": False})
+
+
+@pytest.mark.parametrize("lost", ["agent", "main"])
+def test_the_number_of_masked_secrets_does_not_depend_on_what_was_lost(home, out, tmp_path, lost):
+    made = talk(home, "Look for keys")
+    helper = made.agent(made.main.reply(call("Agent", prompt="Search"))[0])
+    leaks = LEAK.format(*KEYS), LEAK.format(*KEYS) + " and so on" * 20, f"export KEY='{KEYS[0]}'"
+    for transcript in (made.main, helper):
+        for text in leaks:
+            leak(transcript, text)
+        transcript.reply("The mark [redacted:anthropic-key] stands for a key.")
+    first = capture(home, out).redactions
+    assert first == {"anthropic-key": 2 + 2 + 2 * 2}  # a long text counts once, a short one wherever it stands
+    path = made.dir / "subagents" if lost == "agent" else made.main.path
+    for _ in range(2):
+        path.rename(tmp_path / "away")
+        assert capture(home, out).redactions == first
+        (tmp_path / "away").rename(path)
+        assert capture(home, out).redactions == first
+    assert capture(home, out, force=True).redactions == loaded(out).redactions == first
+    path.rename(tmp_path / "away")
+    left = helper if lost == "main" else made.main
+    for text in leaks[:2]:
+        leak(left, text)  # which is known already
+    leak(left, "export NEW='sk-ant-api03-" + "c" * 92 + "'\n" + "and so on\n" * 20)
+    for returns in (False, True):
+        if returns:
+            (tmp_path / "away").rename(path)
+        assert capture(home, out).redactions == {"anthropic-key": 9}
+    assert capture(home, tmp_path / "from the start").redactions == {"anthropic-key": 9}
+
+
 def test_what_a_call_showed_stays_masked_when_the_call_is_gone(home, out):
     made = home.session()
     made.main.prompt("Which pin is it?")
