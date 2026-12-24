@@ -145,6 +145,13 @@ class _Run:
         time.sleep(1)
         self.ok()
 
+    def waits(self) -> None:
+        """Answers when a test makes the file `go`."""
+        self.init()
+        while not (self.state / "go").exists():
+            time.sleep(0.02)
+        self.ok()
+
     def lingers(self) -> None:
         """The result is out, the process stays."""
         answer = self.made_up()

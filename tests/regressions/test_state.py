@@ -913,6 +913,20 @@ def test_a_summary_that_another_process_writes_is_no_failure(shell):
     assert done.code == 0 and "could not be written" not in done.out
 
 
+def test_a_session_that_is_deleted_while_two_commands_summarize_it_is_sent_once(shell):
+    """The answer that the second one waits for goes with the session."""
+    session = shell.session("/work/garden")
+    shell.claude.plan("waits")
+    both = [shell.start("process", stdout=subprocess.PIPE)]
+    until(lambda: shell.claude.calls)
+    both.append(shell.start("process", stdout=subprocess.PIPE))
+    time.sleep(2)  # until it waits
+    assert shell("delete", session.id, "--yes").code == 0
+    (shell.claude.state / "go").touch()
+    said = [one.communicate(timeout=30)[0] for one in both]
+    assert len(shell.claude.calls) == 1 and [one.returncode for one in both] == [0, 0], said
+
+
 def test_a_call_that_another_process_did_not_finish_is_made_again(shell):
     shell.session("/work/garden")
     shell.claude.plan("hangs", "ok")
