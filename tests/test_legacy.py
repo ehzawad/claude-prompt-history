@@ -88,10 +88,32 @@ def test_the_text_is_the_file(garden):
     assert legacy.text(old) == old.path.read_text("utf-8")
 
 
+def test_only_what_the_old_version_made_an_entity_is_turned_back(garden):
+    garden.add_old(1, "Show &lt;details&gt; and &lt;!-- as &lt;b&gt;")
+    old, = legacy.sessions()
+    log = "````\nprintf '&lt;details&gt; &amp;nbsp;'\n````\n"
+    content = old.path.read_text("utf-8").replace("## Turn-by-turn log\n\n", f"## Turn-by-turn log\n\noutput: a &lt; b &amp;&amp; &amp;lt;\n\n{log}")
+    old.path.write_text(content, "utf-8")
+    old, = legacy.sessions()
+    assert old.title == "Show <details> and <!-- as &lt;b&gt;"  # the last one Claude wrote itself
+    told = legacy.text(old)
+    assert f"# {old.title}\n" in told and f"\noutput: a < b && &lt;\n\n{log}" in told
+    assert [bool(legacy.search(wanted)) for wanted in ('"b && &lt;"', "&nbsp;")] == [True, False]
+
+
+def test_a_block_of_code_right_behind_a_label_hides_its_own_headings_only(garden):
+    garden.add_old(1, written="## Key decisions\n\n### Log\n**Context**: ```sh\n### Not this\n```\n**Rationale**: Short\n\n"
+                              "### Name `a`\n**Rationale**: ~~~\n## Nor this\n~~~\n\n## Open questions\n\n- ```\n- one\n```\n- two\n- ```\nnever closed\n\n"
+                              "- three\n\n")
+    told = legacy.digest(legacy.sessions()[0])
+    assert [one["what"] for one in told["decisions"]] == ["Log", "Name `a`"] and told["decisions"][1]["why"] == "~~~ ## Nor this ~~~"
+    assert told["open_items"] == ["``` - one ```", "two", "``` never closed", "three"]
+
+
 def test_the_notes_have_the_names_of_a_summary(garden):
-    garden.add_old(1, "Dig &lt;a&gt; bed")
+    garden.add_old(1, "Dig &lt;details&gt; bed")
     assert legacy.digest(legacy.sessions()[0]) == {
-        "title": "Dig <a> bed", "outcome": "The bed is dug. It is two metres long.",
+        "title": "Dig <details> bed", "outcome": "The bed is dug. It is two metres long.",
         "what_happened": ["First the lawn was cut away.", "Then the spade broke.", "Problem: The spade broke Solution: Borrow one"],
         "decisions": [{"what": "Dig by hand", "why": "A digger would crush the roots.", "alternatives": ["Rent a digger"]},
                       {"what": "Fence the bed (deferred)", "why": None, "alternatives": []}],
