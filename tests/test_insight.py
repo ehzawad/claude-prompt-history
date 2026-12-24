@@ -96,12 +96,12 @@ def test_the_numbers_are_those_of_the_sessions(garden):
     shown = page()
     assert [shown.figure(name) for name in ("Sessions", "Prompts", "Claude worked", "Tool calls", "Files changed", "Commits",
                                             "Tokens written")] == ["3", "9", "2 h 00 min", "1,010", "2", "1", "28.2K"]
-    assert "+15 −6 lines" in shown.text and "1 March 2031 to 4 March 2031, active on 3 days" in shown.text
+    assert "lines +15 −6" in shown.text and "1 March 2031 to 4 March 2031, active on 3 days" in shown.text
     assert "1 of 1,010 tool calls failed (0.1%)." in shown.text
     assert "95% of what Claude read came from the cache" in shown.text and "stimated cost" not in shown.text
     assert re.search(r"claude-test-2 100 900K 50K 1,000 20K claude-test-1 41 369K 20.5K 410 8,200", shown.text)
     assert re.search(r"garden 8 prompts 2 sessions, last on 2 March 2031, Claude worked 1 h 30 min shed 1 prompt 1 session", shown.text)
-    assert re.search(r"bed0.py 2 changes garden, 2 sessions, \+10 −4 lines bed1.py 1 change garden, 1 session", shown.text)
+    assert re.search(r"bed0.py 2 changes garden, 2 sessions, lines \+10 −4 bed1.py 1 change garden, 1 session", shown.text)
 
 
 def test_a_page_of_one_project(garden):
@@ -187,6 +187,23 @@ def test_one_session_with_one_prompt_and_no_answer(garden):
     garden.add(0, prompts=1, calls=0, failed=0, files=0, hours=0, models={"claude-test-1": 0})
     shown = page()
     assert shown.figure("Prompts") == "1" and "Tools and errors" not in shown.lines and "Longest sessions" not in shown.lines
+
+
+def test_one_of_a_thing_is_not_told_as_several(garden, fake):
+    """In the page and in what Claude gets."""
+    one = {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "thinking_tokens": 0}
+    garden.add(0, prompts=1, calls=1, failed=1, models={"claude-test-1": 1, "claude-test-2": 0}, usage=one, denied_calls=1,
+               api_errors=1, recorded_cost_usd=.5)
+    garden.add(0, prompts=1, calls=0, failed=0, files=0, models={"claude-test-1": 0}, usage=dict.fromkeys(one, 0))
+    garden.add_old(-1)
+    fake.plan("ok")
+    fake.answer = observations(("A step", "It was one step.", ["f1"]))
+    shown = page()
+    told, _ = given(fake.calls[0]["prompt"])
+    assert told["Model claude-test-1"].startswith("1 step, 200 output tokens, ")
+    assert "by Claude Code's own estimate, recorded for 1 of 2 sessions" in told["Estimated cost"]
+    for text in (*shown.lines, *shown.tips(), *told.values()):
+        assert not re.search(r"\b1 (?:output |tool )?(?:calls|changes|days|lines|prompts|sessions|steps|times|tokens)\b", text), text
 
 
 def test_hundreds_of_sessions_over_years(garden):

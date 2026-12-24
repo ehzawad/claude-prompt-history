@@ -12,8 +12,8 @@ from .digest import has_work
 from .facts import output
 from .markdown import unmarked
 from .speaker import as_typed
-from .story import many
 from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn, width, wrap
+from .wording import many
 
 type Any = db.Stored | legacy.Old
 

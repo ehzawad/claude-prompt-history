@@ -29,6 +29,7 @@ from pathlib import Path
 import chronicle
 
 from . import belongings, daemon, db, doctor, install_hooks, library, links, locks, paths, service, settings, terminal
+from .wording import many
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -257,7 +258,7 @@ def _clean_hooks() -> str:
     except (install_hooks.HooksError, settings.SettingsError) as error:
         return (f"Old hooks may remain in Claude Code's settings: {error}\nThey do nothing now. "
                 "Once that is fixed, `chronicle config session_titles off` removes them.")
-    return f"Removed {removed} hooks of the old version from Claude Code's settings." if removed else ""
+    return f"Removed {many(removed, 'hook')} of the old version from Claude Code's settings." if removed else ""
 
 
 def _hints(upgrade_from_old: bool) -> list[str]:

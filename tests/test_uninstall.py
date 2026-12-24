@@ -262,6 +262,11 @@ def test_twice(pc):
     assert result.stdout == "Chronicle is not installed for this user.\n" and os.listdir(pc.chronicle) == ["mine"]
 
 
+def test_one_hook_is_not_told_as_several():
+    said = [uninstalling.Plan(hooks=hooks).program() for hooks in (0, 1, 2)]
+    assert said == [[], ["1 hook in Claude Code's settings"], ["2 hooks in Claude Code's settings"]]
+
+
 def test_what_nobody_could_foresee_is_reported(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     marker = paths.deleted_dir() / "22222222-2222-4222-8222-222222222222"

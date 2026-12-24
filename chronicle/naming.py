@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from itertools import chain, takewhile
 from pathlib import Path
 
-from . import db, legacy, library, paths, pipeline, projects, settings, sources, story
+from . import db, legacy, library, paths, pipeline, projects, settings, sources
+from .wording import many
 
 HERE = "."  # the project of the current folder
 
@@ -166,7 +167,7 @@ def _why_not(found: list[Project]) -> str:
     waiting = [session for one in found for session in one.waiting]
     if all(pipeline.is_left_out(session, config) for session in waiting):
         return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
-    count = story.many(len(waiting), "session")
+    count = many(len(waiting), "session")
     return f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process --no-summaries` records what is new"
 
 

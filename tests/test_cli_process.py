@@ -44,7 +44,8 @@ def test_the_newest_first_up_to_the_limit(shell):
     assert "then writing up to 1 summary, one Claude call each." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
     assert "summary ok: -work-shed/" in done.out
     assert "Skipped 2 sessions without an up-to-date summary, to stay within the limit of 1. `chronicle process --all` writes them too" in said(done)
-    assert "Wrote 2 summaries with 2 Claude calls." in shell("process", "--all").out
+    assert "to stay within the limit of 1. `chronicle process --all` writes it too, one Claude call" in said(shell("process", "--limit", 1))
+    assert "Wrote 1 summary with 1 Claude call." in shell("process", "--all").out
 
 
 def test_ten_summaries_unless_told_otherwise(shell):
@@ -127,8 +128,11 @@ def test_what_goes_on_waits_unless_forced(shell):
     now = shell.session("/work/now", "Work on this now", hours=0)
     done = shell("process")
     assert done.code == 0 and "Recorded 1 session: 1 new.\nNo summary to write.\nSkipped 1 session written to in the last 5 minutes" in done.out
-    assert f"`chronicle process --session {now.id[:8]}` does not wait." in said(done)
+    assert f"because it may still go on. `chronicle process --session {now.id[:8]}` does not wait." in said(done)
     assert f"summary ok: -work-now/{now.id}" in shell("process", "--session", now.id[:8]).out and len(shell.claude.calls) == 4
+    for name in ("one", "two"):
+        shell.session(f"/work/{name}", f"Work on {name} now", hours=0)
+    assert "because they may still go on. `chronicle process --session ID` does not wait." in said(shell("process"))
 
 
 def test_one_session_can_be_named(shell):

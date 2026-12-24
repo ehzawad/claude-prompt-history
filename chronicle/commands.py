@@ -11,6 +11,7 @@ from . import (claude_cli, db, doctor, gate, insight, install_hooks, legacy, lib
                settings, story)
 from .claude_cli import Outcome
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, is_terminal, say, warn, wrap
+from .wording import many
 
 
 # --- Looking ---
@@ -53,12 +54,12 @@ def _nothing_yet() -> str:
     waiting, left_out = process.look(found, settings.load())
     there = len(waiting)
     if not there:
-        return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {story.many(len(found), 'session')} here"
+        return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {many(len(found), 'session')} here"
                     + (f"; the setting skip_projects leaves out {left_out:,}." if left_out else "."))
     if service.status().pid:
-        return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here. The background service "
+        return wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here. The background service "
                     "records them within a minute, or `chronicle process --no-summaries` does so now.")
-    return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here:") + (
+    return wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here:") + (
         "\n  chronicle process                  records them and summarizes the newest"
         "\n  chronicle process --no-summaries   only records them, without using Claude")
 
@@ -105,7 +106,7 @@ def search(given: Namespace) -> int:
         raise library.NotFound("there is nothing to look for")
     project = naming.project(given.project) if given.project is not None else None
     if found := listing.hits(text, project, given.full):
-        say("\n" + wrap(f"{story.many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
+        say("\n" + wrap(f"{many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
         return OK
     if not library.index(db.list_sessions):
         say(_nothing_yet())
@@ -143,7 +144,7 @@ def write_insight(given: Namespace) -> int:
 def _say_left_out(project: str | None) -> None:
     config = process.with_named(project, settings.load())
     if count := sum(library.is_left_out(one, config) for one in library.index(db.list_sessions, project)):
-        say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
+        say(wrap(f"Without {many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 
 def _written(write: Callable[..., story.Written], wanted: str) -> int:
@@ -215,7 +216,7 @@ def _say_summaries() -> None:
         say(wrap("Automatic summaries are off. `chronicle config summaries on` turns them on; they use your Claude plan."))
         return
     state = gate.status()
-    say(f"Automatic summaries are on: {state.automatic_today} of at most {state.daily_cap} Claude calls made today.")
+    say(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today.")
     for pause in state.pauses:
         say(wrap(f"They {doctor.waiting(pause)}"))
 
@@ -247,7 +248,7 @@ def configure(given: Namespace) -> int:
         say(wrap(effect))
     if given.key == "summaries" and value:
         cap = settings.load()["daily_cap"]
-        say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {cap} Claude calls a day "
+        say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {many(cap, 'Claude call')} a day "
                  "(`chronicle config daily_cap N`)."))
         if not service.status().pid:
             say("The service is off now: `chronicle service on` turns it on.")

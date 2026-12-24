@@ -154,6 +154,8 @@ def test_pauses_of_claude(shell):
     assert re.search("note: calls to Claude wait until .+: You've hit your session limit", doctor(shell)["calls"])
     shell("config", "summaries", "on")
     assert "0 of at most 40 automatic Claude calls made today" in doctor(shell)["calls"]
+    shell("config", "daily_cap", "1")
+    assert "0 of at most 1 automatic Claude call made today" in doctor(shell)["calls"]
     shell.claude.plan("login_expired")
     shell("process")
     assert "wait until Claude accepts your login again (`chronicle process` tries at once): " in doctor(shell, problems=["calls"])["calls"]

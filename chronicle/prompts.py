@@ -16,6 +16,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
+from .wording import many
+
 _CACHE_BYTES = 32 << 20
 
 
@@ -202,7 +204,7 @@ class Prover:
             self._hash_new_units()
             unknown = [digest for digest in unknown if digest not in self._recipes]
         if unknown:
-            raise Unresolved(f"{len(unknown)} of {count} messages are not in the transcript")
+            raise Unresolved(f"{len(unknown)} of {many(count, 'message')} {'is' if len(unknown) == 1 else 'are'} not in the transcript")
 
         marks: dict[int, list] = {}
         other = []
