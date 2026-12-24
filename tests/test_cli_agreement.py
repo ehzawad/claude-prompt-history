@@ -105,8 +105,11 @@ def test_a_session_without_a_folder_has_the_project_name_of_its_neighbours(shell
     empty.main.note("mode", mode="normal")
     empty.main.note("last-prompt", leafUuid=None)
     shell.settle(empty, hours=30)
-    shell.session("/work/garden")
+    other = shell.session("/work/garden")
+    assert re.findall(r"  (\S*garden) \(new\)$", shell("process", "--dry-run").out, re.M) == ["garden", "garden"]
     assert "new: " in shell("process", "--no-summaries").out
     assert re.findall(r" (\S*garden) +", shell("list").out) == ["garden", "garden"]
     assert f"garden: Session {empty.id[:8]}" in shell("delete", empty.id, "--yes").out
     assert re.search(rf"^  {empty.id[:8]}  .+  garden$", shell("restore").out, re.M)
+    shell("delete", other.id, "--yes")
+    assert re.findall(r"  (\S*garden)$", shell("restore").out, re.M) == ["garden", "garden"]

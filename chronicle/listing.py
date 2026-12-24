@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
 
-from . import db, legacy, library, model, paths, projects, record, summary
+from . import db, legacy, library, model, paths, projects, record, sources, summary
 from .bodies import dig, seconds, string
 from .digest import has_work
 from .facts import lines, output
@@ -39,7 +39,8 @@ def folder(session: Any) -> str:
 
 def project_called(project: str, place: str) -> str:
     """What a person calls it. `place` is where a session ran; while that is not known, the other sessions there tell."""
-    return one_line(projects.called(project, [place] if place else library.index(db.folders, project)))
+    known = [place] if place else library.index(db.folders, project) or [sources.folder_of_project(project)]
+    return one_line(projects.called(project, known))
 
 
 def has_content(session: db.Stored) -> bool:
