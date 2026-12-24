@@ -4,6 +4,7 @@ import os
 import random
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -17,22 +18,26 @@ MEGABYTE = 1_000_000
 
 @pytest.fixture
 def small_disk(tmp_path):
-    """A disk of its own with 100 MB. Anybody can make one on a Mac; on Linux it takes root, which the build servers give."""
+    """A disk of its own with 200 MB. Anybody can make one on a Mac; on Linux it takes root, which the build servers give."""
     image, place = tmp_path / "disk.sparseimage", tmp_path / "disk"
     place.mkdir()
     if sys.platform != "darwin":
         if not os.environ.get("CI"):
             pytest.skip("only root can make a small disk here")
-        subprocess.run(["sudo", "-n", "mount", "-t", "tmpfs", "-o", f"size=100m,mode=700,uid={os.getuid()},gid={os.getgid()}", "tmpfs", place],
+        subprocess.run(["sudo", "-n", "mount", "-t", "tmpfs", "-o", f"size=200m,mode=700,uid={os.getuid()},gid={os.getgid()}", "tmpfs", place],
                        check=True)
         yield place
         subprocess.run(["sudo", "-n", "umount", "--lazy", place], check=True)
         return
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "100m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
+    subprocess.run(["hdiutil", "create", "-quiet", "-size", "200m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
                    check=True)
     subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", place, image], check=True)
     yield place
-    subprocess.run(["hdiutil", "detach", "-quiet", "-force", place], check=True)
+    for _ in range(20):  # macOS may still be busy with it
+        if subprocess.run(["hdiutil", "detach", "-quiet", "-force", place]).returncode == 0:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"cannot let go of {place}")
 
 
 @pytest.fixture

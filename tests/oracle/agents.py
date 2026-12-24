@@ -208,18 +208,21 @@ class Agents(Facts):
         words = [(kind, text) for p, kind, text in source.worked.reports
                  if p in span and source.rows[p].branch != "inherited"]
         told = {"notification": [text for item in news[-1:] if (text := tag(item.text, "result"))],
-                "result": [details["content"] for details in done if details.get("content")],
+                "result": [(details.get("handbackReport") or {}).get("text") or details["content"]
+                           for details in done if details.get("content")],
                 "journal": returned,
                 "handback": [text for kind, text in words if kind == "handback"],
                 "last text": [text for kind, text in words if kind == "last text"]}
-        first = next((kind for kind, texts in told.items() if texts), None)
+        state = tag(news[-1].text, "status") if news else done[-1]["status"] if done else None
+        # What was handed back came as a message: result and notification then only say so.
+        by_itself = told["handback"] and state in (None, "completed")
+        first = "handback" if by_itself else next((kind for kind, texts in told.items() if texts), None)
         shown = run.get("reported")
         if shown is not None and shown not in told:
             self.fault("wrong-agent-fact", where, field="reported", page="not in the list")
         elif shown != first:
             self.fault("wrong-agent-fact", where, field="reported", source=first, page=shown)
         self.check_report(where, run.get("report"), told[first][-1] if first else None)
-        state = tag(news[-1].text, "status") if news else done[-1]["status"] if done else None
         if state is None:
             killed = self.run_file(source.run).get("status") if source.run else None
             state = "completed" if returned or news or done else killed if killed not in (None, "completed") else None

@@ -139,6 +139,37 @@ def test_a_handback_is_the_report_before_the_last_text(home, out):
     assert (said(run.report), run.reported) == ("Twelve pots.", "handback")
 
 
+@pytest.mark.parametrize("background", [False, True])
+def test_a_report_that_a_message_brought(home, out, background):
+    """The result and the notification only say that it was handed back."""
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made, background=background)
+    session.hand_back(made, child, "Twelve pots.", background=background)
+    model = derive(home, out)
+    run, = model.agents[0].runs
+    assert (run.outcome, said(run.report), run.reported) == ("completed", "Twelve pots.", "handback")
+    assert [turn["origin"] for turn in of(model, "turn")][:2] == ["typed", "agent"]
+    if not background:
+        child.path.unlink()
+        run, = derive(home, out.with_name("without its transcript")).agents[0].runs
+        assert (said(run.report), run.reported) == ("Twelve pots.", "result")
+
+
+def test_a_handback_that_was_refused_is_no_report(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    refused, = child.reply(call("SubagentHandback", message="Twelve pots."))
+    child.result(refused, "A hook said no", error=True)
+    child.reply("I could not report.")
+    session.main.notification(child.agent_id, result="I could not report.", tool_use_id=made.id)
+    run, = derive(home, out).agents[0].runs
+    assert (said(run.report), run.reported) == ("I could not report.", "notification")
+
+
 @pytest.mark.parametrize("minutes, outcome", [(0, "running"), (29, "running"), (31, "interrupted")])
 def test_an_agent_that_nobody_heard_from(home, out, minutes, outcome):
     session = home.session()

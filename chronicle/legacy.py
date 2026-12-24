@@ -55,13 +55,19 @@ class Old:
 
 
 def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
-    """Newest first. Without those that 1.0 holds itself, unless `covered`; never one the user deleted."""
+    """Newest first, each once. Without those that 1.0 holds itself, unless `covered`; never one the user deleted."""
+    last = {old.id: old for old in sorted(files(covered), key=_version)}
+    return sorted((old for old in last.values() if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
+
+
+def files(covered: bool = True) -> list[Old]:
+    """Like `sessions`, with every file of a session: one that 0.9.1 had summarized got a second in another folder later."""
     held = {record.parent.name for record in paths.sessions_dir().glob(f"*/*/{paths.RECORD_NAME}")}
     hidden = deletions.ids() | (set() if covered else held)
     hidden |= {name[:8] for name in hidden}  # for entries whose whole id is not known
     whole = {name[:8]: name for name in held} | _whole_ids()
     found = []
-    for path in paths.legacy_projects_dir().glob("*/sessions/*.md"):
+    for path in sorted(paths.legacy_projects_dir().glob("*/sessions/*.md")):
         name = _FILE.fullmatch(path.name)
         known = whole.get(name[2], name[2]) if name else ""
         if name and known not in hidden:
@@ -69,12 +75,17 @@ def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
                 found.append(_old(path, name, known))
             except OSError as error:
                 _say_unreadable(str(error))
-    return sorted((old for old in found if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
+    return found
+
+
+def _version(old: Old) -> tuple:
+    """What is greater for the later one of two files of a session. Its time is that of the session, mostly the same in both."""
+    return old.path.parent.parent.name != old.project, old.started, old.turns
 
 
 def by_id() -> dict[str, Old]:
     """All of them, also those that 1.0 holds, to stand in where 1.0 has no summary of its own."""
-    return {old.id: old for old in reversed(sessions(covered=True))}
+    return {old.id: old for old in sessions(covered=True)}
 
 
 def find(text: str) -> list[Old]:
@@ -141,7 +152,8 @@ def _old(path: Path, name: re.Match, known_id: str) -> Old:
     directory = head[3].removeprefix(_DIRECTORY) if head[3].startswith(_DIRECTORY) else ""
     return Old(
         id=known_id, project=_project(path.parent.parent.name, directory),
-        title=_plain(head[0].removeprefix("# ")) if head[0].startswith("# ") else (name[3] or "").replace("-", " "),
+        title=(_plain(head[0].removeprefix("# ")) if head[0].startswith("# ") else (name[3] or "").replace("-", " ")).strip()
+        or f"Session {known_id[:8]}",
         started=about[1].replace(" ", "T") + "Z" if dated else from_name,
         directory=directory,
         turns=int(about[2]) if about else 0, path=path)

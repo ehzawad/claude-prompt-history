@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher
 
 from . import noted, projects, pushed, sources
@@ -35,6 +35,7 @@ def compute(session: Session) -> dict:
     steps = sorted((node for node in live if node["t"] == "step"), key=lambda step: seconds(step["at"]) or 0)
     turns = Counter(node["origin"] for node in main if node["t"] == "turn")
     calls = [call for step in steps for call in every_call(step)]
+    states = Counter(map(trouble, calls))
     state = session.state
     agents, workflows = ([one for one in ones if not one.copied] for ones in (session.agents, session.workflows))
     shell = _in_shell(session, calls)
@@ -51,8 +52,7 @@ def compute(session: Session) -> dict:
         "agent_usage": _usage(step for step in steps if step["thread"] != MAIN), "models": _models(steps),
         "not_counted": _not_counted(session), "own_requests": _own_requests(state.model_calls),
         "recorded_cost_usd": state.cost.get("totalCostUSD"),
-        "calls": len(calls), "failed_calls": sum(map(failed, calls)),
-        "denied_calls": sum(bool(dig(call, "permission", "denial")) for call in calls), "tools": _tools(calls),
+        "calls": len(calls), "failed_calls": states["failed"], "denied_calls": states["denied"], "tools": _tools(calls),
         "files": _files(session, calls), "commits": _commits(shell),
         "pushes": _pushes(shell), "pull_requests": _pull_requests(session, calls),
         "agents": {"count": len(agents), "in_workflows": sum(bool(one.workflow) for one in agents),
@@ -132,10 +132,17 @@ def _said(body: object) -> str:
 
 
 def failed(call: dict) -> bool:
-    return bool(dig(call, "result", "error"))
+    """Whether a call did not do what it was for, also because it was denied."""
+    return bool(dig(call, "result", "error") or dig(call, "permission", "denial"))
+
+
+def trouble(call: dict) -> str:
+    """"denied", "failed" or "". Claude Code also gives a denied call an error as its result, but it did not run."""
+    return "denied" if dig(call, "permission", "denial") else "failed" if failed(call) else ""
 
 
 def _tools(calls: list[dict]) -> list[dict]:
+    """How often each was called. Here `failed` holds the denied calls as well."""
     names = Counter(call["tool"] or "without a name" for call in calls)
     bad = Counter(call["tool"] or "without a name" for call in calls if failed(call))
     return [{"tool": name, "calls": count, "failed": bad[name]} for name, count in names.most_common()]
@@ -156,6 +163,13 @@ def short_path(path: str, directories: Iterable[str]) -> str:
     """The path as seen from the outermost folder of the session that holds it, or all of it when none does."""
     places = {in_repository(f"{place}/") for place in directories}
     return path[len(min((place for place in places if path.startswith(place)), key=len, default="")):]
+
+
+def lines(files: list[dict], number: Callable[[int], str] = "{:,}".format) -> str:
+    """How many lines were added to files and removed from them, or "" when that is not known of any."""
+    added, removed = (sum(file[name] for file in files) for name in ("added", "removed"))
+    is_exact = all(file["exact"] for file in files)
+    return f"+{number(added)} −{number(removed)}{'' if is_exact else ' or more'}" if added or removed or is_exact else ""
 
 
 def _files(session: Session, calls: list[dict]) -> list[dict]:

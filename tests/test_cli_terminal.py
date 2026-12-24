@@ -177,7 +177,14 @@ def alive(pid: int) -> bool:
 def test_ctrl_c_while_waiting(shell, words, when):
     shell("process")
     shell.claude.plan("hangs")
-    done = shell.terminal(*words, interrupt=lambda out: when in out and (when != "Waiting for Claude" or len(shell.claude.calls) > 3))
+
+    def waits(out):
+        if when not in out or when == "Waiting for Claude" and len(shell.claude.calls) <= 3:
+            return False
+        time.sleep(0.3)  # nobody types faster, and Python's input() loses a Ctrl-C between its question and its wait for the answer
+        return True
+
+    done = shell.terminal(*words, interrupt=waits)
     assert interrupted(done)
     assert all(not alive(call["pid"]) for call in shell.claude.calls)
     assert len(shell("list").lines) == 5
@@ -249,7 +256,7 @@ def test_other_locales(shell, env):
     for words in (["process"], ["list"], ["show", "uploader"], ["search", "菜单"], ["doctor"], ["show", "没有"]):
         done = shell(*words, env=env)
         assert done.code == (2 if "没有" in words else 0) and "Traceback" not in done.err and "mistake in Chronicle" not in done.err, words
-    if "ISO" not in str(env) and "ascii" not in str(env):
+    if "ascii" not in str(env):
         assert MENU[:12] in shell("list", env=env).out
     assert "tea-house" in shell("list", env=env).out
 

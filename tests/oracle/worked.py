@@ -61,6 +61,9 @@ class Worked:
         call = block.get("tool_use_id")
         details = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
         decision = row.get("permissionDecision") if isinstance(row.get("permissionDecision"), dict) else {}
+        if block.get("is_error") and self.names.get(call) == "SubagentHandback" and self.reports[-1:] \
+                and self.reports[-1][1] == "handback":
+            self.reports.pop()  # it was not delivered
         if row.get("toolDenialKind") or decision.get("decision") == "reject":
             self.bad[call] = "denied"
         elif block.get("is_error"):

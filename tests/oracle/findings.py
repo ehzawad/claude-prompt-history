@@ -34,7 +34,7 @@ FIELDS = {
 OPEN = {
     "agent_without_a_meta_file": "an older Claude Code wrote none, so its task and its start are not known",
     "agent_without_a_transcript": "only the result of the call that started it tells of it",
-    "changed_lines_not_known": "the page says `or more`, and that is checked",
+    "changed_lines_not_known": "the page says `or more` or `not recorded`, and that is checked",
     "commit_only_in_a_saved_output": "git's line stands in a file beside the result, and may be read there or not",
     "pull_request_with_the_number_of_another": "a result named only the number, which two of them have",
     "push_only_in_a_saved_output": "as for a commit",

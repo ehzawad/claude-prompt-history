@@ -21,14 +21,16 @@ from functools import cached_property
 from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
-from .facts import PROMPTS, folders, output, short_path
+from .facts import PROMPTS, folders, lines as changed_lines, output, short_path
 from .model import MAIN, Session, every_call, is_repeated
 from .speaker import as_typed
+from .terminal import ESCAPES
 from .wording import many
 
 PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
-NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_GROUPED = re.compile(r"(?<![\d.,:])\d{1,3}(?:[ \u00a0\u2009\u202f'’]\d{3})+(?:[.,]\d+)?(?!\d)")  # 12 500, or two numbers
 REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer
 
 
@@ -49,8 +51,17 @@ class Digest:
     @cached_property
     def numbers(self) -> frozenset[str]:
         """Every number in the text, as `digits` gives them, and its beginnings: 2.1 is there when 2.1.357 is."""
-        found = set(NUMBER.findall(AN_ID.sub("", self.text)))
+        text = AN_ID.sub("", self.text)
+        found = {*_NUMBER.findall(text), *_GROUPED.findall(text)}
         return frozenset(digits(number[:end.end()]) for number in found for end in re.finditer(r"\d+", number))
+
+    def unknown_numbers(self, text: str) -> int:
+        """How many numbers of a text are not in this one, however they are written."""
+        text = AN_ID.sub("", text)
+        apart = {digits(number) for number in _NUMBER.findall(_GROUPED.sub(" ", text))}
+        grouped = {digits(group) for group in _GROUPED.findall(text)
+                   if not {digits(number) for number in _NUMBER.findall(group)} <= self.numbers}
+        return len((apart | grouped) - self.numbers)
 
 
 @dataclass(frozen=True)
@@ -83,11 +94,13 @@ _SHOWN = {  # the inputs that say what a call did
     "Glob": ("pattern", "path"), "WebFetch": ("url", "prompt"), "WebSearch": ("query",), "Skill": ("skill", "args"),
     "SendMessage": ("to", "message"), "REPL": ("description", "code"),
 }
+_PATHS = ("file_path", "notebook_path", "path")  # the inputs that are a path and nothing else
 _SILENT = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep", "Glob", "Skill", "ToolSearch"}  # output not told
 _SHELL = {"Bash", "BashOutput", "REPL"}  # what matters stands at the end of the output
 _SPEAKERS = {
     "typed": "USER", "midturn": "USER, while Claude was working", "command": "USER ran a command",
-    "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
+    "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "agent": "MESSAGE FROM AN AGENT OF THIS SESSION",
+    "coordinator": "MESSAGE FROM THE COORDINATOR",
     "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
 }
 _PRINTS = ("command output", "local_command")
@@ -109,12 +122,13 @@ _ROUTINE = re.compile(  # what Claude Code adds by itself: reminders, the names 
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
-_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
+_BREAK = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1f\x85\u2028\u2029]")
+_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\U000e0000-\U000e007f]")
 
 
 def has_work(facts: dict) -> bool:
-    """Whether anything was asked or done, so that there is something to tell."""
-    return bool(facts["steps"] or facts["turns"].keys() & set(REQUESTS))
+    """Whether anything was asked or done, so that there is something to tell, also if it was taken back later."""
+    return bool(facts["steps"] or facts["turns"].keys() & set(REQUESTS) or facts["not_counted"].keys() - {"inherited"})
 
 
 def build(session: Session, facts: dict) -> Digest:
@@ -159,6 +173,9 @@ class _Told:
         self._commanded = False  # whether Claude has done nothing yet since the user ran a command
         self._calls: list[tuple[str, dict]] = []  # the calls of a run that is not told yet, with their steps
         self._done: set[str] = set()  # agents and workflows whose end is told
+        self._open: dict[str, Run] = {}  # by agent, what goes on in the background and ends without a notification
+        self._reports: list[str] = []  # long ones that are told already, as `_words`: a message may bring the same
+        self._messages: list[str] = []  # of agents, which are told already, in the same form
         self._agents = {agent.id: agent for agent in session.agents}
         self._flows = {flow.id: flow for flow in session.workflows}
         self._tasks = {flow.task_id: flow for flow in session.workflows if flow.task_id}
@@ -186,7 +203,8 @@ class _Told:
         parents = [name for name, how in self.session.state.origins.items() if how == "branch"]
         prompts = [_text(node["body"]) for node in nodes if node.get("origin") in REQUESTS]
         if parents and prompts:
-            replies = [_text(block for block in node["blocks"] if block["t"] == "text") for node in nodes if _speaks(node)]
+            replies = ["\n".join(_said(block) or "" for block in node["blocks"] if block["t"] != "note")
+                       for node in nodes if _speaks(node)]
             self._add(f"THIS SESSION IS A BRANCH of session {_line(', '.join(parents), 200)}. What came before it there, "
                       f"{many(len(prompts), 'prompt')}, is not told here and is no work of this session. The last prompt there was:",
                       _quote(prompts[-1], self.level.note),
@@ -219,7 +237,15 @@ class _Told:
             text = as_typed(text) or text
         if origin in PROMPTS and node["branch"] != "rewound":
             self._prompt = _line(text, 200)
-        self._say(node["id"], _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), text, self.level.prompt)
+        label, limit = _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), self.level.prompt
+        if origin == "agent":
+            limit, words = self.level.report, _words(text)
+            if any(report in words for report in self._reports):
+                self._run()
+                self._add(f"{self._id(node['id'])} {label}: its report, which is told above.")
+                return
+            self._messages.append(words)
+        self._say(node["id"], label, text, limit)
 
     def _notice(self, node: dict) -> None:
         kind, text = node["kind"], _text(node["body"])
@@ -246,22 +272,23 @@ class _Told:
         name, undone = node["id"], node["branch"] == "rewound"
         self._commanded = False
         for block in node["blocks"]:
-            text = string(block.get("text"))
-            if block["t"] == "call":
+            text = _said(block)
+            if text is None:
                 if not undone:
                     self._call(name, block)
             elif not text.strip():
                 continue
             elif block["t"] == "note" and not undone:
                 self._say(name, "Claude's note", text, self.level.note)
-            elif block["t"] == "text":
+            elif block["t"] != "note":
                 limit = LEVELS[0].reply if name == self._last_words else self.level.reply
-                self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), text, limit)
+                self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), _gist(text, limit), limit)
 
     # --- Calls ---
 
     def _call(self, step: str, call: dict) -> None:
         tool = call["tool"]
+        self._agent_stopped(call["agent"])  # before it is woken again
         if call["workflow"] in self._flows and tool == "Workflow":
             self._workflow_started(self._flows[call["workflow"]])
         elif call["agent"] in self._agents and tool in ("Agent", "Task"):
@@ -284,18 +311,25 @@ class _Told:
             self._add(f"{self._id(step)} {self._what(call, self.level.call)}{self._came(call)}")
             for inner in every_call({"blocks": call.get("calls", ())}):
                 self._add(f"  in it: {self._what(inner, self.level.call)}{self._came(inner)}")
+        if tool == "SendMessage" and call["agent"] in self._agents:
+            self._agent_goes_on(self._agents[call["agent"]], call)
+        elif tool == "TaskStop" and dig(call, "result", "error") is False:
+            self._stopped(string(dig(call["input"], "task_id")))
 
     def _what(self, call: dict, limit: int) -> str:
         """The tool and what it was asked, in one line."""
         given = call["input"]
-        shown = [_line(string(dig(given, name)), limit) for name in _SHOWN.get(call["tool"], ()) if dig(given, name)]
+        shown = [_line(text, limit) for name in _SHOWN.get(call["tool"], ()) if (text := self._input(given, name))]
         # Where there is room for one thing only, a description says more than the start of a command.
         if call["tool"] not in _SHOWN and isinstance(given, dict):  # words say more than coordinates and switches
             shown = [_line(value, limit) for value in given.values() if isinstance(value, str) and value]
         text = " · ".join(shown[:1] if self.level.run else shown) or (dump(given) if given else "")
-        for place in self.session.state.directories:
-            text = text.replace(f"{place}/", "")
         return f"{_line(call['tool'], 80) or 'A tool without a name'}: {_line(text, limit)}"
+
+    def _input(self, given: object, name: str) -> str:
+        """A text that a call was given. Only a path is told from the folder of the session: a command may be about that folder."""
+        text = string(dig(given, name))
+        return name in _PATHS and short_path(text, self.session.state.directories) or text
 
     def _came(self, call: dict) -> str:
         """How a call went, where that says something."""
@@ -351,10 +385,11 @@ class _Told:
         self._run()
         asked = [question for question in _items(dig(call["input"], "questions")) if isinstance(question, dict)]
         answers = dig(self.session.details.get(call["id"]), "answers")
-        lines = [f"{self._id(call['id'])} CLAUDE ASKED THE USER:"]
-        for question in asked:
+        lines, label = [], f"{self._id(call['id'])} CLAUDE ASKED THE USER:"
+        for question in asked or [{}]:
             text = string(question.get("question"))
-            lines.append(_quote(text, self.level.reply))
+            lines += [label, _quote(text, self.level.reply)]
+            label = "CLAUDE ALSO ASKED:"
             options = "; ".join(filter(None, (_line(dig(option, "label"), 200) for option in _items(question.get("options")))))
             lines.append(f"The options: {options}" if options else "")
             if chosen := dig(answers, text):
@@ -372,24 +407,44 @@ class _Told:
         kind = f" ({_line(agent.type, 60)})" if agent.type else ""
         self._add(f"{self._id(agent.id)} AGENT STARTED{kind}: {_line(agent.description, 200)}. Its task:",
                   _quote(_text(agent.task), self.level.report // 3))
+        self._agent_goes_on(agent, call)
+
+    def _agent_goes_on(self, agent: Agent, call: dict) -> None:
+        """What a call started has ended with the call, or else where something says so: a notification, or a call that stops it."""
         for run in agent.runs:
             if run.call == call["id"] and not run.notice:
-                self._agent_ended(agent, run)
+                self._open[agent.id] = run
+        launched = string(dig(self.session.details.get(call["id"]), "status")).endswith("_launched")
+        if call["tool"] != "SendMessage" and not launched:
+            self._agent_stopped(agent.id)
+
+    def _agent_stopped(self, name: str | None) -> None:
+        if run := self._open.pop(name, None):
+            self._agent_ended(self._agents[name], run)
+
+    def _stopped(self, task: str) -> None:
+        self._agent_stopped(f"a-{task}")
+        flow = self._tasks.get(task)
+        if flow and flow.id not in self._done and task not in self._announced:
+            self._workflow_ended(flow)
 
     def _agent_ended(self, agent: Agent, run: Run) -> None:
         self._run()
         self._done.add(agent.id)
-        report = _gist(_text(run.report), self.level.report)
-        self._add(f"{self._id(agent.id)} AGENT {_ended(run.outcome)}: {_line(agent.description, 200)}."
-                  + (" It reported:" if report else ""), _quote(report, self.level.report))
+        report, words = _gist(_text(run.report), self.level.report), _words(_text(run.report))
+        ended = f"{self._id(agent.id)} AGENT {_ended(run.outcome)}: {_line(agent.description, 200)}."
+        if len(words) > 200:
+            if any(words in message for message in self._messages):
+                self._add(f"{ended} Its report is told above, in its message.")
+                return
+            self._reports.append(words)
+        self._add(ended + (" It reported:" if report else ""), _quote(report, self.level.report))
 
     def _workflow_started(self, flow: Workflow) -> None:
         self._run()
         phases = ", ".join(_line(string(dig(phase, "title")), 80) for phase in flow.phases)
         self._add(f"{self._id(flow.id)} WORKFLOW STARTED: {_line(flow.name, 100)}. {_line(flow.summary, 600)}"
                   + (f" Phases: {_line(phases, 600)}." if phases else ""))
-        if flow.task_id not in self._announced and flow.id not in self._done:
-            self._workflow_ended(flow)
 
     def _workflow_ended(self, flow: Workflow) -> None:
         self._run()
@@ -430,14 +485,16 @@ class _Told:
             elif f"a-{name}" not in self._agents:
                 self._run()
                 said = _line(tags.get("summary") or f"Task {name}", self.level.error)
-                event = _line(tags.get("event", ""), self.level.output)
+                event = _line(tags.get("event", ""), self.level.error)
                 report = _gist(result, self.level.report)
                 self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else "")
                           + (" It reported:" if report else ""), _quote(report, self.level.report))
 
     def _others(self, main: list[dict]) -> None:
-        """Agents and workflows that the main thread did not start, such as those of other agents."""
+        """Agents and workflows of whose end nothing told, and those that the main thread did not start."""
         self._prompt = ""
+        for name in list(self._open):
+            self._agent_stopped(name)
         undone = {call["id"] for node in main if node["branch"] == "rewound" for call in every_call(node)}
         for flow in self.session.workflows:
             if flow.id not in self._done and not flow.copied and not undone.intersection(flow.calls):
@@ -478,13 +535,25 @@ def _tasks(text: str) -> list[tuple[dict[str, str], str]]:
             for block in NOTIFICATION.findall(text)]
 
 
+def _said(block: dict) -> str | None:
+    """The words of a block, or None for a call. A program that asks for an answer in a form gets it by a call."""
+    if _is_answer(block):
+        return dump(block["input"])
+    return None if block["t"] == "call" else string(block.get("text"))
+
+
+def _is_answer(block: dict) -> bool:
+    return block["t"] == "call" and block["tool"] == "StructuredOutput" and dig(block, "result", "error") is False
+
+
 def _speaks(node: dict) -> bool:
-    return node["t"] == "step" and any(block["t"] == "text" and string(block.get("text")).strip() for block in node["blocks"])
+    return node["t"] == "step" and any(block["t"] != "note" and (_said(block) or "").strip() for block in node["blocks"])
 
 
 def _ends_turn(node: dict) -> bool:
     """Whether Claude stopped by itself: after a call it goes on, unless something keeps it from that."""
-    return node["t"] == "step" and node["stop"] != "tool_use" and bool(node["stop"] or _speaks(node))
+    return node["t"] == "step" and (any(map(_is_answer, node["blocks"]))
+                                    or node["stop"] != "tool_use" and bool(node["stop"] or _speaks(node)))
 
 
 # --- What code knows ---
@@ -498,7 +567,7 @@ def _about(session: Session, facts: dict) -> str:
     files = facts["files"]
     if files:
         most = sorted(files, key=lambda file: (-file["added"] - file["removed"], file["path"]))[:40]
-        named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({file['state']}, +{file['added']} -{file['removed']})"
+        named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({', '.join(filter(None, (file['state'], changed_lines([file]))))})"
                           for file in most)
         lines.append(f"Files changed with Claude's tools, {len(files)} in all, most changed first: {named}")
     for commit in facts["commits"][:40]:
@@ -512,12 +581,17 @@ def _about(session: Session, facts: dict) -> str:
 # --- Text ---
 
 def digits(number: str) -> str:
-    """The digits of a number, however it is written: 1,804 and 1.804 are the same, and so are 03 and 3."""
+    """The digits of a number, however it is written: 1,804 and 1 804 are the same, and so are 03 and 3."""
     return "".join(str(unicodedata.decimal(sign)) for sign in number if sign.isdecimal()).lstrip("0") or "0"
 
 
 def _text(parts: Iterable[dict] | None) -> str:
     return "\n".join(string(part.get("text")) for part in parts or ())
+
+
+def _words(text: str) -> str:
+    """To compare texts by: in the message that brings a report its lines are indented."""
+    return " ".join(text.split())
 
 
 def _files(parts: Iterable[dict]) -> str:
@@ -528,8 +602,15 @@ def _files(parts: Iterable[dict]) -> str:
 
 
 def _quote(text: str, limit: int) -> str:
-    lines = _INVISIBLE.sub("", _cut(text.strip("\n").rstrip(), limit)).split("\n")
+    lines = _cut(_clean(text).strip("\n").rstrip(), limit).split("\n")
     return "\n".join(f"| {line.rstrip()}" for line in lines if line.strip())
+
+
+def _clean(text: str) -> str:
+    """What a person sees of a text, and one kind of line break: a terminal wrote its progress over one line with others."""
+    if text.isprintable():  # which most of the short ones are
+        return text
+    return _INVISIBLE.sub("", _BREAK.sub("\n", ESCAPES.sub("", text)))
 
 
 def _cut(text: str, limit: int) -> str:
@@ -544,7 +625,7 @@ def _line(text: object, limit: int, tail: bool = False) -> str:
     """The start, or the tail, of a text as one line."""
     text = string(text)
     cut = text[-limit * 4:] if tail else text[:limit * 4]
-    line = _INVISIBLE.sub("", " ".join(cut.split()))
+    line = " ".join(_clean(cut).split())
     if len(line) <= limit and len(cut) == len(text):
         return line
     return "…" + line[-limit:].lstrip() if tail else line[:limit].rstrip() + "…"
