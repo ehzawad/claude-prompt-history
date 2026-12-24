@@ -21,7 +21,7 @@ MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output
 SHA = re.compile(r"[0-9a-f]{64}")
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
-           "requests": "requests not recorded",
+           "requests": "requests not recorded", "agents": "agents without a transcript",
            "unlisted": "commands whose changes to files are not known"}
 
 
@@ -151,8 +151,10 @@ class Facts(Reported):
         self.figure("Prompts", {"": self.prompts})
         self.figure("Steps", {"": self.live_steps})
         self.figure("Tool calls", {"": len(self.live_calls), **bad})
-        self.figure("Agents", {"": len(self.session.agents)})
-        self.figure("Workflows", {"": len(self.session.runs | self.launches.keys())})
+        lost = [agent for agent in self.agents_of_calls() if not self.is_from_before(f"a-{agent}")]
+        runs = [run for run in self.session.runs | self.launches.keys() if not self.is_from_before(f"w-{run}")]
+        self.figure("Agents", {"": sum(not self.is_from_before(f"a-{agent}") for agent in self.session.agents) + len(lost)})
+        self.figure("Workflows", {"": len(runs)})
         self.figure("Files changed", {"": len(files)}, leave=("+", "\u2212"))
         self.figure("Tools", {"": len({source.worked.names[call] for source, call in self.live_calls})}, needed=False)
         self.figure("Input tokens", {"": sum(totals[key] for key in INPUT), **{how: totals[key] for key, how in INPUT.items()}})
@@ -165,7 +167,7 @@ class Facts(Reported):
                                   MISSING["calls"]: sum((source.name, call) not in self.results
                                                         for source, call in self.live_calls),
                                   MISSING["requests"]: self.sent_status["not recorded"],
-                                  MISSING["unlisted"]: self.unlisted,
+                                  MISSING["unlisted"]: self.unlisted, MISSING["agents"]: len(lost),
                                   MISSING["unreadable"]: sum(
                                       row.type == "unparsed" for source in self.session.sources.values()
                                       if source.kind != "side" for row in source.rows)})

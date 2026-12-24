@@ -75,6 +75,7 @@ class Row:
     # The call in whose program this one was made.
     inside: str | None = None
     branch: str = "live"
+    copied: bool = False  # by /branch, from another session
     digest: str = ""
 
 
@@ -282,7 +283,8 @@ def classify(row, note: Row, source: Source) -> None:
         return
     kind = row.get("type")
     note.uuid, note.parent = row.get("uuid"), row.get("parentUuid")
-    note.branch = "inherited" if row.get("forkedFrom") else "live"  # copied by /branch from another session
+    note.copied = bool(row.get("forkedFrom"))
+    note.branch = "inherited" if note.copied else "live"
     note.logical, note.when = row.get("logicalParentUuid"), row.get("timestamp")
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     content = message.get("content")

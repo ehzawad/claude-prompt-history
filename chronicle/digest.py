@@ -438,9 +438,10 @@ class _Told:
         self._prompt = ""
         undone = {call["id"] for node in main if node["branch"] == "rewound" for call in every_call(node)}
         for flow in self.session.workflows:
-            if flow.id not in self._done and not undone.intersection(flow.calls):
+            if flow.id not in self._done and not flow.copied and not undone.intersection(flow.calls):
                 self._workflow_ended(flow)
-        loose = [agent for agent in self.session.agents if agent.id not in self._done and agent.call not in undone]
+        loose = [agent for agent in self.session.agents
+                 if agent.id not in self._done and not agent.copied and agent.call not in undone]
         if loose:
             self._add("AGENTS that other agents started, or of which it is not known who did.", *self._members(loose))
 

@@ -54,6 +54,7 @@ _ONE = {  # of the things that facts.compute may call missing
     "commands whose changes to files are not known": "command whose changes to files are not known",
     "unreadable rows": "unreadable row",
 }
+_BEFORE = "started before the branch"  # of what another session did, whose rows /branch copied
 _APART = {
     "rewound": "Rewound: the session went back to before this, so it was no part of how it ended",
     "old": "No longer in the transcript: Claude Code removed or rewrote these rows after an earlier capture",
@@ -454,14 +455,15 @@ def _agents(session: Session) -> str:
 
 def _agent(agent: Agent, nodes: list[dict], inner: str) -> str:
     begun, ended = agent.runs[0].started, agent.runs[-1].ended
-    work = _opener(agent.id, 0, len(nodes) - 1, _done(nodes)) if nodes else '<p class="quiet">Its transcript was not kept.</p>\n'
-    notes = [agent.type, agent.model, "fork" if agent.fork else None,
+    work = _opener(agent.id, 0, len(nodes) - 1, _done(nodes)) if nodes else \
+        f'<p class="quiet">Its transcript {"is with the session that started it" if agent.copied else "was not kept"}.</p>\n'
+    notes = [agent.type, agent.model, "fork" if agent.fork else None, _BEFORE if agent.copied else None,
              f"{len(agent.runs)} runs" if len(agent.runs) > 1 else None]
     return _entry(agent.id, "Agent", agent.description or agent.id, agent.outcome, notes, begun, ended, work + inner)
 
 
 def _workflow(flow: Workflow, inner: str) -> str:
-    notes = [_many(len(flow.agents), "agent")]
+    notes = [_many(len(flow.agents), "agent") if flow.agents else None, _BEFORE if flow.copied else None]
     if len(flow.agents) > 8:
         inner = f"<details><summary>{notes[0]}</summary>\n{inner}</details>\n"
     return _entry(flow.id, "Workflow", flow.name or flow.id, flow.status, notes, flow.started, flow.ended, inner)
@@ -550,7 +552,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
         for one in facts["tools"]])
     tokens = (*counted.INPUT, "output_tokens", "thinking_tokens")
     rows = [(_text(one["model"]), one) for one in facts["models"]]
-    rows += [("All agents", facts["agent_usage"])] if facts["agents"]["count"] else []
+    rows += [("All agents", facts["agent_usage"])] if any(facts["agent_usage"].values()) else []
     rows += [(f"Not counted: {branch}", usage) for branch, usage in facts["not_counted"].items()]
     rows += [("Claude Code's own requests", facts["own_requests"])] if facts["own_requests"]["count"] else []
     yield "Models and tokens", len(facts["models"]), _table(
