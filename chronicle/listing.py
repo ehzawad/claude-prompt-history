@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import chain
 
 from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
@@ -133,8 +134,11 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
     return len(found)
 
 
+_NO_NODES = ("title", "file", "summary")  # what the index holds of a session that no node of it says
+
+
 def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
-    """Like db.search, but in everything that a record holds, which has to be read for this."""
+    """Like db.search, but also in everything that a record holds, which has to be read for this."""
     terms = db.terms(text)
     stored = library.index(db.list_sessions, project)
     with Progress() as progress:
@@ -144,8 +148,9 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
                 nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id))
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
-                continue
-            texts = ((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node))
+                nodes = []
+            texts = chain(((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node)),
+                          ((one.kind, one.ref, one.at, one.text) for one in library.index(db.entries, session.id, _NO_NODES)))
             found = [text for text in texts if db.holds(text[-1], terms)]
             yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
@@ -159,9 +164,10 @@ def _texts(node: dict) -> Iterator[tuple[str, str]]:
         said = "\n".join(string(part.get("text")) for part in node.get("body", ()))
         yield ("message" if node["t"] == "turn" else "notice"), as_typed(said) or said
         return
+    yield "reply", "\n".join(string(block.get("text")) for block in node["blocks"] if block["t"] == "text")  # as the index has it
     for block in node["blocks"]:
-        if block["t"] != "call":
-            yield ("reply" if block["t"] == "text" else "thinking"), string(block.get("text"))
+        if block["t"] not in ("text", "call"):
+            yield "thinking", string(block.get("text"))
     for call in model.every_call(node):
         yield "call", " ".join((string(call["tool"]), *_strings(call["input"])))
         yield ("error" if dig(call, "result", "error") else "output"), output(call)

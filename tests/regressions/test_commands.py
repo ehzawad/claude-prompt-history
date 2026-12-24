@@ -97,3 +97,32 @@ def test_search_shows_every_session_that_it_finds(shell):
     for words in ([], ["--full"]):
         done = shell("search", "uploader", *words)
         assert len(re.findall(r"^[0-9a-f]{8}  ", done.out, re.M)) == 130 and "\n130 sessions. " in done.out, words
+
+
+def test_a_full_search_finds_all_that_the_plain_one_finds(shell):
+    session = shell.home.session(requests=False)
+    session.title("Autumn cleaning")
+    session.main.prompt("Tidy up")
+    made, = session.main.reply("First the beans.", "Then the peas.", call("Bash", command="sed -i s/a/b/ it"))
+    session.main.result(made, "", structured={"bashEditDiff": {"changedFiles": ["/work/garden/trellis.txt"], "files": [
+        {"filePath": "/work/garden/trellis.txt", "hunks": [{"oldStart": 1, "lines": ["-a", "+b"]}]}]}})
+    shell.settle(session)
+    shell.settle(everything(shell.home), hours=30)
+    shell.claude.answer = {"title": "Tidy beds", "outcome": "Leaves were composted.", "what_happened": ["It was raked."],
+                           "decisions": [], "open_items": []}
+    assert shell("process").code == 0
+    for words, count in ((["autumn"], 1), (["composted"], 2), (["trellis"], 1), (["beans", "peas"], 1), (["Autumn", "cleaning"], 1),
+                         (["beds/north"], 1), (["pots"], 1), (["overloaded"], 1), (["Exit code 1"], 1), (["short rows"], 1)):
+        for how in ([], ["--full"]):
+            assert f"\n{count} session" in shell("search", *words, *how).out, (words, how)
+
+
+def test_a_full_search_still_looks_at_the_title_of_a_session_whose_record_is_damaged(shell):
+    session, = three(shell, "shed")
+    session.title("Paint it")
+    shell.settle(session, "/work/shed")
+    shell("process", "--no-summaries")
+    next(shell.chronicle.glob(f"sessions/*/{session.id}/record.jsonl.gz")).write_bytes(b"no record")
+    next(shell.chronicle.glob(f"sessions/*/{session.id}/detail.html")).unlink()
+    done = shell("search", "--full", "paint")
+    assert "one session cannot be searched" in done.err and "\n1 session" in done.out

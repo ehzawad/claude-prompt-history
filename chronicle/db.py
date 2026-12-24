@@ -599,6 +599,14 @@ def search(conn: sqlite3.Connection, text: str, project: str | None = None, per_
                 snippet(row["text"], wanted[0]), row["in_session"]) for row in rows]
 
 
+def entries(conn: sqlite3.Connection, session_id: str, kinds: Iterable[str]) -> list[Entry]:
+    """The searchable texts of these kinds that a session has."""
+    kinds = list(kinds)
+    rows = conn.execute(f"SELECT kind, text, ref, at FROM entries WHERE session_id = ? AND kind IN ({', '.join('?' * len(kinds))}) "
+                        "ORDER BY id", [session_id, *kinds])
+    return [Entry(*row) for row in rows]
+
+
 def terms(text: str) -> list[str]:
     """What a search looks for: words, and "quoted words" together."""
     return [term for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text) if (term := plain(quoted or word))]
