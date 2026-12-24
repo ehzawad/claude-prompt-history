@@ -96,7 +96,7 @@ def test_what_code_knows_comes_first(home, build):
     main.reply("Fixed.")
     told = build()
     assert "Files changed with Claude's tools, 1 in all, those with most changes first: gate.txt (created, +2 -0)" in told.facts
-    assert "Commit 1a2b3c4: Fix the gate" in told.facts and "Test runs: 1: 1 passed" in told.facts
+    assert "Commit 1a2b3c4: Fix the gate" in told.facts and "Test runs" not in told.facts
     assert told.text.startswith(told.facts) and not told.ids & set(digest.AN_ID.findall(told.facts))
 
 

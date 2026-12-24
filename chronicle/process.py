@@ -10,7 +10,7 @@ import os
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, settings, sources, summary
 from .claude_cli import Outcome
@@ -30,6 +30,7 @@ class Wanted:
     project: str | None = None
     limit: int | None = NEWEST  # of summaries; None is all, 0 is none
     force: bool = False
+    failed: bool = False  # only summaries that failed before
 
 
 @dataclass
@@ -48,7 +49,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     found = discover()
     due = _due(found, config, wanted.force)
     if wanted.project is not None:
-        wanted = Wanted(naming.project(wanted.project, [session.project for session in found]), wanted.limit, wanted.force)
+        wanted = replace(wanted, project=naming.project(wanted.project, [session.project for session in found]))
     most, given_up = _foreseen(due, wanted)
     if dry_run:
         _preview(found, due, most, config)
@@ -148,15 +149,16 @@ def _choose(wanted: Wanted, busy: Collection[str] = (), changed: Collection[str]
     choice = Choice([])
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
-        if session.id in changed:
+        gave_up = bool(session.summary.note) and session.summary.retry_at == math.inf
+        if session.id in changed or wanted.failed and not gave_up:
             continue
         if not has_content(session):
             choice.empty += 1
-        elif wanted.force:
+        elif wanted.force or wanted.failed:
             choice.now.append(session)
         elif session.id in busy:
             choice.busy += 1
-        elif session.summary.note and session.summary.retry_at == math.inf:
+        elif gave_up:
             choice.given_up += 1
         else:
             choice.now.append(session)
@@ -169,7 +171,7 @@ def _choose(wanted: Wanted, busy: Collection[str] = (), changed: Collection[str]
 def _summaries(wanted: Wanted, busy: list[str], config: dict) -> int:
     choice = _choose(wanted, busy)
     if not choice.now:
-        say("No summary to write." if choice.busy or choice.given_up else "Every session has its summary.")
+        say("No summary to write." if choice.busy or choice.given_up or wanted.failed else "Every session has its summary.")
         _say_skipped(choice, wanted)
         return OK
     if claude_cli.stopping():
@@ -266,11 +268,11 @@ def _say_usage(only_extra: bool = False) -> None:
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
-    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "")
+    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + (" --failed" if wanted.failed else "")
     for count, why in (
             (choice.busy, "written to in the last 5 minutes, because it may still go on. "
                           f"`{command} --force --limit {choice.busy}` does not wait"),
-            (choice.given_up, "that Claude could not summarize before. `chronicle show ID` says why, `--force` tries again"),
+            (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
             (choice.empty, "in which nothing was asked or done"),
             (choice.later, f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes "
                            "them too, one Claude call each")):
@@ -303,8 +305,8 @@ def _foreseen(due: list[sources.Session], wanted: Wanted) -> tuple[int, int]:
     if wanted.limit == 0:
         return 0, 0
     changed = {session.id for session in due if wanted.project in (None, session.project)}
-    choice = _choose(Wanted(wanted.project, None, wanted.force), changed=changed)
-    return min(len(changed) + len(choice.now), wanted.limit or math.inf), choice.given_up
+    choice = _choose(replace(wanted, limit=None), changed=changed)
+    return min((0 if wanted.failed else len(changed)) + len(choice.now), wanted.limit or math.inf), choice.given_up
 
 
 def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict) -> None:

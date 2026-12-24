@@ -396,7 +396,7 @@ _WRITTEN_AGAIN = "*`chronicle story` writes this whole file again. Keep your own
 def _keep(path: Path) -> bool:
     """Whether a story by Claude is there that names no session the user deleted since."""
     try:
-        text = path.read_text("utf-8", "replace")  # an editor may have saved it in another encoding
+        text = paths.read_edited(path)
     except FileNotFoundError:
         return False
     return BY_CLAUDE.strip() in text.splitlines() and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))

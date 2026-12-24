@@ -63,7 +63,9 @@ def open_page(given: Namespace) -> int:
 
 
 def _browse(page: Path) -> int:
-    if webbrowser.open(page.as_uri()):
+    with paths.as_the_user_would():
+        opened = webbrowser.open(page.as_uri())
+    if opened:
         say(f"Opened {page}")
         return OK
     warn(f"no browser could be started. The page is {page}")
@@ -94,7 +96,7 @@ def search(given: Namespace) -> int:
 
 def record_and_summarize(given: Namespace) -> int:
     limit = 0 if given.no_summaries else None if given.all else given.limit
-    return process.run(process.Wanted(given.project, limit, given.force), given.dry_run)
+    return process.run(process.Wanted(given.project, limit, given.force, given.failed), given.dry_run)
 
 
 def write_story(given: Namespace) -> int:

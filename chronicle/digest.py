@@ -21,7 +21,7 @@ from functools import cached_property
 from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
-from .facts import PROMPTS, output
+from .facts import PROMPTS, output, short_path
 from .model import MAIN, Session, every_call
 from .speaker import as_typed
 
@@ -452,30 +452,15 @@ def _about(session: Session, facts: dict) -> str:
     files = facts["files"]
     if files:
         most = sorted(files, key=lambda file: (-file["added"] - file["removed"], file["path"]))[:40]
-        named = "; ".join(f"{_short_path(session, file['path'])} ({file['state']}, +{file['added']} -{file['removed']})"
+        named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({file['state']}, +{file['added']} -{file['removed']})"
                           for file in most)
         lines.append(f"Files changed with Claude's tools, {len(files)} in all, those with most changes first: {named}")
     for commit in facts["commits"][:40]:
-        name = f" {commit['hash']}" if commit["hash"] else ""
-        lines.append(f"Commit{name}: {_line(commit['subject'], 200) or 'subject not known'}")
+        lines.append(f"Commit {commit['hash']}: {_line(commit['subject'], 200) or 'subject not reported'}")
     if facts["pushes"]:
         lines.append(f"Pushed to: {_line(', '.join(dict.fromkeys(push['ref'] for push in facts['pushes'])), 300)}")
     lines += [f"Pull request: {_line(pull['url'], 300)}" for pull in facts["pull_requests"][:10]]
-    if facts["tests"]:
-        lines.append(f"Test runs: {tally(facts['tests'])}")
     return "\n".join(lines)
-
-
-def tally(tests: list[dict]) -> str:
-    """How the test runs of a session went, in words."""
-    names = {True: "passed", False: "failed", None: "with an unknown result"}
-    results = Counter(run["passed"] for run in tests)
-    return f"{len(tests):,}: {', '.join(f'{results[known]:,} {name}' for known, name in names.items() if results[known])}"
-
-
-def _short_path(session: Session, path: str) -> str:
-    place = next((place for place in session.state.directories if path.startswith(f"{place}/")), None)
-    return _line(path[len(place) + 1:] if place else path, 200)
 
 
 # --- Text ---

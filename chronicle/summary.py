@@ -373,11 +373,11 @@ def _sentence(text: str) -> str:
 
 def _changed_files(facts: dict) -> Iterator[str]:
     """Those in the session's folders first, then by how much was changed."""
-    def shown(path: str) -> str:
-        return next((path[len(place) + 1:] for place in facts["directories"] if path.startswith(f"{place}/")), path)
+    def shown(file: dict) -> str:
+        return counted.short_path(file["path"], facts["directories"])
 
     def rank(file: dict) -> tuple:
-        return shown(file["path"]) == file["path"], -file["added"] - file["removed"], file["path"]
+        return shown(file) == file["path"], -file["added"] - file["removed"], file["path"]
 
     files = sorted(facts["files"], key=rank)
     if not files:
@@ -385,7 +385,7 @@ def _changed_files(facts: dict) -> Iterator[str]:
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
         lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {_code(shown(file['path']))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        yield f"- {_code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in [the detail page](detail.html)"
 
@@ -424,12 +424,10 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
                                 f"−{sum(file['removed'] for file in files):,}")
     if commits := facts["commits"]:
-        named = [" ".join(filter(None, (one["hash"] and _code(one["hash"]), _prose(_short(one["subject"] or "", 80)))))
-                 for one in commits[:3]]
+        named = [f"{_code(one['hash'])} {_prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
-        yield "Commits", f"{len(commits):,}: {'; '.join(filter(None, named))}{more}"
+        yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
     yield "Pull requests", ", ".join(_prose(pull["url"]) for pull in facts["pull_requests"][:5])
-    yield "Test runs", digest.tally(facts["tests"]) if facts["tests"] else ""
     yield "Models", ", ".join(f"{_prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
     usage = facts["usage"]
     yield "Tokens", (f"{usage['input_tokens']:,} in, {usage['output_tokens']:,} out, {usage['cache_creation_input_tokens']:,} "

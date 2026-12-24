@@ -73,6 +73,7 @@ COMMANDS = {
         _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="summarize only sessions of this project"),
         _argument("--limit", metavar="N", type=_count, default=process.NEWEST, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
+        _argument("--failed", action="store_true", help="summarize only the sessions that Claude could not summarize before"),
         _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
         _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
