@@ -179,6 +179,21 @@ def test_verify_reads_every_record(shell):
     assert "2 of 2 records" in doctor(shell, "--verify")["records"]
 
 
+def test_verify_finds_a_page_that_lacks_what_the_record_has(shell):
+    page = next((shell.chronicle / "sessions/-work-api").glob("*/detail.html"))
+    before = page.read_bytes()
+    transcript = next(shell.home.projects.glob(f"*/{page.parent.name}.jsonl"))
+    with transcript.open("a") as file:
+        file.write(json.dumps({"type": "user", "uuid": "u-1", "message": {"role": "user", "content": "Archive the amaryllis"}}) + "\n")
+    shell("process", "--no-summaries")
+    transcript.unlink()
+    page.write_bytes(before)  # as if Chronicle had been killed before it wrote the page
+    checks = doctor(shell, "--verify", problems=["records"])
+    assert "a capture was cut off" in checks["records"] and "`chronicle process --force --no-summaries` repairs it." in checks["records"]
+    shell("process", "--force", "--no-summaries")
+    assert "2 of 2 records" in doctor(shell, "--verify")["records"] and "amaryllis" in page.read_text()
+
+
 def test_verify_promises_no_repair_that_will_not_happen(shell):
     repair = "`chronicle process --force --no-summaries`"
     session = shell.home.session(project="-work-shed")

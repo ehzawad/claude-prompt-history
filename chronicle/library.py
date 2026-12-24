@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import hashlib
 import json
 import math
 import re
@@ -101,7 +100,7 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     """What the index holds about a stored session, from its files alone."""
     stored = record.load(directory / paths.RECORD_NAME)
     session = model.derive(stored)
-    row, told, entries = _described(directory, session, counted.compute(session), _sha256(directory))
+    row, told, entries = _described(directory, session, counted.compute(session), record.sha256(directory))
     row.fingerprint = string(stored.header.get("fingerprint"))
     if page.shows_running(directory / paths.DETAIL_NAME):
         row.look_at = (seconds(session.captured_at) or 0) + IDLE_SECONDS
@@ -190,11 +189,6 @@ def _text(parts: list[dict]) -> str:
 def _short(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= TITLE_LENGTH else line[:TITLE_LENGTH - 1] + "…"
-
-
-def _sha256(directory: Path) -> str:
-    with open(directory / paths.RECORD_NAME, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 # --- Scanning ---
@@ -345,7 +339,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
         if state is None or not waiting:
             return 0
         return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
-    if thorough and not page.is_current(paths.sessions_dir() / state.project / session.id / paths.DETAIL_NAME, state.record_sha256):
+    if thorough and not _is_finished(paths.sessions_dir() / state.project / session.id, state):
         return 0
     return state.look_at or math.inf
 
@@ -368,11 +362,23 @@ def _left_behind(found: set[str], known: dict[str, db.State], force: bool) -> li
         if directory.name in found or not paths.is_session_id(directory.name):
             continue
         session = sources.Session(directory.name, directory.parent.name, (), root, tasks)
-        state = known.get(session.id)
-        whole = state and page.is_current(directory / paths.DETAIL_NAME, state.record_sha256, every_byte=force)
-        if sources.with_stash(session, directory).files or not whole and (directory / paths.RECORD_NAME).exists():
+        if sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and not _is_finished(
+                directory, known.get(session.id), every_byte=force):
             left.append(session)
     return left
+
+
+def _is_finished(directory: Path, state: db.State | None, every_byte: bool = False) -> bool:
+    """Whether the page and the index know everything that the record holds.
+
+    Only a record that is younger than its page, as after a capture that was cut off, is read for this, or with
+    `every_byte` each one.
+    """
+    kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
+    if not state or not page.is_current(detail, state.record_sha256, every_byte):
+        return False
+    is_older = not kept.exists() or kept.stat().st_mtime_ns <= detail.stat().st_mtime_ns
+    return is_older and not every_byte or record.sha256(directory) == state.record_sha256
 
 
 def _save_output(session: sources.Session, config: dict) -> Result | None:
@@ -437,7 +443,7 @@ def _page_again(session: sources.Session) -> pipeline.Captured | None:
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
         return None
-    digest = _sha256(directory)
+    digest = record.sha256(directory)
     try:
         derived = model.derive(record.load(directory / paths.RECORD_NAME))
     except record.Damaged:

@@ -91,6 +91,11 @@ def is_whole(path: Path) -> bool:
     return seal == _seal(digest.hexdigest())
 
 
+def is_made_from(path: Path, record_sha256: str) -> bool:
+    """Whether the page was made from this record, by whatever version of Chronicle."""
+    return f'<meta name="chronicle-record" content="{record_sha256}">'.encode() in _start(path, 2000)
+
+
 def sources(path: Path) -> list[dict] | None:
     """The sources of the record that the page was made from, or None if the page does not say it, being damaged or missing."""
     for _, lines in _blocks(path, _INDEX_BLOCK):

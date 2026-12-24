@@ -142,6 +142,12 @@ def load(path: Path) -> Record:
     return record
 
 
+def sha256(directory: Path) -> str:
+    """The hash of a stored record, by which its page, its summary and the index know what they were made from."""
+    with open(directory / paths.RECORD_NAME, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
 @dataclass
 class Damage:
     """What is wrong with a stored record: with itself, and with the files beside it."""
