@@ -233,8 +233,8 @@ _NEXT_ELEMENT = re.compile(
     rf"{_CDATA}([^<>\n]{{1,4000}}?)\s{{0,40}}(?:\]\]>)?</")
 _HTML = re.compile(r"<(?:a|b|code|d[dt]|div|h\d|label|li|p|span|strong|t[dh])\b")  # these hold words of a page
 _STATEMENT_END = r"\)(?=;[ \t]*\n|[ \t]*\n[ \t]*(?:await )?[\w.]{1,80}\()"  # what follows in code is about something else
-# In the object that holds the name: the field of the value, an object inside, and what ends it.
 _BETWEEN_STATEMENTS = re.compile(_STATEMENT_END)
+# In the object that holds the name: the field of the value, an object inside, and what ends it.
 _IN_OBJECT = re.compile(rf"(?P<value>{_VALUE_FIELD})|(?P<open>\{{)|(?P<close>\}})|[<>]|\n[ \t]*(?:-[ \t]|\[)|{_STATEMENT_END}")
 _OPTION = re.compile(
     rf"(?:{QUOTE})?[ \t]{{1,4}}(?:--?[\w-]{{1,40}}[ \t]{{1,4}}[^\s-]\S{{0,200}}[ \t]{{1,4}}){{0,3}}"
