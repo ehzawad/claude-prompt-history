@@ -19,6 +19,8 @@ SPEAKERS = {"typed": "You", "command": "You", "midturn": "You, while Claude was 
             "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
             "compaction": "Conversation compacted", "schedule": "Message", "other": "Message"}
 PROMPTS = {"typed", "command", "midturn", "sdk"}
+# How the page names what is no part of how the session ended.
+APART = {"rewound": "Rewound", "old": "No longer in the transcript", "inherited": "Copied from another transcript"}
 COMPACTED = "Claude went on from a summary of everything before."
 # Threads that belong to nobody, with the name and the unit they are listed by.
 ASIDE = {"shapes": ("System prompts and tools", "set"), "model-calls": ("Claude Code\u2019s own requests", "item"),
@@ -126,6 +128,8 @@ class Outline(Silent):
                 self.fault("static-time", element.owner() or "header", why="its words")
             elif element.tag == "a":
                 self.check_link(element)
+            elif element.tag in ("h3", "h4") and element.owner() not in self.place and element.owner()[:2] not in ("a-", "w-"):
+                self.fault("static-id-of-nothing", element.owner(), why="a heading of nobody")
             if "data-from" in element.attrs:
                 self.check_closed(element)
         self.check_everything_opens()
@@ -140,8 +144,10 @@ class Outline(Silent):
                 "conversation" if is_turn else node.get("turn")):
             self.fault("static-misplaced", name)
         own = [part for part in element.all(own=True) if not self.is_closed_part(part)]
-        apart = any(outer.tag == "details" and outer.attrs.get("class") == "apart" for outer in element.around())
-        if apart != (node.get("branch") != "live"):
+        apart = [part.lines() for outer in element.around() if outer.tag == "details" and outer.attrs.get("class") == "apart"
+                 for part in outer.parts if isinstance(part, Element) and part.tag == "summary"]
+        label = APART.get(str(node.get("branch")))
+        if len(apart) != bool(label) or label and not apart[0].startswith(label):
             self.fault("static-branch", name)
         heads = [part for part in own if part.tag in ("h3", "h4")]
         speaker = SPEAKERS.get(str(node.get("origin")), "Message") if is_turn else "Claude"
@@ -292,10 +298,16 @@ class Outline(Silent):
         if target.startswith("#"):
             if name not in self.nodes and name not in self.call_named and name not in self.page.static.by_id:
                 self.fault("static-link", where, why="to nothing")
-            elif times != ([self.moment_of[name]] if name[:2] == "c-" else []):
+            elif times != ([self.moment_of[name]] if name[:2] == "c-" else []) or \
+                    any(not heading or not words.lower().endswith(heading.lower()) for heading in self.headings(name)):
                 self.fault("static-link", where, why="its words name something else")
         elif not FILE_REFERENCE.fullmatch(target) and target != words and (target, words) != SUMMARY:
             self.fault("static-link", where, why="its words name another address")
+
+    def headings(self, name: str) -> list[str]:
+        """The heading of a section, if that is what a link leads to."""
+        section = self.page.static.by_id.get(name)
+        return [part.lines() for part in section.all() if part.tag == "h2"][:1] if section else []
 
     def check_contents(self) -> None:
         """The list of prompts beside the page: each prompt of the live branch once, in order, by its first words."""
@@ -318,11 +330,12 @@ class Outline(Silent):
         static, mains = self.page.static, [s for s in self.session.sources.values() if s.kind == "main"]
         if [element.lines() for element in static.elements if element.tag == "h1"] != [static.title]:
             self.fault("static-heading", "title")
-        first = next((self.as_said(texts_of(node.get("body")), node) for _, node in sorted(
-            (self.place[name], node) for name, node in self.outlined.items()
-            if node.get("origin") in PROMPTS and node.get("branch") == "live")), [])
-        if first and not self.last_of("custom-title") and not self.last_of("ai-title") and \
-                not begins(static.title, " ".join(first)):
+        prompts = sorted((node for node in self.outlined.values() if node.get("origin") in PROMPTS
+                          and node.get("branch") in ("live", "old")), key=lambda node: self.place[node["id"]])
+        first = [next((" ".join(self.as_said(texts_of(node.get("body")), node)) for node in prompts
+                       if node["branch"] == branch), "") for branch in ("live", "old")]
+        if any(first) and not self.last_of("custom-title") and not self.last_of("ai-title") and \
+                not any(begins(static.title, words) for words in first if words):
             self.fault("static-heading", "title", why="not how the first prompt begins")
         whens = [row.when for source in self.session.sources.values() for row in source.rows
                  if instant(row.when) and row.branch != "inherited"]

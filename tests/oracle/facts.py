@@ -18,6 +18,7 @@ AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+
 INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
          "input_tokens": "not cached"}
 MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
+SHA = re.compile(r"[0-9a-f]{64}")
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
            "requests": "requests not recorded",
@@ -155,12 +156,12 @@ class Facts(Reported):
         self.figure("Models and tokens", {"": sum(not name.startswith(("All agents", "Not counted", "Claude Code's"))
                                                   for name in self.usage)})
         self.figure("Prompts sent", dict(self.sent_status))
+        self.unlisted = sum(call in source.worked.unlisted for source, call in self.live_calls)
         self.figure("Not there", {MISSING["saved"]: self.lost_outputs, MISSING["queued"]: self.queued_lost,
                                   MISSING["calls"]: sum((source.name, call) not in self.results
                                                         for source, call in self.live_calls),
                                   MISSING["requests"]: self.sent_status["not recorded"],
-                                  MISSING["unlisted"]: sum(call in source.worked.unlisted
-                                                           for source, call in self.live_calls),
+                                  MISSING["unlisted"]: self.unlisted,
                                   MISSING["unreadable"]: sum(
                                       row.type == "unparsed" for source in self.session.sources.values()
                                       if source.kind != "side" for row in source.rows)})
@@ -241,7 +242,8 @@ class Facts(Reported):
         if shift is None or shift % 900 or abs(shift) > 14 * 3600 or \
                 amounts(when.partition(",")[2].replace("capture", "")).get("") != self.record.header.get("capture"):
             self.fault("wrong-fact", "Captured")
-        if digest != self.record_digest():
+        stated = [element.attrs.get("content", "") for element in self.page.static.elements if element.tag == "meta"]
+        if {digest, *filter(SHA.fullmatch, stated)} != {self.record_digest()}:
             self.fault("wrong-fact", "Record")
 
     def versions(self, source: Source) -> set[str]:
@@ -265,8 +267,7 @@ class Facts(Reported):
                 found[name] = rows
         for name, (_, check) in checks.items():
             check(found[name])
-        if found["Commits"] or found["Pushes"]:
-            self.check_quiet()
+        self.check_what_a_list_lacks(found)
 
     def same_rows(self, table: str, shown: dict, wanted: dict) -> None:
         for name in shown.keys() | wanted.keys():

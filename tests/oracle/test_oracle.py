@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import re
 import shutil
@@ -1129,6 +1130,29 @@ def quiet_commits_and_pushes_not_mentioned(nodes, out):
     static(out, "Quiet commits and pushes, which report nothing, are only in the calls.", "")
 
 
+@fault("fact-missing")
+def quiet_pushes_not_mentioned(nodes, out):
+    static(out, "Quiet commits and pushes", "Quiet commits")
+
+
+@fault("wrong-fact")
+def commands_with_unknown_changes_not_mentioned_at_the_list(nodes, out):
+    static(out, "<p>Nobody knows what 2 commands changed.</p>", "")
+
+
+@fault("wrong-fact")
+def another_record_named_in_the_head(nodes, out):
+    out.joinpath("detail.html").write_text(re.sub("(?<=<meta name=record content=)[0-9a-f]{64}", "0" * 64,
+                                                  out.joinpath("detail.html").read_text()))
+
+
+@fault("page-hash")
+def page_changed_after_it_was_finished(nodes, out):
+    page = (out / "detail.html").read_bytes()
+    seal = f"<!-- SHA-256 of all above: {hashlib.sha256(page).hexdigest()} -->\n".encode()
+    (out / "detail.html").write_bytes(page.replace(b"Quiet commits", b"Silent commits") + seal)
+
+
 @fault("wrong-table")
 def file_of_a_worktree_listed_apart(nodes, out):
     row = f"<tr><td>/invented/.claude/worktrees/side/new</td><td>+1 \u22121</td><td>{call(nodes, 'worktrees')['id']}</td></tr>"
@@ -1490,7 +1514,7 @@ def test_state_of_an_agent_may_end_in_any_character(correct, tmp_path):
 def test_background_output_that_only_the_record_still_has(correct, tmp_path):
     changed, task = with_background_task(correct, tmp_path, "")
     task.unlink()
-    reference.build(changed, tmp_path / "out", redact, gone={TASK: [(1, "Printed before it was swept")]})
+    reference.build(changed, tmp_path / "out", redact, gone={TASK: invented.as_kept("Printed before it was swept")})
     assert check(changed, tmp_path / "out")["faults"] == []
     nodes = read_nodes(tmp_path / "out")
     call(nodes, "invented-flow")["result"]["saved"] = {"file": None, "bytes": None, "complete": False}

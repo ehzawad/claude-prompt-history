@@ -28,7 +28,9 @@ CASES = {
     "time of a prompt": ("static-time", f'<h3>You {TIME}7:01.000Z">2030-01-02 03:07', f'<h3>You {TIME}8:01.000Z">2030-01-02 03:08'),
     "time in other words": ("static-time", f'<h3>You {TIME}7:01.000Z">2030-01-02 03:07', f'<h3>You {TIME}7:01.000Z">2030-01-02 03:17'),
     "picture left out": ("static-file", re.compile("<img [^>]*>"), ""),
-    "rewound prompt among the others": ("static-branch", re.compile('<details class="apart"><summary>Apart</summary>'
+    "rewound prompt set apart as an old one": ("static-branch", "<summary>Rewound:", "<summary>No longer in the transcript:"),
+    "heading of nobody": ("static-id-of-nothing", "</article>", "</article><h3>You</h3>"),
+    "rewound prompt among the others": ("static-branch", re.compile('<details class="apart"><summary>Rewound[^<]*</summary>'
                                                                     '(<article id="t-[^>]*><h3>You [^/]*/time></h3>'
                                                                     '<p>This prompt is.*?)</details>'), r"\1"),
     "closed part that begins later": ("static-closed-part", 'data-from="33"', 'data-from="34"'),
