@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
-from .branches import Link, rewound
+from .branches import Link, rewound, turns_above
 from .record import Event, File, Proof, Record, is_cut
 from .texts import Search, Texts
 
@@ -80,7 +80,8 @@ class Transcript:
         self.worked_ms = 0  # how long the turns took, as Claude Code measured them
         self.wakes: dict[str, float] = {}  # when a message, by its id, woke this agent for another run
         self.model_calls: list[dict] = []  # requests of Claude Code's own, such as for a compaction
-        self._turns: list[tuple[Event, dict]] = []
+        self._turns: dict[int, dict] = {}  # position of a row -> the turn it became
+        self._midturn = -1  # position of what was typed last while Claude worked, unless the user went back from it
         self._repl: dict[bool, Call] = {}  # the last such call, by whether it is old
         self._shown: dict[int, list[dict]] = {}  # position of a row -> what it became
         self._by_uuid: dict[str, list[dict]] = {}
@@ -111,6 +112,7 @@ class Transcript:
         self._copied = copied_rows(self._events, self.shared.record, self.in_agent)
         seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
         links, linked, replies, leaf = [], [], [], None
+        every: dict[int, Link] = {}  # by position, those too that are no longer in the file
         for position, event in enumerate(self._events):
             row = event.row
             self._places[event.h].append(position)
@@ -119,10 +121,13 @@ class Transcript:
             uuid = string(row.get("uuid"))
             if not event.old:
                 self._results.update(string(block.get("tool_use_id")) for block in _results(row))
-            if uuid and not event.old:
-                parent = row.get("parentUuid") or row.get("logicalParentUuid")
-                links.append(Link(uuid, string(parent), self._is_prompt(row), _message_id(row)))
-                linked.append(position)
+            if uuid:
+                parent, is_turn = row.get("parentUuid") or row.get("logicalParentUuid"), self._is_turn(row)
+                is_prompt = is_turn and row.get("type") != "attachment"
+                every[position] = Link(uuid, string(parent), is_prompt, _message_id(row), is_turn, event.old)
+                if not event.old:
+                    links.append(every[position])
+                    linked.append(position)
             elif row.get("type") == "last-prompt" and not event.old and row.get("leafUuid"):
                 leaf = len(links), string(row["leafUuid"])
             said = _says(row)
@@ -140,6 +145,7 @@ class Transcript:
                 self._started[string(row.get("toolUseId"))] = seconds(row.get("timestamp"))
         self._own_uuids = {link.uuid for link in links}
         self._gone = {linked[index] for index in rewound(links, leaf)}
+        self._turn_above = turns_above(every)
         self._position = {id(event): position for position, event in enumerate(self._events)}
         for event in replies:
             self._replies[self._reply_of(event)].append(event)
@@ -159,9 +165,8 @@ class Transcript:
         """What the rows of one step have in common. Its rows on an abandoned branch are a step of their own."""
         return event.row["message"]["id"], event.old, self._position[id(event)] in self._gone
 
-    def _is_prompt(self, row: dict) -> bool:
-        return row.get("type") != "attachment" and not _is_reply(row) and not _results(row) \
-            and speaker.read(row, self.in_agent).what == "turn"
+    def _is_turn(self, row: dict) -> bool:
+        return not _is_reply(row) and not _results(row) and speaker.read(row, self.in_agent).what == "turn"
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
@@ -253,7 +258,10 @@ class Transcript:
             node["unsent"] = body(unsent)
         self._show(event, node)
         if said.what == "turn":
-            self._turns.append((event, node))
+            position = self._position[id(event)]
+            self._turns[position] = node
+            if row.get("type") == "attachment" and not event.old and position not in self._gone:
+                self._midturn = position
             if said.label == "coordinator" and row.get("type") == "user" and row.get("isMeta") \
                     and node["branch"] != "inherited" and not self._is_elsewhere(row) and (at := seconds(node["at"])):
                 self.wakes[node["id"]] = at
@@ -297,7 +305,7 @@ class Transcript:
         if key is None:
             params, branch = event.row.get("params"), self._branch_here(event)
             self.nodes.append({
-                "t": "step", "id": name or event.h, "turn": self._turn_of(event, branch), "thread": self.thread,
+                "t": "step", "id": name or event.h, "turn": self._turn_of(event), "thread": self.thread,
                 "at": _time(event.row), "model": string(dig(params, "model")) or None,
                 "effort": dig(params, "output_config", "effort"),
                 "stop": None, "usage": None, "branch": branch, "src": [[self.path, event.n]],
@@ -308,11 +316,12 @@ class Transcript:
     def _branch_here(self, event: Event) -> str:
         """The branch of a row that is linked to no other: that of the last row before it that is."""
         branch = self._branch(event)
-        if branch != "live":
-            return branch
-        linked = (position for position in range(self._position[id(event)] - 1, -1, -1)
-                  if dig(self._events[position].row, "uuid") and not self._events[position].old)
-        return "rewound" if next(linked, None) in self._gone else "live"
+        return "rewound" if branch == "live" and self._linked(event) in self._gone else branch
+
+    def _linked(self, event: Event) -> int | None:
+        """The position of the row, or of the last one before it that is linked to others."""
+        return next((position for position in range(self._position[id(event)], -1, -1)
+                     if position in self._turn_above and (event.old or not self._events[position].old)), None)
 
     def _request(self, event: Event | None, branch: str) -> dict:
         if event is None:
@@ -398,7 +407,7 @@ class Transcript:
                 self._show(event, self._node("notice", event, {"kind": kind}, body(event.row["message"]["content"])))
             return
         branch, repl = self._branch(reply[0]), self._repl.get(reply[0].old)
-        turn = self._turn_of(reply[0], branch)
+        turn = self._turn_of(reply[0])
         node = {
             "t": "step", "id": key[0], "turn": turn, "thread": self.thread,
             "at": (request and _time(request.row)) or _time(first), "model": string(message.get("model")) or None,
@@ -423,10 +432,16 @@ class Transcript:
         for event in reply:
             self._show(event, node)
 
-    def _turn_of(self, event: Event, branch: str) -> dict | None:
-        """The last turn before a step, but of one that is in the file now no old one, and of a live one none that was rewound."""
-        return next((node for said, node in reversed(self._turns)
-                     if event.old or not said.old and (branch == "rewound" or node["branch"] != "rewound")), None)
+    def _turn_of(self, event: Event) -> dict | None:
+        """The nearest turn on the way up from a step. What was typed while Claude worked was sent wherever its row hangs."""
+        above = self._linked(event)
+        is_live = not event.old and above not in self._gone
+        # A turn may be written again, or only after the request. What follows from a lost row may stand behind a dead branch.
+        while above is not None and (above not in self._turns or is_live and above in self._gone):
+            above = self._turn_above[above]
+        if is_live:
+            above = max(-1 if above is None else above, self._midturn)
+        return self._turns.get(above)
 
     @staticmethod
     def _ids(reply: Iterable[Event]) -> set[str]:

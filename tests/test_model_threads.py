@@ -4,7 +4,7 @@ import json
 import pytest
 
 from chronicle import facts
-from chronicle.branches import Link, rewound
+from chronicle.branches import Link, rewound, turns_above
 from tests.support import sessions
 from tests.support.models import calls, derive, named, of, said
 from tests.support.sessions import call, image, text
@@ -554,7 +554,8 @@ def test_what_was_typed_while_claude_worked_was_sent_wherever_its_row_hangs(home
     main.linked("attachment", parent=beside, attachment={"type": "queued_command", "prompt": "And c", "commandMode": "prompt"})
     main.parent = last
     main.reply("Done.")
-    assert branches(derive(home, out))["And c"] == "live"
+    session = derive(home, out)
+    assert branches(session)["And c"] == "live" and answers(session)["Done."] == ("And c", "live")
 
 
 def test_a_reply_that_was_made_again_counts_once(home, out):
@@ -652,6 +653,96 @@ def test_the_leaf_that_claude_code_noted_says_which_branch_is_live(noted, expect
 def test_what_follows_the_leaf_that_was_noted_too_early_is_live():
     links = [Link("a", None, True), Link("b", "a", False, "m"), Link("c", "b", False), Link("d", "c", False, "n"), Link("e", "a", True)]
     assert rewound(links, (5, "b")) == rewound(links, (5, "d")) == {4}
+
+
+def row(uuid: str, parent: str | None, turn: bool = False, old: bool = False) -> Link:
+    return Link(uuid, parent, turn, "", turn, old)
+
+
+@pytest.mark.parametrize("links, expected", [
+    ([], []),
+    ([row("a", "a", True), row("b", "a"), row("c", "b", True), row("d", "c"), row("e", "a")], [None, 0, 0, 2, 0]),
+    # A row that names none that is there goes on from the one before it.
+    ([row("a", None, True), row("b", "a", True), row("c", None), row("d", "gone"), row("e", "a")], [None, 0, 1, 1, 0]),
+    # A parent is the copy just before its child.
+    ([row("a", None, True), row("b", "a"), row("c", None, True), row("b", "c"), row("d", "b")], [None, 0, 0, 2, 2]),
+    # What is in the file goes on from nothing that is no longer there.
+    ([row("a", None, True), row("b", "a", True, old=True), row("c", "b", old=True), row("d", "b"), row("e", "a", old=True)],
+     [None, 0, 1, 0, 0]),
+])
+def test_the_turn_that_a_row_goes_back_to(links, expected):
+    assert list(turns_above(dict(enumerate(links))).values()) == expected
+
+
+def answers(session) -> dict[str, tuple[str, str]]:
+    """The prompt that each reply belongs to, and the branch of the reply."""
+    return {said(step): (said(named(session, step["turn"])), step["branch"]) for step in of(session, "step") if said(step)}
+
+
+@pytest.mark.parametrize("requests", [True, False])
+def test_a_reply_that_was_made_again_twice_belongs_to_the_prompt_it_was_made_from(home, out, requests):
+    main = home.session(requests=requests).main
+    colour = main.prompt("Which colour?")
+    context = main.context[:]
+    main.reply("Red.")
+    shape = main.prompt("Which shape?")
+    longer = main.context[:]
+    main.reply("Round.")
+    main.prompt("Which size?")
+    main.reply("Small.")
+    main.parent, main.context = shape["uuid"], longer
+    main.reply("Square.")
+    for said_again in ("Green.", "Blue."):
+        main.parent, main.context = colour["uuid"], context[:]
+        main.result(main.reply(call("Bash", command="ls paint"))[0], "paint")
+        main.reply(said_again)
+    assert answers(derive(home, out)) == {
+        "Red.": ("Which colour?", "rewound"), "Round.": ("Which shape?", "rewound"), "Small.": ("Which size?", "rewound"),
+        "Square.": ("Which shape?", "rewound"), "Green.": ("Which colour?", "rewound"), "Blue.": ("Which colour?", "live")}
+
+
+def test_a_reply_that_left_the_transcript_belongs_to_the_prompt_it_was_made_from(home, out):
+    main = home.session(requests=False).main
+    colour = main.prompt("Which colour?")
+    main.reply("Red.")
+    main.prompt("Which shape?")
+    main.reply("Round.")
+    main.parent = colour["uuid"]
+    main.reply("Green.")
+    kept = main.path.read_bytes()
+    main.parent = colour["uuid"]
+    main.reply("Blue.")
+    derive(home, out)
+    last = main.path.read_bytes().removeprefix(kept)
+    main.path.write_bytes(kept.splitlines(keepends=True)[0] + last)
+    assert answers(derive(home, out)) == {"Red.": ("Which colour?", "old"), "Round.": ("Which shape?", "old"),
+                                          "Green.": ("Which colour?", "old"), "Blue.": ("Which colour?", "live")}
+
+
+def test_a_reply_beside_what_follows_a_lost_row_belongs_to_the_prompt_it_was_made_from(home, out):
+    main = home.session(requests=False).main
+    colour = main.prompt("Which colour?")
+    main.linked("user", parent="nobody", message={"role": "user", "content": "Which shape?"})
+    main.reply("Round.")
+    main.parent = colour["uuid"]
+    main.reply("Red.")
+    assert answers(derive(home, out)) == {"Round.": ("Which shape?", "live"), "Red.": ("Which colour?", "live")}
+
+
+def test_a_reply_that_follows_from_a_lost_row_belongs_to_no_prompt_that_was_taken_back(home, out):
+    main = home.session(requests=False).main
+    main.prompt("Which colour?")
+    main.reply("Red.")
+    red = main.parent
+    main.prompt("Which shape?")
+    main.reply("Round.")
+    main.parent = "nobody"
+    main.reply("Adrift.")
+    main.parent = red
+    main.prompt("Which size?")
+    main.reply("Small.")
+    assert answers(derive(home, out)) == {"Red.": ("Which colour?", "live"), "Round.": ("Which shape?", "rewound"),
+                                          "Adrift.": ("Which colour?", "live"), "Small.": ("Which size?", "live")}
 
 
 def test_rows_written_again_after_a_compaction_appear_once(home, out):

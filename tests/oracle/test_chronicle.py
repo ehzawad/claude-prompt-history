@@ -137,6 +137,21 @@ def with_a_reply_made_again_after(what):
     return write
 
 
+def with_a_reply_made_again_twice(rows):
+    """The user goes back to the first prompt from the second one, and once more."""
+    asked = rows.typed("Which colour?")
+    rows.reply(text("Red."), ask=False)
+    rows.typed("Which shape?")
+    rows.reply(text("Round."), ask=False)
+    rows.ask()  # which got no answer
+    for colour in ("Green.", "Blue."):
+        rows.last = asked["uuid"]
+        call = rows.call("Bash", {"command": "ls paint"})
+        rows.reply(call, stop="tool_use", ask=False)
+        rows.result(call["id"], colour)
+        rows.reply(text(colour), ask=False)
+
+
 def with_work_done_again(rows):
     begun(rows)
     asked = rows.typed("List them")
@@ -315,7 +330,8 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_work_done_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
             with_a_pull_request_from_before_a_branch, with_a_compaction_that_keeps_rows_from_before_a_branch,
-            with_work_from_before_a_branch, *map(with_a_reply_made_again_after, ("command", "midturn", "notification", "message")),
+            with_work_from_before_a_branch, with_a_reply_made_again_twice,
+            *map(with_a_reply_made_again_after, ("command", "midturn", "notification", "message")),
             with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
             with_a_search_for_a_word_that_is_no_file, with_a_short_document)
 
@@ -325,6 +341,15 @@ def test_a_session(write, person):
     person.writes(write)
     report = person.report()
     assert report["faults"] == [], json.dumps(report["faults"], indent=1)
+
+
+def test_a_reply_that_stands_alone_names_what_it_answers(person):
+    person.writes(with_a_reply_made_again_twice)
+    person.records()
+    page = person.stored() / "detail.html"
+    changed, count = re.subn(r'(<p class="back">.*?>)Which colour\?', r"\1Which shape?", page.read_text(), count=1)
+    page.write_text(changed)
+    assert count and "static-link" in Oracle([person.transcript], person.stored()).report()["faults_by_code"]
 
 
 def test_files_too_long_to_be_kept_whole(person):

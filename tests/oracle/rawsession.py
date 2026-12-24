@@ -72,6 +72,7 @@ class Row:
     when: str | None = None
     text: str | None = None
     first: int = -1
+    above: int | None = None  # the row that this one goes on from
     # The call in whose program this one was made.
     inside: str | None = None
     branch: str = "live"
@@ -586,6 +587,10 @@ def mark_rewound(rows: list[Row]) -> None:
     def above(position: int) -> int | None:
         return linked[bisect.bisect_left(linked, position) - 1] if position in adrift else named(position)
 
+    for position, row in enumerate(rows):
+        earlier = bisect.bisect_left(linked, position)
+        row.above = named(position) if named(position) is not None else linked[earlier - 1] if earlier else None
+
     if not linked:
         return
     path, position = set(), tip_of(rows, linked, above)
@@ -612,7 +617,8 @@ def mark_rewound(rows: list[Row]) -> None:
         elif parent in gone or is_prompt(rows[position]) or parent is not None and position in with_reply or \
                 any(is_prompt(rows[child]) for child in live_children[parent] if child > position):
             gone.add(position)
-    for position in gone:
+    # A request hangs on nothing, so it goes with the row before it.
+    for position in [*gone, *(position for position, row in enumerate(rows) if row.want == "request" and row.above in gone)]:
         if rows[position].branch == "live":
             rows[position].branch = "rewound"
 

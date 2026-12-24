@@ -96,7 +96,7 @@ class Outline(Silent):
         self.moments: dict[str, list[float | None]] = defaultdict(list)
         self.place: dict[str, int] = {}
         self.homes: dict[str, str] = {}  # what each reply of the conversation has to stand in
-        self.home, self.home_branch = "conversation", "live"
+        self.home, self.home_branch, self.home_turn = "conversation", "live", None
         self.branches: dict[str, list[str | None]] = defaultdict(list)  # of each node; notices have no say in where they stand
         self.moment_of: dict[str, str | None] = {}
         super().__init__(*given, **options)
@@ -110,10 +110,10 @@ class Outline(Silent):
         self.moment_of.update((str(part.get("id")), node.get("at")) for part in (node, *calls_of(node)))
         self.branches[thread].append(None if node.get("t") == "notice" else str(node.get("branch")))
         if thread == "main" and node.get("t") == "turn":
-            self.home, self.home_branch = name, str(node.get("branch"))
+            self.home, self.home_branch, self.home_turn = name, str(node.get("branch")), name
         elif thread == "main" and node.get("t") == "step":
-            if node.get("branch") != self.home_branch != "live":
-                self.home, self.home_branch = "conversation", "live"  # it goes on after a turn that is set apart
+            if node.get("turn") != self.home_turn or node.get("branch") != self.home_branch != "live":
+                self.home, self.home_branch, self.home_turn = "conversation", "live", node.get("turn")  # it goes back to another
             self.homes[name] = self.home
         if name in self.page.static.by_id:
             self.outlined[name] = node
@@ -157,6 +157,11 @@ class Outline(Silent):
         own = [part for part in element.all(own=True) if not self.is_closed_part(part)]
         if not self.is_set_apart(element, str(node.get("branch"))):
             self.fault("static-branch", name)
+        if home != node.get("turn") in self.outlined and not is_turn and not any(
+                link.attrs.get("href") == f"#{node['turn']}" and self.is_named(link, self.outlined[node["turn"]])
+                for outer in element.around() if "start" in outer.attrs.get("class", "").split()
+                for link in outer.all() if link.tag == "a" and link.outer.attrs.get("class") == "back"):
+            self.fault("static-link", name, why="a reply that stands alone does not name what it answers")
         heads = [part for part in own if part.tag in ("h3", "h4")]
         speaker = SPEAKERS.get(str(node.get("origin")), "Message") if is_turn else "Claude"
         if [part.words() for part in heads] != [speaker]:
@@ -344,10 +349,14 @@ class Outline(Silent):
             self.fault("static-contents", "nav", source=len(wanted), page=len(links))
             return
         for link, name in zip(links, wanted):
-            node = self.outlined[name]
-            said, files = self.as_said(texts_of(node.get("body")), node), files_of(node.get("body"))
-            if not begins(link.lines(), " ".join(said) or amount(len(files), "image")):
+            if not self.is_named(link, self.outlined[name]):
                 self.fault("static-contents", name, why="its words")
+
+    def is_named(self, link: Element, node: dict) -> bool:
+        """Whether a link has the first words of the message that it leads to."""
+        said, files = self.as_said(texts_of(node.get("body")), node), files_of(node.get("body"))
+        return begins(link.lines(), " ".join(said) or amount(len(files), "image")) if node.get("origin") in PROMPTS \
+            else self.is_told(link.lines(), said, node)
 
     def check_heading(self) -> None:
         """The title once more, when the session began, how long it went on and how long Claude worked in it."""
