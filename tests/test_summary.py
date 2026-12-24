@@ -130,7 +130,8 @@ def test_a_decision_links_to_what_shows_it(home, capture, fake):
 
 @pytest.mark.parametrize("alternatives, shown", [
     (["Wait."], "Instead of: Wait."), (["Wait.", "Dig twice."], "Instead of: Wait.; Dig twice."), (["Why not wait?"], "Instead of: Why not wait?"),
-    (["Rows (long ones.)", "Say \"no.\""], "Instead of: Rows (long ones.); Say \"no.\""), (["Wait"], "Instead of: Wait.")])
+    (["Rows (long ones.)", "Say \"no.\""], "Instead of: Rows (long ones.); Say \"no.\""), (["Wait"], "Instead of: Wait."),
+    (["待つ。"], "Instead of: 待つ。"), (["Dig", "Wait.»"], "Instead of: Dig; Wait.»"), (["Wait *here.*"], r"Instead of: Wait \*here.\*")])
 def test_a_sentence_ends_once(home, capture, fake, alternatives, shown):
     sessions.small(home)
     fake.answer = ANSWER | {"decisions": [{"what": "Dig now!", "why": "It rains (a lot).", "alternatives": alternatives, "evidence": []}]}
@@ -452,13 +453,13 @@ def test_names_from_the_session_cannot_break_the_table(home, capture):
     made, = session.main.reply(call("Write", file_path="/work/garden/a`b|c\n<i>.md", content="x"))
     session.main.result(made, "File created successfully", structured={
         "type": "create", "filePath": "/work/garden/a`b|c\n<i>.md", "content": "x", "structuredPatch": []})
-    session.title("A | B\n<b>")
     commit, = session.main.reply(call("Bash", command="git commit -m '| a | b'"))
     session.main.result(commit, "[main 1a2b3c4] | a | b\n 1 file changed")
+    session.title("A | B\n<b>")
     text = page(capture())
     assert text.startswith("# A | B \\<b>\n") and "- ``a`b|c <i>.md`` +1 −0, created\n" in text
-    table = [line for line in text.splitlines() if line.startswith("|")]
     assert "| Commits | 1: `1a2b3c4` \\| a \\| b |\n" in text
+    table = [line for line in text.splitlines() if line.startswith("|")]
     assert all(len(re.findall(r"(?<!\\)\|", line)) == 3 for line in table)
 
 

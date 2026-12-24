@@ -1,7 +1,7 @@
 """Text from a session as Markdown: it is shown as it was written, and nothing in it becomes Markdown of its own."""
 import pytest
 
-from chronicle.markdown import code, prose
+from chronicle.markdown import code, prose, sentence
 
 
 @pytest.mark.parametrize(("given", "shown"), [
@@ -27,6 +27,18 @@ def test_prose(given, shown):
     ("www.example.com/~kim", r"www\.example.com/\~kim"), ("ahttps://_a", r"ahttps://\_a"), ("a_b@example.com", "a_b@example.com")])
 def test_an_address_stays_whole(given, shown):
     assert prose(given) == shown
+
+
+@pytest.mark.parametrize("text", [
+    "Wait.", "Wait!", "Wait...", "Wait…", "Why not?", "(Wait.)", 'Say "no."', "Say “no.”", "Wait.»", "Attendre ? »", "„Warte.“", "»Warte.«", "*Wait.*", "待つ。",
+    "本当に？", "「待つ。」", "（はい！）", "待つ｡", "প্রতীক্ষা করো।", "रुको।", "रुको॥", "انتظر؟", "انتظار کرو۔", "Սպասիր։", "ጠብቅ።", "រង់ចាំ។", "စောင့်ပါ။", "སྒུག།"])
+def test_a_sentence_with_an_end_gets_no_other(text):
+    assert sentence(text) == text
+
+
+@pytest.mark.parametrize("text", ["Wait", "Rows (long ones)", "Run `make.`", "待つ", "a, b,", "§ 3", ""])
+def test_a_text_without_an_end_gets_one(text):
+    assert sentence(text) == f"{text}."
 
 
 @pytest.mark.parametrize(("given", "shown"), [

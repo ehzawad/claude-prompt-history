@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]+")
 _CODE_SPAN = r"(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)"
@@ -15,10 +16,17 @@ _NOT_BARE = re.compile(rf"{_MARK.pattern}|[>|]")
 _MEANING = re.compile(f"{_CODE_SPAN}|{_ADDRESS}|{_MARK.pattern}")
 _LIST_NUMBER = re.compile(r"\A(\d+)(?=[.)](?:\s|$))")
 _BLOCK_START = re.compile(r"\A(?=[#>+=|-])")
+_ENDS = re.compile(r"FULL STOP|QUESTION MARK|EXCLAMATION|INTERROBANG|ELLIPSIS|DANDA|\bSHAD\b|SIGN (?:KHAN|SECTION)|MUCAAD|CHEIKHEI")
 
 
 def one_line(text: str) -> str:
     return " ".join(_CONTROL.sub(" ", text).split())
+
+
+def sentence(text: str) -> str:
+    """The text with a full stop, unless it has an end of its own, in whatever script and perhaps before a bracket or quotation mark."""
+    last = next((sign for sign in reversed(text) if sign not in " \"'*_" and unicodedata.category(sign) not in ("Pe", "Pf", "Pi")), "")
+    return text if last and _ENDS.search(unicodedata.name(last, "")) else f"{text}."
 
 
 def prose(text: str) -> str:
@@ -27,12 +35,6 @@ def prose(text: str) -> str:
     return _LIST_NUMBER.sub(r"\1\\", _BLOCK_START.sub(r"\\", line))
 
 
-def code(text: str) -> str:
-    """Any text as inline code."""
-    text = one_line(text)
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
 def _as_written(found: re.Match) -> str:
     if found["ticks"]:
         return found[0]
@@ -44,3 +46,9 @@ def _as_written(found: re.Match) -> str:
     return f"<{found[0]}>" if found["link"] else f"{found[0]}\\"
 
 
+def code(text: str) -> str:
+    """Any text as inline code."""
+    text = one_line(text)
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
