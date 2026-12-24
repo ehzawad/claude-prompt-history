@@ -183,6 +183,14 @@ def test_nothing_to_show(garden, fake):
     assert insight.write().path is None and not fake.calls and not paths.stories_dir().exists()
 
 
+def test_a_session_in_which_only_a_command_was_run_is_none(garden, fake):
+    only_opened = {"prompts": 1, "turns": {"command": 1}, "calls": 0, "failed": 0, "files": 0, "models": {"claude-test-1": 0}}
+    garden.add(0, notes=None, **only_opened)
+    assert "with anything in it to write about" in insight.write(GARDEN).message and not fake.calls
+    garden.add(1)
+    assert page().figure("Sessions") == "1" and len(fake.calls) == 1
+
+
 def test_one_session_with_one_prompt_and_no_answer(garden):
     garden.add(0, prompts=1, calls=0, failed=0, files=0, hours=0, models={"claude-test-1": 0})
     shown = page()

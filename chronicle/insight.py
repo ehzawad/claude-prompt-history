@@ -27,6 +27,7 @@ from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
 from .facts import INPUT, short_path
+from .listing import has_content
 from .story import ToClaude, Written, ask, data_line, written_of_what_is_there
 from .wording import many
 
@@ -105,7 +106,7 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
     config = library.with_named(settings.load(), project)
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and not library.is_left_out(stored, config) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and has_content(stored) and not library.is_left_out(stored, config):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
