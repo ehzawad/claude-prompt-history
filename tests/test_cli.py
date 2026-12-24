@@ -114,7 +114,7 @@ def test_first_run_says_what_to_do(shell):
 
 def test_list_numbers_the_newest_first(garden):
     done = garden("list")
-    header, *rows, _ = done.lines
+    header, *rows = done.lines[:5]
     assert header.split() == ["No.", "Last", "active", "Project", "Summary", "Title"]
     assert [row.split()[0] for row in rows] == ["1", "2", "3", "4"]
     assert ["empty" in rows[0], "api" in rows[1], "tea-house" in rows[2], "garden" in rows[3]] == [True] * 4
@@ -132,6 +132,21 @@ def test_projects_are_named_by_folder_name_or_part(garden):
     everyone = {word: garden("list", f"--project={word}").out for word in ("garden", "-work-garden", "/work/garden", "/work/garden/beds", "gard")}
     assert len(set(everyone.values())) == 1 and "Which seeds" in everyone["garden"] and "uploader" not in everyone["garden"]
     assert garden("list", "--project", "-work-garden").out == everyone["garden"]
+def test_list_names_the_command_that_writes_missing_summaries(garden):
+    hint = "summarizes the newest 10 without one, a Claude call each."
+    assert garden("list").out.endswith(f"\n\n`chronicle process` {hint}\n")
+    assert f"`chronicle process --project=-work-api` {hint}" in " ".join(garden("list", "--project", "api").out.split())
+    assert hint not in garden("list", "--limit", 1).out  # of these every one is as it can be
+    garden("config", "skip_projects", "api")
+    assert "process" not in garden("list", "--project", "api").out and hint in garden("list").out
+    garden("config", "summaries", "on")
+    assert hint not in garden("list").out
+    garden("config", "summaries", "off")
+    garden("config", "skip_projects", "")
+    garden("process")
+    assert " no " not in garden("list").out and hint not in garden("list").out
+
+
     missing = garden("list", "--project", "cellar")
     assert missing.code == 2 and "no project fits 'cellar'. Recorded projects: " in missing.err and "tea-house" in missing.err
     several = garden("list", "--project", "work")
@@ -430,8 +445,8 @@ def test_update_and_uninstall_from_source(garden):
 def test_sessions_of_0_12_can_be_read_and_nothing_else(garden):
     first, second = old_session(garden), old_session(garden, day=2, letter="0b", title="Paint the shed", text="Green \x1b[31mit is.")
     before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in (first, second)}
-    rows = garden("list").lines
-    assert [row.split()[0] for row in rows[-3:-1]] == ["5", "6"] and all(" 0.12 " in row for row in rows[-3:-1])
+    rows = garden("list").lines[5:7]
+    assert [row.split()[0] for row in rows] == ["5", "6"] and all(" 0.12 " in row for row in rows)
     shown = garden("show", 6)
     assert f"Written by Chronicle 0.12: {first}" in shown.out and "Three attempts, then a pause." in shown.out
     assert garden("show", "0a0a").out == garden("show", "0a0a0a0a").out == shown.out

@@ -14,8 +14,6 @@ from . import (__version__, commands, daemon, db, doctor, install_hooks, library
                service, settings, uninstall, update)
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
 
-LISTED = 25  # sessions, when the user names no number
-
 ABOUT = """\
 usage: chronicle COMMAND ...
 
@@ -80,7 +78,7 @@ COMMANDS = {
         "Recording works without Claude. Each summary is one call to Claude, paid by your plan."),
     "list": Command("Look", "list the recorded sessions, the newest first, and number them", commands.list_sessions, (
         _PROJECT,
-        _argument("--limit", metavar="N", type=_count, default=LISTED, help=f"how many (default {LISTED})"),
+        _argument("--limit", metavar="N", type=_count, help=f"how many (default {listing.LISTED})"),
         _argument("--all", action="store_true", help="all of them")),
         "Other commands take the numbers until the next list. The column Summary says yes, no, older (the session went on after "
         "it), failed (`chronicle show ID` says why), - (nothing to summarize) or 0.12 (written by Chronicle 0.12)."),
