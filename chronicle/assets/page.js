@@ -867,10 +867,15 @@ async function runSearch() {
     if (run.stopped) break;
     tools.progress.value = number;
     try {
-      for await (const hit of hitsIn(script, query)) hits.push(hit);
+      for await (const hit of hitsIn(script, query)) {
+        if (run.stopped) break;
+        hits.push(hit);
+      }
     } catch {
       run.damaged = true;
     }
+    // Another search may have begun meanwhile, and the list is its own now.
+    if (run !== search) return;
     showHits();
   }
   if (!run.stopped) hits.push(...await agentHits(query));

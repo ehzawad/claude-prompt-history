@@ -49,3 +49,23 @@ def test_a_link_works_each_time_it_is_clicked(home, made):
         {"click": "td a"}, {"until": shown(edit["id"]), "within": 3000})
     assert results[5] is False
     assert log == []
+
+
+def test_a_search_gets_no_results_of_the_one_before_it(home, made, monkeypatch):
+    monkeypatch.setattr(page, "SEGMENT_BYTES", 3000)
+    main = home.session(requests=False).main
+    for number in range(120):
+        main.prompt(f"Sow row {number}" + (" with a zinnia" if number % 10 == 0 else ""))
+        main.reply("A bean here. " * 30)
+    _, address = made()
+    results, log = drive({"open": address}, {"run": f"""(async () => {{
+        const wait = () => new Promise(later => setTimeout(later));
+        const ask = words => {{ document.querySelector("input[type=search]").value = words; document.querySelector("form").requestSubmit(); }};
+        ask("bean");
+        while (!document.querySelector("progress").value) await wait();
+        ask("zinnia");
+        while (!/result|Nothing/.test({STATUS})) await wait();
+        return [{STATUS}, [...document.querySelectorAll("#found li")].filter(one => !one.textContent.includes("zinnia")).length];
+      }})()"""})
+    assert results[1] == ["12 results", 0]
+    assert log == []
