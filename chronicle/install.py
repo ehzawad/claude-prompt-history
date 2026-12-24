@@ -301,10 +301,19 @@ def _path_advice() -> str:
     shell = Path(os.environ.get("SHELL", "")).name
     if shell == "fish":
         return "Run this once, then open a new terminal:\n  fish_add_path ~/.local/bin"
-    # Terminal windows on macOS are login shells, for which bash skips .bashrc.
-    file = {"zsh": "~/.zshrc", "bash": "~/.bash_profile" if sys.platform == "darwin" else "~/.bashrc"}
+    file = "~/.profile"
+    if shell == "zsh":
+        file = "~/.zshrc"
+    elif shell == "bash":
+        file = _bash_login_file() if sys.platform == "darwin" else "~/.bashrc"
     return ("Run this once, then open a new terminal:\n"
-            f"  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {file.get(shell, '~/.profile')}")
+            f"  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {file}")
+
+
+def _bash_login_file() -> str:
+    """Terminal windows on macOS are login shells, for which bash reads only the first of these that there is."""
+    names = ("~/.bash_profile", "~/.bash_login", "~/.profile")
+    return next((name for name in names if os.access(os.path.expanduser(name), os.R_OK)), names[0])
 
 
 def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> None:
