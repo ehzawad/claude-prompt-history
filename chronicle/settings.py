@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from . import paths
@@ -22,7 +24,7 @@ SETTINGS = {
     "daily_cap": Setting(40, "most automatic Claude calls in one day"),
     "api_key_billing": Setting(False, "let Claude calls bill an API key from the environment"),
     "session_titles": Setting(False, "show Claude the titles of recent sessions when one starts"),
-    "skip_projects": Setting([], "projects to leave out, by any part of their folder name"),
+    "skip_projects": Setting([], "projects to leave out, by their folders or any part of a folder's name"),
 }
 
 
@@ -69,6 +71,18 @@ def save(name: str, value: object) -> None:
     content[name] = _check(name, value)
     paths.make_dir(paths.home())
     paths.write_atomic(paths.config_file(), json.dumps(content, indent=2, ensure_ascii=False) + "\n")
+
+
+def leaves_out(entries: Iterable[str], project: str) -> bool:
+    """Whether one of these entries of `skip_projects` means a project, whose name is the one Claude Code gives it.
+
+    That name shows a dash for everything but plain letters and digits, so an entry is compared in the same form.
+    """
+    for entry in entries:
+        folder = os.path.expanduser(entry).rstrip("/")
+        if any(map(str.isalnum, folder)) and paths.project_of(folder).lower() in project.lower():
+            return True
+    return False
 
 
 def _read() -> dict:

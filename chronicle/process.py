@@ -91,7 +91,7 @@ def _due(found: list[sources.Session], config: dict, force: bool) -> list[source
     due = []
     for session in sorted(found, key=lambda session: -session.last_write_ns):
         state, aside = known.get(session.id), asides.get(session.id)
-        if session.id in removed or any(part and part in session.project for part in config["skip_projects"]):
+        if session.id in removed or settings.leaves_out(config["skip_projects"], session.project):
             continue
         made_by_chronicle = aside and not aside.tries
         if force or not made_by_chronicle and (not state or state.open or state.fingerprint != sources.fingerprint(session)):

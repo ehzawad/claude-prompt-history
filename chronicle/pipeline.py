@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import facts, model, page, paths, record
 from .agents import IDLE_SECONDS
+from .settings import leaves_out
 from .sources import Session
 
 
@@ -35,7 +36,7 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     directory = stored[0] if stored else home / "sessions" / session.project / session.id
     if (home / "deleted" / session.id).exists():
         return Captured("deleted", directory)
-    if any(part and part in session.project for part in settings["skip_projects"]):
+    if leaves_out(settings["skip_projects"], session.project):
         return Captured("skipped", directory)
 
     result = record.capture(session, directory)

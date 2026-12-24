@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import sys
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -23,6 +24,8 @@ FILES_NAME = "files"
 # left behind by one of them is recognisable by its project name, which no folder of a user has by chance.
 CALL_DIR_PREFIX, CALL_DIR_SUFFIX = "chronicle-call-", ".tmp"
 CALL_PROJECT = re.compile(rf".*-{CALL_DIR_PREFIX}[a-z0-9-]{{8}}-tmp")
+
+PROJECT_LENGTH = 200  # Claude Code cuts longer names of projects and appends a hash
 
 
 def is_session_id(text: str) -> bool:
@@ -121,6 +124,13 @@ def claude_root() -> Path:
     # Claude Code does not expand "~" in this variable, so neither does this.
     value = os.environ.get("CLAUDE_CONFIG_DIR")
     return Path(value).absolute() if value else Path.home() / ".claude"
+
+
+def project_of(folder: str) -> str:
+    """The name that Claude Code gives the project of a folder, of a long one without the hash at its end."""
+    # It counts as JavaScript does, where a character beyond U+FFFF is two.
+    dashes = re.sub("[^a-zA-Z0-9]", lambda other: "--" if other[0] > "\uffff" else "-", unicodedata.normalize("NFC", folder))
+    return dashes[:PROJECT_LENGTH]
 
 
 def task_output_root() -> Path:

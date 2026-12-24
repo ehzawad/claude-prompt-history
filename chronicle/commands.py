@@ -6,7 +6,8 @@ from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
 
-from . import (claude_cli, db, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service, settings, story)
+from . import (claude_cli, db, doctor, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service,
+               settings, sources, story)
 from .claude_cli import Outcome
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, is_terminal, say, warn, wrap
 
@@ -202,6 +203,10 @@ def configure(given: Namespace) -> int:
         except install_hooks.HooksError as error:
             raise install_hooks.HooksError(f"the setting is saved, but Claude Code's own settings could not be changed: {error}") from error
         say(wrap(f"Claude Code sessions that start from now on {'get' if value else 'no longer get'} the titles of earlier ones."))
+    if given.key == "skip_projects" and value and (projects := sources.projects()):
+        count = sum(settings.leaves_out(value, project) for project in projects)
+        say(wrap(f"This leaves out {count:,} of the {story.many(len(projects), 'project')} that Claude Code has now. "
+                 + doctor.leaving_out_nothing(value)))
     if given.key == "summaries" and value:
         cap = settings.load()["daily_cap"]
         say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {cap} Claude calls a day "

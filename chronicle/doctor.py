@@ -72,6 +72,17 @@ def _settings() -> Iterator[Check]:
         return
     changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
     yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
+    if idle := leaving_out_nothing(config["skip_projects"]):
+        yield Check("settings", NOTE, idle)
+
+
+def leaving_out_nothing(skipped: list[str]) -> str:
+    """What to say about the entries of `skip_projects` that fit no project, "" if there are none."""
+    projects = sources.projects()
+    idle = [entry for entry in skipped if not any(settings.leaves_out([entry], project) for project in projects)]
+    if not projects or not idle:
+        return ""
+    return f"Nothing is left out for {', '.join(idle)} in skip_projects: no project of Claude Code has such a name."
 
 
 def unusable(error: settings.SettingsError) -> str:

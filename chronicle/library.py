@@ -224,7 +224,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             found += _left_behind({session.id for session in found}, known, force)
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
-            if paths.deleted_marker(session.id).exists() or _left_out(session.project, config):
+            if paths.deleted_marker(session.id).exists() or settings.leaves_out(config["skip_projects"], session.project):
                 continue
             state, aside = known.get(session.id), asides.get(session.id)
             at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
@@ -257,10 +257,6 @@ def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], dict[
 
 def _today() -> str:
     return f"{__version__} {datetime.date.today()}"
-
-
-def _left_out(project: str, config: dict) -> bool:
-    return any(part and part in project for part in config["skip_projects"])
 
 
 def _changed(session: sources.Session, state: db.State | None) -> bool:
@@ -517,7 +513,7 @@ def restore(text: str) -> db.Stored:
     session = next(iter(sources.discover(only=session_id)), None)
     if not session:
         raise NotFound(f"session {session_id} cannot come back: Claude Code no longer has its transcript")
-    if _left_out(session.project, settings.load()):
+    if settings.leaves_out(settings.load()["skip_projects"], session.project):
         raise LibraryError(f"session {session_id} belongs to {session.project}, which the setting skip_projects leaves out")
     with _working():
         _erase(session_id)  # what a removal that was cut short left would pass for a whole session

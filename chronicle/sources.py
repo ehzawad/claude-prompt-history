@@ -94,6 +94,11 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
     return sessions
 
 
+def projects() -> list[str]:
+    """The names of Claude Code's projects."""
+    return [entry.name for entry in _entries(paths.claude_root() / "projects") if entry.is_dir(follow_symlinks=False)]
+
+
 def refresh(session: Session) -> Session:
     """The same session as it is on disk now."""
     now = discover(session.root, session.tasks, only=session.id)

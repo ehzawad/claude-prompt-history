@@ -11,7 +11,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import db, legacy, library
+from . import db, legacy, library, paths
 from .story import project_name
 
 HERE = "."  # the project of the current folder
@@ -86,8 +86,8 @@ def _of_folder(folder: Path, folders: dict[str, list[str]]) -> str:
         if place == Path.home() and place != folder or place == Path("/"):
             break
         names = {str(place), os.path.realpath(place)}
-        encoded = {re.sub(r"[^a-zA-Z0-9]", "-", name) for name in names}
-        if found := sorted(name for name, places in folders.items() if name in encoded or names.intersection(places)):
+        encoded = set(map(paths.project_of, names))
+        if found := sorted(name for name, places in folders.items() if name[:paths.PROJECT_LENGTH] in encoded or names.intersection(places)):
             return _only(str(folder), found, folders)
     raise library.NotFound(f"no session of {folder} is recorded" + _known(folders))
 
