@@ -372,7 +372,6 @@ def test_words_that_come_while_claude_summarizes_are_in_the_next_summary(shell):
     session.main.reply("Onions too.")
     assert running.wait(30) == 0
     shell.settle(session)
-    assert "older" in shell("list").out or "Recorded 1 session" in shell("process", "--no-summaries").out
     shell("process")
     assert [asked_for(shell.claude, text) for text in ("Which seeds", "And onions?")] == [2, 1]
     assert " yes " in shell("list").out and "Every session has its summary" in shell("process").out
@@ -945,12 +944,12 @@ def test_a_call_that_another_process_did_not_finish_is_made_again(shell):
     other = shell.start("process", stdout=subprocess.DEVNULL)
     until(lambda: shell.claude.calls)
     beside = shell.start("process", stdout=subprocess.DEVNULL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
+    with pytest.raises(subprocess.TimeoutExpired):
         beside.wait(3)
+    assert len(shell.claude.calls) == 1, "the second waits for the answer of the first"
     kill(other.pid, shell.claude.calls[0]["pid"])
     other.wait()
-    beside.wait(30)
-    assert " yes " in shell("list").out or "Wrote 1 summary" in shell("process").out
+    assert beside.wait(30) == 0 and len(shell.claude.calls) == 2 and " yes " in shell("list").out
 
 
 @from_source

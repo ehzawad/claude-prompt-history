@@ -189,10 +189,11 @@ class Person(Shell):
         self.claude.answer = {"observations": [{"title": text, "text": text, "figures": ["f1"]}]}
 
     def claude_says(self, *events: dict | str, code: int = 0) -> None:
-        """Another version of `claude`, which answers every call with these lines."""
-        lines = "\n".join(event if isinstance(event, str) else json.dumps(event) for event in events)
+        """Another version of `claude`, which answers every call with these lines. Words that explain a failure go to stderr."""
+        said = "".join(f"cat {'>&2 ' if code and isinstance(event, str) else ''}<<'END'\n"
+                       f"{event if isinstance(event, str) else json.dumps(event)}\nEND\n" for event in events)
         self.claude.command.write_text(self._claude_command.replace(
-            "exec ", f"cat >/dev/null; echo call >>{self.claude.state}/other-calls\ncat <<'END'\n{lines}\nEND\nexit {code}\n", 1))
+            "exec ", f"cat >/dev/null; echo call >>{self.claude.state}/other-calls\n{said}exit {code}\n", 1))
 
     def calls_of_other_claude(self) -> int:
         log = self.claude.state / "other-calls"
