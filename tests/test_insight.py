@@ -112,6 +112,14 @@ def test_a_page_of_one_project(garden):
     assert "Paint" not in shown.text and "Projects" not in shown.lines and not re.search(r"\bshed\b", shown.text)
 
 
+def test_the_page_names_every_session_that_it_was_made_from(garden):
+    """`chronicle delete` finds by this what still tells of a session, also of one too short to be listed."""
+    ids = [garden.add(0), garden.add(1, hours=0), Project(SHED).add(3)]
+    for project, sessions in ((None, ids), (GARDEN, ids[:2])):
+        name, = (attrs["content"] for _, attrs in page(project).tags if attrs.get("name") == "chronicle-sessions")
+        assert name.split() == sessions
+
+
 @pytest.mark.parametrize("project", [None, GARDEN])
 def test_links_lead_to_files(garden, project):
     garden.add(0)
