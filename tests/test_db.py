@@ -280,7 +280,7 @@ def test_a_newer_database_is_left_alone(home):
     with db.connect() as conn:
         conn.execute(f"PRAGMA user_version = {db.VERSION + 1}")
     before = (home / "chronicle.db").stat().st_ino
-    with pytest.raises(db.DatabaseTooNew, match="Update Chronicle"):
+    with pytest.raises(db.NotUsable, match="Update Chronicle"):
         with db.connect():
             pass
     assert (home / "chronicle.db").stat().st_ino == before

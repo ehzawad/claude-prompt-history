@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import locks, paths
+from . import belongings, locks, paths
 
 LABEL = "com.chronicle.daemon"
 UNIT = "chronicle-daemon.service"
@@ -129,6 +129,7 @@ def turn_on(keep_environment: bool = False) -> int:
     """
     manager = _manager()
     _refuse_foreign()
+    check_files()
     manager.check()
     write_file(keep_environment)
     stop()
@@ -183,10 +184,30 @@ def start() -> int:
     """Start the installed service and return the daemon's process id once it has looked at the sessions. status() knows what it found."""
     manager = _manager()
     manager.check()
-    log = paths.daemon_log()
-    begin = log.stat().st_size if log.exists() else 0
+    log, begin = _begin_log()
     manager.start(service_file())
     return _wait_until_it_works(log, begin)
+
+
+def check_files(*files: Path) -> None:
+    """Refuse when something else made one of these, or of all that the daemon writes into."""
+    for file in files or (paths.daemon_log(), paths.daemon_pid()):
+        if os.path.exists(file) and file.stat().st_size and not belongings.is_ours(file):
+            raise ServiceError(f"{file} was not written by Chronicle. Move it away and try again.")
+
+
+def _begin_log() -> tuple[Path, int]:
+    """The log, which is Chronicle's from its first line on, and where it ends now."""
+    log = paths.daemon_log()
+    check_files(log)
+    with open(log, "ab", opener=paths.private) as file:
+        if not file.tell():
+            file.write(first_line_of_log())
+        return log, file.tell()
+
+
+def first_line_of_log() -> bytes:
+    return f"{time.strftime('%Y-%m-%d %H:%M:%S')} {paths.LOG_BEGINS}\n".encode()
 
 
 @dataclass(frozen=True)
@@ -222,8 +243,8 @@ def put_back(before: Before) -> None:
 
 def start_by_hand() -> int:
     """Start a daemon without the service manager, in the background, and return its process id."""
-    log, oldest = paths.daemon_log(), paths.runtime_dir() / "chronicle"
-    begin = log.stat().st_size if log.exists() else 0
+    oldest = paths.runtime_dir() / "chronicle"
+    log, begin = _begin_log()
     with open(log, "ab", opener=paths.private) as out:
         subprocess.Popen([str(oldest), "daemon"] if oldest.exists() and not (paths.runtime_dir() / "current").exists() else command(),
                          env=os.environ | {"CHRONICLE_HOME": str(paths.home())}, cwd=Path.home(), stdin=subprocess.DEVNULL,

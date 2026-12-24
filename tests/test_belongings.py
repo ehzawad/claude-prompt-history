@@ -1,9 +1,12 @@
 import json
 import os
+import sqlite3
+import stat
+import sys
 
 import pytest
 
-from chronicle import belongings, paths
+from chronicle import belongings, db, paths
 from chronicle.belongings import OLD, PROGRAM, RECORDED
 
 ID = "11111111-1111-4111-8111-111111111111"
@@ -28,7 +31,8 @@ def files(directory):
 
 def session(directory):
     return write(*(directory / ID / name for name in (
-        "record.jsonl.gz", "damaged-0a1b2c3d-record.jsonl.gz", "detail.html", "summary.md", "summary.json", f"files/{'a' * 64}.png",
+        "record.jsonl.gz", "damaged-0a1b2c3d-record.jsonl.gz", "damaged-0a1b2c3d-detail.html", "damaged-0a1b2c3d-summary.md",
+        "damaged-0a1b2c3d-summary.json", "detail.html", "summary.md", "summary.json", f"files/{'a' * 64}.png",
         "pending/tmp/-work-garden/x/tasks/b1.output", ".detail.html.4711.0a1b2c3d.tmp")))
 
 
@@ -42,7 +46,7 @@ def test_whole_directories_are_named_and_others_item_by_item(home):
     write(home / "stories/insight.html", home / "stories/-work-garden/insight.html", text=INSIGHT)
     write(home / "stories/-work-garden/story.md", text=STORY)
     write(home / "stories/novel.md", home / "chronicle.db")
-    write(home / "deleted" / ID, home / f"deleted/{ID}.restored")
+    write(home / "deleted" / ID, home / f"deleted/{ID}.restored", text="0123456789abcdef")
     write(home / "sessions/-work-garden/.DS_Store")
     assert belongings.found(RECORDED) == [home / name for name in (
         "chronicle.db", "deleted", "sessions", "stories/-work-garden", "stories/insight.html")]
@@ -74,8 +78,40 @@ def test_nothing_goes_for_a_name_that_others_use_too(home):
         "stories/novel/story.md", "stories/novel/insight.html", "stories/insight.html", f"sessions/of the choir/{ID}/summary.md",
         f"sessions/of the choir/{ID}/summary.json", f"sessions/of the choir/{ID}/detail.html", f"sessions/of the choir/{ID}/pending/letter",
         "projects/shop/insight.html", "projects/shop/story.md", "projects/shop/chronicle.md", "projects/shop/sessions/2026-01-01_1000_yoga.md",
-        ".processed/2026-01-01", ".failed/2026-01.json", "events.jsonl", "events.tmp", "config.tmp")), text="# Mine")
+        ".processed/2026-01-01", ".failed/2026-01.json", "events.jsonl", "events.tmp", "config.tmp", "daemon.log", "daemon.pid", "hooked.json",
+        "commands.lock", "chronicle.lock", "processing.lock", "hook-errors.log", "install-errors.log", f"deleted/{ID}")), text="# Mine")
     assert everything_stays(home) == len(mine)
+
+
+@pytest.mark.parametrize("name, text", [("daemon.pid", "4711"), ("daemon.pid", "4711\n"), ("processing.lock", ""), ("daemon.log", ""), (
+    "daemon.log", "2026-01-01 10:00:00 Listening on port 80\n")])
+def test_numbers_locks_and_logs_of_another_daemon_stay(home, name, text):
+    write(home / name, text=text)
+    write(home / "runtime/chronicle", home / ".processed/2026-01-01")
+    assert everything_stays(home) == 3
+
+
+@pytest.mark.parametrize("log", ["wal", "delete"])
+def test_a_database_of_another_program_stays(home, log):
+    home.mkdir()
+    with sqlite3.connect(home / "chronicle.db") as conn:
+        conn.execute(f"PRAGMA journal_mode = {log}")
+        conn.execute("CREATE TABLE meta (key, value)")
+        conn.commit()
+        before = files(home)
+        assert everything_stays(home) == len(before)
+    conn.close()
+
+
+def test_what_the_daemon_wrote_goes(home):
+    with db.connect():
+        pass
+    write(home / "chronicle.lock", text="")
+    write(home / "daemon.pid", text="4711\nworking\n")
+    for text in (f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\nTraceback\n", "[chronicle] daemon stopped\n2026-01-01 10:00:00 Started, process 4711.\n"):
+        write(home / "daemon.log", text=text)
+        assert belongings.found(OLD) == [] and home / "daemon.log" in belongings.found(RECORDED)
+    assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []
 
 
 @pytest.mark.parametrize("name", ["sessions/novel", "stories/novel", "projects/novel/sessions", "deleted", "runtime"])
@@ -109,14 +145,28 @@ def test_temporary_files_are_left_over_only_when_nobody_else_uses_the_home(home)
 def test_what_old_versions_wrote(home):
     write(*(home / name for name in (
         "projects/work-garden/chronicle.md", "projects/work-garden/story.md", "projects/work-garden/insight.html", "projects/work-garden/chronicle.md.tmp",
-        ".processed/0123456789abcdef", ".processed/0123456789abcdef.attempts", ".failed/0123456789abcdef.json", "processing.lock",
-        "hook-errors.log", "install-errors.log")))
+        ".processed/0123456789abcdef", ".processed/0123456789abcdef.attempts", ".failed/0123456789abcdef.json")))
+    write(home / "processing.lock", text="")
+    write(home / "daemon.pid", text="4711")
+    write(home / "daemon.log", text="Traceback (most recent call last):\n")
+    write(home / "hook-errors.log", text="cut off\n\n--- 2026-01-01T10:00:00Z ---\nTraceback (most recent call last):\n")
+    write(home / "install-errors.log", text="Thu Jan  1 10:00:00 UTC 2026: chronicle-hook: rebuild lock held too long\n")
     write(home / "projects/work-garden/sessions/2026-01-01_1000_0a0a0a0a_dig-the-bed.md", home / "projects/-old/sessions/unknown_0a0a0a0a.md",
           text=OLD_SESSION)
     write(home / "events.jsonl", text='{"hook_event_name": "Stop", "chronicle_timestamp": "2026-01-01T10:00:00Z"}\n')
     write(home / "events.offset", home / "events.tmp", text="84")
-    assert belongings.found(RECORDED) == [] and len(belongings.found(OLD)) == 9
+    assert belongings.found(RECORDED) == [] and len(belongings.found(OLD)) == 11
     assert belongings.delete(home, OLD) == [] and list(home.iterdir()) == []
+
+
+def test_a_project_of_which_0_12_deleted_the_last_session(home):
+    folder = home / "projects/work-garden"
+    write(folder / "chronicle.md", text="# Chronicle: garden\n\n| Date | Session | Decisions | Summary |\n<!-- /timeline -->\n\n<!-- details -->\n")
+    write(folder / "story.md", folder / "insight.html", text="# Written by Claude")
+    (folder / "sessions").mkdir()
+    write(home / "projects/shop/sessions/yoga.md", home / "projects/shop/chronicle.md", home / "projects/shop/story.md", text="# Mine")
+    assert belongings.found(OLD) == [folder]
+    assert belongings.delete(home, OLD) == [] and not folder.exists() and len(files(home)) == 3
 
 
 @pytest.mark.parametrize("content, whose", [
@@ -166,3 +216,41 @@ def test_a_directory_that_cannot_be_read_is_reported(home):
         assert str(closed) in problem and paths.home().is_dir()
     finally:
         closed.chmod(0o700)
+
+
+def test_what_is_in_the_way_is_known_before(home, tmp_path):
+    session(home / "sessions/-work-garden")
+    session(tmp_path / "disk/shed")
+    (home / "sessions/-work-shed").symlink_to(tmp_path / "disk/shed")
+    write(home / "sessions/-work-garden/mine/notes.md", home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
+    write(tmp_path / "disk/database")
+    (home / "chronicle.db").symlink_to(tmp_path / "disk/database")
+    assert not [why for layout in (RECORDED, OLD, PROGRAM) for why in belongings.obstacles(home, layout)] and belongings.obstacles(home / "none", OLD) == []
+    if os.access("/", os.W_OK):
+        pytest.skip("this user can write anything")
+    for layout, name in ((RECORDED, ""), (RECORDED, "sessions"), (RECORDED, "sessions/-work-garden"), (RECORDED, f"sessions/-work-garden/{ID}/files"),
+                         (RECORDED, f"sessions/-work-garden/{ID}/pending/tmp/-work-garden"), (RECORDED, f"sessions/-work-shed/{ID}"),
+                         (RECORDED, "../disk"), (RECORDED, "../disk/shed"), (PROGRAM, "runtime"), (PROGRAM, "runtime/1.0.0-aB3xYz/_internal/lib")):
+        folder = home / name
+        for mode in (0o500, 0):
+            folder.chmod(mode)
+            found = belongings.obstacles(home, layout)
+            folder.chmod(0o700)
+            assert found and all(os.path.realpath(why.split(": ")[0].split(" ", 3)[-1]).startswith(str(folder.resolve())) for why in found), (name, mode, found)
+    (home / "sessions/-work-garden/mine").chmod(0o500)
+    assert belongings.obstacles(home, RECORDED) == [], "nothing in there goes"
+    (home / "sessions/-work-garden/mine").chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="files are locked like this on a Mac")
+def test_what_the_finder_locked_is_known_before(home):
+    session(home / "sessions/-work-garden")
+    write(home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
+    for layout, name in ((RECORDED, f"sessions/-work-garden/{ID}/summary.md"), (RECORDED, "sessions/-work-garden"),
+                         (PROGRAM, "runtime/1.0.0-aB3xYz/_internal/lib/library")):
+        os.chflags(home / name, stat.UF_IMMUTABLE)
+        try:
+            found = belongings.obstacles(home, layout)
+        finally:
+            os.chflags(home / name, 0)
+        assert f"{home / name} is locked" in found and belongings.obstacles(home, layout) == []

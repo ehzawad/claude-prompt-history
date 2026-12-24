@@ -78,11 +78,14 @@ def config_file() -> Path:
 
 def hooked_file() -> Path:
     """Holds the settings files of Claude Code that have Chronicle's hook."""
-    return home() / "hooked.json"
+    return home() / "chronicle-hooked.json"
 
 
 def database() -> Path:
     return home() / "chronicle.db"
+
+
+LOG_BEGINS = "This is the log of Chronicle's daemon."  # which tells it from a daemon.log of another program
 
 
 def daemon_log() -> Path:
@@ -98,7 +101,7 @@ def lock_file() -> Path:
 
 
 def commands_lock() -> Path:
-    return home() / "commands.lock"
+    return home() / "chronicle-commands.lock"
 
 
 def runtime_dir() -> Path:

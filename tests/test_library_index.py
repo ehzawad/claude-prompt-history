@@ -101,7 +101,7 @@ def test_a_database_of_a_newer_chronicle_is_left_alone(two_sessions):
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     files = {path: path.read_bytes() for path in paths.home().rglob("*") if path.is_file() and "db-" not in path.name}
     for use in (library.scan, rows, lambda: library.resolve("seeds"), lambda: library.scan(wait_for_quiet=True)):
-        with pytest.raises(db.DatabaseTooNew, match="newer Chronicle"):
+        with pytest.raises(db.NotUsable, match="newer Chronicle"):
             use()
     assert {path: path.read_bytes() for path in files} == files
 

@@ -107,7 +107,7 @@ class DaemonLock:
             os.close(fd)
             return None
         os.ftruncate(fd, 0)
-        os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
+        os.pwrite(fd, f"{os.getpid()}\n\n".encode(), 0)
         return cls(fd)
 
     def tell(self, state: str) -> None:
@@ -148,8 +148,8 @@ def _told_by_daemon() -> tuple[int | None, str]:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         for _ in range(10):
-            pid, _, state = os.pread(fd, 10_000, 0).decode("utf-8", "replace").partition("\n")
-            if pid.strip().isdigit():
+            pid, _, state = (said := os.pread(fd, 10_000, 0).decode("utf-8", "replace")).partition("\n")
+            if pid.isdigit() and said != f"{pid}\n":  # another program writes that, and it is not to be stopped
                 return int(pid), state.partition("\n")[0]
             time.sleep(0.05)  # locked, but the number is not written yet
     finally:

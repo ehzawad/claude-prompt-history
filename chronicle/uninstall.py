@@ -70,7 +70,8 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
         home.rmdir()  # only if nothing is left in it
     if home.is_dir():
         left = sorted(item.name for item in home.iterdir())
-        print(f"Still in {home}:" if left else f"{home} is empty now. It is a link to {home.resolve()}.", *left, sep="\n  ")
+        print(f"Still in {home}:" if left else f"{home} is empty now" + (f". It is a link to {home.resolve()}." if home.is_symlink() else "."),
+              *left, sep="\n  ")
     return code
 
 
@@ -94,13 +95,14 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
                 print(f"{what}:", *map(_shown, items), sep="\n  ")
                 if ask("Delete this for ever?"):
                     unwanted.append((layout, items))
+    home, layouts = paths.home(), [*(layout for layout, _ in unwanted), belongings.PROGRAM]
+    if obstacles := [why for layout in layouts for why in belongings.obstacles(home, layout)]:
+        return _stopped(_some(obstacles)), False
 
     before = service.remember()
     with contextlib.ExitStack() as held:
         # What can still be undone comes first. The hooks are the last of it, because they put themselves back when they cannot go.
         try:
-            for folder in filter(Path.is_dir, (paths.home(), paths.runtime_dir())):
-                paths.check_writable(folder)
             service.stop()
             if paths.lock_file().exists() and not held.enter_context(locks.work_lock(wait=False)):
                 return _put_back(before, found.links, _BUSY), False
@@ -114,18 +116,20 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
         except KeyboardInterrupt:
             _put_back(before, found.links, "Interrupted.")
             raise
-        problems = [problem for layout in (*(layout for layout, _ in unwanted), belongings.PROGRAM) if paths.home().is_dir()
-                    for problem in belongings.delete(paths.home(), layout)]
+        problems = [problem for layout in layouts if home.is_dir() for problem in belongings.delete(home, layout)]
 
     for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
         gone = [item for item in items if not os.path.lexists(item)]
         if gone:
             print(f"{word}:", *gone, sep="\n  ")
-    for problem in problems[:_SHOWN]:
-        print(f"ERROR: {problem}", file=sys.stderr)
-    if len(problems) > _SHOWN:
-        print(f"ERROR: and {len(problems) - _SHOWN:,} more", file=sys.stderr)
+    if problems:
+        print(f"ERROR: {_some(problems)}", file=sys.stderr)
     return (1 if problems else 0), True
+
+
+def _some(problems: list[str]) -> str:
+    more = [f"and {len(problems) - _SHOWN:,} more"] if len(problems) > _SHOWN else []
+    return "\n".join(problems[:_SHOWN] + more)
 
 
 def _put_back(before: service.Before, commands: dict[Path, str], why: object) -> int:
