@@ -225,13 +225,15 @@ class _Told:
         name, undone = node["id"], node["branch"] == "rewound"
         self._commanded = False
         for block in node["blocks"]:
-            text = string(block.get("text")).strip()
+            text = string(block.get("text"))
             if block["t"] == "call":
                 if not undone:
                     self._call(name, block)
-            elif block["t"] == "note" and text and not undone:
+            elif not text.strip():
+                continue
+            elif block["t"] == "note" and not undone:
                 self._say(name, "Claude's note", text, self.level.note)
-            elif block["t"] == "text" and text:
+            elif block["t"] == "text":
                 limit = LEVELS[0].reply if name == self._last_reply else self.level.reply
                 self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), text, limit)
 
@@ -483,7 +485,7 @@ def _with_files(node: dict) -> str:
 
 
 def _quote(text: str, limit: int) -> str:
-    lines = _INVISIBLE.sub("", _cut(text.strip(), limit)).split("\n")
+    lines = _INVISIBLE.sub("", _cut(text.strip("\n").rstrip(), limit)).split("\n")
     return "\n".join(f"| {line.rstrip()}" for line in lines if line.strip())
 
 
