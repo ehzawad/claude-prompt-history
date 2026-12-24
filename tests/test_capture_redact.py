@@ -121,6 +121,9 @@ def test_a_key_is_masked_by_its_form(rule, around):
     "the password is hashed&salted2", "The password is optional2", "password: PasswordField2,", "password: !Ref DbPassword2",
     "+----------+----------+\n| column   | type     |\n+----------+----------+\n| password | varchar2 |\n+----------+----------+",
     'PASSWORD_FIELDS = ["password1", "password2"]', 'secrets = ["db-password", "api-token2"]', 'getSecret("db-password2", "latest")',
+    """expect(box.querySelector('[data-field="password"] input').type).toBe("password");\nfireEvent.change(bed, { target: { value: "oak_sh" } });""",
+    """expect(box.querySelector('[data-field="password"]')).toBeNull()\n  fireEvent.change(bed, { target: { value: "oak_sh" } })""",
+    """fireEvent.change(bed, { target: { value: "oak_sh" } });\nexpect(box.querySelector('[data-field="password"]')).toBeNull();""",
     "from beds import token\ns = s.replace('''    token''', '''\n    BusEventSink2,\n    HttpConnectors,\n''')"])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})
@@ -162,6 +165,8 @@ def test_a_secret_is_masked_by_its_place(text, secret, rule):
     'page.fill("#password", "{}")', 'password = ("{}")', 'viper.SetDefault("api_key", "{}")', 'os.environ["API_KEY"] = "{}"',
     # A name in a field of its own
     '{"ParameterKey":"DbPassword","ParameterValue":"{}"}', '{"value":"{}","name":"API_KEY"}', '{"name":"API_KEY","meta":{"by":"dana"},"value":"{}"}',
+    '{"name":"API_KEY","description":"Key of the shop (optional); set it","value":"{}"}',
+    """fireEvent.change(\n  box.querySelector('input[name="password"]')!,\n  { target: { value: "{}" } }\n);""",
     "- name: API_KEY\n  description: of the shop\n  value: {}", 'name = "API_KEY"\nvalue = "{}"', '{"password": {"default": "{}"}}',
     'variable "db_password" {\n  type = string\n  default = "{}"\n}', "password:\n  value: {}",
     # Elements
