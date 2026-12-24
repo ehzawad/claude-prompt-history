@@ -166,6 +166,24 @@ def test_force_looks_into_what_seems_unchanged(home):
 
 
 @pytest.mark.parametrize("name", [paths.DETAIL_NAME, paths.RECORD_NAME])
+def test_a_file_that_cannot_be_read_does_not_hold_up_other_sessions(home, name):
+    old = home.session()
+    old.main.prompt("Plant beans")
+    library.scan()
+    file = stored(old.id) / name
+    file.chmod(0)
+    if name == paths.RECORD_NAME:
+        os.utime(file)  # as if it was written after the page
+    session = home.session()
+    session.main.prompt("Mow the lawn")
+    results = {result.id: result.status for result in library.scan().results}
+    assert results[session.id] == "new" and results.get(old.id) != "new"
+    file.chmod(0o600)
+    library.scan(force=True)
+    assert file.exists() and library.scan().results == []
+
+
+@pytest.mark.parametrize("name", [paths.DETAIL_NAME, paths.RECORD_NAME])
 def test_a_missing_file_is_made_again(home, name):
     session = sessions.small(home)
     library.scan()

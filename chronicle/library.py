@@ -395,10 +395,13 @@ def _is_finished(directory: Path, state: db.State | None, every_byte: bool = Fal
     `every_byte` each one.
     """
     kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
-    if not state or not page.is_current(detail, state.record_sha256, every_byte):
-        return False
-    is_older = not kept.exists() or kept.stat().st_mtime_ns <= detail.stat().st_mtime_ns
-    return is_older and not every_byte or record.sha256(directory) == state.record_sha256
+    try:
+        if not state or not page.is_current(detail, state.record_sha256, every_byte):
+            return False
+        is_older = not kept.exists() or kept.stat().st_mtime_ns <= detail.stat().st_mtime_ns
+        return is_older and not every_byte or record.sha256(directory) == state.record_sha256
+    except OSError:
+        return False  # the capture of this session tells what is wrong, and the others go on
 
 
 def _save_output(session: sources.Session, config: dict) -> Result | None:
