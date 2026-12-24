@@ -254,6 +254,13 @@ def test_sessions_that_ran_in_the_root_folder_are_found(shell):
         assert "Work in /" in row and "shop" not in row
 
 
+def test_a_project_with_a_very_long_folder_can_be_named_though_it_is_left_out(shell):
+    place = "/work/" + "private-notes-" * 16
+    recorded(shell, place)
+    shell("config", "skip_projects", "private-notes")
+    assert "Wrote 1 summary" in shell("process", "--project", place).out
+
+
 def test_the_root_folder_is_not_the_project_of_every_other_folder(shell):
     recorded(shell, "/", "/work/shop")
     assert "no session of" in shell("list", "--project", cwd=shell.root).err
@@ -447,6 +454,17 @@ def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell
     assert len(shell.claude.calls) >= 3
     assert not [one for one in shell.claude.calls if "private-notes" in one["prompt"] or "diary" in one["prompt"]]
     assert len(rows(shell("list"))) == 3  # it stays recorded, and is seen by its owner
+
+
+def test_what_is_new_in_a_session_that_is_left_out_later_is_announced_as_not_recorded(shell):
+    session = shell.session("/work/private-notes", "Dear diary")
+    recorded(shell, "/work/shop")
+    shell("config", "skip_projects", "private-notes")
+    assert "Not recorded" not in shell("process", "--no-summaries").out
+    session.main.prompt("And another day")
+    for words in (["--dry-run"], [], []):
+        assert "Not recorded: 1 session that the setting skip_projects leaves out." in shell("process", "--no-summaries", *words).out
+    assert "another day" not in shell("show", "diary").out
 
 
 def test_a_project_that_is_left_out_goes_to_claude_when_its_owner_names_it(shell):

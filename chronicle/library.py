@@ -188,7 +188,7 @@ class Result:
 @dataclass
 class Scan:
     found: int = 0  # sessions among Claude Code's files, without those that the user deleted
-    left_out: int = 0  # those among them that are not recorded because of the setting skip_projects
+    left_out: int = 0  # those among them of which something is not recorded because of the setting skip_projects
     results: list[Result] = field(default_factory=list)  # one for each session that was captured or should have been
     active: list[str] = field(default_factory=list)  # sessions written to within ACTIVE_SECONDS
     busy: list[str] = field(default_factory=list)  # and within QUIET_SECONDS
@@ -250,7 +250,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
                 raise Stopped
             tell(_capture(session, state, aside, config, force))
         asides = index(db.asides)
-        done.left_out = sum(is_unwanted(asides.get(session.id), config) for session in found)
+        done.left_out = sum(is_unwanted(asides.get(session.id), config) and _changed(session, known.get(session.id)) for session in found)
     except Stopped:
         done.stopped = True
     else:
@@ -274,9 +274,14 @@ def _left_out(config: dict) -> str:
 
 
 def is_left_out(session: db.Stored, config: dict, named: str | None = None) -> bool:
-    """Whether skip_projects means a project that a stored session is in or was in, other than one that the user `named`."""
-    places = projects.places([session.project], session.facts["directories"])
-    return projects.leaves_out(config["skip_projects"], (place for place in places if named not in (place, paths.project_of(place))))
+    """Whether skip_projects means a project that a stored session is in or was in. The project that the user `named` for
+    this one command is wanted: entries that mean it do not count.
+    """
+    entries, folders = config["skip_projects"], session.facts["directories"]
+    if named:
+        itself = projects.folder_of(named, folders) or named
+        entries = [entry for entry in entries if not projects.leaves_out([entry], [itself])]
+    return projects.leaves_out(entries, projects.places([session.project], folders))
 
 
 def is_unwanted(aside: db.Aside | None, config: dict) -> bool:
