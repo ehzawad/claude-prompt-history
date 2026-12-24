@@ -256,7 +256,7 @@ def test_other_locales(shell, env):
     for words in (["process"], ["list"], ["show", "uploader"], ["search", "菜单"], ["doctor"], ["show", "没有"]):
         done = shell(*words, env=env)
         assert done.code == (2 if "没有" in words else 0) and "Traceback" not in done.err and "mistake in Chronicle" not in done.err, words
-    if "ISO" not in str(env) and "ascii" not in str(env):
+    if "ascii" not in str(env):
         assert MENU[:12] in shell("list", env=env).out
     assert "tea-house" in shell("list", env=env).out
 

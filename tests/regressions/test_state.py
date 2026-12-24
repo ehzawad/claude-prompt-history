@@ -615,11 +615,12 @@ def test_after_a_try_by_hand_failures_count_from_the_beginning(home, fake):
 def test_a_locale_without_the_letters_of_a_title(shell):
     shell.claude.answer = {"title": "Сад — весной", "outcome": "Посажено.", "what_happened": ["Посев"], "decisions": [], "open_items": []}
     shell.session("/work/сад", "Посади бобы — сегодня")
-    env = {"LC_ALL": "en_US.ISO8859-1", "LANG": None, "PYTHONUTF8": "0"}
+    env = {"LC_ALL": "en_US.ISO8859-1", "LANG": None}
     assert shell("process", env=env).code == 0
     for words in (("process",), ("list",), ("story", "/work/сад"), ("search", "бобы")):
         done = shell(*words, env=env)
         assert done.code < 2 and not re.search("Traceback|mistake in Chronicle|codec", done.err)
+        assert "сад" in done.out or words[0] in ("process", "story")
     assert asked_for(shell.claude, "Посади бобы") == 1
     summary_file, = shell.chronicle.glob("sessions/*/*/summary.md")
     assert "Сад — весной" in summary_file.read_text("utf-8")
