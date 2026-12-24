@@ -287,7 +287,8 @@ def test_settings_that_cannot_be_edited(computers, spoil):
 
 @pytest.mark.parametrize("spoil, says", [
     (lambda home: (home / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1")), "Repair the file or delete it"),
-    (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle")])
+    (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle"),
+    (lambda home: (home / "sessions").write_text("mine"), "/sessions: Not a directory")])
 def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says):
     pc = computers()
     pc.release("1.0.0")
@@ -299,6 +300,23 @@ def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes
     for name in ("config.json", "chronicle.db", "sessions"):
         (pc.chronicle / name).unlink(missing_ok=True)
     assert "service  on" in ok(pc.install())
+
+
+@pytest.mark.parametrize("options", [[], ["--no-service"]])
+def test_a_folder_that_nothing_can_be_stored_in_refuses_a_first_install(computers, options):
+    pc = computers()
+    pc.release("1.0.0")
+    folder = pc.chronicle / "sessions"
+    folder.mkdir(parents=True)
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        said = failed(pc.install(*options))
+    finally:
+        folder.chmod(0o700)
+    assert f"nothing can be stored in {folder}: Permission denied" in said and "Nothing was changed." in said
+    assert not os.path.lexists(pc.command) and os.listdir(pc.chronicle) == ["sessions"]
 
 
 def test_temporary_files_that_somebody_still_writes_survive_an_update(computers):

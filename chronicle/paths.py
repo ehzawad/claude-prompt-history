@@ -249,6 +249,16 @@ def private(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+def check_writable(directory: Path) -> None:
+    """Raises an error that names the directory when no file can be made in it."""
+    temp = temp_name(directory / "look")
+    try:
+        os.close(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        temp.unlink()
+    except OSError as error:
+        raise OSError(f"nothing can be stored in {directory}: {error.strerror}") from error
+
+
 def read_edited(path: Path) -> str:
     """The text of a page that a person may have saved in another encoding. Bytes that are no UTF-8 can be written back."""
     data = path.read_bytes()

@@ -280,6 +280,21 @@ def test_a_folder_of_sessions_that_may_not_be_read_is_told(home, start):
         projects.chmod(0o700)
 
 
+@pytest.mark.parametrize("name", ["sessions", "deleted"])
+def test_a_folder_that_nothing_can_be_stored_in_is_told(home, start, name):
+    sessions.small(home)
+    age(home, HOUR)
+    paths.make_dir(paths.home())
+    (paths.home() / name).write_text("in the way")
+    running = start("daemon.RETRY_SECONDS = 0.2")
+    until(lambda: locks.daemon_state().endswith(f"nothing can be stored in {paths.home() / name}: Not a directory"))
+    time.sleep(1)
+    assert "Working again" not in running.said() and "failed" not in running.said()
+    (paths.home() / name).unlink()
+    until(captured(1))
+    until(lambda: locks.daemon_state() == locks.WORKING)
+
+
 def test_the_first_look_makes_the_database(home, start):
     """Whoever waits for it knows then that there can be one."""
     sessions.small(home)

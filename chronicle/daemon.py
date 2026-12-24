@@ -182,6 +182,9 @@ def first_look() -> dict:
     settings.load()
     with contextlib.suppress(FileNotFoundError), os.scandir(paths.claude_root() / "projects") as projects:  # Claude Code makes it later
         next(projects, None)
+    for directory in (paths.sessions_dir(), paths.deleted_dir()):
+        if os.path.lexists(directory):
+            paths.check_writable(directory)
     with db.connect():
         pass
     return {}
