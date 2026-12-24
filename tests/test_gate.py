@@ -840,12 +840,28 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
 
 def test_a_reused_process_id_does_not_hold_a_call_for_ever(fake):
     _killed_during_a_call(fake)
+    later = subprocess.Popen(["/bin/sleep", "60"])
     with db.connect() as conn:
-        conn.execute("UPDATE calls SET pid = ?, deadline = ?", (os.getpid(), time.time() + 1))
+        conn.execute("UPDATE calls SET pid = ?, reserved_at = reserved_at - 60, deadline = ?", (later.pid, time.time() + 1))
     fake.answer = {"title": "Renamed"}
     begun = time.monotonic()
     assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary").called
     assert time.monotonic() - begun >= 0.9
+    later.kill()
+    later.wait()
+
+
+def test_a_question_that_is_still_asked_after_the_computer_slept_is_not_asked_twice(fake):
+    """The clock went on meanwhile, beyond the end of the time that a call may take, and the call did not."""
+    fake.plan("waits")
+    fake.answer = {"title": "Renamed"}
+    process = _asks(fake)
+    with db.connect() as conn:
+        conn.execute("UPDATE calls SET deadline = ?", (time.time() - 240,))
+    threading.Timer(1, (fake.state / "go").touch).start()
+    reply = gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary")
+    assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.OK, False, 1)
+    assert process.wait(20) == 0 and [row["outcome"] for row in rows()] == ["ok"]
 
 
 def test_what_is_kept_of_a_question(fake):

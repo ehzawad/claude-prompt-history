@@ -5,6 +5,7 @@ stops all of them, and an answer already paid for is not bought twice.
 """
 from __future__ import annotations
 
+import calendar
 import datetime
 import hashlib
 import itertools
@@ -12,6 +13,7 @@ import json
 import math
 import os
 import sqlite3
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -231,11 +233,21 @@ def _write(conn: sqlite3.Connection, row: dict) -> None:
 
 
 def _settle_lost(conn: sqlite3.Connection, now: float) -> None:
-    """Close the calls whose process died before it could write a result."""
-    for row in conn.execute("SELECT id, pid, deadline FROM calls WHERE outcome IS NULL").fetchall():
-        if now > row["deadline"] or not locks.is_alive(row["pid"]):
+    """Close the calls whose process died before it could write a result. After a sleep a call may go on beyond its deadline."""
+    for row in conn.execute("SELECT id, pid, reserved_at, deadline FROM calls WHERE outcome IS NULL").fetchall():
+        if not locks.is_alive(row["pid"]) or now > row["deadline"] and not _was_there(row["pid"], row["reserved_at"]):
             conn.execute("UPDATE calls SET outcome = 'lost', ended_at = ?, message = 'Chronicle stopped during this call' "
                          "WHERE id = ?", (now, row["id"]))
+
+
+def _was_there(pid: int, at: float) -> bool:
+    """Whether the running process with this number began before that time, and is not a later one that got the same number."""
+    try:
+        begun = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], env=os.environ | {"LC_ALL": "C", "TZ": "UTC"},
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+        return calendar.timegm(time.strptime(begun.strip(), "%a %b %d %H:%M:%S %Y")) <= at
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
 
 
 def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict, trial: Outcome | None) -> Reply | None:
