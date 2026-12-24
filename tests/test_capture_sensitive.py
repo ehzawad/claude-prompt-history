@@ -1,0 +1,234 @@
+"""Files that hold secrets: what a call reads from them or writes to them is masked there, and words stay words elsewhere."""
+import gzip
+import re
+import json
+
+import pytest
+
+from chronicle import paths, record, sensitive, sources
+from tests.support import sessions
+from tests.support.sessions import call, text
+
+MASK = sensitive.MASK
+ENV = "GARDEN=north\nPIN=tulip\nDB_PASSWORD=spring-Rain7\nPORT=8080\nSIGNING=q8Zt4Lw9Xv2K\n"
+
+
+@pytest.fixture
+def main(tmp_path):
+    return sessions.Home(tmp_path / "computer").session().main
+
+
+@pytest.fixture
+def stored(main, tmp_path):
+    """The rows of the record as the main transcript has them, after a look at the whole record for words."""
+    def stored(*gone: str) -> list[dict]:
+        out, home = tmp_path / "out", main.session.home
+        session, = sources.discover(home.root, home.tasks)
+        assert record.capture(session, out).status == "written"
+        assert record.verify(out) == []
+        whole = re.sub("[0-9a-f]{32,}", "", gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode())  # no hashes
+        assert [word for word in gone if word in whole] == []
+        return [event.row for event in record.load(out / paths.RECORD_NAME).events if event.source == 0]
+    return stored
+
+
+def of(rows: list[dict], kind: str) -> list[dict]:
+    return [block for row in rows if row.get("type") in ("user", "assistant") and isinstance(row["message"]["content"], list)
+            for block in row["message"]["content"] if block["type"] == kind]
+
+
+@pytest.mark.parametrize("path, expected", [
+    (".env", True), ("/app/.env.local", True), ("prod.env", True), (".envrc", True), ("server.pem", True),
+    ("a/b.key", True), ("~/.ssh/id_ed25519", True), ("id_rsa_work", True), ("credentials", True),
+    ("/h/.aws/credentials", True), ("credentials.json", True), (".credentials.json", True), (".netrc", True),
+    (".npmrc", True), ("secrets.yaml", True), ("/h/.ssh/deploy", True), ("service-account-prod.json", True),
+    (".env.example", False), (".env.sample", False), ("id_rsa.pub", False), ("env.py", False), ("environment.md", False),
+    ("/usr/bin/env", False), ("credentials.py", False), ("credentials_test.go", False), ("id_mapping.json", False),
+    ("keys.md", False), ("/h/.ssh/config", False), ("secrets.py", False), ("vite-env.d.ts", False)])
+def test_sensitive_paths(path, expected):
+    assert sensitive.is_sensitive_path(path) is expected
+
+
+@pytest.mark.parametrize("command, expected", [
+    ("cat .env", "whole"), ("cd app && cat .env.local | head -5", "whole"), ("sudo cat /etc/app/server.key", "whole"),
+    ("grep URL .env", "whole"), ("base64 < id_rsa", "whole"), ("cat .env; ls", "pairs"), ("cat .env README.md", "pairs"),
+    ("ls; cat credentials.json", "lines"), ("git diff .env", "pairs"), ("git show HEAD:config/.env", "pairs"),
+    ("diff .env .env.example", "pairs"), ("ls -la .env", ""), ("git add .env", ""), ("ls | grep .env", ""), ("cat .env.example", ""),
+    ("cp .env.example .env", ""), ("source .env && make", ""), ("echo cats", ""), ("git diff src", ""),
+    ("python3 - <<'EOF'\nrun('x')\ncat .env\nEOF", ""), ("ssh host bash <<EOF\ncat .env\nEOF", "pairs")])
+def test_commands_that_show_a_sensitive_file(command, expected):
+    assert sensitive.shows({"command": command}) == expected
+
+
+@pytest.mark.parametrize("tool_input", [None, 3, [], {}, {"command": 5}, {"file_path": None}, {"file_path": ".env", "edits": 1}, {"path": [3]}])
+def test_odd_inputs_do_not_fail(tool_input):
+    sensitive.shows(tool_input)
+    assert sensitive.Sensitive().mask({"input": tool_input}, []) == {"input": tool_input}
+
+
+@pytest.mark.parametrize("made, structured", [
+    (call("Read", file_path="/work/garden/.env"), {"type": "text", "file": {"filePath": "/work/garden/.env", "content": ENV}}),
+    (call("Bash", command="cat .env"), {"stdout": ENV, "stderr": "", "interrupted": False}),
+    (call("Grep", pattern="PIN", path=".env"), {"mode": "content", "filenames": [], "content": ENV}),
+    (call("mcp__files__read_files", paths=["a.md", ".env"]), [text(ENV)])])
+def test_what_a_call_reads_is_masked_as_a_whole_there(main, stored, made, structured):
+    main.reply(made)
+    main.result(made, [text(ENV)] if isinstance(structured, list) else ENV, structured=structured)
+    main.reply("Read.")
+    rows = stored("tulip", "north", "8080")
+    result, = of(rows, "tool_result")
+    assert MASK in str(result["content"]) and of(rows, "tool_use")[0]["input"] == made.input
+    assert MASK in str(next(row["toolUseResult"] for row in rows if "toolUseResult" in row))
+
+
+@pytest.mark.parametrize("made, written", [
+    (call("Write", file_path="a/.env", content=ENV), {"file_path": "a/.env", "content": MASK}),
+    (call("Edit", file_path="k.pem", old_string="old tulip", new_string="new tulip"), {"file_path": "k.pem", "old_string": MASK, "new_string": MASK}),
+    (call("mcp__files__edit", path=".env", edits=[{"oldText": "A=1", "newText": "PIN=tulip"}]), {"path": ".env", "edits": [{"oldText": MASK, "newText": MASK}]}),
+    (call("mcp__files__write", files=[{"path": ".env", "text": "PIN=tulip"}, {"path": "a.md", "text": "Beds"}]),
+     {"files": [{"path": ".env", "text": MASK}, {"path": "a.md", "text": "Beds"}]}),
+    (call("Bash", command="cat > .env <<'EOF'\nPIN=tulip\nEOF\necho done"), {"command": f"cat > .env <<'EOF'\n{MASK}\nEOF\necho done"}),
+    (call("Bash", command='echo "PIN=tulip and more" >> app/.env && ls'), {"command": f"echo {MASK} >> app/.env && ls"}),
+    (call("Bash", command="echo PIN=tulip >> .env"), {"command": f"echo {MASK} >> .env"}),
+    (call("Bash", command="printf '%s' tulip | sudo tee .vault-token"), {"command": f"printf {MASK} | sudo tee .vault-token"}),
+    (call("Bash", command="sed -i '' 's/^PIN=.*/PIN=tulip/' .env"), {"command": f"sed -i '' 's/^PIN={MASK}' .env"}),
+    (call("Bash", command="{ echo PIN=tulip; echo A=\"$B\"; } > .env"), {"command": f"{{ echo PIN={MASK}; echo A=\"$B\"; }} > .env"}),
+    (call("Bash", command='echo "A=$A\nPIN=tulip" > .env; make BED=north'), {"command": f"echo {MASK} > .env; make BED=north"}),
+    (call("Bash", command="python3 - <<EOF\nPath('.env').write_text('PIN=tulip')\nEOF"), {"command": f"python3 - <<EOF\nPath('.env').write_text('PIN={MASK}')\nEOF"}),
+    (call("Bash", command="ssh h bash <<EOF\necho PIN=tulip > .env\nls\nEOF"), {"command": f"ssh h bash <<EOF\necho {MASK} > .env\nls\nEOF"}),
+    (call("Bash", command="python3 -c \"open('.env', 'w').write('PIN=tulip')\""), {"command": f"python3 -c \"open('.env', 'w').write('PIN={MASK}')\""})])
+def test_what_a_call_writes_is_masked_there(main, stored, made, written):
+    main.prompt("Write it")
+    main.reply(made)
+    main.result(made, "The file .env has been updated successfully.")
+    main.reply("Written.")
+    rows = stored("tulip")
+    assert of(rows, "tool_use")[0]["input"] == written
+    assert of(rows, "tool_result")[0]["content"] == "The file .env has been updated successfully."
+
+
+@pytest.mark.parametrize("command", [
+    'echo "API_KEY=$API_KEY" >> .env', "touch .env", "cp a .env", "PORT=80 make > out.log", "echo 'PIN=tulip' > notes.txt",
+    "python3 - <<'EOF'\nprint('PIN=tulip')\nEOF\ntouch .env", "node -e 'beds.map(b => b.key)'; A=beds make", "make 2>&1 > out.log",
+    "python3 - <<'EOF'\nif len(beds) > one.key:\n    text = 'BED=north'\nEOF", "export PATH=/beds:$PATH; cp a .env",
+    'A="beds and rows"; echo "PIN=$PIN" >> .env; make BED=north'])
+def test_commands_that_write_no_secret_are_kept(main, stored, command):
+    made, = main.reply(call("Bash", command=command))
+    main.result(made, "ok")
+    main.reply("Done.")
+    assert of(stored(), "tool_use")[0]["input"] == {"command": command}
+
+
+def test_beside_other_output_only_the_lines_of_the_file_are_masked(main, stored):
+    made, = main.reply(call("Bash", command="git log -1; cat load.py .env"))
+    main.result(made, "commit 3f78685 Plant\ntoken = self.next_token()\n" + ENV)
+    main.reply("Read.")
+    result, = of(stored("tulip", "north", "8080"), "tool_result")
+    assert result["content"] == ("commit 3f78685 Plant\ntoken = self.next_token()\n" + "".join(
+        f"{line.split('=')[0]}={MASK}\n" for line in ENV.splitlines()))
+
+
+def test_beside_other_output_a_file_of_other_form_is_masked_by_its_lines(main, stored):
+    made, = main.reply(call("Bash", command="ls beds; cat secrets.yaml .vault-token"))
+    main.result(made, "north\nsouth\npin: tulip\nbeds:\n  - north\nq8Zt4Lw9Xv2K\n")
+    main.reply("Read.")
+    result, = of(stored("tulip", "q8Zt4Lw9Xv2K"), "tool_result")
+    assert result["content"] == f"north\nsouth\npin: {MASK}\nbeds:\n  - north\n{MASK}\n"
+
+
+def test_elsewhere_a_word_from_a_sensitive_file_stays_and_a_secret_is_masked(main, stored):
+    main.prompt("Use spring-Rain7 in the north, not tulip")
+    made, = main.reply(call("Read", file_path=".env"))
+    main.result(made, "".join(f"{n:6}\t{line}\n" for n, line in enumerate(ENV.splitlines(), 1)))
+    main.reply("It is q8Zt4Lw9Xv2K, for the tulip on port 8080.")
+    rows = stored("spring-Rain7", "q8Zt4Lw9Xv2K")
+    assert rows[-1]["message"]["content"] == [text(f"It is {MASK}, for the tulip on port 8080.")]
+    assert f"Use {MASK} in the north, not tulip" in [row["message"]["content"] for row in rows if row["type"] == "user"]
+
+
+def test_an_edit_of_a_sensitive_file_with_the_names_of_fields_changes_no_row(main, stored):
+    main.prompt("Keep the text")
+    made, = main.reply(call("Edit", file_path=".env", old_string="message", new_string="uuid"))
+    main.result(made, "Updated")
+    main.reply("Kept.")
+    for row, kept in zip(main.rows, stored(), strict=True):
+        assert row.keys() == kept.keys() and all(row.get(key) == kept.get(key) for key in ("uuid", "parentUuid", "type", "sessionId"))
+
+
+@pytest.mark.parametrize("said", ["cat: .env: No such file or directory", "<tool_use_error>File does not exist.</tool_use_error>", "(No content)", ""])
+def test_what_a_tool_says_about_the_file_stays(main, stored, said):
+    made, = main.reply(call("Bash", command="cat .env"))
+    main.result(made, said, error=True)
+    main.reply("Nothing.")
+    assert of(stored(), "tool_result")[0]["content"] == said
+
+
+def test_a_file_that_speaks_of_missing_files_is_masked(main, stored):
+    made, = main.reply(call("Bash", command="cat .env"))
+    main.result(made, "PIN=tulip\n# the file does not exist yet")
+    main.reply("Read.")
+    stored("tulip")
+
+
+def test_saved_and_background_output_is_masked_to_its_end(main, stored):
+    made, = main.reply(call("Bash", command="cat server.key"))
+    main.persisted(made, "plain words in a key file\n" * 200_000 + "tulip")
+    late, = main.reply(call("Bash", command="cat .env", run_in_background=True))
+    main.result(late, "Command running in background with ID: b123", structured={"stdout": "", "backgroundTaskId": "b123"})
+    main.session.task_output("b123", ENV)
+    again, = main.reply(call("TaskOutput", task_id="b123"))
+    main.result(again, ENV)
+    main.reply("Read.")
+    rows = stored("tulip", "plain words", "north")
+    first, second, _ = of(rows, "tool_result")
+    assert "Full output saved to: " in first["content"] and second["content"] == "Command running in background with ID: b123"
+
+
+def test_attached_files_and_commands_of_the_user_are_masked(main, stored):
+    main.prompt("Look at @.env")
+    told = f"Result of calling the Read tool:\n{ENV}"
+    main.linked("attachment", rendered=[{"content": f"<system-reminder>\n{told}\n</system-reminder>"}], attachment={
+        "type": "file", "filename": "/work/.env", "content": {"type": "text", "file": {"filePath": "/work/.env", "content": ENV}}})
+    main.context.append({"role": "system", "content": [text(told)]})
+    main.prompt("<bash-input>cat .env</bash-input>")
+    main.prompt(f"<bash-stdout>{ENV}</bash-stdout><bash-stderr></bash-stderr>")
+    main.prompt("<bash-input>ls</bash-input>")
+    main.prompt("<bash-stdout>beds of tulips</bash-stdout><bash-stderr></bash-stderr>")
+    main.reply("Seen.")
+    rows = stored("PIN=tulip", "north", "8080")
+    assert any(row["type"] == "api-request-blob" and row["message"]["content"][0]["text"].strip() == MASK for row in rows)
+    said = [row["message"]["content"] for row in rows if row["type"] == "user"]
+    assert said[2:] == [f"<bash-stdout>{MASK}</bash-stdout><bash-stderr></bash-stderr>", "<bash-input>ls</bash-input>",
+                        "<bash-stdout>beds of tulips</bash-stdout><bash-stderr></bash-stderr>"]
+
+
+def test_the_input_as_the_model_wrote_it_is_masked_too(main, stored):
+    made, = main.reply(call("Write", file_path=".env", content="PIN=one", wire={"file_path": ".env", "content": "PIN=tulip"}))
+    main.result(made, "File created")
+    main.reply("Written.")
+    stored("tulip", "PIN=one")
+
+
+def test_json_with_spaces_and_a_torn_row_are_masked_too(main, stored):
+    made, = main.reply(call("Bash", command="cat .env"))
+    row = main.result(made, ENV)
+    main.reply("Read.")
+    lines = [json.dumps(row) for row in main.rows] + [json.dumps(row)[:-9]]
+    main.path.write_text("\n".join(lines))
+    assert stored("tulip", "north")[-1] == MASK
+
+
+def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
+    main.prompt("Ask an agent")
+    run, = main.reply(call("Agent", prompt="Read it"))
+    agent = main.session.agent(run)
+    read, = agent.reply(call("Bash", command="cat .env"))
+    agent.result(read, ENV)
+    agent.reply("SIGNING is q8Zt4Lw9Xv2K")
+    main.result(run, "SIGNING is q8Zt4Lw9Xv2K")
+    main.reply("It is q8Zt4Lw9Xv2K. " + "The beds are dug. " * 20)
+    before = stored("q8Zt4Lw9Xv2K")
+    agent.path.unlink()
+    assert stored("q8Zt4Lw9Xv2K") == before
+    main.reply("Good.")
+    assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before

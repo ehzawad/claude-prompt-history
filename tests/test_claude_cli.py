@@ -223,10 +223,10 @@ def test_paths_ids_and_code_count_for_more_than_prose():
 
 
 def test_long_prompts_are_not_sent(fake):
-    assert call("a" * 530_000).outcome is Outcome.TOO_LONG
+    assert call("a" * 460_000).outcome is Outcome.TOO_LONG
     assert call("\u4f60" * 160_000).outcome is Outcome.TOO_LONG
     assert fake.calls == []
-    assert call("a" * 520_000).outcome is Outcome.OK
+    assert call("a" * 450_000).outcome is Outcome.OK
 
 
 # --- finding claude ---

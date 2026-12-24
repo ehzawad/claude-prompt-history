@@ -134,10 +134,12 @@ class Outcome:
                               claude_cli.Outcome.CANCELLED)
 
 
-def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwanted: Callable[[], str] = lambda: "") -> Outcome:
+def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwanted: Callable[[], str] = lambda: "",
+          before_call: Callable[[], None] = lambda: None) -> Outcome:
     """Bring the summary of a stored session up to date, with a call to Claude only if its content changed.
 
     `fresh` asks again even if it did not. `unwanted` says before each call why the session must not be sent, if so.
+    `before_call` tells the user of each call, but not when a stored answer will do.
     The caller must not hold the work lock: this waits for it, and a call takes minutes. A session that is captured
     again meanwhile needs `refresh` afterwards. Raises record.Damaged when the record cannot be read.
     """
@@ -146,7 +148,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     def settle(outcome: Outcome) -> Outcome:
         return _settle(directory, outcome, facts, deleted)
 
-    sha256, effort = _record_sha256(directory), settings.load()["effort"]
+    sha256, effort = record.sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
     if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
@@ -155,7 +157,8 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     if old and old["input_hash"] == told.hash and not fresh:
         return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
 
-    asking = _Asking(session.id, automatic, lambda: deletions.any_since(deleted, [session.id]), unwanted)
+    asking = _Asking(session_id=session.id, automatic=automatic, gone=lambda: deletions.any_since(deleted, [session.id]),
+                     unwanted=unwanted, before_call=before_call)
     reply = _summarized(told, asking, fresh)
     if reply.outcome is not claude_cli.Outcome.OK:
         why = unwanted() if reply.outcome is claude_cli.Outcome.CANCELLED else ""
@@ -183,7 +186,7 @@ def is_current(directory: Path) -> bool:
     """Whether there is a summary of the record as it is now."""
     data = read(directory)
     return data is not None and (directory / paths.SUMMARY_NAME).is_file() \
-        and data["record_sha256"] == _record_sha256(directory)
+        and data["record_sha256"] == record.sha256(directory)
 
 
 def refresh(directory: Path, facts: dict, why: str = "") -> None:
@@ -208,22 +211,17 @@ def _settle(directory: Path, outcome: Outcome, facts: dict, deleted: dict[str, s
     return outcome
 
 
-def _record_sha256(directory: Path) -> str:
-    with open(directory / paths.RECORD_NAME, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
 # --- Asking ---
 
 class _Asking:
     """The calls for one summary."""
 
-    def __init__(self, session_id: str, automatic: bool, gone: Callable[[], bool], unwanted: Callable[[], str]):
-        self.options = {"purpose": "summary", "session_id": session_id, "automatic": automatic, "gone": gone, "unwanted": unwanted}
+    def __init__(self, **options):
+        self.options = options
         self.calls = 0
 
     def __call__(self, prompt: str, fresh: bool = False) -> gate.Reply:
-        reply = gate.ask(prompt, ANSWER, fresh=fresh, **self.options)
+        reply = gate.ask(prompt, ANSWER, purpose="summary", fresh=fresh, **self.options)
         self.calls += reply.calls
         return reply
 
@@ -320,6 +318,10 @@ _FILES_SHOWN = 15
 _ENDED = re.compile(r"""[.!?…]["'”’)]*\Z""")
 
 
+NONE_YET = "There is no summary yet."
+PAGE = "[the detail page](detail.html)"
+
+
 def render(data: dict | None, facts: dict, why: str = "") -> str:
     """summary.md: `data` is what summary.json holds, `facts` those of the record as it is now."""
     return "\n".join((*_written(data, facts, why), *_changed_files(facts), *_open_items(data), "", _origin(data), ""))
@@ -329,7 +331,7 @@ def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
         yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
         reason = prose(why[:1].upper() + why[1:]).rstrip(".") + "." if why else "Write one with `chronicle process`."
-        yield f"\nThere is no summary yet. {reason} Everything that was said and done is in [the detail page](detail.html).\n"
+        yield f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n"
         yield from _table(facts)
         return
     yield f"# {prose(data['title'])}\n\n{prose(data['outcome'])}\n"
@@ -381,7 +383,7 @@ def _changed_files(facts: dict) -> Iterator[str]:
         lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
         yield f"- {code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
-        yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in [the detail page](detail.html)"
+        yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in {PAGE}"
 
 
 def _origin(data: dict | None) -> str:

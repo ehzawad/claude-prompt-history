@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from bodies import Bodies
 from placing import instant
 from rawsession import Source, as_blocks, body_parts, plain
-from textmatch import hidden, hidden_in, unwrapped
+from textmatch import Span, hidden, hidden_in, unwrapped
 
 STATUSES = {"verified", "mismatch", "unresolved", "not recorded"}
 
@@ -19,9 +19,6 @@ class Requested(Bodies):
         status = shown.get("status")
         self.shown[f"request:{status if status in STATUSES else 'status not in the list'}"] += 1
         request = source.requests.get(request_id)
-        if source.old is not None:
-            self.gaps["request_of_an_old_row"] += 1
-            return
         for parent in self.session.parents.get(source.name, []) if request is None else ():
             if request_id in parent.requests:
                 if status == "not recorded":
@@ -38,7 +35,7 @@ class Requested(Bodies):
         if status == "verified" and not request.proven:
             self.fault("request-status", where, shown="verified", oracle="digest does not match")
         elif status != "verified" and request.proven:
-            self.allowed[f"request_provable_but_{status}"] += 1
+            self.fault("request-status", where, shown=status, oracle="its digest matches")
         if status != "verified" and not shown.get("why"):
             self.fault("request-status", where, shown=status, why="no reason given")
         row = self.session.row(source, request.n)
@@ -90,8 +87,7 @@ class Requested(Bodies):
         pieces = [piece for origin in request.tail if origin for piece in self.pieces(source, origin)]
         walk.follow(pieces)
         self.check_answers(added, pieces, where)
-        for spans, whole in walk.spans:
-            self.hide(spans, where, whole)
+        self.hide(walk.spans, where)
         if walk.missing:
             self.fault("request-text", where, texts=len(walk.missing),
                        kinds=sorted({str(piece.block.get("type")) for piece in walk.missing}))
@@ -114,8 +110,8 @@ class Requested(Bodies):
         sent = {piece.block["tool_use_id"]: piece.block for piece in pieces if piece.block.get("type") == "tool_result"}
         for item in added:
             if "answers" not in item:
-                self.gaps["sent_result_that_names_no_call"] += item.get("text") in map(
-                    plain, [block.get("content") for block in sent.values()])
+                if item.get("text") in map(plain, [block.get("content") for block in sent.values()]):
+                    self.fault("request-text", where, why="a result that names no call")
                 continue
             block = sent.get(self.call_named.get(str(item["answers"])))
             texts = [part[1] for part in body_parts(block.get("content")) if part[0] == "text"] if block else []
@@ -157,6 +153,8 @@ class Requested(Bodies):
             if source.kind == "side" or not isinstance(row := self.session.row(source, position), dict):
                 continue
             want, first = source.rows[position].want, source.rows[position].first
+            if kind == "step" and source.rows[position].inside:
+                continue
             if kind in ("step", "call") and want != {"step": "step", "call": "result"}[kind]:
                 continue
             blocks = self.blocks_of(row)
@@ -219,8 +217,8 @@ class Place:
     """How far the list of a request has been read: the next item, and what the last node named still holds."""
     at: int = 0
     left: list[Piece] = field(default_factory=list)
-    # What markers hide in the last block, each with the whole text it was taken from.
-    spans: list[tuple[list, str | None]] = field(default_factory=list)
+    # What markers hide in the last block.
+    spans: list[Span] = field(default_factory=list)
     unseen: set[str] = field(default_factory=set)
 
 
@@ -232,7 +230,7 @@ class Walk:
         self.holds: dict[str, list[Piece]] = {}
         self.missing: list[Piece] = []
         self.extra: list[dict] = []
-        self.spans: list = []
+        self.spans: list[Span] = []
         self.unseen: set[str] = set()
         self.unsent: set[str] = set()
         self.misplaced = 0
@@ -314,7 +312,7 @@ class Walk:
                 continue
             shown = str(item.get("text", "")).strip()
             if (found := hidden(shown, rest)) is not None:
-                rest, spans = "", [*spans, (found, rest)]
+                rest, spans = "", [*spans, *found]
             elif shown and rest.startswith(shown):
                 rest = rest[len(shown):].lstrip()
             else:
@@ -327,7 +325,7 @@ class Walk:
         if block.get("type") not in ("tool_result", "image", "document"):
             shown = self.items[at].get("text") if at < len(self.items) else None
             spans = hidden_in(self.oracle.as_value(shown), block.get("fields", block)) if shown else None
-            return None if spans is None else Place(at + 1, spans=[(spans, None)])
+            return None if spans is None else Place(at + 1, spans=spans)
         parts = body_parts(block.get("content") if block["type"] == "tool_result" else [block])
         items = self.items[at:at + len(parts)]
         spans = []
@@ -340,5 +338,5 @@ class Walk:
                 found = hidden_in(self.oracle.as_value(item.get("text")), part[1])
             if found is None:
                 return None
-            spans.append((found, part[1] if part[0] == "text" else None))
+            spans += found
         return Place(at + len(parts), spans=spans) if parts and len(items) == len(parts) else None

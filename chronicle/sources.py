@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -140,12 +141,23 @@ def _folders(session: Session) -> Iterator[str]:
 
 
 def open_file(file: SourceFile):
-    """Open an inventoried file for reading, refusing anything that took its place."""
+    """Open an inventoried file for reading, refusing anything that took its place or that of a folder it is in."""
+    inside = file.rel.removeprefix("tmp/").count("/")
+    if any(folder.is_symlink() for folder in file.path.parents[:inside]):
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(file.path))
     fd = os.open(file.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise OSError(f"not a regular file: {file.path}")
     return os.fdopen(fd, "rb", buffering=1 << 20)
+
+
+def refused(file: SourceFile) -> OSError | None:
+    """Why the file cannot be opened, if it cannot."""
+    try:
+        open_file(file).close()
+    except OSError as error:
+        return error
 
 
 # --- Background command output, which Claude Code deletes soon ---
@@ -197,11 +209,11 @@ def _bring_up_to_date(copy: BinaryIO, output: BinaryIO, size: int) -> None:
 
 
 def with_stash(session: Session, out_dir: Path) -> Session:
-    """Add stashed output whose original is gone."""
-    present = {file.rel for file in session.files}
-    base = out_dir / STASH_NAME
-    extra = [file for file in _walk(base, "", task_output=True) if file.rel not in present]
-    return replace(session, files=tuple(sorted((*session.files, *extra), key=_order))) if extra else session
+    """Add stashed output whose original is gone or can no longer be read."""
+    files = {file.rel: file for file in session.files}
+    stashed = {copy.rel: copy for copy in _walk(out_dir / STASH_NAME, "", task_output=True)
+               if copy.rel not in files or refused(files[copy.rel])}
+    return replace(session, files=tuple(sorted((files | stashed).values(), key=_order))) if stashed else session
 
 
 def clear_stash(out_dir: Path, captured: Iterable[SourceFile]) -> None:
@@ -253,9 +265,10 @@ def _walk(directory: Path, rel: str, task_output: bool = False) -> Iterator[Sour
 
 
 def _task_outputs(session: os.DirEntry, project: str) -> Iterator[SourceFile]:
-    for entry in _entries(Path(session.path, "tasks")):
-        if entry.name.endswith(".output"):
-            yield from _stat(Path(entry.path), f"tmp/{project}/{session.name}/tasks/{entry.name}", "task-output")
+    for tasks in _entries(session.path) if session.is_dir(follow_symlinks=False) else ():
+        for entry in _entries(tasks.path) if tasks.name == "tasks" and tasks.is_dir(follow_symlinks=False) else ():
+            if entry.name.endswith(".output"):
+                yield from _stat(Path(entry.path), f"tmp/{project}/{session.name}/tasks/{entry.name}", "task-output")
 
 
 def _kind(inside: str) -> str:

@@ -14,8 +14,6 @@ from . import (__version__, commands, daemon, db, doctor, install_hooks, library
                service, settings, uninstall, update)
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
 
-LISTED = 25  # sessions, when the user names no number
-
 ABOUT = """\
 usage: chronicle COMMAND ...
 
@@ -56,12 +54,14 @@ class Command:
     run: Callable[[argparse.Namespace], int]
     arguments: tuple[tuple[tuple[str, ...], dict], ...] = ()
     more: str = ""
+    either: tuple[str, ...] = ()  # options of which only one can be meant
 
     def parser(self, name: str) -> argparse.ArgumentParser:
         parser = _Parser(prog=f"chronicle {name}", description=self.help[:1].upper() + self.help[1:] + ".", epilog=wrap(self.more) or None,
                          formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False, color=False)
+        group = parser.add_mutually_exclusive_group()
         for names, options in self.arguments:
-            parser.add_argument(*names, **options)
+            (group if names[0] in self.either else parser).add_argument(*names, **options)
         return parser
 
 
@@ -71,19 +71,21 @@ _PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, hel
 COMMANDS = {
     "process": Command("Record", "record new and changed sessions, then summarize the newest", commands.record_and_summarize, (
         _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="summarize only sessions of this project"),
-        _argument("--limit", metavar="N", type=_count, default=process.NEWEST, help=f"summarize at most N sessions (default {process.NEWEST})"),
+        _argument("--limit", metavar="N", type=_count, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
         _argument("--failed", action="store_true", help="summarize only the sessions that Claude could not summarize before"),
         _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
         _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
-        "Recording works without Claude. Each summary is one call to Claude, paid by your plan."),
+        "Recording works without Claude. Each summary is one call to Claude, paid by your plan.",
+        either=("--limit", "--all")),
     "list": Command("Look", "list the recorded sessions, the newest first, and number them", commands.list_sessions, (
         _PROJECT,
-        _argument("--limit", metavar="N", type=_count, default=LISTED, help=f"how many (default {LISTED})"),
+        _argument("--limit", metavar="N", type=_count, help=f"how many (default {listing.LISTED})"),
         _argument("--all", action="store_true", help="all of them")),
         "Other commands take the numbers until the next list. The column Summary says yes, no, older (the session went on after "
-        "it), failed (`chronicle show ID` says why), - (nothing to summarize) or 0.12 (written by Chronicle 0.12)."),
+        "it), failed (`chronicle show ID` says why), - (nothing to summarize) or 0.12 (written by Chronicle 0.12).",
+        either=("--limit", "--all")),
     "show": Command("Look", "print the summary and the facts of a session", commands.show, (
         _ID, _argument("--diff", metavar="ID", nargs="?", const="", help="compare with another session; without ID the one before it"))),
     "open": Command("Look", "open the page with everything said and done in a session", commands.open_page, (_ID,)),
@@ -135,8 +137,8 @@ _OLD_NAMES = {
 }
 
 
-def _renamed(words: list[str]) -> list[str]:
-    """The command line in today's words."""
+def _renamed(words: list[str]) -> tuple[list[str], str]:
+    """The command line in today's words, and the number in it that today's command has no use for."""
     for old, new in _OLD_NAMES.items():
         pattern = old.split()
         begin = words[:len(pattern)]
@@ -144,24 +146,26 @@ def _renamed(words: list[str]) -> list[str]:
             number = next((given for known, given in zip(pattern, begin) if known == "N"), "")
             now = [number if word == "N" else word for word in new.split()]
             warn(f"`{' '.join(['chronicle', *begin])}` is now `{' '.join(['chronicle', *now])}`.")
-            return now + words[len(pattern):]
-    return words
+            return now + words[len(pattern):], "" if "N" in new.split() else number
+    return words, ""
 
 
-def _with_dashes(words: list[str], command: Command) -> list[str]:
+def _with_dashes(words: list[str], command: Command, parser: argparse.ArgumentParser) -> list[str]:
     """Names of projects begin with dashes, two for a folder like /.config, and argparse would take them for options."""
     if "--" in words:
         return words
     known = {"-h", "--help", *(name for names, _ in command.arguments for name in names if name.startswith("-"))}
-    takes_project = any(names == ("project",) for names, _ in command.arguments)
+    takes_project, takes_text = (any(names == (one,) for names, _ in command.arguments) for one in ("project", "text"))
     options, names = [], []
     for word in words:
         if not re.match("-.", word) or word.partition("=")[0] in known:
             options.append(word)
         elif options and options[-1] == "--project":
             options[-1] += f"={word}"
-        elif takes_project or re.match(r"-[^-].", word):
+        elif takes_project or re.match(r"-[^-]" if takes_text else r"-[^-].", word):
             names.append(word)
+        elif takes_text:
+            parser.error(f"there is no option {word}. To look for it, type `{parser.prog} -- {word}`")
         else:
             options.append(word)
     return [*options, "--", *names] if names else options
@@ -191,7 +195,7 @@ def main(words: list[str]) -> int:
 
 def _run(words: list[str]) -> int:
     try:
-        words = _renamed(words)
+        words, number = _renamed(words)
         if not words or words[0] in ("-h", "--help") or words == ["help"]:
             say(_help())
             return OK
@@ -203,7 +207,8 @@ def _run(words: list[str]) -> int:
         name, *rest = words
         if name not in COMMANDS:
             return _unknown(name)
-        given = COMMANDS[name].parser(name).parse_args(_with_dashes(rest, COMMANDS[name]))
+        parser = COMMANDS[name].parser(name)
+        given = parser.parse_args(_with_dashes(rest, COMMANDS[name], parser))
         if name in _WITHOUT_HOME_LOCK or name in _WITHOUT_INDEX and not paths.home().is_dir():
             return COMMANDS[name].run(given)
         with locks.home_lock() as free:
@@ -212,6 +217,8 @@ def _run(words: list[str]) -> int:
                 return SOME_FAILED
             if name not in _WITHOUT_INDEX:
                 _fill_index()
+            if number:
+                naming.session(number)  # an old command with a number that no session has did nothing either
             return COMMANDS[name].run(given)
     except SystemExit as end:  # argparse
         return end.code

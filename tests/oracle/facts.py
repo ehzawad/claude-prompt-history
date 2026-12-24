@@ -10,7 +10,8 @@ from placing import instant
 from rawsession import Source
 from reported import COMMITS, PULLS, PUSHES, Reported
 from textmatch import hidden
-from worked import Change, in_repository
+from unpack import drawable, one_line
+from worked import Change, in_all, in_repository
 
 OWN_WORDS = {"typed", "midturn", "command", "sdk"}
 AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+\u2212\u00b7][^\d\n,;+\u2212\u00b7]*)?")
@@ -52,7 +53,9 @@ class Facts(Reported):
                     continue
                 if row.want == "turn" and row.branch == "live" and source.kind == "main":
                     self.prompts += bool(row.origins & OWN_WORDS) and not row.may_be_notice
-                elif row.want == "step" and self.steps[source.name, row.message][0] == position:
+                elif row.want == "step" and row.inside and row.branch == "live":
+                    self.live_calls += [(source, call) for call in row.ids]
+                elif row.want == "step" and not row.inside and self.steps[source.name, row.message][0] == position:
                     self.count_step(source, row.message, counted)
                 elif row.want == "request" and row.branch == "live" and not source.requests[row.text].answered:
                     self.live_steps += 1
@@ -98,10 +101,22 @@ class Facts(Reported):
         """The values a field of the main transcript took on, in the order they came up."""
         found = []
         for source in self.session.sources.values():
-            if source.kind == "main" and source.old is None:
+            if source.kind == "main" and not source.old:
                 rows = [self.session.row(source, p) for p, row in enumerate(source.rows) if row.uuid and row.first == p]
                 found += [row[field] for row in rows if row.get(field)]
         return list(dict.fromkeys(found))
+
+    def origins(self) -> dict[str, str]:
+        """The sessions this one came from, each with the way it did: copied by /branch, or started by a program."""
+        found: dict[str, str] = {}
+        own = {folder.split("/", 1)[1] for folder in self.session.folders}
+        for source in self.session.sources.values():
+            for position, row in enumerate(source.rows if source.kind == "main" else ()):
+                if row.type == "derived-from":
+                    found |= {one["id"]: one["via"] for one in self.session.row(source, position)["sessions"]}
+                elif row.branch == "inherited":
+                    found.setdefault(self.session.row(source, position)["forkedFrom"]["sessionId"], "branch")
+        return {session: way for session, way in found.items() if session not in own}
 
     def last_of(self, kind: str) -> dict | None:
         rows = [(source, p) for source in self.session.sources.values() if source.kind == "main"
@@ -149,11 +164,11 @@ class Facts(Reported):
                                       if source.kind != "side" for row in source.rows)})
         if self.record:
             self.figure("Source files", Counter(item.get("state") for item in self.record.sources.values()))
-            self.figure("Masked", self.record.redactions)
+            self.figure("Masked", self.record.end.get("redactions") or {})
         self.check_words()
         self.check_tables(files)
         for label in self.page_figures.keys() - self.compared:
-            self.gaps[f"fact_not_compared:{label if len(label) < 30 else 'a long label'}"] += 1
+            self.unknown("fact_not_compared", label if len(label) < 30 else "a long label")
 
     def figure(self, label: str, wanted: dict, needed: bool = True, leave: tuple = ()) -> None:
         self.compared.add(label)
@@ -185,14 +200,13 @@ class Facts(Reported):
         project, session = self.session.folders[0].split("/", 1)
         title = (self.last_of("custom-title") or {}).get("customTitle") or \
             (self.last_of("ai-title") or {}).get("aiTitle")
+        title = title and drawable(one_line(title))
         rows = [self.session.row(main, p) for p, row in enumerate(main.rows)
                 if row.type in (*TITLES, "permission-mode") or row.want == "turn" and row.type == "user"]
-        titles = {" ".join(str(row[TITLES[row["type"]]]).split()) for row in rows if row["type"] in TITLES}
+        titles = {drawable(one_line(str(row[TITLES[row["type"]]]))) for row in rows if row["type"] in TITLES}
         modes = {row["permissionMode"] for row in rows if row.get("permissionMode")}
-        if title and hidden(self.page.static.title, " ".join(title.split())) is None:
+        if title and hidden(self.page.static.title, title) is None:
             self.fault("wrong-fact", "title")
-        elif not title:
-            self.gaps["title_not_from_the_session"] += 1
         versions = {value for source in self.session.transcripts if source.kind == main.kind or source.agent
                     for value in self.versions(source)}
         cost = (self.last_of("cost-state") or {}).get("totalCostUSD")
@@ -200,6 +214,7 @@ class Facts(Reported):
         for label, wanted in {"Session": [session], "Project folder": [project], "Claude Code": sorted(versions),
                               "Git branches": branches, "Directories": self.values_of("cwd"),
                               "Permission modes": sorted(modes),
+                              "Came from": [f"{one} ({way})" for one, way in self.origins().items()],
                               "Other titles": sorted(titles - {self.page.static.title}),
                               "Cost": [] if cost is None else [f"${cost:,.2f}"]}.items():
             self.compared.add(label)
@@ -208,7 +223,7 @@ class Facts(Reported):
                 self.fault("fact-missing", label)
                 continue
             missing, rest = 0, shown or ""
-            for value in sorted(map(" ".join, map(str.split, wanted)), key=len, reverse=True):
+            for value in sorted((drawable(one_line(value)) for value in wanted), key=len, reverse=True):
                 missing += value not in rest
                 rest = rest.replace(value, "", 1)
             if missing or label != "Cost" and rest.strip(", \n"):
@@ -278,7 +293,8 @@ class Facts(Reported):
     def check_file_table(self, rows: list, files: dict) -> None:
         plus = minus = 0
         left = dict(files)
-        for name, lines, calls in rows:
+        for cell, lines, calls in rows:
+            name, *beside = cell.split("\n")
             fate = next((word for word in ("created", "deleted") if name.endswith(f"({word})")), "")
             path = name.removesuffix(f"({fate})").strip()
             shown = amounts(lines)
@@ -291,15 +307,19 @@ class Facts(Reported):
             if not self.names_calls(calls, {call for call, _ in left[known]}):
                 self.fault("wrong-table", "Files changed", why="other calls")
             changes = [change for _, change in left.pop(known)]
-            if fate and fate not in {change.fate for change in changes}:
-                self.fault("wrong-table", "Files changed", why=f"not {fate}")
-            total = [sum(change.lines[side] for change in changes if change.lines) for side in (0, 1)]
+            if fate not in ({change.fate for change in changes if change.fate} or {""}):
+                self.fault("wrong-table", "Files changed", why=f"not {fate or 'said that it was created or deleted'}")
+            places = {f"in a worktree: {change.path}" for change in changes} - {f"in a worktree: {known}"}
+            if len(beside) != len(places) or any(
+                    all(hidden(line, place) is None for place in places) for line in beside):
+                self.fault("wrong-table", "Files changed", why="other worktrees")
+            total = in_all(changes)
             stated = [shown.get("+", 0), shown.get("\u2212", 0)]
             if not {"+", "\u2212"} <= shown.keys():
                 right = False
             elif any(change.lines is None for change in changes):
-                self.gaps["changed_lines_not_known"] += 1
-                right = stated[0] >= total[0] and stated[1] >= total[1]
+                self.unknown("changed_lines_not_known", "Files changed")
+                right = stated == total and lines.endswith(" or more")
             else:
                 right = stated == total and "more" not in lines
             if not right:

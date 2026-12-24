@@ -29,11 +29,11 @@ def session(text: str) -> db.Stored | legacy.Old:
     try:
         return library.resolve(text)
     except library.NotFound:
-        old = legacy.find(text)
-        if len(old) > 1:
-            raise library.Ambiguous(text, old) from None
-        if old:
-            return old[0]
+        found = [library.index(db.get_session, old.id) or old for old in legacy.find(text)]
+        if len(found) > 1:
+            raise library.Ambiguous(text, found) from None
+        if found:
+            return found[0]
         if not library.index(db.list_sessions):
             raise library.NotFound("nothing is recorded yet. See `chronicle list`") from None
         raise library.NotFound(f"no recorded session fits {text!r}. `chronicle list` shows them, `chronicle search` finds words "
@@ -99,7 +99,11 @@ def project(text: str, to_record: bool = False) -> str:
     recorded = [one for one in known.values() if one.recorded]
     if not text:
         raise library.NotFound("no project has an empty name" + _names(recorded))
-    folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
+    try:
+        folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
+    except FileNotFoundError:
+        raise library.NotFound("the current folder was deleted, so nothing tells which project is meant. Name it, or go to another "
+                               "folder") from None
     if text in known and not folder:
         found = [known[text]]
     elif folder:

@@ -2,6 +2,7 @@ import gzip
 import json
 import os
 import shutil
+from dataclasses import replace
 
 import pytest
 
@@ -62,21 +63,26 @@ def test_nothing_new_writes_nothing(home, out):
     assert capture(home, out, force=True).capture == 2
 
 
-def test_the_rows_of_a_request_are_known_while_their_numbers_hold(home, out):
+def test_the_rows_of_a_request_are_known_also_when_they_left_their_file(home, out):
     made = sessions.small(home)
     helper = made.agent(made.main.reply(call("Agent", prompt="Dig"))[0])
     helper.reply("Dug.")
     capture(home, out)
-    before = loaded(out).sent
-    assert len(before) == 4 and all(all(places) for places in before.values())
-    last = {file: list(before)[index] for file, index in ((made.main.path, 0), (helper.path, 3))}
+
+    def proofs():
+        stored = loaded(out)
+        known = {(event.source, event.h) for event in stored.events}
+        assert all((source, h) in known for (source, _), proof in stored.proofs.items() for place in proof.sent for h in place)
+        return [proof for _, proof in sorted(stored.proofs.items(), key=lambda one: one[1].request)]
+
+    before = proofs()
+    assert len(before) == 4 and all(all(proof.sent) for proof in before)
     helper.path.unlink()
     rewrite(made.main.path, lambda lines: lines[4:])
-    capture(home, out)
-    after = loaded(out)
-    assert after.proofs.keys() == before.keys()
-    assert after.sent[last[helper.path]] == before[last[helper.path]]
-    assert after.sent[last[made.main.path]] == []
+    for _ in range(2):
+        capture(home, out)
+        assert proofs() == before
+        made.main.note("mode", mode="default")
 
 
 def test_a_touched_file_is_unchanged_but_one_changed_byte_is_not(home, out):
@@ -269,7 +275,7 @@ def test_a_new_redaction_version_masks_what_is_already_stored(home, out, monkeyp
     made.main.path.write_text("")
     monkeypatch.setattr(redact, "VERSION", 2)
     collect = record.sensitive.collect
-    monkeypatch.setattr(record.sensitive, "collect", lambda files: collect(files) | {"marigold"})
+    monkeypatch.setattr(record.sensitive, "collect", lambda files: replace(collect(files), values={"marigold"}))
     result = capture(home, out)
     assert (result.status, result.old) == ("written", 2)
     assert b"marigold" not in gzip.decompress((out / paths.RECORD_NAME).read_bytes())
