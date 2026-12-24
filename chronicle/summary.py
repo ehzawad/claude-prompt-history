@@ -373,11 +373,11 @@ def _sentence(text: str) -> str:
 
 def _changed_files(facts: dict) -> Iterator[str]:
     """Those in the session's folders first, then by how much was changed."""
-    def shown(path: str) -> str:
-        return next((path[len(place) + 1:] for place in facts["directories"] if path.startswith(f"{place}/")), path)
+    def shown(file: dict) -> str:
+        return counted.short_path(file["path"], facts["directories"])
 
     def rank(file: dict) -> tuple:
-        return shown(file["path"]) == file["path"], -file["added"] - file["removed"], file["path"]
+        return shown(file) == file["path"], -file["added"] - file["removed"], file["path"]
 
     files = sorted(facts["files"], key=rank)
     if not files:
@@ -385,7 +385,7 @@ def _changed_files(facts: dict) -> Iterator[str]:
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
         lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {_code(shown(file['path']))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        yield f"- {_code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in [the detail page](detail.html)"
 

@@ -1,15 +1,17 @@
-"""What one transcript did, gathered while it is read once: tools, failures, changed files, commits, reports.
+"""What one transcript did, gathered while it is read once: tools, failures, changed files, what git said, reports.
 
 The facts of a page add these up, and nothing in its nodes does, so they need a count of their own.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
-from deeds import Deeds, after, of_command
+from gitsaid import SHELLS, WORD, Said, said
 
 EDITORS = {"Edit", "MultiEdit", "NotebookEdit", "Write"}
+WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?=/)")
 
 
 @dataclass(slots=True)
@@ -25,16 +27,12 @@ class Worked:
     names: dict[str, str] = field(default_factory=dict)
     inputs: dict[str, dict] = field(default_factory=dict)
     changes: dict[str, list[Change]] = field(default_factory=dict)
-    # What each shell command says it does, and what it did once there is a result.
-    scripts: dict[str, Deeds] = field(default_factory=dict)
-    deeds: dict[str, Deeds] = field(default_factory=dict)
+    # Shell commands with the word git or gh, and what git and Claude Code said in the results of all calls.
+    commands: dict[str, str] = field(default_factory=dict)
+    git: dict[str, Said] = field(default_factory=dict)
     bad: dict[str, str] = field(default_factory=dict)
-    background: set[str] = field(default_factory=set)
     # Shell commands that may have changed files, though Claude Code could not tell which.
     unlisted: set[str] = field(default_factory=set)
-    # What Claude Code itself noted that git or GitHub did: the branch a call pushed, and (number, action) of pulls.
-    pushed: dict[str, str] = field(default_factory=dict)
-    pulled: dict[str, tuple[int, str]] = field(default_factory=dict)
     # Result rows that tell of an agent or a workflow.
     told: list[int] = field(default_factory=list)
     # (row, "handback" or "last text", text): of several last texts between two prompts only the last.
@@ -46,14 +44,8 @@ class Worked:
         self.names[block.get("id")] = name or ""
         if name in EDITORS and isinstance(given, dict):
             self.inputs[block.get("id")] = given
-        elif name == "Bash" and isinstance(given, dict):
-            self.scripts[block.get("id")] = of_command(str(given.get("command") or ""))
-
-    def did(self, call: str, kind: str) -> tuple[int, int]:
-        """(at least, at most) how many commits, pushes or test runs a call was. Without a result nothing is sure."""
-        if call in self.deeds:
-            return self.deeds[call].counts.get(kind, (0, 0))
-        return 0, self.scripts[call].counts[kind][1] if call in self.scripts else 0
+        elif name in SHELLS and isinstance(given, dict) and WORD.search(str(given.get("command"))):
+            self.commands[block.get("id")] = str(given["command"])
 
     def said(self, position: int, kind: str, text: str) -> None:
         if not text.strip():
@@ -73,34 +65,19 @@ class Worked:
         if any(details.get(key) for key in ("agentId", "resumedAgentId", "runId")):
             self.told.append(position)
         given = self.inputs.pop(call, {})
-        if call in self.scripts:
-            self.background |= {call} if details.get("backgroundTaskId") else set()
-            self.noted(call, details)
-            self.printed(call, text)
+        if isinstance(details.get("bashEditDiff"), dict) and details["bashEditDiff"].get("unavailable"):
+            self.unlisted.add(call)
+        if (report := said(self.commands.get(call, ""), text, details)) != Said():
+            self.git[call] = report
         if block.get("is_error"):
             return
         if found := [*edited(self.names.get(call, ""), given, details, text), *edited_by_command(details)]:
             self.changes[call] = found
 
-    def printed(self, call: str, text: str) -> None:
-        """Judge a command by its output, once more when more of it is found in a file."""
-        bad = self.bad.get(call)
-        # A call that was turned down did nothing at all.
-        done = Deeds() if bad == "denied" else after(self.scripts[call], text, bad == "failed", call in self.background)
-        if call in self.pushed:
-            least, most = done.counts.get("Pushes", (0, 0))
-            done.counts["Pushes"] = max(least, 1), max(most, 1)
-        self.deeds[call] = done
 
-    def noted(self, call: str, details: dict) -> None:
-        operation = details.get("gitOperation") if isinstance(details.get("gitOperation"), dict) else {}
-        push, pull = (operation.get(key) if isinstance(operation.get(key), dict) else {} for key in ("push", "pr"))
-        if push.get("branch"):
-            self.pushed[call] = str(push["branch"])
-        if pull.get("number"):
-            self.pulled[call] = pull["number"], str(pull.get("action") or "")
-        if isinstance(details.get("bashEditDiff"), dict) and details["bashEditDiff"].get("unavailable"):
-            self.unlisted.add(call)
+def in_repository(path: str) -> str:
+    """Where a file of a git worktree that Claude Code made stands in the repository itself."""
+    return WORKTREE.sub("", path)
 
 
 def edited(name: str, given: dict, details: dict, text: str) -> list[Change]:

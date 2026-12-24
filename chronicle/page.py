@@ -38,7 +38,6 @@ _ASSETS = Path(__file__).with_name("assets")
 _SEAL = re.compile(rb"<!-- SHA-256 of all above: [0-9a-f]{64} -->\n</body>\n</html>\n")
 _FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
 _SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
-_TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 _SPEAKERS = {
     "typed": "You", "midturn": "You, while Claude was working", "command": "You",
     "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
@@ -312,10 +311,7 @@ def _prompt(node: dict) -> str:
 def _typed(node: dict) -> str:
     """A prompt as the user typed it: commands are recorded in tags."""
     text = "\n".join(string(part.get("text")) for part in node["body"])
-    if node["origin"] == "command":
-        shell = _TYPED_SHELL.search(text)
-        return as_typed(text) or (f"! {shell[1]}" if shell else text)
-    return text
+    return node["origin"] == "command" and as_typed(text) or text
 
 
 def _told(node: dict) -> str:
@@ -484,7 +480,8 @@ def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
     """(name, how many, a table) for facts that are lists."""
     files, unknown = facts["files"], facts["missing"].get("commands whose changes to files are not known")
     yield "Files changed", len(files), _table(("File", "Lines", "Calls"), [(
-        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else ""),
+        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
+        + "".join(f'<br><small>in a worktree: <code>{_text(place)}</code></small>' for place in one["copies"]),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
         _links(one["calls"])) for one in files]) + (
             _quiet(f"Files may be missing here: Claude Code could not tell what {_many(unknown, 'command')} changed.")

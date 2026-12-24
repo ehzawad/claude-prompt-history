@@ -155,20 +155,20 @@ def test_days_and_hours_are_those_of_the_reader(garden, monkeypatch):
     assert {"Sunday, 2 March 2031: 1 prompt", "Sunday, 00:00 to 01:00: 1 prompt"} <= set(page().tips())
 
 
-def test_a_worktree_counts_as_the_project_and_a_server_as_one_tool(garden, tmp_path):
+def test_files_are_named_from_the_project_and_a_server_counts_as_one_tool(garden, tmp_path):
     def file(path):
-        return {"path": path, "state": "changed", "added": 1, "removed": 0, "exact": True, "calls": ["c-1"]}
-    garden.add(0, calls=5, failed=0, directories=["/home/kim/garden/lower", "/home/kim/garden"], commits=[], tools=[
+        return {"path": path, "state": "changed", "added": 1, "removed": 0, "exact": True, "calls": ["c-1"], "copies": []}
+    garden.add(0, calls=5, failed=0, commits=[], directories=[
+        "/home/kim/garden/.claude/worktrees/w1/lower", "/home/kim/garden/.claude/worktrees/w1"], tools=[
         {"tool": "mcp__plugin_weather__rain", "calls": 2, "failed": 0}, {"tool": "mcp__plugin_weather__wind", "calls": 3, "failed": 0}],
         pushes=[], missing={}, **{"files": 0})
     with db.connect() as conn:
         facts = json.loads(conn.execute("SELECT facts FROM sessions").fetchone()[0])
-        facts["files"] = [file("/home/kim/garden/lower/a.py"), file("/home/kim/garden/.claude/worktrees/w1/lower/a.py"),
-                          file(f"{tmp_path}/home/notes.md"), file("/etc/hosts")]
+        facts["files"] = [file("/home/kim/garden/lower/a.py"), file(f"{tmp_path}/home/notes.md"), file("/etc/hosts")]
         conn.execute("UPDATE sessions SET facts = ?", (json.dumps(facts),))
     shown = page()
     assert re.search(r"weather \(MCP\) 5 ", shown.text)
-    assert re.search(r"lower/ a.py 2 changes .* / etc/ hosts 1 change .* ~/ notes.md 1 change ", shown.text)
+    assert re.search(r"/ etc/ hosts 1 change .* lower/ a.py 1 change .* ~/ notes.md 1 change ", shown.text)
 
 
 def test_what_0_12_kept_is_only_mentioned(garden):

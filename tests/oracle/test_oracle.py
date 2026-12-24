@@ -1017,13 +1017,8 @@ def commit_not_listed(nodes, out):
 
 
 @fault("table-row-missing")
-def quiet_commit_not_listed(nodes, out):
-    drop_row(out, "Commits", "not printed</td><td>Count in fours for \\$5")
-
-
-@fault("table-row-missing")
-def one_of_two_commits_of_a_call_not_listed(nodes, out):
-    drop_row(out, "Commits", "not printed</td><td>")
+def commit_that_only_claude_code_noted_not_listed(nodes, out):
+    drop_row(out, "Commits", "0f1e2d")
 
 
 @fault("table-row-missing")
@@ -1032,137 +1027,93 @@ def push_not_listed(nodes, out):
 
 
 @fault("table-row-missing")
-def quiet_push_not_listed(nodes, out):
-    drop_row(out, "Pushes", "branch not printed")
+def forced_push_not_listed(nodes, out):
+    drop_row(out, "Pushes", f"topic</td><td>{call(nodes, '--force')['id']}")
 
 
 @fault("table-row-missing")
-def run_of_tests_not_listed(nodes, out):
-    drop_row(out, "Test runs", "passed")
+def push_that_only_claude_code_noted_not_listed(nodes, out):
+    drop_row(out, "Pushes", "release")
 
 
-@fault("table-row-missing")
-def table_of_test_runs_left_out(nodes, out):
+def add_row(out: Path, table: str, *cells: str) -> None:
+    """Put a row in front of the others of a table and count it in its figure, so that nothing but the row is wrong."""
     page = out / "detail.html"
-    content = re.sub(r"<table><tr><td>Result</td>.*?</table>", "", page.read_text())
-    page.write_text(re.sub("<div><dt>Test runs</dt>.*?</div>", "", content))
-
-
-def relabel(out: Path, call_id: str, **cells: str) -> None:
-    page = out / "detail.html"
-    content = page.read_text()
-    for table, words in cells.items():
-        content, rows = re.subn(rf"<tr><td>{words.partition('=')[0]}(</td>(?:<td>[^<]*</td>)*<td>){call_id}(?=</td>)",
-                                lambda found: f"<tr><td>{words.partition('=')[2]}{found[1]}{call_id}", content)
-        assert rows, table
+    row = f"<tr>{''.join(f'<td>{cell}</td>' for cell in cells)}</tr>"
+    content, tables = re.subn(rf"(<table><tr><td>{ {'Commits': 'Commit', 'Pushes': 'To'}[table]}</td>.*?</tr>)",
+                              lambda found: found[1] + row, page.read_text())
+    content, figures = re.subn(rf"(?<=<dt>{table}</dt><dd>)\d+", lambda found: str(int(found[0]) + 1), content)
+    assert (tables, figures) == (1, 1)
     page.write_text(content)
 
 
 @fault("wrong-table")
-def failed_tests_shown_as_passed(nodes, out):
-    relabel(out, call(nodes, "$PY")["id"], tests="failed=passed")
+def quiet_commit_listed(nodes, out):
+    add_row(out, "Commits", "", "Count in twos", call(nodes, "git commit -q")["id"])
 
 
 @fault("wrong-table")
-def outcome_that_pytest_printed_shown_as_unknown(nodes, out):
-    relabel(out, call(nodes, "$PY")["id"], tests="failed=result not known")
+def quiet_push_listed(nodes, out):
+    add_row(out, "Pushes", "main", call(nodes, "git commit -q")["id"])
 
 
 @fault("wrong-table")
-def variable_shown_as_the_subject(nodes, out):
-    name = call(nodes, "commit()")["id"]
-    static(out, f"<td>not printed</td><td></td><td>{name}</td>", f"<td>not printed</td><td>$1</td><td>{name}</td>")
+def commit_that_a_note_tells_of_listed(nodes, out):
+    add_row(out, "Commits", "fedcba9", "What the notes say about git", call(nodes, "cat notes")["id"])
 
 
 @fault("wrong-table")
-def known_subject_not_shown(nodes, out):
-    static(out, "<td>Count in fours for $5</td>", "<td></td>")
+def fetch_listed_as_a_push(nodes, out):
+    add_row(out, "Pushes", "origin/main", call(nodes, "git pull")["id"])
 
 
 @fault("wrong-table")
-def search_for_the_word_pytest_listed_as_a_test_run(nodes, out):
-    row = f"<tr><td>passed</td><td>9 passed</td><td>{call(nodes, 'grep -rn')['id']}</td></tr>"
-    static(out, "<tr><td>passed</td><td>4 passed", row + "<tr><td>passed</td><td>4 passed")
-    static(out, "<dt>Test runs</dt><dd>6", "<dt>Test runs</dt><dd>7")
-
-
-COUNTS = ["5 passed in 0.3s", "1 failed, 4 passed in 0.4s", "5 passed in 0.50s"]
-
-
-def recount(out: Path, *counts: str) -> None:
-    static(out, "<td>" + " \u00b7 ".join(COUNTS) + "</td>", "<td>" + " \u00b7 ".join(counts) + "</td>")
+def fetch_that_was_cut_listed_as_a_push(nodes, out):
+    add_row(out, "Pushes", "origin/main", call(nodes, "git fetch")["id"])
 
 
 @fault("wrong-table")
-def one_of_several_counts_changed(nodes, out):
-    recount(out, COUNTS[0], "1 failed, 5 passed in 0.4s", COUNTS[2])
+def refused_push_listed(nodes, out):
+    refused = [block for node in nodes for block in node.get("blocks", ()) if block["t"] == "call"
+               and "rejected" in json.dumps(block["result"])]
+    add_row(out, "Pushes", "main", refused[0]["id"])
 
 
 @fault("wrong-table")
-def count_between_others_left_out(nodes, out):
-    recount(out, COUNTS[0], COUNTS[2])
+def commit_listed_once_more_with_fewer_digits(nodes, out):
+    add_row(out, "Commits", "abc123", "Say two as a number", call(nodes, "git add")["id"])
 
 
 @fault("wrong-table")
-def last_count_left_out(nodes, out):
-    recount(out, COUNTS[0], COUNTS[1])
+def commit_under_another_call(nodes, out):
+    static(out, f"<td>Say two as a number</td><td>{call(nodes, 'git add')['id']}</td>",
+           f"<td>Say two as a number</td><td>{call(nodes, '--amend')['id']}</td>")
 
 
 @fault("wrong-table")
-def counts_in_another_order(nodes, out):
-    recount(out, COUNTS[1], COUNTS[0], COUNTS[2])
+def push_under_another_call(nodes, out):
+    static(out, f"<td>release</td><td>{call(nodes, './release')['id']}</td>",
+           f"<td>release</td><td>{call(nodes, '--amend')['id']}</td>")
 
 
 @fault("wrong-table")
-def last_count_cut_inside_a_number(nodes, out):
-    recount(out, *COUNTS[:2], "5 passed in 0.5")
+def digit_of_a_commit_changed(nodes, out):
+    static(out, "<td>abc1234</td>", "<td>abc1235</td>")
 
 
 @fault("wrong-table")
-def one_failed_run_of_several_shown_as_passed(nodes, out):
-    relabel(out, call(nodes, "for n in 1 2 3; do pytest")["id"], tests="failed=passed")
+def digit_of_a_commit_dropped(nodes, out):
+    static(out, "<td>def5678</td>", "<td>def567</td>")
 
 
 @fault("wrong-table")
-def run_of_a_script_that_printed_no_counts(nodes, out):
-    row = f"<tr><td>passed</td><td></td><td>{call(nodes, './convert --all')['id']}</td></tr>"
-    static(out, "<tr><td>passed</td><td>4 passed", row + "<tr><td>passed</td><td>4 passed")
-    static(out, "<dt>Test runs</dt><dd>6", "<dt>Test runs</dt><dd>7")
-
-
-@fault("wrong-table")
-def commit_of_a_script_that_no_log_shows(nodes, out):
-    static(out, "<td>a1b2c3d</td><td>Count in sevens, up to a hundred</td>", "<td>a1b2c3d</td><td>Count</td>")
-
-
-@fault("wrong-table")
-def last_line_that_was_printed_not_shown(nodes, out):
-    static(out, "<td>1 failed, 3 passed in 0.2s</td>", "<td></td>")
-
-
-@fault("table-row-missing")
-def run_behind_an_option_with_a_value_not_listed(nodes, out):
-    drop_row(out, "Test runs", "passed</td><td>Tests 12 passed \\(12\\)")
-
-
-@fault("wrong-table")
-def branch_that_the_command_names_shown_as_not_printed(nodes, out):
-    static(out, "<tr><td>main</td>", "<tr><td>branch not printed</td>")
-
-
-@fault("wrong-table")
-def branch_that_git_names_shown_as_not_printed(nodes, out):
-    static(out, "<tr><td>topic</td>", "<tr><td>branch not printed</td>")
+def subject_that_nobody_reported(nodes, out):
+    static(out, "<td>0f1e2d</td><td></td>", "<td>0f1e2d</td><td>Release it</td>")
 
 
 @fault("wrong-table")
 def branch_nobody_names(nodes, out):
-    static(out, "<tr><td>branch not printed</td>", "<tr><td>main</td>")
-
-
-@fault("wrong-table")
-def word_of_the_output_shown_as_the_branch(nodes, out):
-    static(out, "<tr><td>topic</td>", "<tr><td>branch</td>")
+    static(out, "<tr><td>trunk</td>", "<tr><td>main</td>")
 
 
 @fault("wrong-table")
@@ -1176,8 +1127,20 @@ def same_commit_twice(nodes, out):
 
 
 @fault("wrong-table")
-def hash_that_was_printed_not_shown(nodes, out):
-    static(out, "<td>9abcdef</td>", "<td>not printed</td>")
+def table_of_test_runs(nodes, out):
+    static(out, "<table><tr><td>Tool</td>", "<table><tr><td>Result</td><td>Last line</td><td>Call</td></tr><tr><td>passed</td>"
+           f"<td>4 passed in 0.1s</td><td>{call(nodes, 'pytest')['id']}</td></tr></table><table><tr><td>Tool</td>")
+
+
+@fault("fact-missing")
+def quiet_commits_and_pushes_not_mentioned(nodes, out):
+    static(out, "Quiet commits and pushes, which report nothing, are only in the calls.", "")
+
+
+@fault("wrong-table")
+def file_of_a_worktree_listed_apart(nodes, out):
+    row = f"<tr><td>/invented/.claude/worktrees/side/new</td><td>+1 \u22121</td><td>{call(nodes, 'worktrees')['id']}</td></tr>"
+    static(out, "<tr><td>/invented/other</td>", row + "<tr><td>/invented/other</td>")
 
 
 @fault("wrong-table")
@@ -1191,6 +1154,11 @@ def pull_request_that_only_a_result_names_not_listed(nodes, out):
 
 
 @fault("wrong-table")
+def pull_request_that_a_result_names_with_its_address_not_listed(nodes, out):
+    drop_row(out, "Pull requests", "https://example.invalid/pull/7 .commented.")
+
+
+@fault("wrong-table")
 def table_of_pull_requests_left_out(nodes, out):
     page = out / "detail.html"
     content = re.sub("<table><tr><td>Pull request</td>.*?</table>", "", page.read_text())
@@ -1199,7 +1167,7 @@ def table_of_pull_requests_left_out(nodes, out):
 
 @fault("wrong-table")
 def pull_request_invented(nodes, out):
-    static(out, "<td>#6 (created)</td>", "<td>#7 (created)</td>")
+    static(out, "<td>#6 (created)</td>", "<td>#8 (created)</td>")
 
 
 @fault("wrong-table")
@@ -1320,7 +1288,7 @@ def test_correct_page_is_accepted(correct):
         "origin:typed": 14, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
         "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 26, "turn:rewound": 1, "turn:inherited": 1,
         "turn:old": 2, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
-    assert (page["call"], page["result"], page["result:error"], page["image"]) == (45, 45, 2, 2)
+    assert (page["call"], page["result"], page["result:error"], page["image"]) == (46, 46, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
     assert report["usage"]["output_tokens"] == 30 * 31
     assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
