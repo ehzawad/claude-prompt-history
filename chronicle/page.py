@@ -407,7 +407,7 @@ def _told(node: dict) -> str:
     if node["origin"] == "compaction":
         return "Claude went on from a summary of everything before."
     text = "\n".join(string(part.get("text")) for part in node["body"])
-    summaries = _SUMMARY.findall(text) if node["origin"] == "notification" else []
+    summaries = map(html.unescape, _SUMMARY.findall(text)) if node["origin"] == "notification" else []
     return short(" · ".join(summaries) or text, 280) or _files_said(node)
 
 

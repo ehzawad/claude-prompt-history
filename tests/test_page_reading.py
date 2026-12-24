@@ -343,3 +343,25 @@ def test_a_link_that_works_ends_the_word_of_one_that_did_not(home, made):
     assert results[3] == "Nothing on this page has the id c-gone." and results[6] == ""
     assert results[9] == "2 results" and results[-1] == "Result 1 of 2"
     assert log == []
+
+
+def test_a_notification_reads_as_it_was_meant_and_is_found_so(home, made):
+    main = home.session().main
+    news = '<task-notification>\n<summary>Workflow "read plan -&gt; draft &amp; check {} &lt;= 5" completed</summary>\n</task-notification>'
+    main.prompt("Go")
+    main.queued(news.format("pots"))
+    main.queued("Write &gt; as &amp;gt;")
+    main.prompt(news.format("beds"), origin="task-notification", source="system")
+    main.reply("Done.")
+    session, address = made()
+    notes = [node["id"] for node in of(session, "notice") if "queue" in node["kind"]]
+    results, log = drive(
+        {"view": {"width": 1400}}, {"open": f"{address}#{notes[0]}"}, {"until": shown(notes[0])},
+        {"run": f"{json.dumps(notes)}.map(id => document.querySelector(`[data-id=\"${{id}}\"] .gist`).textContent)"},
+        {"run": "document.querySelector('.told').textContent"},
+        *search("read plan -> draft & check beds <= 5"), {"click": "#found a"}, marked("read plan -> draft & check beds <= 5"),
+        *search("draft & check pots <= 5"), {"click": "#found a"}, {"until": shown(notes[0])}, marked("draft & check pots <= 5"))
+    assert results[3] == ['Workflow "read plan -> draft & check pots <= 5" completed', "Write &gt; as &amp;gt;"]
+    assert results[4] == 'Workflow "read plan -> draft & check beds <= 5" completed'
+    assert results[7] == results[12] == "1 result"
+    assert log == []

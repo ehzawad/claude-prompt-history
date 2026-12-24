@@ -258,10 +258,14 @@ function turn(node, isNamed = true) {
 const time = (at, form = "short") => at ? h("time", {datetime: at, title: clock(at, "full")}, clock(at, form)) : null;
 const kindOf = node => String(node.kind).replaceAll("_", " ");
 
+// Claude Code escapes what it puts into a task notification.
+const isNews = text => text.startsWith("<task-notification>");
+const unescaped = text => text.replace(/&(lt|gt|amp);/g, (_, name) => ({lt: "<", gt: ">", amp: "&"})[name]);
+
 function notice(node) {
   const text = (node.body ?? []).map(part => part.text ?? "").join("\n");
-  const bad = node.kind === "API error", isCut = cutAt(node);
-  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " "), 200) || filesSaid(node.body)), isCut ? span("state warn", "not complete") : null, badge(node)],
+  const bad = node.kind === "API error", isCut = cutAt(node), said = text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " ");
+  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(isNews(text) ? unescaped(said) : said, 200) || filesSaid(node.body)), isCut ? span("state warn", "not complete") : null, badge(node)],
     () => [...contents(node), node.unsent ? fold("plain", ["The long form, which was not sent"], () => body(node.unsent)) : null, foot(node)]), node);
 }
 
@@ -849,10 +853,10 @@ const escaped = text => text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
 const packed = text => JSON.stringify(text).slice(1, -1);
 
 // `raw` finds at least all that `pattern` does, in packed text: there line breaks and quotes are escaped, names have "_"
-// for a space, and Markdown has marks between words and inside them.
+// for a space, Markdown has marks between words and inside them, and notifications have "&gt;" for ">".
 function patterns(query) {
-  const words = query.split(/[\s_*`~#>|[\]:\\-]+/).filter(Boolean);
-  const between = "(?:[\\s_*`~#>|[\\]:-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
+  const words = query.split(/[\s_*`~#<>&|[\]:\\-]+/).filter(Boolean);
+  const between = "(?:&(?:lt|gt|amp);|[\\s_*`~#<>&|[\\]:-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
   return {pattern: new RegExp(query.trim().split(/\s+/).map(escaped).join("\\s+"), "giu"),
     raw: new RegExp(words.map(word => [...word].map(letter => escaped(packed(letter))).join(within)).join(between), "iu")};
 }
@@ -868,7 +872,7 @@ function* leaves(value) {
 
 // Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened, call]. Replies and thinking are Markdown.
 function* spoken(node) {
-  const texts = parts => (parts ?? []).filter(part => isText(part.text)).map(part => part.text);
+  const texts = parts => (parts ?? []).filter(part => isText(part.text)).flatMap(({text}) => isNews(text) ? [text, unescaped(text)] : [text]);
   if (node.t === "turn") {
     yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
     // The words of the body are in there again.

@@ -49,10 +49,10 @@ def test_an_agent_in_the_background_reports_by_notification(home, out):
     made = launch(session)
     child = session.agent(made)
     child.reply("Counting.")
-    session.main.notification(child.agent_id, status="failed", result="No <pots> here", tool_use_id=made.id)
+    session.main.notification(child.agent_id, status="failed", result="No &lt;pots&gt; here &amp; there", tool_use_id=made.id)
     model = derive(home, out)
     run, = model.agents[0].runs
-    assert (run.outcome, said(run.report), run.reported) == ("failed", "No <pots> here", "notification")
+    assert (run.outcome, said(run.report), run.reported) == ("failed", "No <pots> here & there", "notification")
     assert named(model, run.notice)["origin"] == "notification"
 
 
