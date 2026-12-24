@@ -40,6 +40,45 @@ def test_a_request_lists_what_it_added_by_reference(home, out):
     assert [(one["request"]["removed"], one["request"]["reset"]) for one in (first, second)] == [(0, True), (0, False)]
 
 
+def test_each_copy_of_a_session_knows_what_its_requests_added(home, out):
+    """Another project may have a copy of the transcript in which every row has another place."""
+    made = home.session()
+    made.main.prompt("Never sent", sent=False)
+    made.main.prompt("Where are the beans?")
+    made.main.reply("Left.")
+    copy = home.projects / "-work-shed" / made.main.path.name
+    copy.parent.mkdir()
+    copy.write_bytes(made.main.path.read_bytes().split(b"\n", 1)[1])
+    orphan = made.main.path.with_name(f"{made.id}.orphaned-1")
+    orphan.write_bytes(b'{"type":"mode","mode":"default"}\n' * 3 + copy.read_bytes())
+    session = derive(home, out)
+    steps = of(session, "step")
+    assert len(steps) == 3 and session.proofs == {"verified": 1}  # it is one request, however many files have it
+    for step in steps:
+        sent, = added(session, step)
+        assert step["request"]["status"] == "verified" and said(named(session, sent)) == "Where are the beans?"
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_request_that_left_its_transcript_still_shows_what_it_added(home, out, again):
+    main = home.session().main
+    main.prompt("Where are the beans?")
+    main.context.append({"role": "system", "content": [text("Only the request says this")]})
+    main.reply("Left.")
+    derive(home, out)
+    main.path.write_bytes(b"")
+    main.prompt("New work")
+    session = derive(home, out)
+    if again:
+        main.session.write("tool-results/x.txt", "what is left")
+        main.path.unlink()
+        session = derive(home, out)
+    step, = of(session, "step")
+    question = of(session, "turn")[0]
+    assert (step["branch"], step["request"]["status"]) == ("old", "verified")
+    assert said(question) == "Where are the beans?" and added(session, step) == [question["id"], "Only the request says this"]
+
+
 def test_a_step_names_its_system_prompt_and_tools(home, out):
     sessions.small(home)
     session = derive(home, out)

@@ -499,6 +499,18 @@ def test_the_same_session_gives_the_same_digest(home, build):
     assert build().hash != first.hash
 
 
+def test_a_row_that_was_rewritten_later_is_told_as_it_is_now(home, build):
+    main = home.session().main
+    main.prompt("List flowers")
+    made, = main.reply(call("Bash", command="ls"))
+    main.result(made, "one old tulip")
+    main.reply("I counted one old rose.")
+    assert "one old tulip" in build().text
+    main.path.write_bytes(main.path.read_bytes().replace(b"one old", b"two new"))
+    told = build().text
+    assert "Bash: ls → two new tulip" in told and "| I counted two new rose." in told and "one old" not in told
+
+
 def test_every_call_of_the_main_thread_has_its_line(home, tmp_path):
     sessions.everything(home)
     session = derive(home, tmp_path / "out")

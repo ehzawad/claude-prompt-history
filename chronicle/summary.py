@@ -148,7 +148,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     def settle(outcome: Outcome) -> Outcome:
         return _settle(directory, outcome, facts, deleted)
 
-    sha256, effort = _record_sha256(directory), settings.load()["effort"]
+    sha256, effort = record.sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
     if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
@@ -186,7 +186,7 @@ def is_current(directory: Path) -> bool:
     """Whether there is a summary of the record as it is now."""
     data = read(directory)
     return data is not None and (directory / paths.SUMMARY_NAME).is_file() \
-        and data["record_sha256"] == _record_sha256(directory)
+        and data["record_sha256"] == record.sha256(directory)
 
 
 def refresh(directory: Path, facts: dict, why: str = "") -> None:
@@ -209,11 +209,6 @@ def _settle(directory: Path, outcome: Outcome, facts: dict, deleted: dict[str, s
             paths.write_atomic(directory / paths.SUMMARY_DATA_NAME, json.dumps(outcome.data, ensure_ascii=False, indent=1))
         refresh(directory, facts, outcome.message)
     return outcome
-
-
-def _record_sha256(directory: Path) -> str:
-    with open(directory / paths.RECORD_NAME, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 # --- Asking ---

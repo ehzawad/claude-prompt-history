@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import hashlib
 import json
 import math
 import re
@@ -26,7 +25,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, settings, sources, summary
+from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, redact, settings, sources, summary
 from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
@@ -86,23 +85,29 @@ def _on_index[Answer](work: Callable[..., Answer], *args, **options) -> Answer:
 
 def rebuild() -> None:
     """Fill a new database from the stored sessions, and set aside those that cannot be read."""
+    problems = {}
+
     def next_one(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
         if claude_cli.stopping():
             raise Stopped
-        return describe(directory)
+        row, told, entries = describe(directory)
+        if row.facts["unread"]:
+            problems[row.id] = "; ".join(row.facts["unread"])
+        return row, told, entries
 
     with _working(), db.connect() as conn:
         if db.needs_rebuild(conn):
-            for directory, error in db.rebuild(conn, next_one):
-                db.set_aside(conn, directory.name, db.Aside(said(error), tries=1, until=0))
+            problems |= {directory.name: said(error) for directory, error in db.rebuild(conn, next_one)}
+            for session_id, why in problems.items():
+                db.set_aside(conn, session_id, db.Aside(why, tries=1, until=0))
 
 
 def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     """What the index holds about a stored session, from its files alone."""
     stored = record.load(directory / paths.RECORD_NAME)
     session = model.derive(stored)
-    row, told, entries = _described(directory, session, counted.compute(session), _sha256(directory))
-    row.fingerprint = string(stored.header.get("fingerprint"))
+    row, told, entries = _described(directory, session, counted.compute(session), record.sha256(directory))
+    row.fingerprint = "" if session.unread else string(stored.header.get("fingerprint"))
     if page.shows_running(directory / paths.DETAIL_NAME):
         row.look_at = (seconds(session.captured_at) or 0) + IDLE_SECONDS
     return row, told, entries
@@ -190,11 +195,6 @@ def _text(parts: list[dict]) -> str:
 def _short(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= TITLE_LENGTH else line[:TITLE_LENGTH - 1] + "…"
-
-
-def _sha256(directory: Path) -> str:
-    with open(directory / paths.RECORD_NAME, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 # --- Scanning ---
@@ -345,7 +345,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
         if state is None or not waiting:
             return 0
         return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
-    if thorough and not page.is_current(paths.sessions_dir() / state.project / session.id / paths.DETAIL_NAME, state.record_sha256):
+    if thorough and not _is_finished(paths.sessions_dir() / state.project / session.id, state):
         return 0
     return state.look_at or math.inf
 
@@ -368,11 +368,23 @@ def _left_behind(found: set[str], known: dict[str, db.State], force: bool) -> li
         if directory.name in found or not paths.is_session_id(directory.name):
             continue
         session = sources.Session(directory.name, directory.parent.name, (), root, tasks)
-        state = known.get(session.id)
-        whole = state and page.is_current(directory / paths.DETAIL_NAME, state.record_sha256, every_byte=force)
-        if sources.with_stash(session, directory).files or not whole and (directory / paths.RECORD_NAME).exists():
+        if sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and not _is_finished(
+                directory, known.get(session.id), every_byte=force):
             left.append(session)
     return left
+
+
+def _is_finished(directory: Path, state: db.State | None, every_byte: bool = False) -> bool:
+    """Whether the page and the index know everything that the record holds.
+
+    Only a record that is younger than its page, as after a capture that was cut off, is read for this, or with
+    `every_byte` each one.
+    """
+    kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
+    if not state or not page.is_current(detail, state.record_sha256, every_byte):
+        return False
+    is_older = not kept.exists() or kept.stat().st_mtime_ns <= detail.stat().st_mtime_ns
+    return is_older and not every_byte or record.sha256(directory) == state.record_sha256
 
 
 def _save_output(session: sources.Session, config: dict) -> Result | None:
@@ -432,16 +444,20 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
-    A capture would only note that every source is gone. None when there is something to capture or to repair.
+    A capture would only note that every source is gone. None when there is something to capture, to repair or, by
+    the rules of a newer version, to mask.
     """
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
         return None
-    digest = _sha256(directory)
+    digest = record.sha256(directory)
     try:
-        derived = model.derive(record.load(directory / paths.RECORD_NAME))
+        stored = record.load(directory / paths.RECORD_NAME)
     except record.Damaged:
         return None
+    if stored.header["redaction"] != redact.VERSION:
+        return None
+    derived = model.derive(stored)
     facts = counted.compute(derived)
     page.write(derived, facts, digest, directory / paths.DETAIL_NAME)
     return pipeline.Captured("unchanged", directory, digest, None, derived, facts)
