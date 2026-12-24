@@ -156,6 +156,25 @@ def test_documented_messages(message, status, outcome):
     assert claude_cli.classify(events, 1, "", SCHEMA).outcome is outcome
 
 
+@pytest.mark.parametrize("startup, message, outcome", [
+    ("org_config_required_unavailable", "Claude Code couldn't reach Anthropic to load your organization's settings (could not connect). "
+                                        "Example Garden requires them before a session can start.", Outcome.TRANSIENT),
+    ("org_config_required_unavailable", "Claude Code couldn't load your organization's settings (Anthropic returned an error).", Outcome.TRANSIENT),
+    ("remote_settings_required_unavailable", "Your organization requires remote managed settings to load, but they could not be loaded",
+     Outcome.TRANSIENT),
+    ("org_verify_failed", "The organization of your sign-in could not be checked.", Outcome.TRANSIENT),
+    ("org_verify_failed", "OAuth token revoked", Outcome.AUTH),
+    ("org_config_refused", "Your Claude session has expired. Sign in again to continue (claude auth login).", Outcome.AUTH),
+    ("proxy_invalid", "HTTPS_PROXY is not a complete URL", Outcome.CONFIG),
+])
+def test_why_claude_code_did_not_start(startup, message, outcome):
+    events = claude_cli._Events(-1)
+    events.take(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [message],
+                            "startup_failure_reason": startup, "modelUsage": {}}).encode())
+    result = claude_cli.classify(events, 1, "", SCHEMA)
+    assert (result.outcome, result.spent, result.message) == (outcome, False, message)
+
+
 def test_model_usage_does_not_mean_too_long(fake):
     """`contextWindow` in the usage of a failed call once made every failure "too long"."""
     fake.plan("overloaded")

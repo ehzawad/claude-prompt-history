@@ -365,6 +365,8 @@ _BY_CATEGORY = {
     "billing_error": Outcome.CONFIG, "model_not_found": Outcome.CONFIG, "cloud_credential_error": Outcome.CONFIG,
     "max_output_tokens": Outcome.TOO_LONG, "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
 }
+# Of the reasons that Claude Code names when it does not start, those that a lost network or a trouble of the server can have.
+_STARTS_LATER = {"org_config_required_unavailable", "remote_settings_required_unavailable", "org_verify_failed"}
 _BY_STATUS = {401: Outcome.AUTH, 402: Outcome.CONFIG, 404: Outcome.CONFIG, 413: Outcome.TOO_LONG}
 
 SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
@@ -440,7 +442,9 @@ def _why(events: _Events, reason: str) -> Outcome | None:
         return Outcome.CONFIG if _CONFIG.search(reason) else Outcome.TRANSIENT
     if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
         return Outcome.TOO_LONG
-    if result.get("startup_failure_reason") or _CONFIG.search(reason):
+    if startup := result.get("startup_failure_reason"):
+        return Outcome.AUTH if _AUTH.search(reason) else Outcome.TRANSIENT if startup in _STARTS_LATER else Outcome.CONFIG
+    if _CONFIG.search(reason):
         return Outcome.CONFIG
     if known := _BY_CATEGORY.get(events.error):
         return known

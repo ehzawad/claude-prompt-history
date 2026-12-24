@@ -229,8 +229,9 @@ def test_a_failed_call_is_repeated_later_and_less_and_less(fake):
     assert not auto().called and ask().called
 
 
-def test_being_offline_never_gives_up(fake):
-    fake.plan("offline")
+@pytest.mark.parametrize("mode", ["offline", "organization_out_of_reach"])
+def test_being_offline_never_gives_up(fake, mode):
+    fake.plan(mode)
     for _ in range(8):
         assert auto().called
         assert "transient" in pauses()
