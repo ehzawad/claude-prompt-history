@@ -271,5 +271,6 @@ summary::-webkit-details-marker { display: none; }
   #tools, .side, .copy, .more, .opener::before { display: none !important; }
   .columns { display: block; padding: 0; }
   .tall { max-height: none; mask-image: none; }
+  [data-start]::after { content: attr(data-start); display: block; margin-top: .5rem; font: italic .8125rem var(--sans); }
   .said, .block, .code { border: 1px solid #ccc; }
 }

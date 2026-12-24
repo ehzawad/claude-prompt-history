@@ -502,8 +502,13 @@ function clipped(text, kind, which = "all") {
   const content = h("pre", {}, text.length > end * 1.2 ? text.slice(0, end) : text);
   const box = h("div", {class: kind}, content, copier("Copy", () => text));
   if (text.length > end * 1.2) {
-    const more = h("button", {type: "button", class: "more", onclick: () => { content.textContent = text; more.remove(); }},
-      `Show ${which} ${many(text.replace(/\n$/, "").split("\n").length, "line")}, ${size(bytesIn(text))}`);
+    const all = `${many(text.replace(/\n$/, "").split("\n").length, "line")}, ${size(bytesIn(text))}`;
+    const more = h("button", {type: "button", class: "more", onclick: () => {
+      content.textContent = text;
+      delete content.dataset.start;
+      more.remove();
+    }}, `Show ${which} ${all}`);
+    content.dataset.start = `This is only the start of ${all}.`;  // for paper, where no button helps
     box.append(more);
   }
   return box;

@@ -279,3 +279,17 @@ def test_a_long_text_says_how_many_lines_and_bytes_it_has(home, made):
     results, log = drive(*(step for one in calls(session) for step in more(one["id"])))
     assert results[2::3] == ["Show all 40 lines, 160 bytes", "Show all 9,000 lines, 36 kB", "Show all 60 lines, 3 kB"]
     assert log == []
+
+
+def test_print_says_where_a_text_goes_on(home, made):
+    main = home.session().main
+    main.prompt("Look")
+    main.result(*main.reply(call("Bash", command="cat log")), "".join(f"line {number}\n" for number in range(199)))
+    session, address = made()
+    looked, = calls(session)
+    ends = {"run": "[...document.querySelectorAll('.here .block pre')].map(one => getComputedStyle(one, '::after').content)"}
+    results, log = drive({"open": f"{address}#{looked['id']}"}, {"until": shown(looked["id"], "line 0")}, ends,
+                         {"view": {"print": True}}, ends, {"run": "document.querySelector('.here .more').click()"}, ends)
+    assert results[2] == results[6] == ["none", "none"]
+    assert results[4] == ["none", '"This is only the start of 199 lines, 2 kB."']
+    assert log == []
