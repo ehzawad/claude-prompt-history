@@ -829,7 +829,7 @@ def test_a_printed_command_works_with_a_space_in_the_path(account):
     person.release()
     ok(person.runs_installer(CHRONICLE_HOME=str(home)))
     refused = person("service", "on", env={"CHRONICLE_HOME": str(person.root / "second")})
-    printed = re.search(r"\((CHRONICLE_HOME=.+ chronicle service off)\)", refused.err)[1]
+    printed = re.search(r"`(CHRONICLE_HOME=.+ chronicle service off)`", refused.err)[1]
     done = person.computer.run("/bin/bash", "-c", printed)
     assert done.returncode == 0 and not person.computer.service_file().exists(), f"{printed}\n{done.stderr}"
 

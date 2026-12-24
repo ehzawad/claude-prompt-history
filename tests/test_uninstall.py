@@ -246,6 +246,30 @@ def test_an_interrupted_uninstall_changes_nothing(pc):
     assert everything(pc) == before and pc.service_pid() == pc.holder() is not None
 
 
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGHUP], ids=["Ctrl-C", "the window is closed"])
+def test_the_same_command_finishes_a_purge_that_was_cut_short(pc, number):
+    install(pc)
+    for session in range(4000):
+        folder = pc.chronicle / f"sessions/-work-demo/22222222-2222-4222-8222-{session:012}"
+        folder.mkdir()
+        (folder / "record.jsonl.gz").touch()
+    before = len(list(pc.chronicle.glob("sessions/*/*")))
+    going = subprocess.Popen([pc.command, "uninstall", "--purge"], env=pc.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+    going.stdin.write("yes\nyes\n")
+    going.stdin.flush()
+    wait_for(lambda: len(list(pc.chronicle.glob("sessions/*/*"))) < before)
+    os.killpg(going.pid, number)
+    out, err = going.communicate(timeout=30)
+    left = len(list(pc.chronicle.glob("sessions/*/*")))
+    assert 0 < left < before and pc.service_pid() is None
+    if number == signal.SIGINT:
+        assert going.returncode == 130 and err == "Interrupted. The same command deletes the rest.\n", err
+        assert f"{pc.chronicle}/chronicle.db\n" in out.split("Deleted:")[1] and out.endswith("\n  runtime\n  sessions\n  stories\n"), out
+    result = uninstall(pc, "--purge", answers="yes\nyes\n")
+    assert result.returncode == 0 and program_is_gone(pc) and not pc.chronicle.exists(), result
+
+
 def test_twice(pc):
     install(pc, old=False)
     program = (pc.chronicle / "runtime/current/chronicle").resolve()
@@ -273,6 +297,7 @@ def test_what_nobody_could_foresee_is_reported(tmp_path, monkeypatch, capsys):
     marker.parent.mkdir(parents=True)
     marker.touch()
     monkeypatch.setattr(belongings, "delete", lambda *_: [f"cannot remove file {number}" for number in range(8)])
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
     assert uninstalling.uninstall(purge=True, ask=lambda _: True) == 1 and marker.exists()
     said = capsys.readouterr()
     assert "ERROR: cannot remove file 0\n" in said.err and "\nand 6 more" in said.err and "Deleted:" not in said.out

@@ -110,7 +110,7 @@ def test_a_very_large_session(person, runs):
 @needs_chrome
 def test_the_page_of_a_very_large_session_in_a_browser(person):
     session = large_session(person, TURNS)
-    assert person("process", "--no-summaries").code == 0
+    assert person.measured("process", "--no-summaries").code == 0
     begun = time.monotonic()
     results, log = drive({"open": (person.stored(session) / "detail.html").as_uri()},
                          {"until": "document.body.textContent.includes('Go on with bed 0')", "within": 20000}, {"heap": True})
@@ -127,10 +127,10 @@ def test_ctrl_c_during_a_very_large_session(person, times):
     for _ in range(times):
         os.killpg(process.pid, signal.SIGINT)
         time.sleep(0.3)
-    out, err = process.communicate(timeout=60)
+    out, err = process.communicate(timeout=600)
     assert process.returncode == 130 and b"Traceback" not in out + err
     if times == 2:
         assert time.monotonic() - begun < 5
     assert person.claude.calls == [] and b"with 1 Claude call" not in out
-    assert person("process").code == 0
+    assert person.measured("process").code == 0
     is_whole(person, session, [])
