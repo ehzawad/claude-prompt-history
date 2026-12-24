@@ -465,7 +465,7 @@ def test_a_file_that_was_too_long_says_there_that_only_its_start_was_kept(home, 
             one.querySelector('.state')?.textContent, one.querySelector('.more').textContent])"""},
         {"run": f"document.querySelector('#more').textContent.split({json.dumps(said)}).length - 1"})
     assert "The start of the output, which had 45 kB" in results[4] and said in results[4]
-    assert results[9:] == [[["bed ", None, "Show all 91 lines, 360 bytes"], ["seed", "not complete", "Show the first 8,001 lines, 40 kB"]], 1]
+    assert results[9:] == [[["bed ", None, "Show all 90 lines, 360 bytes"], ["seed", "not complete", "Show the first 8,000 lines, 40 kB"]], 1]
     assert log == []
 
 

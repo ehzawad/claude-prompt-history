@@ -263,3 +263,19 @@ def test_what_is_closed_from_below_stays_in_sight(home, made):
                          {"run": f"(() => {{ const box = {opener}.getBoundingClientRect(); return {opener}.contains(document.elementFromPoint(box.left + 5, box.top + 5)); }})()"})
     assert results[-1] is True
     assert log == []
+
+
+def test_a_long_text_says_how_many_lines_and_bytes_it_has(home, made):
+    main = home.session().main
+    main.prompt("Look")
+    wrote, cat, said = main.reply(call("Write", file_path="/work/garden/beds.txt", content="bed\n" * 40),
+                                  call("Bash", command="cat log"), call("Bash", command="cat שיר"))
+    main.result(wrote, "File created")
+    main.result(cat, "dry\n" * 8999 + "wet\n")
+    main.result(said, "\n".join(["שורה של שיר על הגינה הירוקה"] * 60))
+    main.reply("Done.")
+    session, address = made()
+    more = lambda name: [{"open": f"{address}#{name}"}, {"until": shown(name)}, {"run": "document.querySelector('.here .more').textContent"}]
+    results, log = drive(*(step for one in calls(session) for step in more(one["id"])))
+    assert results[2::3] == ["Show all 40 lines, 160 bytes", "Show all 9,000 lines, 36 kB", "Show all 60 lines, 3 kB"]
+    assert log == []

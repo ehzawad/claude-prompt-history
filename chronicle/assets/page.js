@@ -36,6 +36,7 @@ function h(tag, attributes, ...children) {
 const span = (kind, ...children) => h("span", {class: kind}, ...children);
 const many = (count, what) => `${count.toLocaleString("en")} ${what}${count === 1 ? "" : "s"}`;
 const isText = value => typeof value === "string";
+const bytesIn = text => new TextEncoder().encode(text).length;
 const fileName = name => isText(name) && /^files\/[0-9a-f]{64}\.\w{1,8}$/.test(name) ? name : null;
 
 function short(text, limit) {
@@ -502,7 +503,7 @@ function clipped(text, kind, which = "all") {
   const box = h("div", {class: kind}, content, copier("Copy", () => text));
   if (text.length > end * 1.2) {
     const more = h("button", {type: "button", class: "more", onclick: () => { content.textContent = text; more.remove(); }},
-      `Show ${which} ${many(text.split("\n").length, "line")}, ${size(text.length)}`);
+      `Show ${which} ${many(text.replace(/\n$/, "").split("\n").length, "line")}, ${size(bytesIn(text))}`);
     box.append(more);
   }
   return box;
@@ -573,7 +574,7 @@ function ranWith({summary, error, phases, arguments: given, logs, tokens, tool_c
 function shape(node) {
   const system = (Array.isArray(node.system) ? node.system : [node.system]).map(part => isText(part) ? part : part?.text ?? JSON.stringify(part));
   const tools = Array.isArray(node.tools) ? node.tools : [];
-  const words = system.reduce((sum, text) => sum + (text?.length ?? 0), 0);
+  const words = system.reduce((sum, text) => sum + bytesIn(text), 0);
   return named(fold("note", [span("tool", `System prompt, ${size(words)}`), span("gist", `${many(tools.length, "tool")}: ${tools.map(tool => tool?.name).join(", ")}`)], () => [
     ...system.filter(Boolean).map(plainText),
     h("p", {class: "label"}, many(tools.length, "tool")),
