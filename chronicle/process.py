@@ -61,9 +61,9 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
         project, wanted = session.project, replace(wanted, project=None, session=session.id)
     for_claude = with_named(project, config) if wanted.limit != 0 else config
     due, left_out = look(found, config, wanted.force)
-    most, choice = _foreseen(due, wanted, for_claude)
+    most, choice = _foreseen(found, due, wanted, for_claude)
     if dry_run:
-        _preview(found, due, most, config)
+        _preview(found, due, most, config, wanted.force)
         _say_not_recorded(left_out)
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         return OK
@@ -373,19 +373,26 @@ def why_none(session: db.Stored) -> str:
 
 # --- Before it begins ---
 
-def _foreseen(due: list[sources.Session], wanted: Wanted, config: dict) -> tuple[int, Choice]:
+def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: Wanted, config: dict) -> tuple[int, Choice]:
     """How many summaries there can be at most, as what is recorded only now may turn out to be empty, and which."""
     if wanted.limit == 0:
         return 0, Choice([])
-    changed = {session.id for session in due if wanted.project in (None, session.project) and wanted.session in (None, session.id)}
-    choice = _choose(replace(wanted, limit=None), config, changed=changed)
-    return min((0 if wanted.failed else len(changed)) + len(choice.now), wanted.limit or math.inf), choice
+    known, busy = library.index(db.states), {session.id for session in found if library.is_busy(session)}
+    changed = {session.id for session in due if library.is_changed(session, known.get(session.id))
+               and wanted.project in (None, session.project) and wanted.session in (None, session.id)}
+    choice = _choose(replace(wanted, limit=None), config, busy, changed)
+    if wanted.failed:
+        changed = set()  # what failed before says nothing of a session that went on
+    elif not (wanted.force or wanted.session):
+        choice.busy += changed & busy
+        changed -= busy
+    return min(len(changed) + len(choice.now), wanted.limit or math.inf), choice
 
 
-def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict) -> None:
+def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict, force: bool) -> None:
     known = {session.id: session for session in library.index(db.list_sessions)}
-    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be recorded"
-             + (":" if due else ".")))
+    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be "
+             + ("looked into, changed or not" if force else "recorded") + (":" if due else ".")))
     for session in due:
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "

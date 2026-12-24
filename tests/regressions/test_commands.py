@@ -283,3 +283,29 @@ def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
         path.write_bytes(broken.main.path.read_bytes())
     several = shell("process", "--session", "cafe")
     assert several.code == 2 and f"'cafe' fits 2 sessions that are not recorded yet. Give more of the id of one: {alike[0].stem}, {alike[1].stem}" in said(several)
+
+
+def test_a_dry_run_foresees_what_force_does(shell):
+    three(shell)
+    shell("process", "--no-summaries")
+    foreseen = said(shell("process", "--force", "--dry-run", "--no-summaries"))
+    assert "3 sessions would be looked into, changed or not: " in foreseen and "would be recorded" not in foreseen
+    assert "Looking into 3 sessions, changed or not." in said(shell("process", "--force", "--no-summaries"))
+    shell.claude.plan("refusal", "ok")
+    shell("process", "--limit", 1)
+    assert "Then up to 1 summary would be written" in said(shell("process", "--failed", "--force", "--dry-run"))
+    assert "Wrote 1 summary" in shell("process", "--failed", "--force").out
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_dry_run_foresees_that_a_session_which_may_go_on_is_skipped(shell, recorded):
+    session = shell.session("/work/shed", "Work on the shed", hours=0)
+    if recorded:
+        shell("process", "--no-summaries")
+    foreseen, done = shell("process", "--dry-run"), shell("process")
+    assert "No summary would be written." in foreseen.out and "No summary to write." in done.out
+    skipped = f"Skipped 1 session written to in the last 5 minutes, because it may still go on. `chronicle process --session {session.id[:8]}` does not wait."
+    assert skipped in said(foreseen) and skipped in said(done)
+    for words in (["--session", session.id], ["--force"]):
+        assert "Then up to 1 summary would be written" in said(shell("process", "--dry-run", *words)), words
+    assert not shell.claude.calls

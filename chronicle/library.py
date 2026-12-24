@@ -356,6 +356,12 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
     return state.look_at or math.inf
 
 
+def is_busy(session: sources.Session) -> bool:
+    """Whether the session is or was just being written to, so that a summary of it can wait."""
+    now = time.time()
+    return _written_at(session, now) + QUIET_SECONDS > now
+
+
 def _written_at(session: sources.Session, now: float) -> float:
     """When the session was last written to, as far as that can be known."""
     return max((_believed(file.mtime_ns / 1e9, now) for file in session.files), default=0)
