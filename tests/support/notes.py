@@ -54,7 +54,7 @@ class Project:
         steps = sum(one["steps"] for one in used)
         facts = {
             "session": session, "project": self.name, "title": title, "started": started, "ended": ended,
-            "worked_ms": int(hours * 1_800_000), "directories": [self.directory], "prompts": prompts,
+            "worked_ms": int(hours * 1_800_000), "directories": [self.directory], "been_in": [self.directory], "prompts": prompts,
             "turns": {"typed": prompts} if prompts else {}, "steps": steps, "unanswered": 0,
             "compactions": 0, "api_errors": 0, "usage": tokens(steps), "models": used, "recorded_cost_usd": None,
             "calls": calls, "failed_calls": failed, "denied_calls": 0,

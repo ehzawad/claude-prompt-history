@@ -17,7 +17,7 @@ from tests.scenarios.checks import unpacked
 from tests.support import sessions
 from tests.support.library import home, rows, stored  # noqa: F401
 from tests.support.models import calls, derive, of, said
-from tests.support.sessions import MODEL, call, image, text
+from tests.support.sessions import MODEL, branched, call, image, text
 from tests.support.shell import Shell
 
 SECRET = "q8Zt4Lw9Xv2K"
@@ -612,16 +612,6 @@ def test_every_git_branch_of_the_work_is_named(main, tell):
     told = tell()
     assert told.facts["git_branches"] == ["main", "feature/ledger"] and "Git branches: main, feature/ledger" in told.digest
     assert "feature/ledger" in told.page.partition("application/x-chronicle")[0]
-
-
-def branched(parent):
-    """What /branch makes of a session: another one that begins with a copy of its rows."""
-    branch = parent.home.session(requests=False)
-    for row in parent.main.rows:
-        copied = {"forkedFrom": {"sessionId": parent.id, "messageUuid": row["uuid"]}} if "uuid" in row else {}
-        branch.main.row({**row, "sessionId": branch.id, **copied})
-    branch.main.parent = parent.main.parent
-    return branch
 
 
 def recorded(session):

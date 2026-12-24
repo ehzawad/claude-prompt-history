@@ -303,8 +303,8 @@ def _left_out(config: dict) -> str:
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
     """Whether the setting skip_projects keeps a stored session from Claude."""
-    names = session.project, session.facts["project"]  # it stays where it was first stored, also when Claude Code moves it
-    return projects.leaves_out(config["skip_projects"], projects.places(names, session.facts["directories"]))
+    # It stays where it was first stored, also when Claude Code moves it.
+    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["been_in"]))
 
 
 def with_named(config: dict, project: str | None) -> dict:

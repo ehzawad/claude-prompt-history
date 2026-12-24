@@ -15,7 +15,7 @@ import pytest
 
 from chronicle import hook, legacy
 from tests.support import notes
-from tests.support.sessions import Home, call
+from tests.support.sessions import Home, branched, call
 from tests.support.shell import PROGRAM, REPO, Shell, from_source
 
 WRITTEN = {"title": "Rotate the keys", "outcome": "The keys were rotated.\n\nThe migration was rolled back.",
@@ -636,6 +636,33 @@ def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_l
     assert "1 changed" in shell("process", "--no-summaries").out
     shell("config", "skip_projects", "/work/shop/diary")
     assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
+
+
+@pytest.mark.parametrize("entry", ["/work/diary", "diary"])
+@pytest.mark.parametrize("how", ["branched", "set aside", "left a file"])
+def test_nobody_gets_what_came_from_a_folder_that_is_left_out_later(shell, monkeypatch, how, entry):
+    diary = shell.session("/work/diary", "Dear diary", "Rain again.")
+    session = branched(diary, "-work-shop") if how == "branched" else shell.home.session(project="-work-shop", requests=False)
+    if how == "set aside":  # as when /cd finds a transcript of the same session in the folder
+        diary.main.path.rename(session.main.path.with_name(f"{session.id}.jsonl.superseded-1930000000000"))
+    elif how == "left a file":
+        (shell.home.root / "projects/-work-diary" / session.id).mkdir()
+        (shell.home.root / "projects/-work-diary" / session.id / "notes.txt").write_text("Dear diary")
+    session.main.prompt("Sweep the shop")
+    session.main.reply("Swept.")
+    shell.settle(session, "/work/shop")
+    if how != "set aside":
+        diary.main.path.unlink()
+    for before in (True, False):  # it was set, or the sessions were recorded
+        shell("config", "skip_projects", entry if before else "")
+        assert ("Not recorded: 1 session that" if before else "Recorded 1 session") in shell("process", "--no-summaries").out
+    shell("config", "skip_projects", entry)
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process"))
+    assert "Without 1 session that the setting skip_projects keeps from Claude." in said(shell("insight")) and not shell.claude.calls
+    shell("config", "session_titles", "on")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    assert not hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": "/work/shop",
+                             "transcript_path": str(shell.home.root / "projects/-work-shop/x.jsonl")})
 
 
 @pytest.mark.parametrize("entry", ["path", "word"])
