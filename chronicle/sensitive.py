@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from . import rows, sources
 from .fingerprints import Finder, prints_of
 from .judge import is_credential, is_secret_alone
-from .plain import places
 from .secretfile import MASK, is_sensitive_path
 from .shown import CODE_KEY, COMMAND_KEYS, LINES, PAIRS, TOLD, WHOLE, names_file, shows
 from .written import masked_code, masked_command
@@ -226,7 +225,7 @@ def _outputs(row: dict, outputs: list[sources.SourceFile], found: Sensitive) -> 
     removed: list[str] = []
     results = _blocks(row, "tool_result")
     for result in results:
-        if not (how := found.shown_by(result)):
+        if not outputs or not (how := found.shown_by(result)):
             continue
         said = json.dumps([result, row.get("toolUseResult") if len(results) == 1 else None])
         for output in [output for output in outputs if output.path.stem in said]:
@@ -240,8 +239,8 @@ def _outputs(row: dict, outputs: list[sources.SourceFile], found: Sensitive) -> 
 def _concerns(line: bytes, found: Sensitive) -> bool:
     if b'"tool_use"' in line or b'"attachment"' in line or b"<bash-" in line:
         return True
-    if any((path := _PATH_IN_JSON.match(line, at)) and is_sensitive_path(path[1].decode("utf-8", "replace"))
-           for at in places(line, b'ilePath"')):
+    if b'"toolUseResult"' in line and any(
+            is_sensitive_path(path.decode("utf-8", "replace")) for path in _PATH_IN_JSON.findall(line)):
         return True  # Claude Code tells what a command changed
     return bool(found.calls) and any(call in found.calls for call in _results_in(line))
 
