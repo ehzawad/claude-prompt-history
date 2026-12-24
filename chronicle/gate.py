@@ -65,6 +65,7 @@ class _Elsewhere:
 class Pause:
     kind: str
     until: float                     # for auth only the next look: it lasts until the user has signed in
+    guessed: bool                    # nobody knows when the limit ends, and `until` is only when automatic calls try again
     automatic_only: bool
     message: str
     hint: str
@@ -162,7 +163,7 @@ def status() -> Status:
     now = time.time()
     with db.connect() as conn:
         return Status(_automatic_today(conn), settings.load()["daily_cap"],
-                      [Pause(row["kind"], row["until"], bool(row["automatic_only"]), row["message"], row["hint"])
+                      [Pause(row["kind"], row["until"], bool(row["guessed"]), bool(row["automatic_only"]), row["message"], row["hint"])
                        for row in _pauses(conn, now, automatic=True)])
 
 
@@ -348,11 +349,11 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
             if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
                 # Claude answered, or named another time: what was known of the limit is out of date, and the login works.
                 conn.execute("DELETE FROM pauses WHERE kind = ?", (trial,))
-            conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND NOT {_BELIEVED}", (now,))
+            conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND (until <= ? OR NOT {_BELIEVED})", (now, now))
             for pause in _pauses_after(conn, result, depends_on, now):
-                conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
-                             "noted = excluded.noted, until = excluded.until, settings = excluded.settings, message = excluded.message, "
-                             "hint = excluded.hint WHERE kind = 'auth' OR excluded.until >= until", pause)
+                conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET noted = excluded.noted, "
+                             "until = excluded.until, guessed = excluded.guessed, settings = excluded.settings, message = excluded.message, "
+                             "hint = excluded.hint WHERE kind = 'auth' OR excluded.until >= until AND excluded.guessed <= guessed", pause)
     except (sqlite3.Error, OSError):  # the answer is worth more than its bookkeeping
         _unwritten[row["id"]] = (row, result, depends_on, gone, trial)
     else:
@@ -363,19 +364,19 @@ def _pauses_after(conn: sqlite3.Connection, result: Result, depends_on: str, now
     """As rows of the table."""
     if result.limit_reached:
         # A limit that is reached and yet ended long ago tells that the clock is ahead, and nothing else.
-        ends = result.resets_at if (result.resets_at or 0) > now - CLOCKS_DIFFER else now + DEFAULT_LIMIT_PAUSE
-        until = min(max(ends, now + 60), now + LONGEST_LIMIT_PAUSE)
+        guessed = (result.resets_at or 0) < now - CLOCKS_DIFFER
+        until = now + DEFAULT_LIMIT_PAUSE if guessed else min(max(result.resets_at, now + 60), now + LONGEST_LIMIT_PAUSE)
         if result.outcome is Outcome.LIMIT:
-            yield "limit", False, now, until, "", result.message, ""
+            yield "limit", False, now, until, guessed, "", result.message, ""
         else:
-            yield "extra", True, now, until, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
+            yield "extra", True, now, until, guessed, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
     if result.outcome in (Outcome.AUTH, Outcome.CONFIG):
         until = now + (LOGIN_LOOK if result.outcome is Outcome.AUTH else SETUP_PAUSE)
-        yield result.outcome, True, now, until, depends_on, result.message, result.hint
+        yield result.outcome, True, now, until, False, depends_on, result.message, result.hint
     elif result.outcome is Outcome.TRANSIENT and not result.spent:
-        yield "transient", True, now, now + _trouble_pause(conn), "", result.message, ""
+        yield "transient", True, now, now + _trouble_pause(conn), False, "", result.message, ""
     elif result.outcome is Outcome.TRANSIENT and _all_fail(conn):
-        yield ("transient", True, now, now + SETUP_PAUSE, "",
+        yield ("transient", True, now, now + SETUP_PAUSE, False, "",
                f"the last {GENERAL} questions to Claude failed, the latest with: {result.message}", CHANGE_SETUP)
 
 

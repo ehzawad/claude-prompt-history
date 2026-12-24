@@ -97,6 +97,7 @@ CREATE TABLE pauses (
   automatic_only INTEGER NOT NULL,
   noted REAL NOT NULL,            -- when, by a clock that may have been wrong
   until REAL NOT NULL,
+  guessed INTEGER NOT NULL,       -- nobody knows when the limit ends
   settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all; for auth the login that failed
   message TEXT NOT NULL,
   hint TEXT NOT NULL
@@ -336,7 +337,7 @@ def _create(replacing: int | None = None) -> None:
 
 def _expect_rebuild(conn: sqlite3.Connection) -> None:
     set_meta(conn, "rebuild", "1")
-    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, ?, '', ?, '')",
+    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, ?, 0, '', ?, '')",
                  (time.time(), tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
 
 

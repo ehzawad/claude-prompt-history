@@ -104,6 +104,15 @@ def test_one_call_is_tried_during_a_limit(shell):
     assert len(shell.claude.calls) == before + 1
 
 
+def test_a_limit_without_an_end_is_not_given_one(shell):
+    shell.claude.plan("limit_without_time")
+    first, second, insight = said(shell("process")), said(shell("process")), said(shell("insight"))
+    wait = r"It is not known when it ends\. Automatic calls wait until \w+ \d+ \d\d:\d\d, the next command tries at once\."
+    assert all(re.search(wait, one) and "Try again after" not in one for one in (first, second, insight))
+    assert "was reached before, and it is not known when it ends. One call is tried all the same" in second
+    assert re.search(r"calls to Claude wait until [^.]+ settings\. It is not known when it ends\.", said(shell("doctor")))
+
+
 def test_gives_up_after_a_few_failures_in_a_row(shell):
     for hour in range(8):
         shell.session("/work/many", hours=100 + hour)

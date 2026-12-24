@@ -388,7 +388,7 @@ def test_a_trial_that_ends_sooner_than_known_shortens_the_pause(fake, limited):
 def test_a_trial_that_says_nothing_new_leaves_the_pause(fake, limited, mode):
     fake.plan(mode)
     assert ask().called
-    assert pauses()["limit"].until == pytest.approx(limited, abs=30)
+    assert pauses()["limit"].until == pytest.approx(limited, abs=30) and not pauses()["limit"].guessed
     assert not ask("Another.").called
 
 
@@ -430,10 +430,13 @@ def test_a_batch_that_met_the_limit_itself_does_not_try_again(fake):
     assert not ask("Another.").called and len(fake.calls) == 1
 
 
-def test_a_limit_without_a_time_pauses_for_an_hour(fake):
-    fake.plan("limit_without_time")
-    ask()
-    assert abs(pauses()["limit"].until - time.time() - HOUR) < 30
+def test_a_limit_without_a_time_pauses_for_an_hour_and_is_marked_as_a_guess(fake):
+    fake.plan("limit_without_time", "limit", "limit_without_time")
+    auto()
+    assert abs(pauses()["limit"].until - time.time() - HOUR) < 30 and pauses()["limit"].guessed
+    for guessed in (False, True):
+        pass_time(HOUR + 60)
+        assert auto().called and pauses()["limit"].guessed == guessed
 
 
 def test_a_warning_does_not_pause(fake):

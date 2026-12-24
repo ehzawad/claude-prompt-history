@@ -27,6 +27,8 @@ _LONG = ", more only if a session is too long to be read at once"
 _EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
 _PERHAPS_EXTRA = "Note: at the last call the usage of your plan was used up. As long as it is, calls are billed as extra usage."
 
+NO_END = "It is not known when it ends."
+
 
 @dataclass(frozen=True)
 class Wanted:
@@ -243,8 +245,8 @@ class Calls:
                 self._extra = True
                 said.append(_PERHAPS_EXTRA)
             if "limit" in pauses:
-                said.append(f"The usage limit of your plan was reached before and ends {when(pauses['limit'].until).strip()}. One call "
-                            "is tried all the same, in case that has changed.")
+                ends = ", and it is not known when it ends" if pauses["limit"].guessed else f" and ends {when(pauses['limit'].until).strip()}"
+                said.append(f"The usage limit of your plan was reached before{ends}. One call is tried all the same, in case that has changed.")
             try:
                 self._progress.say("\n".join(map(wrap, said)))
             except BrokenPipeError:
@@ -324,8 +326,11 @@ def _why_stopped(outcome: summary.Outcome) -> str:
 
 
 def after_the_limit() -> str:
-    ends = [pause.until for pause in gate.status().pauses if pause.kind == "limit"]
-    return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
+    limit = next((pause for pause in gate.status().pauses if pause.kind == "limit"), None)
+    if limit is None:
+        return "Try again when it has ended."
+    then = when(limit.until).strip()
+    return f"{NO_END} Automatic calls wait until {then}, the next command tries at once." if limit.guessed else f"Try again after {then}."
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
