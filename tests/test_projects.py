@@ -102,6 +102,13 @@ def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():
         assert projects.leaves_out([entry], projects.places(["-work-my-api"], [])) == expected, entry
 
 
+@pytest.mark.parametrize("entry, name, expected", [
+    (LONG, NAME, True), (LONG, OLDER, True), (LONG, paths.project_of(f"{LONG}/deep"), True), (LONG, paths.project_of("/work/" + "b" * 220), False),
+    ("/w/" + "b" * 197, paths.project_of("/w/" + "b" * 198), False), ("/work/api", "-work-api-deep", False)])
+def test_the_name_of_a_project_with_a_long_folder_that_is_unknown_is_left_out_with_all_that_it_may_mean(entry, name, expected):
+    assert projects.leaves_out([entry], projects.places(["-work-garden", name], ["/work/garden"])) == expected
+
+
 def test_an_entry_that_looks_at_nothing_asks_for_no_place():
     def reading():
         raise AssertionError("read")

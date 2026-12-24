@@ -188,3 +188,20 @@ def test_a_folder_that_has_two_projects_is_not_taken_for_one_of_them(shell, deep
         row, = rows(shell("list", f"--project={name}"))
         assert title in row
     assert "Give the whole name of one:" in shell("list", "--project", "diary").err
+
+
+def test_a_file_of_a_long_folder_that_is_left_out_keeps_a_session_out_also_under_an_older_name(shell):
+    folder = "/" + "/".join(["long" * 30] * 2) + "/diary"
+    session, = three(shell, "garden")
+    file = shell.home.projects / f"{paths.project_of(folder)[:200]}-1x2y3z4a5b6c" / session.id / "tool-results/abc.txt"
+    file.parent.mkdir(parents=True)
+    file.write_text("Dear diary")
+    shell.settle(session, "/work/garden")
+    told = said(shell("config", "skip_projects", folder))
+    assert "sessions that were there for a time are left out" in told and "Nothing is left out" not in told
+    done = shell("process")
+    assert "Not recorded: 1 session that the setting skip_projects leaves out." in said(done) and not shell.claude.calls
+    shell("config", "skip_projects", "")
+    assert "1 new" in shell("process", "--no-summaries").out
+    shell("config", "skip_projects", folder)
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
