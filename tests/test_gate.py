@@ -29,6 +29,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_cli, "_stopping", False)
     monkeypatch.setattr(claude_cli, "STOP_GRACE", 0.3)
     monkeypatch.setattr(gate, "_tried", False)
+    monkeypatch.setattr(gate, "_unwritten", {})
     return fake
 
 
@@ -102,7 +103,7 @@ def full_disk(monkeypatch):
 
     class Full(db._Connection):
         def execute(self, sql, *given):
-            if state["full"] and "answer = ?" in sql:
+            if state["full"] and "INTO calls" in sql and "answer" in sql:
                 raise db.sqlite3.OperationalError("database or disk is full")
             return super().execute(sql, *given)
 
@@ -135,6 +136,30 @@ def test_the_answer_about_a_session_that_is_deleted_during_the_call_is_not_kept(
     paths.deleted_marker(SESSION).touch()
     ask("Another.", session_id=None)
     assert [row["answer"] is None for row in rows()] == [True, False]
+
+
+def test_an_answer_belongs_to_its_question_also_when_the_database_was_built_again_since(fake, monkeypatch):
+    """The first call of the new database would have the number of the first one of the old."""
+    begin, asked = gate.call_claude, []
+
+    def meanwhile(prompt, *given, **options):
+        asked.append(prompt)
+        if len(asked) == 1:
+            paths.database().unlink()
+            fake.answer = {"title": "Second"}
+            assert ask("Second.").answer == {"title": "Second"}
+            fake.answer = {"title": "First"}
+        return begin(prompt, *given, **options)
+
+    monkeypatch.setattr(gate, "call_claude", meanwhile)
+    ask("First.")
+    assert [json.loads(row["answer"])["title"] for row in rows()] == ["First", "Second"]
+    assert [ask(prompt).answer["title"] for prompt in ("First.", "Second.")] == ["First", "Second"] and len(asked) == 2
+
+
+def test_the_same_words_about_another_session_are_another_question(fake):
+    ask()
+    assert ask(session_id="22222222-2222-4222-8222-222222222222").called and not ask().called
 
 
 # --- failures and repeats ---
