@@ -106,7 +106,8 @@ class Transcript:
         self._repeats: dict[int, str] = {}  # position -> uuid written before
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
-        seen: set[tuple[str, bool]] = set()
+        self._results: set[str] = set()  # calls whose result is in the file as it is now
+        seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
         links, linked = [], []
         for position, event in enumerate(self._events):
             row = event.row
@@ -114,14 +115,16 @@ class Transcript:
             if not isinstance(row, dict):
                 continue
             uuid = string(row.get("uuid"))
+            if not event.old:
+                self._results.update(string(block.get("tool_use_id")) for block in _results(row))
             if uuid and not event.old:
                 parent = row.get("parentUuid") or row.get("logicalParentUuid")
                 links.append(Link(uuid, string(parent), self._starts_turn(row)))
                 linked.append(position)
-            if uuid and (uuid, event.old) in seen:
+            if uuid and _says(row) in seen[uuid, event.old]:
                 self._repeats[position] = uuid
                 continue
-            seen.add((uuid, event.old))
+            seen[uuid, event.old].append(_says(row))
             if _is_reply(row):
                 self._replies[row["message"]["id"], event.old].append(event)
             elif row.get("type") == "api-request":
@@ -450,8 +453,13 @@ class Transcript:
             self._show(event, node)
 
     def call_for(self, event: Event, block: dict) -> Call | None:
-        """The open call a result belongs to: named by its row first, then by its id alone."""
-        waiting = [call for call in self.calls.get(string(block.get("tool_use_id")), ()) if not call.answered]
+        """The open call a result belongs to: named by its row first, then by its id alone.
+
+        One that is no longer in the file does not stand in for the one that took its place.
+        """
+        name = string(block.get("tool_use_id"))
+        replaced = event.old and name in self._results
+        waiting = [call for call in self.calls.get(name, ()) if not call.answered and (call.old or not replaced)]
         maker = event.row.get("sourceToolAssistantUUID")
         return max(waiting, key=lambda call: (call.uuid == maker, call.old == event.old), default=None)
 
@@ -527,6 +535,11 @@ def copied_from(row: object, record: Record) -> str:
     """The other session from which /branch copied a row, or ""."""
     other = string(dig(row, "forkedFrom", "sessionId"))
     return other if other != record.header.get("session") else ""
+
+
+def _says(row: dict) -> tuple:
+    """What a row and a copy of it have in common. Another version of it, from before it was rewritten, differs."""
+    return dig(row, "message", "content"), row.get("attachment"), row.get("content"), row.get("toolUseResult")
 
 
 def _is_reply(row: object) -> bool:

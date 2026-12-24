@@ -529,6 +529,42 @@ def test_rows_that_left_the_transcript_are_old(home, out):
     assert planted["id"] == of(before, "step")[0]["id"]
 
 
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_result_that_was_rewritten_is_the_one_that_is_there_now(home, out, times):
+    main = home.session().main
+    main.prompt("List the beds")
+    made, = main.reply(call("Bash", command="ls"))
+    main.result(made, "tulip 0")
+    main.reply("Tulips.")
+    derive(home, out)
+    for time in range(times):
+        main.path.write_bytes(main.path.read_bytes().replace(b"tulip %d" % time, b"tulip %d" % (time + 1)))
+        session = derive(home, out)
+    shown, = calls(session)
+    assert said(shown) == f"tulip {times}"
+    earlier = of(session, "notice", kind="another result")
+    assert [(said(one), one["branch"]) for one in earlier] == [(f"tulip {time}", "old") for time in range(times)]
+
+
+def test_every_version_of_a_reply_that_was_rewritten_is_shown(home, out):
+    main = home.session().main
+    main.prompt("List the beds")
+    main.result(main.reply(text("version 0"), call("Bash", command="ls 0"))[0], "tulips")
+    derive(home, out)
+    for time in range(2):
+        written = main.path.read_bytes()
+        for word in (b"version %d", b"ls %d"):
+            written = written.replace(word % time, word % (time + 1))
+        main.path.write_bytes(written)
+        session = derive(home, out)
+    live, = of(session, "step", branch="live")
+    old, = of(session, "step", branch="old")
+    assert [block["text"] for block in live["blocks"] if block["t"] == "text"] == ["version 2"]
+    assert [block["text"] for block in old["blocks"] if block["t"] == "text"] == ["version 0", "version 1"]
+    assert [one["input"]["command"] for one in (*old["blocks"], *live["blocks"]) if one["t"] == "call"] == ["ls 0", "ls 1", "ls 2"]
+    assert said(next(block for block in live["blocks"] if block["t"] == "call")) == "tulips"
+
+
 def test_a_vanished_transcript_counts_as_it_did(home, out):
     """Claude Code deletes old files one by one."""
     session = home.session()
