@@ -65,16 +65,78 @@ def test_everything_is_told_in_order(home, tmp_path):
         "AGENT ENDED, completed: Count pots. It reported:\n| There are 12 pots.",
         "AGENT ENDED, completed: Weed beds. It reported:\n| Beds are weeded.", "CLAUDE:\n| The agents are done.",
         "| Path weeded.", "WORKFLOW ENDED, completed: harvest.\nAgents: 2 completed", 'Its result:\n| {"ok": true}',
-        "WORKFLOW ENDED, killed: prune. Error: Workflow stopped by the user", "WORKFLOW WAS STILL RUNNING: sow.",
+        "WORKFLOW ENDED, killed: prune. Error: Workflow stopped by the user",
         "(the user later went back to before this):\n| Paint the fence red", "| Paint the fence green",
         "RECAP that Claude wrote when the conversation was compacted", "| Moss green is best.", "CLAUDE:\n| Moss green it is.",
-        "API ERROR:\n| API Error: overloaded", "Check shed, completed: The shed is locked.", "THE RECORD ENDS HERE.")
+        "API ERROR:\n| API Error: overloaded", "WORKFLOW WAS STILL RUNNING: sow.", "Check shed, completed: The shed is locked.", "THE RECORD ENDS HERE.")
     assert len(told.parts) == 1
     known = {node["id"] for node in session.nodes} | {one["id"] for one in calls(session)} \
         | {one.id for one in (*session.agents, *session.workflows)}
     assert told.ids <= known
     # Each id in the text can be cited, and each citable id is in the text.
     assert {name[1:-1] for name in re.findall(r"^(?:- )?(\[[tscnaw]-[\w-]+\])", told.text, re.M)} == told.ids
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_work_in_the_background_ends_where_it_was_stopped(home, build, stopped):
+    """Neither was announced by a notification."""
+    session = home.session()
+    main = session.main
+    main.prompt("Bring in the harvest")
+    flow = session.workflow("harvest", ["pick", "carry"], status=None)
+    made, = main.reply(call("Agent", description="Count pots", prompt="Count the pots.", run_in_background=True))
+    counting = session.agent(made)
+    counting.reply("Seven so far.")
+    main.reply("Both run.")
+    main.prompt("How far is it?")
+    main.reply("Half is done.")
+    if stopped:
+        main.prompt("It costs too much, stop the harvest")
+        for task in (flow.task_id, counting.agent_id):
+            stop, = main.reply(call("TaskStop", task_id=task))
+            main.result(stop, f"Successfully stopped task: {task}")
+        main.reply("Stopped both.")
+    session.write(f"workflows/{flow.run_id}.json", {"runId": flow.run_id, "taskId": flow.task_id, "status": "killed", "workflowName": "harvest"})
+    told = build().text
+    ends = "WORKFLOW ENDED, killed: harvest.", "Count pots. It reported:\n| Seven so far."
+    order = ("Count pots. Its task:", "| Half is done.")
+    if stopped:
+        in_order(told, "WORKFLOW STARTED: harvest.", *order, f"TaskStop: {flow.task_id}", ends[0],
+                 f"TaskStop: {counting.agent_id}", ends[1], "| Stopped both.")
+    else:
+        in_order(told, "WORKFLOW STARTED: harvest.", *order, ends[1], ends[0], "THE RECORD ENDS HERE.")
+    assert all(told.count(end) == 1 for end in ends) and "AGENTS that other agents started" not in told
+
+
+def test_a_stop_that_failed_ends_nothing(home, build):
+    session = home.session()
+    session.main.prompt("Bring in the harvest")
+    flow = session.workflow("harvest", ["pick"], status=None)
+    stop, = session.main.reply(call("TaskStop", task_id=flow.task_id))
+    session.main.result(stop, "No task found", error=True)
+    session.main.reply("It goes on.")
+    session.main.notification(flow.task_id)
+    session.write(f"workflows/{flow.run_id}.json", {"runId": flow.run_id, "taskId": flow.task_id, "status": "completed", "workflowName": "harvest"})
+    in_order(build().text, "TaskStop", "| It goes on.", "WORKFLOW ENDED, completed: harvest.")
+
+
+def test_an_agent_that_goes_on_ends_each_time(home, build):
+    session = home.session()
+    main = session.main
+    main.prompt("Count the pots")
+    made, = main.reply(call("Agent", description="Count pots", prompt="Count the pots."))
+    child = session.agent(made, background=False)
+    child.reply("There are 12 pots.")
+    session.finish_agent(made, child, "There are 12 pots.")
+    again, = main.reply("Once more.", call("SendMessage", to=child.agent_id, message="Count again"))
+    main.result(again, "Resumed", structured={"success": True, "resumedAgentId": child.agent_id})
+    child.prompt("Count again", origin="coordinator", source="system")
+    child.reply("There are 13 pots.")
+    main.reply("I wait for it.")
+    main.prompt("And?")
+    main.reply("It counts.")
+    in_order(build().text, "AGENT ENDED, completed: Count pots. It reported:\n| There are 12 pots.", "SendMessage",
+             "| It counts.", "It reported:\n| There are 13 pots.")
 
 
 def test_nothing_is_told_twice_after_a_compaction_or_by_a_fork(home, build):

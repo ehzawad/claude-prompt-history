@@ -161,6 +161,7 @@ class _Told:
         self._commanded = False  # whether Claude has done nothing yet since the user ran a command
         self._calls: list[tuple[str, dict]] = []  # the calls of a run that is not told yet, with their steps
         self._done: set[str] = set()  # agents and workflows whose end is told
+        self._open: dict[str, Run] = {}  # by agent, what goes on in the background and ends without a notification
         self._reports: list[str] = []  # long ones that are told already, as `_words`: a message may bring the same
         self._messages: list[str] = []  # of agents, which are told already, in the same form
         self._agents = {agent.id: agent for agent in session.agents}
@@ -274,6 +275,7 @@ class _Told:
 
     def _call(self, step: str, call: dict) -> None:
         tool = call["tool"]
+        self._agent_stopped(call["agent"])  # before it is woken again
         if call["workflow"] in self._flows and tool == "Workflow":
             self._workflow_started(self._flows[call["workflow"]])
         elif call["agent"] in self._agents and tool in ("Agent", "Task"):
@@ -296,6 +298,10 @@ class _Told:
             self._add(f"{self._id(step)} {self._what(call, self.level.call)}{self._came(call)}")
             for inner in every_call({"blocks": call.get("calls", ())}):
                 self._add(f"  in it: {self._what(inner, self.level.call)}{self._came(inner)}")
+        if tool == "SendMessage" and call["agent"] in self._agents:
+            self._agent_goes_on(self._agents[call["agent"]], call)
+        elif tool == "TaskStop" and dig(call, "result", "error") is False:
+            self._stopped(string(dig(call["input"], "task_id")))
 
     def _what(self, call: dict, limit: int) -> str:
         """The tool and what it was asked, in one line."""
@@ -388,9 +394,26 @@ class _Told:
         kind = f" ({_line(agent.type, 60)})" if agent.type else ""
         self._add(f"{self._id(agent.id)} AGENT STARTED{kind}: {_line(agent.description, 200)}. Its task:",
                   _quote(_text(agent.task), self.level.report // 3))
+        self._agent_goes_on(agent, call)
+
+    def _agent_goes_on(self, agent: Agent, call: dict) -> None:
+        """What a call started has ended with the call, or else where something says so: a notification, or a call that stops it."""
         for run in agent.runs:
             if run.call == call["id"] and not run.notice:
-                self._agent_ended(agent, run)
+                self._open[agent.id] = run
+        launched = string(dig(self.session.details.get(call["id"]), "status")).endswith("_launched")
+        if call["tool"] != "SendMessage" and not launched:
+            self._agent_stopped(agent.id)
+
+    def _agent_stopped(self, name: str | None) -> None:
+        if run := self._open.pop(name, None):
+            self._agent_ended(self._agents[name], run)
+
+    def _stopped(self, task: str) -> None:
+        self._agent_stopped(f"a-{task}")
+        flow = self._tasks.get(task)
+        if flow and flow.id not in self._done and task not in self._announced:
+            self._workflow_ended(flow)
 
     def _agent_ended(self, agent: Agent, run: Run) -> None:
         self._run()
@@ -409,8 +432,6 @@ class _Told:
         phases = ", ".join(_line(string(dig(phase, "title")), 80) for phase in flow.phases)
         self._add(f"{self._id(flow.id)} WORKFLOW STARTED: {_line(flow.name, 100)}. {_line(flow.summary, 600)}"
                   + (f" Phases: {_line(phases, 600)}." if phases else ""))
-        if flow.task_id not in self._announced and flow.id not in self._done:
-            self._workflow_ended(flow)
 
     def _workflow_ended(self, flow: Workflow) -> None:
         self._run()
@@ -457,8 +478,10 @@ class _Told:
                           + (" It reported:" if report else ""), _quote(report, self.level.report))
 
     def _others(self, main: list[dict]) -> None:
-        """Agents and workflows that the main thread did not start, such as those of other agents."""
+        """Agents and workflows of whose end nothing told, and those that the main thread did not start."""
         self._prompt = ""
+        for name in list(self._open):
+            self._agent_stopped(name)
         undone = {call["id"] for node in main if node["branch"] == "rewound" for call in every_call(node)}
         for flow in self.session.workflows:
             if flow.id not in self._done and not flow.copied and not undone.intersection(flow.calls):
