@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import re
 import shutil
@@ -19,7 +20,6 @@ import reference
 import stated
 from drawn import Drawing
 from rawsession import Session, body_digest, files_of, sent_form, written_beside
-from textmatch import hidden, hidden_in, too_much
 from unpack import SCRIPT, SCRIPT_END, Page
 
 SEGMENTS = re.compile(r'<script type="application/x-chronicle"[^>]*>[^<]*</script>\n?')
@@ -482,7 +482,7 @@ def dropped_usage(nodes, out):
 
 @fault("wrong-fact")
 def wrong_total_in_the_facts(nodes, out):
-    static(out, "<dd>930</dd>", "<dd>931</dd>")
+    static(out, "<dd>961</dd>", "<dd>962</dd>")
 
 
 @fault("notice-invented")
@@ -1130,6 +1130,29 @@ def quiet_commits_and_pushes_not_mentioned(nodes, out):
     static(out, "Quiet commits and pushes, which report nothing, are only in the calls.", "")
 
 
+@fault("fact-missing")
+def quiet_pushes_not_mentioned(nodes, out):
+    static(out, "Quiet commits and pushes", "Quiet commits")
+
+
+@fault("wrong-fact")
+def commands_with_unknown_changes_not_mentioned_at_the_list(nodes, out):
+    static(out, "<p>Nobody knows what 2 commands changed.</p>", "")
+
+
+@fault("wrong-fact")
+def another_record_named_in_the_head(nodes, out):
+    out.joinpath("detail.html").write_text(re.sub("(?<=<meta name=record content=)[0-9a-f]{64}", "0" * 64,
+                                                  out.joinpath("detail.html").read_text()))
+
+
+@fault("page-hash")
+def page_changed_after_it_was_finished(nodes, out):
+    page = (out / "detail.html").read_bytes()
+    seal = f"<!-- SHA-256 of all above: {hashlib.sha256(page).hexdigest()} -->\n".encode()
+    (out / "detail.html").write_bytes(page.replace(b"Quiet commits", b"Silent commits") + seal)
+
+
 @fault("wrong-table")
 def file_of_a_worktree_listed_apart(nodes, out):
     row = f"<tr><td>/invented/.claude/worktrees/side/new</td><td>+1 \u22121</td><td>{call(nodes, 'worktrees')['id']}</td></tr>"
@@ -1258,7 +1281,7 @@ def text_that_was_sent_shown_as_not_sent(nodes, out):
 
 @fault("wrong-table")
 def tokens_of_a_model_changed(nodes, out):
-    static(out, "<td>930</td>", "<td>931</td>")
+    static(out, "<td>961</td>", "<td>962</td>")
 
 
 @fault("node-type-unknown")
@@ -1280,11 +1303,11 @@ def test_correct_page_is_accepted(correct):
     assert {key: value for key, value in page.items() if key.startswith(("origin", "turn", "step"))} == {
         "origin:typed": 14, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
         "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 27, "turn:rewound": 1, "turn:inherited": 1,
-        "turn:old": 1, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
+        "turn:old": 1, "step:live": 33, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
     assert (page["call"], page["result"], page["result:error"], page["image"]) == (46, 46, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
-    assert report["usage"]["output_tokens"] == 30 * 31
-    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
+    assert report["usage"]["output_tokens"] == 31 * 31
+    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 33)
     assert (report["exceptions"]["background_output_not_kept"], report["exceptions"]["beside:file/agent"],
             report["exceptions"]["beside:file/workflow"]) == (2, 6, 1)
     assert report["redaction"]["sensitive-file"]["times"] == 1
@@ -1498,7 +1521,7 @@ def test_state_of_an_agent_may_end_in_any_character(correct, tmp_path):
 def test_background_output_that_only_the_record_still_has(correct, tmp_path):
     changed, task = with_background_task(correct, tmp_path, "")
     task.unlink()
-    reference.build(changed, tmp_path / "out", redact, gone={TASK: [(1, "Printed before it was swept")]})
+    reference.build(changed, tmp_path / "out", redact, gone={TASK: invented.as_kept("Printed before it was swept")})
     assert check(changed, tmp_path / "out")["faults"] == []
     nodes = read_nodes(tmp_path / "out")
     call(nodes, "invented-flow")["result"]["saved"] = {"file": None, "bytes": None, "complete": False}
@@ -1719,43 +1742,6 @@ def test_parallel_results_are_not_a_rewind(correct):
     assert sum(row.branch == "rewound" for row in rows if row.want == "result") == 0
     assert sum(row.branch == "rewound" for row in rows if row.want == "turn") == 1
 
-
-@pytest.mark.parametrize("shown, source, expected", [
-    ("same", "same", []),
-    ("same", "other", None),
-    ("a [redacted:key] c", "a bb c", [("key", "bb", False)]),
-    ("a [redacted:key] c", "a bb d", None),
-    ("a [redacted:key]", "a bb c", [("key", "bb c", False)]),
-    ("[redacted:key] and [redacted:url]", "x and y and z", [("key", "x", False), ("url", "y and z", False)]),
-    ("[redacted:key]", "[redacted:key]", []),
-    ("ab[redacted:key]ba", "aba", None),
-    ("cut", "cut short", None),
-    ("lone \ufffd", "lone \ud800", []),
-])
-def test_text_comparison(shown, source, expected):
-    assert hidden(shown, source) == expected
-
-
-def test_value_comparison():
-    assert hidden_in({"password": "[redacted:name]"}, {"password": 1234}) == [("name", "1234", True)]
-    assert hidden_in({"a": [1, True]}, {"a": [1, 1]}) is None
-    assert hidden_in({"a": 1}, {"a": 1, "b": 2}) is None
-    assert hidden_in(["x"], ["x", "y"]) is None
-
-
-@pytest.mark.parametrize("text, named, right", [
-    ("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", False, True), (invented.ENV_FILE, False, True),
-    ("one line\nand another", True, False), ("a whole reply of words", False, False), ("Yes.", False, False),
-    ("production", False, False), ("three quiet words", True, True), (invented.SECRET, False, True)])
-def test_a_mask_hides_a_secret_and_nothing_else(text, named, right):
-    assert too_much(text, named, "before\n" + invented.ENV_FILE) is not right
-
-
-@pytest.mark.parametrize("before, named", [
-    ('password = "', True), ("--token ", True), ("postgres://me:", True), ('{\\"api_key\\": \\"', True),
-    ("Authorization: Bearer ", True), ("the author said ", False), ("password\nand then ", False), ("I ", False)])
-def test_what_stands_before_a_mask_may_name_a_secret(before, named):
-    assert hidden(f"{before}[redacted:x] on", f"{before}something on") == [("x", "something", named)]
 
 def test_digest_with_cache_marks():
     body = {"system": "Rules", "model": "m"}

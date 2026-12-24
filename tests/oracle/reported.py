@@ -14,6 +14,7 @@ from textmatch import hidden
 COMMITS, PUSHES, PULLS = ["Commit", "Subject", "When"], ["To", "When"], ["Pull request", "Repository", "When"]
 # What the page has to say where it lists commits and pushes: that one which prints nothing is not among them.
 QUIET = re.compile(r"[^.]*\bquiet\b[^.]*\bcalls?\b", re.I)
+UNKNOWN = re.compile(r"([\d,]+) commands? changed")
 
 
 def is_subject(shown: str, subject: str) -> bool:
@@ -99,11 +100,14 @@ class Reported(Nodes):
         for _ in shown:
             self.fault("wrong-table", "Pushes", why="nobody reported it")
 
-    def check_quiet(self) -> None:
-        """Commits and pushes that print nothing are only among the calls, which the page has to say at the lists."""
-        said_so = QUIET.search(self.page.static.own(""))
-        if not said_so or not re.search("commit|push", said_so[0]):
-            self.fault("fact-missing", "that quiet commits and pushes are not listed")
+    def check_what_a_list_lacks(self, lists: dict[str, list]) -> None:
+        """What cannot be in a list, which the page has to say beside it."""
+        notes = self.page.static.own("")
+        for name, thing in {"Commits": "commit", "Pushes": "push"}.items():
+            if lists[name] and not any(thing in note for note in QUIET.findall(notes)):
+                self.fault("fact-missing", f"that a quiet {thing} is not listed")
+        if lists["Files changed"] and (UNKNOWN.findall(notes) or ["0"]) != [f"{self.unlisted:,}"]:
+            self.fault("wrong-fact", "how many commands changed files that nobody named")
 
     # Pull requests: those Claude Code linked to the session, and those it noted that a command opened or merged.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import mmap
 import re
@@ -14,6 +15,8 @@ from pathlib import Path
 from unmasked import forms_in
 
 SCRIPT = re.compile(rb"<script\b[^>]*>", re.I)
+# A page may end with the hash of all that is above, so that anybody can tell whether it is whole.
+SEAL = b"<!-- SHA-256 of all above: "
 SCRIPT_END = re.compile(rb"</script\s*>", re.I)
 INERT = re.compile(rb"type\s*=\s*[\"']?application/x-chronicle", re.I)
 INDEX = re.compile(rb"\bid\s*=\s*[\"']?index\b", re.I)
@@ -156,6 +159,10 @@ class Page:
     def read_static(self, start: int, stop: int) -> None:
         self.unmasked[f"byte {start}"] = forms_in(self.data[start:stop])
         self.static.feed(self.data[start:stop].decode("utf-8", "replace"))
+
+    def is_whole(self) -> bool:
+        end = self.data.rfind(SEAL)
+        return end < 0 or self.data[end + len(SEAL):][:64] == hashlib.sha256(self.data[:end]).hexdigest().encode()
 
     def contains(self, text: str) -> bool:
         return self.data.find(text.encode()) >= 0

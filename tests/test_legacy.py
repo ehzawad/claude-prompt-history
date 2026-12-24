@@ -195,4 +195,4 @@ def test_a_file_that_cannot_be_read_hides_no_other(garden, capsys):
 def test_accents_are_found_in_either_form(garden):
     session = garden.add_old(1, "Open the cafe\u0301")
     for wanted in ("caf\u00e9", "cafe\u0301", '"the  CAF\u00c9"'):
-        assert [hit.session_id for hit in legacy.search(wanted)] == [session]
+        assert [hit.session_id for hit in legacy.search(wanted)] == [old.id for old in legacy.find(wanted.strip('"'))] == [session]

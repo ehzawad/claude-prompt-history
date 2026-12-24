@@ -377,12 +377,12 @@ def test_a_folder_named_like_those_of_chronicles_own_calls_is_recorded(shell):
 
 def test_a_deleted_current_folder_is_explained(shell):
     recorded(shell, "/work/shop")
-    for command in ("list --project", "story", "process --project"):
+    for command in ("list --project", "story", "process --project", "config skip_projects .", "config skip_projects web,./x"):
         done = subprocess.run(["bash", "-c", f"mkdir gone; cd gone; rmdir ../gone; {shlex.join(PROGRAM)} {command}"], cwd=shell.root, env=shell.env,
                               capture_output=True, text=True, timeout=60)
-        assert done.returncode in (1, 2) and "Traceback" not in done.stderr and "No such file or directory" not in done.stderr, command
-        assert "the current folder was deleted, so nothing tells which project is meant. Name it, or go to another folder" in done.stderr
-    assert not shell.claude.calls
+        assert (done.returncode, done.stdout) == (2, ""), command
+        assert done.stderr == "chronicle: the current folder was deleted, so nothing tells which project or folder is meant. Name it, or go to another folder\n"
+    assert not shell.claude.calls and shell("config", "skip_projects").out == "\n"
 
 
 # --- Projects that wait, are left out or cannot be summarized ---
@@ -621,6 +621,20 @@ def test_a_number_that_no_session_has_is_refused(shell, words):
     assert len(rows(shell("list"))) == 1
 
 
+@pytest.mark.parametrize("words", [["rewind", "--summary"], ["rewind", "--since"], ["rewind"], ["rewind", "--diff"], ["rewind", "--delete"]], ids=" ".join)
+def test_the_number_of_an_old_command_is_not_looked_for_in_titles(shell, words):
+    here = shell.root / "here"
+    here.mkdir()
+    recorded(shell, str(here), "/work/shop")
+    shell.session(str(here), "Goals for 2031")
+    shell("process")
+    rows(shell("list"))
+    paid = len(shell.claude.calls)
+    done = shell(*words, "2031", cwd=here)
+    assert (done.code, done.out) == (2, "") and "number 2031 is not in the last list" in done.err and len(shell.claude.calls) == paid
+    assert shell("show", "2031").code == 0  # today's commands do look there
+
+
 @pytest.mark.parametrize("words", [["list", "--limit", "-1"], ["list", "--limit", "-10"], ["process", "--limit", "-1"],
                                    ["query", "timeline", "--limit", "-1"]], ids=" ".join)
 def test_a_negative_limit_is_refused(shell, words):
@@ -646,6 +660,14 @@ def test_a_limit_together_with_all_does_not_pay_for_all(shell):
     for limit in (1, 10):  # 10 is what it is without the option
         done = shell("process", "--limit", limit, "--all")
         assert done.code == 2 and "not allowed with" in done.err and not shell.claude.calls
+
+
+def test_a_session_together_with_a_project_is_refused(shell):
+    recorded(shell, "/work/shop", "/work/api")
+    rows(shell("list"))
+    for words in (["--project", "shop"], ["--project", "api"], ["--project"], ["--project", "shop", "--dry-run"]):
+        done = shell("process", "--session", 1, *words)
+        assert (done.code, done.out) == (2, "") and "leave out --project" in done.err and not shell.claude.calls, words
 
 
 @pytest.mark.parametrize("line, code, says", [
@@ -694,6 +716,47 @@ def test_accents_are_found_however_they_are_composed(shell, place, stored, typed
         shell("process", "--no-summaries")
     done = shell("search", *(["--full"] if place == "full" else []), unicodedata.normalize(typed, "café"))
     assert "\n1 session." in done.out
+
+
+@pytest.mark.parametrize("place", ["index", "full", "old"])
+@pytest.mark.parametrize("stored", ["FAILED  tests/unit.py", "FAILED tests/unit.py", "FAILED\n\ttests/unit.py"], ids=repr)
+def test_words_that_stand_together_are_found_whatever_space_is_between_them(shell, place, stored):
+    recorded(shell, "/work/web")
+    if place == "old":
+        old(shell, f"## Summary\n\nIt said {stored} twice.\n")
+    else:
+        session = shell.home.session(project="-work-shop")
+        session.main.prompt("Run the tests")
+        made, = session.main.reply(call("Bash", command="make   all"))
+        session.main.result(made, stored, error=True)
+        shell.settle(session, "/work/shop")
+        shell("process", "--no-summaries")
+        assert "\n1 session." in shell("search", "make   all").out and "\n1 session." in shell("search", "make all").out
+    for typed in ("FAILED  tests/unit.py", "failed tests/unit.py", "FAILED\ttests/unit.py", '"FAILED   tests/unit.py"'):
+        done = shell("search", *(["--full"] if place == "full" else []), typed)
+        assert "\n1 session." in done.out and "FAILED tests/unit.py" in said(done), typed
+    assert 'Nothing found for "tests/unit.py FAILED".' in shell("search", "tests/unit.py  FAILED").out
+
+
+@pytest.mark.parametrize("place, stored, typed, shown", [(place, *words) for place in ("index", "full", "old") for words in (
+    (unicodedata.normalize("NFD", "café-fm.txt"), "café", "café-fm.txt"), ("café-fm.txt", unicodedata.normalize("NFD", "CAFÉ"), "café-fm.txt"),
+    ("die lange hauptstraße", "HAUPTSTRAßE", "lange hauptstraße"), ("die lange HAUPTSTRASSE", "hauptstrasse", "lange HAUPTSTRASSE"))] + [
+    (place, "die lange hauptstraße", "HAUPTSTRASSE", "lange hauptstraße") for place in ("full", "old")])
+def test_the_excerpt_shows_the_place_that_was_found(shell, place, stored, typed, shown):
+    text = f"{'Straße ' * 40}{stored} {'and more ' * 40}"  # ß counts as two letters where case does not matter
+    recorded(shell, "/work/web")
+    if place == "old":
+        old(shell, f"## Summary\n\n{text}\n")
+    else:
+        session = shell.home.session(project="-work-shop")
+        session.main.prompt("List the files")
+        made, = session.main.reply(call("Bash", command="ls"))
+        session.main.result(made, text, error=place == "index")
+        shell.settle(session, "/work/shop")
+        shell("process", "--no-summaries")
+    done = shell("search", *(["--full"] if place == "full" else []), typed)
+    assert "\n1 session." in done.out
+    assert shown in said(done) and len(done.out) < 500
 
 
 def test_colours_in_what_a_command_printed_do_not_reach_the_terminal(shell):

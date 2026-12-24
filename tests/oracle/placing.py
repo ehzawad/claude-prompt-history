@@ -108,6 +108,12 @@ class Placing(Findings):
             for request in source.requests.values():
                 self.asked[source.name, request.n] = request
 
+    def parts_of(self, source: Source, position: int) -> list[int]:
+        """The rows of the reply that this row belongs to. A part of it that the user went back from is by itself."""
+        rows = source.rows
+        return [place for place in self.steps[source.name, rows[position].message]
+                if (rows[place].branch == "rewound") == (rows[position].branch == "rewound")]
+
     def index_page(self) -> None:
         """First pass: ids, threads and where each node says it comes from, so that references can be followed."""
         self.nodes: dict[str, list] = {}
