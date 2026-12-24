@@ -62,6 +62,11 @@ def test_sensitive_paths(path, expected):
     ("ls; jq -r .pin credentials.json", "whole"), ("X=$(cat .env); echo $X", "whole"), ("source .env && echo $PIN", "whole"),
     ("export $(grep -v '^#' .env | xargs) && env", "pairs"), ("export $(cat .env | xargs); make", ""), ("find . -name .env -exec cat {} \\;", "pairs"),
     ("python3 - <<'EOF'\nprint(open('.env').read())\nEOF", "pairs"), ("cat > x.py <<'EOF'\nprint(open('.env').read())\nEOF", ""),
+    ("grep 5432 .env", "whole"), ("awk 1 .env", "whole"), ("grep 5432", "told"), ("tr ';' ' ' < .env", "whole"), ("ssh h <<EOF\ncat .env\nEOF", "pairs"),
+    ("cat $(find . -name .env)", "pairs"), ("find . -name '.env*' | sort | while IFS= read -r f; do cat $f; done", "pairs"),
+    ("find . -name '*.md' | while read f; do cat $f; done", ""), ("printf '%s' \"$(<.env)\"", "whole"), ("find . | xargs grep -n PIN", "told"),
+    ("python3 -c \"p='.env'; print(open(p).read())\"", "pairs"), ("python3 - <<'EOF'\np = root / 'app/.env'\nprint(p.read_text())\nEOF", "pairs"),
+    ("python3 - <<'EOF'\np = '.env'\nq = 'beds.md'\nprint(p, open(q).read())\nEOF", ""),
     ("cat .env 2>/dev/null | head -3", "whole"), ("test -f .env && echo yes", ""), ("wc -l < .env", ""), ("cat notes # and .env", ""),
     ("make 2>&1 | tail; echo credentials", ""), ("grep -v '^#' .env | cut -d= -f1 | sort", "lines"), ("cut -d= -f1,2 .env", "whole"),
     ("awk -F= '{print $1}' .env", "lines"), ("awk -F= '{print $2}' .env", "whole"), ("sed 's/=.*/=***/' .env", "lines")])
@@ -192,7 +197,7 @@ def test_no_result_is_slow(text):
 @pytest.mark.parametrize("command", [
     "cat <<EOF > .env\n" * 5_000, "sed " * 30_000, "sed -i " * 20_000, "echo > .env '" * 10_000, "open('.env','w')" * 10_000,
     "echo a > .env;" * 10_000, "for .env " * 20_000, "sed -i s/a/" * 10_000, "sed -i " + "s/a" * 30_000, "'.env' write" + '\\"a' * 30_000,
-    "for f in " + "a " * 200 + "; do echo " + "$f\\x" * 5_000 + "; done", "X=$(a);X=$(b $X $X);" * 10_000, "$(" * 50_000, "'" * 50_001, "\\" * 50_001])
+    "a='b" * 50_000, "read f|" * 50_000, "a=" * 100_000, "open(a" * 50_000, "for f in " + "a " * 200 + "; do echo " + "$f\\x" * 5_000 + "; done", "X=$(a);X=$(b $X $X);" * 10_000, "$(" * 50_000, "'" * 50_001, "\\" * 50_001])
 def test_no_command_is_slow(command):
     start = time.process_time()
     sensitive.shows({"command": command})

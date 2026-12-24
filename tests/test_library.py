@@ -573,7 +573,10 @@ def test_saved_output_of_a_session_that_vanished_still_gets_into_the_record(home
 def test_sessions_out_of_reach_are_not_taken_for_deleted(home, monkeypatch):
     session = sessions.small(home)
     library.scan()
-    (stored(session.id) / paths.DETAIL_NAME).unlink()
+    kept, detail = (stored(session.id) / name for name in (paths.RECORD_NAME, paths.DETAIL_NAME))
+    before = kept.read_bytes()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home.root / "elsewhere"))
-    assert library.scan().results == []
-    assert record.load(stored(session.id) / paths.RECORD_NAME).sources[0]["state"] == "present"
+    assert library.scan(force=True).results == []
+    detail.unlink()  # which the record is enough for
+    assert statuses(library.scan()) == ["updated"] and detail.exists()
+    assert kept.read_bytes() == before and record.load(kept).sources[0]["state"] == "present"
