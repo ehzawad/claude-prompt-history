@@ -86,7 +86,7 @@ def every_project() -> dict[str, Project]:
             ended = projects.homes(name, folders)
             homes = {home: home in ended for folder in dict.fromkeys(folders) for home in projects.homes(name, [folder])}
             project.homes = {home: project.homes[home] and homes[home] for home in project.homes if home in homes} or project.homes | homes
-        project.folders += filter(None, projects.homes_or_first(name, folders)[:1])
+        project.folders += filter(None, [projects.folder_or_first(name, folders)])
         return project
 
     for stored in library.index(db.list_sessions):

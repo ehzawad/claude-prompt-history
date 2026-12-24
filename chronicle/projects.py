@@ -46,11 +46,11 @@ def folder_of(project: str, folders: Iterable[str]) -> str:
     return next(iter(homes(project, folders)), "")
 
 
-def homes_or_first(project: str, folders: Iterable[str]) -> list[str]:
+def folder_or_first(project: str, folders: Iterable[str]) -> str:
     """Where nothing among the folders is the project's own, the first of them stands in. Asks for no more of them than it needs."""
     folders = iter(folders)
     first = next(folders, "")
-    return homes(project, chain([first], folders)) or [first]
+    return folder_of(project, chain([first], folders)) or first
 
 
 def called(project: str, folders: Iterable[str]) -> str:
