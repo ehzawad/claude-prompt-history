@@ -323,11 +323,13 @@ def test_search_names_the_command_that_shows_what_it_found(shell):
     assert said(shell("search", "on the roof")).endswith("1 session. `chronicle open ID` opens one; the page has a search of its own.")
 
 
-def test_ctrl_c_at_a_question_ends_its_line(shell):
+@pytest.mark.parametrize("words", [["delete", "shed"], ["uninstall", "--purge"]])
+def test_ctrl_c_at_a_question_ends_its_line(shell, words):
     three(shell, "shed")
     shell("process", "--no-summaries")
-    done = shell.terminal("delete", "shed", interrupt=lambda out: "confirm:" in out)
+    done = shell.terminal(*words, interrupt=lambda out: "confirm:" in out)
     assert done.code == 130 and re.search(r"confirm: \^C\r\n$", done.out), done.out[-60:]
+    assert len(rows(shell("list"))) == 1
 
 
 @pytest.mark.parametrize("closing", ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"])
@@ -339,6 +341,15 @@ def test_a_question_that_nobody_can_read_or_answer_is_a_no(shell, closing):
     assert done.returncode == 2 and b"mistake" not in done.stderr and len(rows(shell("list"))) == 1
     if ">&-" not in closing.split():
         assert "Nothing was deleted. There was nobody to ask; `--yes` deletes without asking." in " ".join(done.stdout.decode().split())
+
+
+@pytest.mark.parametrize("closing", ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"])
+def test_uninstall_deletes_no_records_where_nobody_can_read_or_answer_its_question(shell, closing):
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    done = subprocess.run(["bash", "-c", f"{shlex.join(PROGRAM)} uninstall --purge {closing}"], cwd=shell.root, env=shell.env, input=b"yes\n",
+                          capture_output=True, timeout=60)
+    assert (done.returncode, done.stderr) == (shell("uninstall", "--purge").code, b"") == (0, b"") and len(rows(shell("list"))) == 1
 
 
 @pytest.mark.parametrize("typed, meant", [

@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import belongings, install_hooks, links, locks, paths, service
+from . import belongings, install_hooks, links, locks, paths, service, terminal
 from .wording import many
 
 _SHOWN = 10  # problems
@@ -58,15 +58,15 @@ def plan() -> Plan:
     return found
 
 
-def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> int:
+def uninstall(purge: bool = False, ask: Callable[[str], bool | None] = terminal.ask) -> int:
     """Remove the program, and with `purge` the data `ask` agrees to. Returns the exit code."""
     home = paths.home()
     if not home.is_dir():
-        return _uninstall(purge, ask or _ask)[0]
+        return _uninstall(purge, ask)[0]
     with locks.home_lock(alone=True) as free:
         if not free:
             return _stopped(_BUSY)
-        code, done = _uninstall(purge, ask or _ask)
+        code, done = _uninstall(purge, ask)
     if not done:
         return code
     with contextlib.suppress(OSError):
@@ -80,7 +80,7 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
     return code
 
 
-def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
+def _uninstall(purge: bool, ask: Callable[[str], bool | None]) -> tuple[int, bool]:
     """Also returns whether anything was removed."""
     try:
         found = plan()
@@ -169,10 +169,3 @@ def _stopped(why: object) -> int:
 def _shown(item: Path) -> str:
     return f"{item}, a link to {item.resolve()}" if item.is_symlink() else str(item)
 
-
-def _ask(question: str) -> bool:
-    try:
-        return input(f"{question} Type yes to confirm: ").strip().lower() == "yes"
-    except EOFError:
-        print()
-        return False
