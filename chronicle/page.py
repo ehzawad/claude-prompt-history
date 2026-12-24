@@ -18,6 +18,7 @@ import itertools
 import json
 import os
 import re
+import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -36,9 +37,10 @@ SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
 _RUNNING = '<meta name="chronicle-running" content="yes">\n'
 _ASSETS = Path(__file__).with_name("assets")
 _SEAL = re.compile(rb"<!-- SHA-256 of all above: [0-9a-f]{64} -->\n</body>\n</html>\n")
+_INDEX_BLOCK = re.compile(rb'<script type="application/gzip" id="index">')
+_SEGMENT = re.compile(rb'<script type="application/x-chronicle" data-seg="\d+" data-thread="([^"]*)"')
 _FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
 _SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
-_TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 _SPEAKERS = {
     "typed": "You", "midturn": "You, while Claude was working", "command": "You",
     "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
@@ -80,6 +82,34 @@ def is_whole(path: Path) -> bool:
             digest.update(chunk)
             left -= len(chunk)
     return seal == _seal(digest.hexdigest())
+
+
+def sources(path: Path) -> list[dict] | None:
+    """The sources of the record that the page was made from, or None if the page does not say it, being damaged or missing."""
+    for _, lines in _blocks(path, _INDEX_BLOCK):
+        return lines[0].get("sources")
+    return None
+
+
+def nodes(path: Path) -> Iterator[tuple[str, dict]]:
+    """Every node that a page holds, with its thread. Of a damaged page those in its undamaged blocks."""
+    for thread, lines in _blocks(path, _SEGMENT):
+        for node in lines:
+            yield thread, node
+
+
+def _blocks(path: Path, begin: re.Pattern) -> Iterator[tuple[str, list[dict]]]:
+    """The undamaged data blocks of a page that begin so, each with the thread it names."""
+    if not path.exists():
+        return
+    with open(path, "rb") as page:
+        for line in page:
+            if named := begin.match(line):
+                try:
+                    data = gzip.decompress(base64.b64decode(line[line.index(b">") + 1:line.rindex(b"</script>")]))
+                    yield html.unescape("".join(map(bytes.decode, named.groups()))), list(map(json.loads, data.splitlines()))
+                except (ValueError, EOFError, OSError, zlib.error):
+                    continue
 
 
 def shows_running(path: Path) -> bool:
@@ -177,7 +207,7 @@ def _index(session: Session) -> dict:
     places = {thread.id: [" ".join((node["id"], *(call["id"] for call in every_call(node)))) for node in thread.nodes]
               for thread in session.threads}
     places[SHAPES] = [shape["id"] for shape in session.shapes]
-    return {"places": places, "directories": session.state.directories,
+    return {"places": places, "directories": session.state.directories, "sources": session.sources,
             "about": {one.id: _about(one) for one in (*session.agents, *session.workflows)}}
 
 
@@ -312,10 +342,7 @@ def _prompt(node: dict) -> str:
 def _typed(node: dict) -> str:
     """A prompt as the user typed it: commands are recorded in tags."""
     text = "\n".join(string(part.get("text")) for part in node["body"])
-    if node["origin"] == "command":
-        shell = _TYPED_SHELL.search(text)
-        return as_typed(text) or (f"! {shell[1]}" if shell else text)
-    return text
+    return node["origin"] == "command" and as_typed(text) or text
 
 
 def _told(node: dict) -> str:
@@ -484,28 +511,22 @@ def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
     """(name, how many, a table) for facts that are lists."""
     files, unknown = facts["files"], facts["missing"].get("commands whose changes to files are not known")
     yield "Files changed", len(files), _table(("File", "Lines", "Calls"), [(
-        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else ""),
+        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
+        + "".join(f'<br><small>in a worktree: <code>{_text(place)}</code></small>' for place in one["copies"]),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
         _links(one["calls"])) for one in files]) + (
             _quiet(f"Files may be missing here: Claude Code could not tell what {_many(unknown, 'command')} changed.")
             if unknown else "")
     yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "Call"), [(
-        f'<code>{_text(one["hash"] or "not printed")}</code>', _text(one["subject"] or "not known"),
+        f'<code>{_text(one["hash"])}</code>', _text(one["subject"] or "not reported"),
         _links([one["call"]])) for one in facts["commits"]]) + _quiet(
-            "A commit that a script made is here only when its hash and subject were printed.")
+            "A quiet commit reports nothing, so it is only in the calls.")
     yield "Pushes", len(facts["pushes"]), _table(("To", "Call"), [
         (_text(one["ref"]), _links([one["call"]])) for one in facts["pushes"]]) + _quiet(
-            "A push that a script made is here only when git’s own lines about it were printed.")
+            "A quiet push reports nothing, so it is only in the calls.")
     yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "Calls"), [
         (_link(one["url"]) + (f" ({_text(one['action'])})" if one["action"] else ""), _text(one["repository"]),
          _links(one["calls"])) for one in facts["pull_requests"]])
-    scripts = sum(not one["named"] for one in facts["tests"])
-    passed = {True: "passed", False: '<span class="bad">failed</span>', None: "result not known"}
-    yield "Test runs", len(facts["tests"]), _table(("Result", "Last line", "Call"), [
-        (passed[one["passed"]], _text(one["said"]), _links([one["call"]])) for one in facts["tests"]]) + _quiet(
-            "Here are the commands that name a test program"
-            + (f", and {scripts:,} that did not but printed the closing line of one" if scripts else "")
-            + ". Tests that a script ran without printing such a line are not here.")
     yield "Tools", len(facts["tools"]), _table(("Tool", "Calls", "Failed or denied"), [
         (_text(one["tool"]), _number(one["calls"]), _number(one["failed"]) if one["failed"] else "")
         for one in facts["tools"]])
@@ -537,6 +558,8 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
         ("Not there", "<br>".join(f"{count:,} {_text(what)}" for what, count in facts["missing"].items())),
         ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),
+        ("Earlier pages", "<br>".join(f'<a href="{_text(name)}">{_text(name)}</a>' for name in session.earlier)
+         + " The record they were made from was damaged. They may show what could not be read again." if session.earlier else ""),
         ("Record", f"<code>{record_sha256}</code>"),
     ]
     return ('<dl class="facts">' + "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>\n" for name, value in rows if value)

@@ -115,7 +115,7 @@ def test_gives_up_after_a_few_failures_in_a_row(shell):
 def test_dry_run_changes_nothing(shell):
     done = shell("process", "--dry-run")
     assert done.code == 0 and "Claude Code has 4 sessions here. 4 sessions would be recorded:" in done.out
-    assert len(re.findall(r"^  [0-9a-f]{8}  .{12}  -work-\w+ \(new\)$", done.out, re.M)) == 4
+    assert len(re.findall(r"^  [0-9a-f]{8}  .{12}  (garden|api|shed|empty) \(new\)$", done.out, re.M)) == 4
     assert "Then up to 4 summaries would be written with Claude (sonnet, effort medium), one call each" in said(done)
     assert not (shell.chronicle / "sessions").exists() and not shell.claude.calls
     shell("process")
@@ -137,6 +137,24 @@ def test_force_looks_into_everything_again(shell):
     assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call each. "
                                  "Nothing new: every session is recorded already (4). Writing 1 summary")
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
+
+
+def test_only_what_failed_is_tried_again(shell):
+    shell.claude.plan("too_long")
+    assert "3 summaries could not be written" in said(shell("process"))
+    shell.claude.plan("ok")
+    shell.session("/work/yard", "Sweep the yard")
+    skipped = said(shell("process", "--project", "api"))
+    assert "`chronicle process --project=-work-api --failed` tries again." in skipped
+    foreseen = shell("process", "--failed", "--dry-run")
+    assert "Then up to 3 summaries would be written" in said(foreseen)
+    calls = len(shell.claude.calls)
+    done = shell("process", "--failed", "--limit", 1)
+    assert done.code == 0 and "summary ok: -work-shed/" in done.out and len(shell.claude.calls) == calls + 1
+    assert "`chronicle process --failed --all` writes them too" in said(done)
+    assert "Wrote 2 summaries with 2 Claude calls.\n" in shell("process", "--failed", "--all").out
+    nothing = shell("process", "--failed")
+    assert nothing.code == 0 and nothing.out.endswith("No summary to write.\n") and len(shell.claude.calls) == calls + 3
 
 
 def test_a_changed_session_gets_a_new_summary(shell):

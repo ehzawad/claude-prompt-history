@@ -40,6 +40,7 @@ MONITOR = re.compile(r"\AMonitor started \(task ([\w-]+)")
 REQUEST_SKIP = {"cache_control", "caller", "data", "id", "is_error", "media_type", "role", "signature", "tool_use_id",
                 "type"}
 COMMAND_TAGS = ("<command-name>", "<command-message>", "<bash-input>")
+INTERRUPTIONS = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")  # all that older versions say
 COMMAND_OUTPUT_TAGS = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
 
 
@@ -232,7 +233,7 @@ def speaker(row: dict, in_agent: bool) -> tuple[frozenset, bool, str]:
         return frozenset({"command"}), False, ""
     if text.startswith(COMMAND_OUTPUT_TAGS):
         return frozenset({"command", "other"}), True, ""
-    if row.get("interruptedMessageId") or row.get("rowSource") == "harness":
+    if row.get("interruptedMessageId") or row.get("rowSource") == "harness" or text.strip() in INTERRUPTIONS:
         return frozenset({"other"}), True, ""
     if in_agent:
         return frozenset({"coordinator", "other"}), False, ""

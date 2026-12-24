@@ -53,7 +53,7 @@ def _columns(character: str) -> int:
     return 2 if unicodedata.east_asian_width(character) in "WF" else 1
 
 
-def _fitting(text: str, room: int) -> str:
+def fitting(text: str, room: int) -> str:
     """As much of the start of the text as `room` columns hold."""
     for place, character in enumerate(text):
         room -= _columns(character)
@@ -65,7 +65,7 @@ def _fitting(text: str, room: int) -> str:
 def cut(text: str, room: int) -> str:
     """The text in one line of at most `room` columns."""
     line = one_line(text)
-    return line if columns(line) <= room else _fitting(line, room - 1).rstrip() + "…"
+    return line if columns(line) <= room else fitting(line, room - 1).rstrip() + "…"
 
 
 def pad(text: str, room: int) -> str:

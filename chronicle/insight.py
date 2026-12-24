@@ -22,11 +22,12 @@ from pathlib import Path
 from string import Template
 from urllib.parse import quote
 
-from . import charts, db, legacy, library, paths
+from . import charts, db, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .story import Written, ask, data_line, many, project_name
+from .facts import short_path
+from .story import Written, ask, data_line, many
 
 TOKENS = {"input_tokens": "In", "output_tokens": "Out", "cache_creation_input_tokens": "Cache written",
           "cache_read_input_tokens": "Cache read"}
@@ -35,7 +36,6 @@ _ASSETS = Path(__file__).with_name("assets")
 _COLOURED = 4        # models with a colour of their own
 _SHOWN, _MOST = 12, 60  # rows of a ranking at first and when opened
 _WEEKS = 53          # in the calendar
-_WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+")  # a copy of the project that an agent worked in
 
 
 def write(project: str | None = None) -> Written:
@@ -93,9 +93,10 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             active[name][local.date()] += count
             prompts[name] += [local] * count if kind == "prompt" else []
     found = []
+    config = settings.load()
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and not library.is_left_out(stored, config, named=project) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
@@ -129,7 +130,7 @@ class Use:
         self.projects: dict[str, list[Session]] = defaultdict(list)
         for session in sessions:
             self.projects[session.project].append(session)
-        names = {name: project_name((one.directory for one in found), name) for name, found in self.projects.items()}
+        names = {name: projects.called(name, (one.directory for one in found)) for name, found in self.projects.items()}
         twice = Counter(names.values())
         self.names = {project: name if twice[name] == 1 else project for project, name in names.items()}
         self.tools = self._tools()
@@ -169,12 +170,12 @@ class Use:
         return dict(sorted(models.items(), key=lambda item: -item[1]["output_tokens"]))
 
     def _files(self) -> list[File]:
-        """The files that changed, most often first. A copy in an agent's worktree counts as the file itself."""
+        """The files that changed, most often first."""
         files: dict[str, File] = {}
         for session in self.sessions:
             touched = set()
             for one in session.facts["files"]:
-                path = _WORKTREE.sub("", one["path"])
+                path = one["path"]
                 file = files.setdefault(path, File(path, _short_path(path, session.facts["directories"]), session.project))
                 file.changes += len(one["calls"])
                 file.added += one["added"]
@@ -187,11 +188,8 @@ class Use:
 
 def _short_path(path: str, directories: list[str]) -> str:
     """Inside the project as seen from there, elsewhere from the user's home directory."""
-    inside = min((place for place in directories if path.startswith(f"{place}/")), key=len, default="")
-    if inside:
-        return path.removeprefix(f"{inside}/")
-    home = f"{Path.home()}/"
-    return f"~/{path.removeprefix(home)}" if path.startswith(home) else path
+    shown, home = short_path(path, directories), f"{Path.home()}/"
+    return f"~/{shown.removeprefix(home)}" if shown.startswith(home) else shown
 
 
 # --- What Claude sees and says ---
@@ -259,8 +257,6 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
                        ("Workflows started", ("workflows", "count")), ("Commits", ("commits",)),
                        ("Pull requests", ("pull_requests",))):
         yield name, f"{used.total(*fact):,}"
-    runs = [run for session in used.sessions for run in session.facts["tests"]]
-    yield "Test runs", f"{len(runs):,}, of which {sum(run['passed'] is False for run in runs):,} failed"
     yield "Time Claude worked, without agents in the background", duration(used.total("worked_ms"))
     yield "Files changed", f"{len(used.files):,}"
     added, removed = used.lines
@@ -357,6 +353,8 @@ def _page(used: Use, kept: dict | None, missing: str, base: Path) -> str:
         ("Files that change most", _changed(used)), ("Longest sessions", _sessions_shown(used)))
     return Template(_asset("insight.html")).substitute(
         style_hash=_hash(style), script_hash=_hash(script), style=style, script=script,
+        # `chronicle delete` looks for these: the numbers and names of files come from every one of them.
+        sessions=" ".join(session.id for session in used.sessions),
         title=escape(title), period=escape(period), numbers=_numbers_shown(used), observations=_observations(kept, missing),
         sections="".join(f"<section>\n<h2>{name}</h2>\n{content}</section>\n" for name, content in sections if content),
         about=_about(used), kept=_KEPT_IN + json.dumps(kept).replace("<", "\\u003c") + "</script>")

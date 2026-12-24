@@ -95,6 +95,48 @@ def test_an_answer_survives_trouble_with_the_database(fake, monkeypatch):
     assert ask().outcome is Outcome.OK
 
 
+@pytest.fixture
+def full_disk(monkeypatch):
+    """While True, no answer can be written down, though a new call can."""
+    state = {"full": True}
+
+    class Full(db._Connection):
+        def execute(self, sql, *given):
+            if state["full"] and "answer = ?" in sql:
+                raise db.sqlite3.OperationalError("database or disk is full")
+            return super().execute(sql, *given)
+
+    monkeypatch.setattr(db, "_Connection", Full)
+    return state
+
+
+def test_a_call_whose_end_cannot_be_written_down_is_not_waited_for(fake, full_disk):
+    fake.plan("invalid", "ok")
+    begun = time.monotonic()
+    assert ask().outcome is Outcome.OK and len(fake.calls) == 2
+    assert ask(fresh=True).called
+    assert time.monotonic() - begun < 15
+
+
+def test_what_could_not_be_written_down_at_once_is_written_later(fake, full_disk):
+    fake.plan("ok", "limit")
+    answer = ask().answer
+    ask("Another.")
+    full_disk["full"] = False
+    again = ask()
+    assert again.answer == answer and not again.called and len(fake.calls) == 2
+    assert [row["outcome"] for row in rows()] == ["ok", "limit"] and "limit" in pauses()
+
+
+def test_the_answer_about_a_session_that_is_deleted_during_the_call_is_not_kept(fake, full_disk):
+    ask()
+    full_disk["full"] = False
+    paths.make_dir(paths.deleted_dir())
+    paths.deleted_marker(SESSION).touch()
+    ask("Another.", session_id=None)
+    assert [row["answer"] is None for row in rows()] == [True, False]
+
+
 # --- failures and repeats ---
 
 def test_a_bad_answer_is_tried_once_more(fake):
@@ -304,6 +346,37 @@ def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outc
     assert gate.status().automatic_today == 1  # a call that never reached the model is not counted
 
 
+@pytest.mark.parametrize("mode", ["crash", "invalid"])
+def test_when_every_question_fails_automatic_calls_stop_and_say_what_to_do(fake, mode):
+    """Whatever it is, it is not about one question."""
+    fake.plan(mode)
+    for number in range(gate.GENERAL):
+        assert auto(f"Question {number}.").called
+    before = len(fake.calls)
+    reply = auto("One more.")
+    assert not reply.called and "claude -p hello" in reply.hint and reply.not_before > time.time() + 5 * HOUR
+    fake.plan("offline")
+    assert ask("By hand.").called and "claude -p hello" in pauses()["transient"].hint, "the longer pause stays as it was"
+    fake.plan(mode)
+    pass_time(7 * HOUR)
+    assert auto("One more.").called and not auto("Yet another.").called
+    assert len(fake.calls) <= before + 3
+    fake.plan("ok")
+    assert ask("Asked for.").outcome is Outcome.OK
+    assert auto("Yet another.").called
+
+
+def test_failures_of_single_questions_or_of_the_network_do_not_stop_the_others(fake):
+    fake.plan("crash", "crash", "crash", "ok", "crash", "offline")
+    for number in range(5):
+        assert auto(f"Question {number}.").called
+    for number in range(gate.GENERAL):
+        ask(f"Offline {number}.")
+    assert pauses()["transient"].until < time.time() + HOUR
+    pass_time(HOUR)
+    assert auto("One more.").called
+
+
 def test_changing_the_model_lifts_the_pause_it_caused(fake):
     fake.plan("bad_model", "ok")
     auto()
@@ -397,6 +470,41 @@ def test_waiting_for_another_process_can_be_stopped(fake):
     reply = gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary")
     assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.CANCELLED, False, 1)
     _kill(fake, process)
+
+
+@pytest.mark.parametrize("session_id", [SESSION, None], ids=["summary", "story"])
+def test_a_question_about_what_was_deleted_meanwhile_is_not_asked_again(fake, monkeypatch, session_id):
+    fake.plan("waits")
+    answers = []
+    first, second = (threading.Thread(target=lambda: answers.append(ask(session_id=session_id))) for _ in range(2))
+    first.start()
+    _until(lambda: fake.calls)
+    second.start()
+    monkeypatch.setattr(gate, "POLL", 1.5)
+    time.sleep(0.5)  # the second waits now, and looks again after the deletion
+    (fake.state / "go").touch()
+    first.join()
+    with db.connect() as conn:
+        db.forget_session(conn, SESSION)
+    second.join()
+    assert len(fake.calls) == 1 and [answer.outcome for answer in answers] == [Outcome.OK, Outcome.CANCELLED]
+    assert ask(session_id=session_id).called, "after it was restored"
+
+
+def test_nothing_about_a_deleted_session_is_asked(fake):
+    paths.make_dir(paths.deleted_dir())
+    paths.deleted_marker(SESSION).touch()
+    for automatic in (True, False):
+        reply = ask(automatic=automatic)
+        assert (reply.outcome, reply.called) == (Outcome.CANCELLED, False) and "deleted" in reply.message
+    assert fake.calls == []
+
+
+def _until(condition):
+    deadline = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
 
 
 ASK = """

@@ -236,7 +236,7 @@ def test_a_binary_file_is_kept_as_it_is(home, out, content):
 
 
 def test_a_huge_text_file_is_cut_and_says_so(home, out, monkeypatch):
-    monkeypatch.setattr(record, "TEXT_LIMIT", 1 << 20)
+    monkeypatch.setattr(sources, "KEPT_BYTES", 1 << 20)
     made = sessions.small(home)
     made.write("tool-results/out.txt", b"line\n" * (1 << 20))
     result = capture(home, out)

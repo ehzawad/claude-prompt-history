@@ -3,7 +3,7 @@ import shutil
 
 import pytest
 
-from chronicle import paths, sources
+from chronicle import paths, record, sources
 from tests.support import sessions
 
 
@@ -57,17 +57,17 @@ def in_folders(session, *folders):
 
 
 @pytest.mark.parametrize("folders, projects", [
-    (["/work/garden", "/work/garden/tests", "/work/garden"], []), (["/work/barn"], ["-work-barn"]),
-    (["/work/barn", "/work/barn/loft", "/work/garden"], ["-work-barn", "-work-garden"]),
-    (["/work/barn", "/work", "/work/garden/tests"], ["-work-barn", "-work"]),
-    (["/work/bar", "/work/barn", "/work/my api"], ["-work-bar", "-work-barn", "-work-my-api"])])
-def test_the_projects_that_a_session_was_in(home, folders, projects):
+    (["/work/garden", "/work/garden/tests", "/work/garden"], ["/work/garden"]), (["/work/barn"], ["/work/barn", "-work-garden"]),
+    (["/work/barn", "/work/barn/loft", "/work/garden"], ["/work/barn", "/work/garden"]),
+    (["/work/barn", "/work", "/work/garden/tests"], ["/work/barn", "/work", "-work-garden"]),
+    (["/work/bar", "/work/barn", "/work/my api"], ["/work/bar", "/work/barn", "/work/my api", "-work-garden"])])
+def test_the_places_that_a_session_was_in(home, folders, projects):
     session = home.session()
     session.main.raw(b"{not json: \"cwd\"")
     session.main.note("title", cwd=7)
     session.main.note("state", inner={"cwd": "/work/inner"})
     in_folders(session, *folders)
-    assert list(dict.fromkeys(sources.been_in(found(home)[0]))) == list(dict.fromkeys(["-work-garden", *projects]))
+    assert list(sources.been_in(found(home)[0])) == projects
 
 
 def test_files_that_a_moved_session_left_behind_name_its_project(home):
@@ -76,7 +76,7 @@ def test_files_that_a_moved_session_left_behind_name_its_project(home):
     (home.projects / "-work-garden").mkdir()
     shutil.move(session.main.path, home.projects / "-work-garden")
     moved, = found(home)
-    assert moved.project == "-work-garden" and set(sources.been_in(moved)) == {"-work-garden", "-work-barn"}
+    assert moved.project == "-work-garden" and list(sources.been_in(moved)) == ["/work/garden", "-work-barn"]
 
 
 def test_only_a_full_uuid_is_a_session(home):
@@ -207,6 +207,66 @@ def test_background_output_is_stashed_before_it_vanishes(home, tmp_path):
     assert kept.rel == session.files[-1].rel
     sources.clear_stash(out, [kept])
     assert not (out / sources.STASH_NAME).exists()
+
+
+def _written(monkeypatch):
+    """How many bytes each copy that `stash` makes gets."""
+    counts = []
+    original = sources._bring_up_to_date
+
+    def counted(copy, output, size):
+        class Copy:
+            def write(self, data):
+                counts[-1] += len(data)
+                return copy.write(data)
+
+            def __getattr__(self, name):
+                return getattr(copy, name)
+
+        counts.append(0)
+        original(Copy(), output, size)
+    monkeypatch.setattr(sources, "_bring_up_to_date", counted)
+    return counts
+
+
+def test_of_background_output_that_grew_only_the_rest_is_copied(home, tmp_path, monkeypatch):
+    output = sessions.small(home).task_output("b7", "drip\n" * 100_000)
+    written = _written(monkeypatch)
+    out = tmp_path / "out"
+
+    def stashed():
+        sources.stash(*found(home), out)
+        copy, = (out / sources.STASH_NAME).rglob("*.output")
+        return copy.read_bytes()
+
+    assert stashed() == output.read_bytes()
+    with output.open("a") as file:
+        file.write("drop\n")
+    assert stashed() == output.read_bytes()
+    output.write_bytes(b"other words" + output.read_bytes()[11:] + b"!")  # another command, whose output is as long
+    assert stashed() == output.read_bytes()
+    output.write_bytes(b"short")
+    assert stashed() == b"short"
+    assert written == [500_000, 5, 500_006, 5]
+
+
+def test_background_output_without_end_does_not_fill_the_disk(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(sources, "KEPT_BYTES", 1000)
+    made = sessions.small(home)
+    output = made.task_output("b7", "drip" * 200)
+    written = _written(monkeypatch)
+    out = tmp_path / "out"
+    for _ in range(3):
+        sources.stash(*found(home), out)
+        with output.open("a") as file:
+            file.write("drop" * 100)
+    assert written == [800, 200, 0]
+    output.unlink()
+    assert record.capture(*found(home), out).status == "written"
+    kept = record.load(out / paths.RECORD_NAME)
+    assert [event.row for event in kept.events][-1] == "drip" * 200 + "drop" * 50
+    assert kept.sources[-1]["bytes"] == 1600
+    assert kept.sources[-1]["bad_rows"] == [[1, "only the first 1000 of 1600 bytes are kept"]]
 
 
 def test_a_stashed_copy_newer_than_the_capture_stays(home, tmp_path):
