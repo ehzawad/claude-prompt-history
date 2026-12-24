@@ -166,7 +166,8 @@ class Outline(Silent):
         elif [text.strip() for text in open_texts] != [text.strip() for text in self.as_said(wanted, node)]:
             self.fault("static-text", name, source=len(wanted), page=len(open_texts))
         if node.get("origin") in PROMPTS:
-            self.check_folded(name, [part for part in own if part.tag == "details"], node, open_texts, wanted)
+            folds = [part for part in own if part.tag == "details" and part.attrs.get("class") != "apart"]
+            self.check_folded(name, folds, node, open_texts, wanted)
             pictures = [part.attrs.get("src") or part.attrs.get("href") for part in own if part.tag in ("img", "a")]
             if pictures != files_of(node.get("body")):
                 self.fault("static-file", name)

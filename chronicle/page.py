@@ -280,11 +280,12 @@ def _conversation(nodes: list[dict]) -> str:
     turns = [list(group) for _, group in itertools.groupby(enumerate(nodes), _Counter())]
     for branch, group in itertools.groupby(turns, lambda turn: turn[0][1]["branch"]):
         shown = "".join(map(_turn, group))
-        if branch == "live":
-            parts.append(shown)
-        else:
-            parts.append(f'<details class="apart"><summary>{_text(_APART[branch])}</summary>\n{shown}</details>\n')
+        parts.append(shown if branch == "live" else _set_apart(branch, shown))
     return "".join(parts) or '<p class="quiet">Nothing was said in this session.</p>\n'
+
+
+def _set_apart(branch: str, shown: str) -> str:
+    return f'<details class="apart"><summary>{_text(_APART[branch])}</summary>\n{shown}</details>\n'
 
 
 class _Counter:
@@ -302,9 +303,37 @@ def _turn(turn: list[tuple[int, dict]]) -> str:
     head = turn[0][1]
     is_prompt = head["t"] == "turn" and head["origin"] in counted.PROMPTS
     parts = [f'<div class="said">{_prompt(head)}</div>\n'] if is_prompt else []
-    waiting: list[tuple[int, dict]] = []
     begun = head["at"]
-    for item in turn[is_prompt:]:
+    for branch, group in itertools.groupby(turn[is_prompt:], _Branch(head["branch"])):
+        items = list(group)
+        shown = _answer(items, begun)
+        parts.append(shown if branch == head["branch"] else _set_apart(branch, shown))
+        begun = items[-1][1]["at"]
+    if head["t"] != "turn":
+        return f'<div class="turn start">\n{"".join(parts)}</div>\n'
+    kind = "prompt" if is_prompt else "aside"
+    told = "" if is_prompt else f' <span class="told">{_text(_told(head))}</span>'
+    return (f'<article class="turn {kind}" id="{_text(head["id"])}" tabindex="-1">\n<h3>{_SPEAKERS[head["origin"]]} '
+            f'{_time(head["at"])}</h3>{told}\n{"".join(parts)}</article>\n')
+
+
+class _Branch:
+    """The branch of each node of a turn that began on `branch`. Notices stand with the step before them."""
+
+    def __init__(self, branch: str) -> None:
+        self.begun = self.now = branch
+
+    def __call__(self, item: tuple[int, dict]) -> str:
+        if item[1]["t"] == "step":
+            self.now = self.begun if item[1]["branch"] == "live" else item[1]["branch"]
+        return self.now
+
+
+def _answer(items: list[tuple[int, dict]], begun: str | None) -> str:
+    """Replies, and the work before and after each of them."""
+    parts = []
+    waiting: list[tuple[int, dict]] = []
+    for item in items:
         if not _is_reply(item[1]):
             waiting.append(item)
             continue
@@ -314,12 +343,7 @@ def _turn(turn: list[tuple[int, dict]]) -> str:
         begun, waiting = item[1]["at"], []
     if waiting:
         parts.append(_work(waiting, begun))
-    if head["t"] != "turn":
-        return f'<div class="turn start">\n{"".join(parts)}</div>\n'
-    kind = "prompt" if is_prompt else "aside"
-    told = "" if is_prompt else f' <span class="told">{_text(_told(head))}</span>'
-    return (f'<article class="turn {kind}" id="{_text(head["id"])}" tabindex="-1">\n<h3>{_SPEAKERS[head["origin"]]} '
-            f'{_time(head["at"])}</h3>{told}\n{"".join(parts)}</article>\n')
+    return "".join(parts)
 
 
 def _is_reply(node: dict) -> bool:

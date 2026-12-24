@@ -222,6 +222,20 @@ def test_rewound_and_lost_parts_are_set_apart(home, out):
     assert "Rewound" in apart and "Paint it red" in apart and "It is red." in apart and "green" not in apart
 
 
+def test_a_reply_that_was_made_again_is_set_apart_with_its_work(home, out):
+    main = home.session(requests=False).main
+    asked = main.prompt("Which colour?")
+    main.result(main.reply(call("Bash", command="ls paint"))[0], "red green")
+    main.reply("It is red.")
+    main.parent = asked["uuid"]
+    main.reply("It is green.")
+    text = render(derive(home, out), out)
+    before, apart, after = re.split(r'(<details class="apart">.*?</details>)', text, flags=re.S)
+    assert "Which colour?" in before and 'class="work' not in before.partition('id="conversation"')[2]
+    assert "Rewound" in apart and "1 tool call" in apart and "It is red." in apart and "green" not in apart
+    assert "It is green." in after and "red" not in after.partition("</article>")[0]
+
+
 def test_a_cut_reply_is_shown_and_says_why(home, out):
     main = home.session().main
     main.prompt("Tell me everything")
