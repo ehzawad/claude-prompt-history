@@ -24,7 +24,7 @@ class AmbiguousProject(library.LibraryError):
 
 def session(text: str) -> db.Stored | legacy.Old:
     """The session that `text` names. Raises library.NotFound or library.Ambiguous."""
-    if re.fullmatch("[0-9]{1,3}", text) or numbered(text):
+    if re.fullmatch("-?[0-9]{1,3}", text) or numbered(text):
         return listed(text)
     try:
         return library.resolve(text)
