@@ -88,10 +88,13 @@ _SPEAKERS = {
     "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
     "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
 }
-_NOTICES = {  # not the recap that Claude Code writes when the user is away: it is late, and only repeats what was said
-    "queued, delivery unknown": "USER typed this, but it is not known whether Claude ever saw it",
-    "interrupted": "USER INTERRUPTED CLAUDE", "API error": "API ERROR",
+_NOTICES = {  # what says why Claude went on: who speaks, and the kind of text whose limit it has
+    # Not the recap that Claude Code writes when the user is away: it is late, and only repeats what was said.
+    "queued, delivery unknown": ("USER typed this, but it is not known whether Claude ever saw it", "prompt"),
+    "interrupted": ("USER INTERRUPTED CLAUDE", "error"), "API error": ("API ERROR", "error"),
+    "meta": ("CLAUDE CODE told Claude", "error"), "expanded command": ("WHAT THAT COMMAND TELLS CLAUDE", "note"),
 }
+_ROUTINE = re.compile(r"\s*(?:<|\[Image: )")  # reminders of Claude Code itself, and the sizes of pictures
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
@@ -137,6 +140,7 @@ class _Told:
         self.entries: list[tuple[str, str]] = []
         self.ids: set[str] = set()
         self._prompt = ""
+        self._commanded = False  # whether Claude has done nothing yet since the user ran a command
         self._calls: list[tuple[str, dict]] = []  # the calls of a run that is not told yet, with their steps
         self._done: set[str] = set()  # agents and workflows whose end is told
         self._agents = {agent.id: agent for agent in session.agents}
@@ -174,6 +178,7 @@ class _Told:
 
     def _turn(self, node: dict) -> None:
         origin, text = node["origin"], _with_files(node)
+        self._commanded = origin == "command"
         if origin == "notification":
             self._notification(node, text)
             return
@@ -189,14 +194,18 @@ class _Told:
         self._say(node["id"], _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), text, self.level.prompt)
 
     def _notice(self, node: dict) -> None:
-        text = _text(node["body"])
-        label = _NOTICES.get(node["kind"])
-        if label and not text.lstrip().startswith("<task-notification>"):
-            limit = self.level.prompt if node["kind"] == "queued, delivery unknown" else self.level.error
-            self._say(node["id"], label, text, limit)
+        kind, text = node["kind"], _text(node["body"])
+        if kind == "meta" and _ROUTINE.match(text) or text.lstrip().startswith("<task-notification>"):
+            return
+        if kind in ("meta", "skill") and self._commanded:
+            kind = "expanded command"
+        if kind in _NOTICES:
+            label, limit = _NOTICES[kind]
+            self._say(node["id"], label, text, getattr(self.level, limit))
 
     def _step(self, node: dict) -> None:
         name, undone = node["id"], node["branch"] == "rewound"
+        self._commanded = False
         for block in node["blocks"]:
             text = string(block.get("text")).strip()
             if block["t"] == "call":

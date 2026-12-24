@@ -135,6 +135,25 @@ def test_calls_say_what_they_did(home, build):
     assert "Bash: sleep 9 → no result recorded" in text
 
 
+def test_what_a_command_of_the_user_tells_claude_is_told_and_what_claude_code_adds_as_always_is_not(home, build):
+    main = home.session().main
+
+    def meta(content, **fields):
+        main.linked("user", message={"role": "user", "content": content}, isMeta=True, **fields)
+
+    main.command("/weed", "north")
+    meta("Pull every weed in the north bed", invokedSkill={"name": "weed", "path": "/work/garden/.claude/commands/weed.md"})
+    used, = main.reply(call("Skill", skill="hoe"))
+    main.result(used, "Launching skill: hoe")
+    meta("How to use a hoe", sourceToolUseID=used.id)
+    meta("[Image: original 3000x2000, displayed at 1500x1000.]")
+    meta("<system-reminder>\nThe shed is open.\n</system-reminder>")
+    main.reply("Weeded.")
+    text = build().text
+    in_order(text, "| /weed north", "WHAT THAT COMMAND TELLS CLAUDE:\n| Pull every weed in the north bed", "| Weeded.")
+    assert not re.search("How to use a hoe|3000x2000|The shed is open", text)
+
+
 def test_the_end_of_what_a_command_in_the_background_printed_is_told(home, build):
     session = home.session()
     session.main.prompt("Water the beds")

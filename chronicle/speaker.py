@@ -81,7 +81,7 @@ def _user(row: dict, content: str | list, in_agent: bool) -> Said:
     if origin:
         return Said("turn", origin, content)
     if row.get("isMeta"):
-        return Said("notice", "skill" if row.get("invokedSkill") else "meta", content)
+        return Said("notice", "skill" if row.get("invokedSkill") or row.get("sourceToolUseID") else "meta", content)
     if text.startswith(_COMMAND):
         return Said("turn", "command", content)
     if text.startswith(_COMMAND_OUTPUT):
