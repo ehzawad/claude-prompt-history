@@ -58,7 +58,7 @@ def kind_of(name: str) -> str | None:
         return PASSWORD
     if last == "pass":
         return PASSWORD if name == "--pass" or before and (marked or before in _ACCOUNTS) else MAYBE if before else WORD
-    if last.endswith("auth"):
+    if last == "auth":
         return KEY if name.isupper() and before else MAYBE
     if before in _ORDINARY:
         return None
@@ -97,8 +97,8 @@ _TECHNICAL = re.compile(
 # Words that tell about a password instead of being one.
 _ABOUT = re.compile(
     r"(?i)\b(?:enter|your|passwords?|passphrase|must|required?|invalid|incorrect|wrong|missing|characters?|fields?"
-    r"|login|users?|username|please|choose|forgot|reset|confirm|minimum|optional|used|default|this|that|which|when|if|is|are"
-    r"|not|cannot|should)\b|[.:?]$")
+    r"|login|users?|username|please|choose|forgot|reset|confirm|minimum|optional|used|default|this|that|which|when|if|is"
+    r"|are|not|cannot|should)\b|[.:?]$")
 
 
 def is_secret(name: str, value: str, least: int = ANY) -> bool:
@@ -122,6 +122,15 @@ def is_secret(name: str, value: str, least: int = ANY) -> bool:
 def is_credential(value: str, least: int = RANDOM) -> bool:
     """Whether a text without a name, as in a header or an address, is a secret."""
     return _look(value, literal=True) >= least
+
+
+def is_secret_alone(name: str, value: str) -> bool:
+    """Whether a value from a file of secrets is one wherever it stands, without its name beside it."""
+    if len(value) < 8:
+        return False
+    if kind_of(name) in (PASSWORD, KEY, WORD):
+        return is_secret(name, value, MIXED)
+    return is_credential(value) and not _UUID.fullmatch(value) and not _CHECKSUM.fullmatch(value)
 
 
 def is_placeholder(value: str) -> bool:

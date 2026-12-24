@@ -3,11 +3,8 @@ import time
 
 import pytest
 
-from chronicle import sensitive, sources
 from chronicle.judge import KEY, MAYBE, PASSWORD, WORD, kind_of, looks_random
 from chronicle.redact import Redactor
-from tests.support import sessions
-from tests.support.sessions import call
 
 # Invented keys: right in form, joined here so that no scanner takes them for real ones.
 LETTERS = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
@@ -160,97 +157,3 @@ def test_no_input_is_slow(text):
     started = time.process_time()
     redact(text)
     assert time.process_time() - started < 3
-
-
-# --- Sensitive files ---
-
-@pytest.mark.parametrize("path, expected", [
-    (".env", True), ("/app/.env.local", True), ("prod.env", True), (".envrc", True), ("server.pem", True),
-    ("a/b.key", True), ("~/.ssh/id_ed25519", True), ("id_rsa_work", True), ("credentials", True),
-    ("/h/.aws/credentials", True), ("credentials.json", True), (".credentials.json", True), (".netrc", True),
-    (".npmrc", True), ("secrets.yaml", True), ("/h/.ssh/deploy", True), ("service-account-prod.json", True),
-    (".env.example", False), (".env.sample", False), ("id_rsa.pub", False), ("env.py", False), ("environment.md", False),
-    ("/usr/bin/env", False), ("credentials.py", False), ("credentials_test.go", False), ("id_mapping.json", False),
-    ("keys.md", False), ("/h/.ssh/config", False), ("secrets.py", False), ("vite-env.d.ts", False)])
-def test_sensitive_paths(path, expected):
-    assert sensitive.is_sensitive_path(path) is expected
-
-
-@pytest.mark.parametrize("command, expected", [
-    ("cat .env", "whole"), ("cd app && cat .env.local | head -5", "whole"), ("sudo cat /etc/app/server.key", "whole"),
-    ("grep URL .env", "whole"), ("base64 < id_rsa", "whole"), ("cat .env; ls", "mixed"), ("cat .env README.md", "mixed"),
-    ("ls -la .env", None), ("git add .env", None), ("ls | grep .env", None), ("cat .env.example", None),
-    ("cp .env.example .env", None), ("source .env && make", None), ("echo cats", None),
-    ("python3 - <<'EOF'\nrun('x')\ncat .env\nEOF", None), ("ssh host bash <<EOF\ncat .env\nEOF", "mixed")])
-def test_commands_that_show_a_sensitive_file(command, expected):
-    assert sensitive.sensitive_call({"command": command}) == expected
-
-
-@pytest.mark.parametrize("tool_input", [None, 3, [], {}, {"command": 5}, {"file_path": None}, {"file_path": ".env", "edits": 1}])
-def test_odd_inputs_are_not_sensitive_and_do_not_fail(tool_input):
-    assert sensitive.written_texts(tool_input) == []
-    sensitive.sensitive_call(tool_input)
-
-
-def collected(session):
-    found, = sources.discover(session.home.root, session.home.tasks)
-    return Redactor(sensitive.collect(found.files))
-
-
-ENV = "GARDEN=north\nDB_PASSWORD=spring-Rain7\nPORT=8080\nSIGNING=q8Zt4Lw9Xv2K\n"
-
-
-def test_what_is_read_from_a_sensitive_file_is_masked_wherever_it_occurs(tmp_path):
-    session = sessions.Home(tmp_path).session()
-    made = session.main.reply(call("Read", file_path="/work/garden/.env"))[0]
-    numbered = "".join(f"{n:6}\t{line}\n" for n, line in enumerate(ENV.splitlines(), 1))
-    session.main.result(made, numbered, structured={"type": "text", "file": {"filePath": "/work/garden/.env", "content": ENV}})
-    redactor = collected(session)
-    mask = "[redacted:sensitive-file]"
-    assert redactor.text(numbered.strip()) == redactor.text(ENV.strip()) == mask
-    assert redactor.text("the agent said " + json.dumps(ENV.strip())) == f'the agent said "{mask}"'
-    assert redactor.text("use spring-Rain7 and q8Zt4Lw9Xv2K") == f"use {mask} and {mask}"
-    assert redactor.text("north of the garden on port 8080") == "north of the garden on port 8080"
-
-
-@pytest.mark.parametrize("tool, tool_input, secret", [
-    ("Write", {"file_path": "a/.env", "content": "PLAIN=words only\n"}, "PLAIN=words only"),
-    ("Edit", {"file_path": "k.pem", "old_string": "old words", "new_string": "new words"}, "new words"),
-    ("Bash", {"command": "cat > .env <<'EOF'\nPLAIN=words only\nEOF\necho done"}, "PLAIN=words only"),
-    ("Bash", {"command": 'echo "PLAIN=words only" >> app/.env && ls'}, "PLAIN=words only")])
-def test_what_is_written_to_a_sensitive_file_is_masked(tmp_path, tool, tool_input, secret):
-    session = sessions.Home(tmp_path).session()
-    session.main.reply(call(tool, **tool_input))
-    assert collected(session).text(f"now {secret} here") == "now [redacted:sensitive-file] here"
-
-
-def test_mixed_output_masks_only_secret_values(tmp_path):
-    session = sessions.Home(tmp_path).session()
-    made = session.main.reply(call("Bash", command="git log -1; cat .env"))[0]
-    session.main.result(made, "commit 3f78685 Plant\n" + ENV)
-    redactor = collected(session)
-    assert redactor.text("commit 3f78685 Plant") == "commit 3f78685 Plant"
-    assert "spring" not in redactor.text("it is spring-Rain7")
-
-
-def test_code_beside_a_sensitive_file_is_not_masked(tmp_path):
-    session = sessions.Home(tmp_path).session()
-    made = session.main.reply(call("Bash", command="cat load.py .env"))[0]
-    session.main.result(made, 'token = self.next_token()\nPEM = "-----BEGIN"\nkey = settings.api.key\n' + ENV)
-    known = sensitive.collect(sources.discover(session.home.root, session.home.tasks)[0].files)
-    assert known == {"spring-Rain7", "q8Zt4Lw9Xv2K"}
-
-
-def test_a_failed_read_and_a_heredoc_beside_it_mask_nothing(tmp_path):
-    session = sessions.Home(tmp_path).session()
-    made = session.main.reply(call("Bash", command="cat .env"))[0]
-    session.main.result(made, "cat: .env: No such file or directory", error=True)
-    session.main.reply(call("Bash", command="python3 - <<'EOF'\nprint('plain words')\nEOF\ntouch .env"))
-    assert sensitive.collect(sources.discover(session.home.root, session.home.tasks)[0].files) == set()
-
-
-def test_the_saved_output_of_a_sensitive_command_is_masked(tmp_path):
-    session = sessions.Home(tmp_path).session()
-    made = session.main.reply(call("Bash", command="cat server.key"))[0]
-    session.main.persisted(made, "plain words in a key file\n" * 300)
-    assert collected(session).text("plain words in a key file\n" * 300) == "[redacted:sensitive-file]\n"

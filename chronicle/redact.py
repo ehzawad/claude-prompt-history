@@ -108,11 +108,14 @@ class Redactor:
         return ("PRIVATE KEY" in text or next(_spans(text, flat, lower), None) is not None
                 or next(named.names(text, lower), None) is not None or any(part in text for part in self._texts))
 
-    def text(self, text: str, name: str = "") -> str:
-        """The text with its secrets masked; `name` is the key it is stored under."""
+    def text(self, text: str, name: str = "", is_id: bool = False) -> str:
+        """The text with its secrets masked; `name` is the key it is stored under.
+
+        An id or a key of Claude Code's own rows may equal a value of a sensitive file and is still none.
+        """
         if len(text) < _SHORTEST:
             return text
-        for part in self._texts:
+        for part in () if is_id else self._texts:
             if part in text:
                 self.counts["sensitive-file"] += text.count(part)
                 text = text.replace(part, "[redacted:sensitive-file]")

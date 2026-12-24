@@ -14,7 +14,7 @@ import re
 from collections.abc import Iterator
 from typing import NamedTuple
 
-from .judge import ANY, AUTHORIZATION, COOKIE, MAYBE, MIXED, PASSWORD, RANDOM, is_credential, is_secret, kind_of
+from .judge import ANY, AUTHORIZATION, COOKIE, LOGIN, MAYBE, MIXED, PASSWORD, RANDOM, is_credential, is_secret, kind_of
 
 _COLOUR = r"(?:\x1b|\\{1,16}(?:u001b|x1b|033|e))\[[\d;]{0,12}m"
 _GAP = rf"(?:[ \t]|\\{{1,16}}t|{_COLOUR})"
@@ -33,7 +33,8 @@ _STEM = re.compile(
 _REST = re.compile(r"[A-Za-z0-9_\-]{0,40}(?<!-)")
 _COLOUR_END = re.compile(r"\d{0,3}m")
 _NO_VALUE = re.compile(
-    rf"{_CLOSE}\s?[:=]\s?(?:-?\d[\d._]*(?![\w.+/=-])|(?:null|true|false|None)\b|\[\]|\{{\}}|[\"']{{2}}(?![\"']))")
+    rf"{_CLOSE}\s?[:=]\s?(?:"
+    r"-?\d[\d._]*(?![\w.+/=-])|(?:null|true|false|None)\b|\[\]|\{(?:\}|\"\$)|[\"']{2}(?![\"']))")
 
 # A sentence goes on behind the name. What reads like one in a .netrc file does not.
 _SENTENCE = re.compile(r"[,.;]? (?!(?:or|else|is|was|to|be|string|str|String)\b)[A-Za-z]{2,40}(?=[ .,;)]|$)")
@@ -57,12 +58,15 @@ def names(text: str, lower: bytes) -> Iterator[Name]:
                 stop = _REST.match(text, end).end()
                 if not _STEM.search(lower, end, stop):  # it is found again there
                     start = _start(text, at)
-                    if kind_of(text[start:stop]) and _may_have_value(text, lower, start, stop):
+                    if _may_have_value(text, lower, start, stop):
                         yield Name(text[start:stop], start, stop)
             at = lower.find(stem, end)
 
 
 def _may_have_value(text: str, lower: bytes, start: int, end: int) -> bool:
+    kind = kind_of(text[start:end])
+    if not kind or kind == LOGIN and "(" not in text[end:end + 6]:
+        return False
     if _NO_VALUE.match(text, end) or text.endswith("[redacted:", 0, start):
         return False
     return not _SENTENCE.match(text, end) or b"login" in lower[max(0, start - 100):start]
