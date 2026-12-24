@@ -256,7 +256,7 @@ def compared(first: db.Stored, second: db.Stored) -> str:
     return "\n".join(text)
 
 
-_COMPARED = ("Session", "Started", "Prompts", "Steps", "Tool calls", "Failed calls", "Agents", "Workflows", "Files changed",
+_COMPARED = ("Session", "Started", "Prompts", "Steps", "Tool calls", "Failed calls", "Denied calls", "Agents", "Workflows", "Files changed",
              "Lines", "Commits", "Models", "Output tokens", "Claude worked")
 
 
@@ -268,7 +268,8 @@ def _figures(session: db.Stored) -> tuple[str, ...]:
         return f"{count:,}" if count else ""
 
     return (session.id[:8], when(session.started_at), number(facts["prompts"]), number(facts["steps"]), number(facts["calls"]),
-            number(facts["failed_calls"]), number(facts["agents"]["count"]), number(facts["workflows"]["count"]), number(len(files)),
+            number(facts["failed_calls"]), number(facts["denied_calls"]), number(facts["agents"]["count"]),
+            number(facts["workflows"]["count"]), number(len(files)),
             f"+{sum(file['added'] for file in files):,} -{sum(file['removed'] for file in files):,}" if files else "",
             number(len(facts["commits"])), ", ".join(one["model"] for one in facts["models"]),
             number(facts["usage"]["output_tokens"]), many(minutes, "minute") if minutes else "")

@@ -106,7 +106,7 @@ def test_the_numbers_come_from_code(home, capture):
     summary.write(directory)
     text = page(directory)
     for line in ("| When | 2031-03-15 09:00 UTC to 2031-03-15 09:", "| Folder | `/work/garden` |", "| Git branches | `main` |",
-                 "| Work | 6 prompts, 37 steps, 32 tool calls, 3 of them failed, 1 denied |",
+                 "| Work | 6 prompts, 37 steps, 32 tool calls, 2 of them failed, 1 denied |",
                  "| Agents | 10: 8 completed, 1 killed, 1 running |", "| Workflows | 3: 1 completed, 1 killed, 1 running |",
                  "| Files changed | 1, lines +2 −0 |", "| Commits | 1: `1a2b3c4` Plan the beds \\| pots |",
                  "| Models | claude-test-1 (37 steps) |",

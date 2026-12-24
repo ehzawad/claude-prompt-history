@@ -28,7 +28,7 @@ from typing import NamedTuple
 
 from . import __version__, facts as counted, paths, redact
 from .agents import Agent, Workflow
-from .bodies import dig, iso, seconds, string
+from .bodies import iso, seconds, string
 from .model import FILES, MAIN, MODEL_CALLS, Session, every_call
 from .speaker import as_typed
 from .wording import many
@@ -450,7 +450,7 @@ def _opener(thread: str, first: int, last: int, label: str, kind: str = "") -> s
 def _done(nodes: list[dict]) -> str:
     """What was done in these nodes, in a few words."""
     calls = [call for node in nodes for call in every_call(node)]
-    states = Counter(map(_state, calls))
+    states = Counter(map(counted.trouble, calls))
     steps = sum(node["t"] == "step" for node in nodes)
     errors = sum(node.get("kind") == "API error" for node in nodes)
     messages = sum(node["t"] == "turn" for node in nodes)
@@ -463,12 +463,6 @@ def _done(nodes: list[dict]) -> str:
         counts.append(("", sum(node["t"] == "notice" for node in nodes) - errors, "note"))
     return "".join(f'<span class="{kind}">{f"{count:,} {what}" if what in ("failed", "denied") else many(count, what)}</span>'
                    for kind, count, what in counts if count)
-
-
-def _state(call: dict) -> str:
-    if dig(call, "permission", "denial"):
-        return "denied"
-    return "failed" if dig(call, "result", "error") else ""
 
 
 # --- Agents and workflows ---
@@ -534,10 +528,8 @@ def _entry(name: str, what: str, title: str, outcome: str, notes: list, begun: s
 
 def _header(session: Session, facts: dict) -> str:
     places, cost = counted.folders(facts), facts["recorded_cost_usd"]
-    # A denied call also counts as failed there; here each is said once.
-    states = Counter(_state(call) for node in session.nodes if node["branch"] == "live" for call in every_call(node))
-    troubles = "".join(f' <span class="bad">{states[state]:,} {state}</span>' for state in ("failed", "denied")
-                       if states[state])
+    troubles = "".join(f' <span class="bad">{count:,} {state}</span>' for state in ("failed", "denied")
+                       if (count := facts[f"{state}_calls"]))
     lines = sum(one["added"] for one in facts["files"]), sum(one["removed"] for one in facts["files"])
     figures = [
         ("Prompts", _number(facts["prompts"])), ("Steps", _number(facts["steps"])),
