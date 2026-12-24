@@ -80,3 +80,15 @@ def test_a_result_in_the_folded_part_of_a_prompt_is_unfolded(home, made):
                          {"click": "#found a"}, marked("plan number 55"), {"run": "document.querySelectorAll('.tall, .said .more').length"})
     assert results[1] == 1 and results[4] == "1 result" and results[-1] == 0
     assert log == []
+
+
+def test_a_result_in_the_thinking_opens_nothing_else(home, made):
+    main = home.session().main
+    main.prompt("Turn it")
+    main.result(*main.reply(main.thinking("The compost heap is hot."), call("Bash", command="dig")), "dug")
+    main.reply(main.thinking("The shed is cold."), "Done.")
+    session, address = made()
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *search("compost heap"), {"click": "#found a"}, marked("compost heap"),
+                         {"run": "document.querySelectorAll('.panel').length"}, *search("shed is"), {"click": "#found a"}, marked("shed is"))
+    assert results[4] == results[10] == "1 result" and results[7] == 0
+    assert log == []

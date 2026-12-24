@@ -700,7 +700,8 @@ async function reveal(id, seek) {
   if (target.matches(".fold")) await folds.get(target).open();
   if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();
   if (seek && seek.part) {
-    const hidden = target.matches(".step") ? target : target.querySelector({
+    const isStep = target.matches(".step");  // which shows its thinking already
+    const hidden = isStep ? seek.part === "request" && target : target.querySelector({
       sent: ":scope > .fold", unsent: ":scope > .inside > .fold", report: ":scope > .returned > .report", ran: ":scope > .returned > .ran"}[seek.part] ?? ":scope > .work");
     if (hidden) await folds.get(hidden)?.open();
   }
