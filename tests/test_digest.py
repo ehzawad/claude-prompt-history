@@ -150,9 +150,17 @@ def test_what_a_command_of_the_user_tells_claude_is_told_and_what_claude_code_ad
     meta("[Image: original 3000x2000, displayed at 1500x1000.]")
     meta("<system-reminder>\nThe shed is open.\n</system-reminder>")
     main.reply("Weeded.")
+    main.command("/plan", "south")
+    meta("<local-command-caveat>Caveat: what follows was printed by a command.</local-command-caveat>")
+    meta("<command-message>plan</command-message>\n<command-name>/plan</command-name>\n<skill-format>true</skill-format>")
+    meta("<objective>\nPlan the south bed\n</objective>\nPull weeds first")
+    main.reply("Planned.")
+    meta("<b>Stop hook</b>: the plan has no date")
     text = build().text
-    in_order(text, "| /weed north", "WHAT THAT COMMAND TELLS CLAUDE:\n| Pull every weed in the north bed", "| Weeded.")
-    assert not re.search("How to use a hoe|3000x2000|The shed is open", text)
+    in_order(text, "| /weed north", "WHAT THAT COMMAND TELLS CLAUDE:\n| Pull every weed in the north bed", "| Weeded.", "| /plan south",
+             "WHAT THAT COMMAND TELLS CLAUDE:\n| <objective>\n| Plan the south bed\n| </objective>\n| Pull weeds first\n", "| Planned.",
+             "CLAUDE CODE told Claude:\n| <b>Stop hook</b>: the plan has no date")
+    assert not re.search("How to use a hoe|3000x2000|The shed is open|Caveat|skill-format", text)
 
 
 def test_what_the_user_ran_attached_and_changed_is_told(home, build):

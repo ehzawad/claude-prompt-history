@@ -103,7 +103,8 @@ _NOTICES = {  # what says why Claude went on: who speaks, and the kind of text w
 _PRINTED = re.compile(r"</?(?:local-command|bash)-std(?:out|err)>")
 _CHANGED = re.compile(r"\ANote: (.*?) (?:changed on disk|was modified)\b.*")  # the changed lines follow, if they are told
 _ADDED = re.compile(r"\n?(?:Shell cwd was reset to .*|\(Bash completed with no output\))\s*\Z")  # by Claude Code to an output
-_ROUTINE = re.compile(r"\s*(?:<|\[Image: )")  # reminders of Claude Code itself, and the sizes of pictures
+_ROUTINE = re.compile(  # what Claude Code adds by itself: reminders, the names of a command it expands, the sizes of pictures
+    r"\s*(?:<(system-reminder|local-command-caveat)>.*</\1>|<command-(?:name|message)>.*|(?:\[Image: [^\n]*\]\s*)+)\s*", re.S)
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
@@ -220,7 +221,7 @@ class _Told:
 
     def _notice(self, node: dict) -> None:
         kind, text = node["kind"], _text(node["body"])
-        if kind == "meta" and _ROUTINE.match(text) or text.lstrip().startswith("<task-notification>"):
+        if kind == "meta" and _ROUTINE.fullmatch(text) or text.lstrip().startswith("<task-notification>"):
             return
         if kind in ("meta", "skill") and self._commanded:
             kind = "expanded command"
