@@ -63,7 +63,7 @@ def _download(url: str, file: Path) -> str | None:
                                 capture_output=True, text=True, errors="replace")
     except OSError as error:
         return f"cannot run curl: {error}"
-    if result.returncode != 0:
+    if result.returncode != 0 or not file.exists():  # curl 8.14, which macOS 27 has, forgets a failure when it may retry
         return f"{url} could not be downloaded. {result.stderr.strip()}"
     return None
 
