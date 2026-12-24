@@ -36,6 +36,7 @@ from . import agents as links
 from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record, tally
+from .sources import OWN_KINDS
 from .speaker import as_typed
 from .transcript import Shared, Transcript, copied_from, copied_rows
 
@@ -64,7 +65,7 @@ class State:
     started: str | None = None
     ended: str | None = None
     directories: list[str] = field(default_factory=list)  # each once, in the order in which the session came there
-    last_directory: str = ""  # where it ended, which may be one of the first
+    been_in: list[str] = field(default_factory=list)  # the same with those of rows that /branch copied or that were set aside
     branches: list[str] = field(default_factory=list)
     versions: list[str] = field(default_factory=list)
     cost: dict = field(default_factory=dict)  # Claude Code's own estimate
@@ -375,7 +376,8 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state.other_titles = [title for title in titles if title not in ("", state.title)]
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
     seen["gitBranch"].pop("HEAD", None)  # which only says that there was no branch, or no repository
-    state.last_directory = next((row["cwd"] for row in reversed(own) if string(row.get("cwd"))), "")
+    state.been_in = [place for place in dict.fromkeys(
+        string(dig(event.row, "cwd")) for kind in OWN_KINDS for index in kinds[kind] for event in events[index]) if place]
     state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
     state.pull_requests = list(pulls.values())
     return state

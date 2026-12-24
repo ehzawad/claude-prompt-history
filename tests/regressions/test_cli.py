@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 import unicodedata
-import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +15,7 @@ import pytest
 
 from chronicle import hook, legacy
 from tests.support import notes
-from tests.support.sessions import Home, call
+from tests.support.sessions import Home, branched, call
 from tests.support.shell import PROGRAM, REPO, Shell, from_source
 
 WRITTEN = {"title": "Rotate the keys", "outcome": "The keys were rotated.\n\nThe migration was rolled back.",
@@ -72,10 +71,16 @@ def digest(shell, monkeypatch) -> dict:
 
 
 def claude_codes_name(folder: str) -> str:
-    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with some hash."""
-    units = unicodedata.normalize("NFC", folder).encode("utf-16-le")
-    name = re.sub("[^a-zA-Z0-9]", "-", "".join(chr(int.from_bytes(units[at:at + 2], "little")) for at in range(0, len(units), 2)))
-    return name if len(name) <= 200 else f"{name[:200]}-{zlib.crc32(folder.encode()):x}"
+    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with a hash."""
+    written = unicodedata.normalize("NFC", folder).encode("utf-16-le")
+    units = [int.from_bytes(written[at:at + 2], "little") for at in range(0, len(written), 2)]
+    name = re.sub("[^a-zA-Z0-9]", "-", "".join(map(chr, units)))
+    signed = (sum(unit * 31 ** place for place, unit in enumerate(reversed(units))) + 2 ** 31) % 2 ** 32 - 2 ** 31
+    return name if len(name) <= 200 else f"{name[:200]}-{in_base_36(abs(signed))}"
+
+
+def in_base_36(number: int) -> str:
+    return (in_base_36(number // 36) if number >= 36 else "") + "0123456789abcdefghijklmnopqrstuvwxyz"[number % 36]
 
 
 def works_in(shell, folder: Path, prompt: str = "Which seeds do we have?") -> None:
@@ -278,8 +283,9 @@ def test_projects_with_long_names_are_told_apart_by_their_other_sessions(shell):
 @pytest.mark.parametrize("shop", ["shop", ODD["long"]], ids=["short", "long"])
 @pytest.mark.parametrize("sessions", [
     {"": ["", "deep", ""], "deep": ["deep", "deep/src", "deep"]}, {"": ["", "deep"], "deep": ["deep", "deep/src"]}, {"one": ["two", "one"], "two": ["one", "two"]},
-    {"": ["", "src", ""], "deep": ["", "deep"]}, {"": ["", "deep", ""], "deep": ["", "deep"]}, {"one": ["one", "two"], "two": ["two"]}],
-    ids=["and back", "stayed inside", "crossed", "one moved in", "both in both", "ended in a folder that was added"])
+    {"": ["", "src", ""], "deep": ["", "deep"]}, {"": ["", "deep", ""], "deep": ["", "deep"]}, {"one": ["one", "two"], "two": ["two"]},
+    {"one": ["", "one"], "one/deep": ["one", "one/deep"]}, {"one": ["one", "two"], "two": ["two", "two/src"]}],
+    ids=["and back", "stayed inside", "crossed", "one moved in", "both in both", "ended in a folder that was added", "each moved in", "added and inside"])
 def test_each_folder_has_the_sessions_that_claude_code_keeps_there(shell, shop, sessions):
     shop = shell.root / shop
     for home, folders in sessions.items():
@@ -290,6 +296,22 @@ def test_each_folder_has_the_sessions_that_claude_code_keeps_there(shell, shop, 
                 done = shell("process", "--force", "--project", *words, cwd=cwd)
                 assert re.findall(r"summary ok: (\S+)/", done.out) == [claude_codes_name(str(folder))], (folder.name, words, done.err)
                 assert len(rows(shell("list", "--project", *words, cwd=cwd))) == 1
+
+
+def test_where_the_hash_of_a_long_name_is_unknown_the_user_is_asked_and_no_other_folder_is_taken(shell):
+    shop = shell.root / ODD["long"]
+    moves(shell, shop, shop / "one")
+    moves(shell, shop / "one", shop / "one/deep")
+    for number, project in enumerate(sorted((shell.home.root / "projects").iterdir())):
+        project.rename(project.with_name(f"{project.name[:200]}-{number}3x2p5kd0r7qw"))  # an older version took another hash
+    for _ in range(2):  # before and after they are recorded
+        for words, cwd in (([], shop / "one"), ([shop / "one"], shell.root), (["one"], shell.root)):
+            done = shell("process", "--project", *words, cwd=cwd)
+            assert done.code == 2 and "fits 2 projects" in done.err and not shell.claude.calls, words
+        shell("process", "--no-summaries")
+    names = re.findall(r"^  (-\S+)  ", done.err, re.M)
+    assert len(names) == 2 and all(len(rows(shell("list", "--project", name))) == 1 for name in names)
+    assert len(rows(shell("list", "--project", cwd=shop / "one/deep"))) == 1
 
 
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
@@ -614,6 +636,33 @@ def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_l
     assert "1 changed" in shell("process", "--no-summaries").out
     shell("config", "skip_projects", "/work/shop/diary")
     assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
+
+
+@pytest.mark.parametrize("entry", ["/work/diary", "diary"])
+@pytest.mark.parametrize("how", ["branched", "set aside", "left a file"])
+def test_nobody_gets_what_came_from_a_folder_that_is_left_out_later(shell, monkeypatch, how, entry):
+    diary = shell.session("/work/diary", "Dear diary", "Rain again.")
+    session = branched(diary, "-work-shop") if how == "branched" else shell.home.session(project="-work-shop", requests=False)
+    if how == "set aside":  # as when /cd finds a transcript of the same session in the folder
+        diary.main.path.rename(session.main.path.with_name(f"{session.id}.jsonl.superseded-1930000000000"))
+    elif how == "left a file":
+        (shell.home.root / "projects/-work-diary" / session.id).mkdir()
+        (shell.home.root / "projects/-work-diary" / session.id / "notes.txt").write_text("Dear diary")
+    session.main.prompt("Sweep the shop")
+    session.main.reply("Swept.")
+    shell.settle(session, "/work/shop")
+    if how != "set aside":
+        diary.main.path.unlink()
+    for before in (True, False):  # it was set, or the sessions were recorded
+        shell("config", "skip_projects", entry if before else "")
+        assert ("Not recorded: 1 session that" if before else "Recorded 1 session") in shell("process", "--no-summaries").out
+    shell("config", "skip_projects", entry)
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process"))
+    assert "Without 1 session that the setting skip_projects keeps from Claude." in said(shell("insight")) and not shell.claude.calls
+    shell("config", "session_titles", "on")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    assert not hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": "/work/shop",
+                             "transcript_path": str(shell.home.root / "projects/-work-shop/x.jsonl")})
 
 
 @pytest.mark.parametrize("entry", ["path", "word"])

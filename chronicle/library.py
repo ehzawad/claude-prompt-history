@@ -122,7 +122,7 @@ def _described(directory: Path, session: model.Session, facts: dict,
                   for node in session.threads[0].nodes)
     row = db.Session(
         id=directory.name, project=directory.parent.name,
-        cwd=projects.folder_or_first(directory.parent.name, counted.way(facts, directory.parent.name)),
+        cwd=projects.folder_or_first(directory.parent.name, facts["directories"]),
         title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
@@ -307,8 +307,8 @@ def _left_out(config: dict) -> str:
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
     """Whether the setting skip_projects keeps a stored session from Claude."""
-    names = session.project, session.facts["project"]  # it stays where it was first stored, also when Claude Code moves it
-    return projects.leaves_out(config["skip_projects"], projects.places(names, session.facts["directories"]))
+    # It stays where it was first stored, also when Claude Code moves it.
+    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["been_in"]))
 
 
 def with_named(config: dict, project: str | None) -> dict:

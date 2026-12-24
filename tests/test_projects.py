@@ -13,10 +13,12 @@ FOLDERS = [f"{SRC}/garden", f"{SRC}/garden/.claude/worktrees/beds", "/home/dana/
 LONG = "/work/" + "a" * 220
 
 
-def named(folder, hashed="1x2y3z"):
-    """Claude Code's name for a project."""
-    name = paths.project_of(folder)
-    return f"{name}-{hashed}" if len(name) == paths.PROJECT_LENGTH else name
+def by_an_older_claude_code(folder):
+    """The name of a project with a long folder as it was made with a hash that nobody told us."""
+    return paths.project_of(folder)[:paths.PROJECT_LENGTH] + "-1x2y3z4a5b6c"
+
+
+NAME, OLDER = paths.project_of(LONG), by_an_older_claude_code(LONG)
 
 
 def left_out(entry, *folders):
@@ -34,6 +36,13 @@ def test_a_name_with_other_letters_leaves_out_its_folder_and_no_other(name):
     meant = f"{SRC}/{name}"
     for entry in (name, f"{name}/", f"~/src/{name}", meant, f"src/{name}", unicodedata.normalize("NFD", name), name.upper()):
         assert left_out(entry, meant, *FOLDERS) == [meant], entry
+
+
+@pytest.mark.parametrize("folder, end", [  # as a function in Anthropic's Agent SDK gave them
+    (LONG, "-4e5xe9"), (f"{LONG}/deep", "-38kalw"), ("/work/🚀 家計/" + "é" * 300, "-tu8ir5"), ("/work/🚀 家計/" + "e\u0301" * 300, "-tu8ir5"),
+    ("/w/" + "b" * 198, "-jtl6k9"), ("/w/" + "b" * 197, "")])
+def test_the_name_of_a_long_folder_ends_with_a_hash_of_it(folder, end):
+    assert paths.project_of(folder)[200:] == end
 
 
 @pytest.mark.parametrize("entry, folder, expected", [
@@ -60,9 +69,10 @@ def test_a_folder_behind_a_link_is_left_out(tmp_path):
     (["-work-my-api"], ["/work", "/work/my_api", "/work/shed"], ["/work", "/work/my_api"], ["/work/shed"]),
     (["-work-api"], ["/", "/work/other"], ["/", "-work-api"], ["/work/other"]), (["-work-api"], [], ["-work-api"], []),
     (["-work-api", "-work-web"], ["/work/api/deep"], ["/work/api/deep", "/work/api", "-work-web"], []), (["tenant"], ["/srv/jobs/17"], ["/srv/jobs/17", "tenant"], []),
-    (["-work", "-work-api"], ["/work", "/work/api"], ["/work", "/work/api"], []), ([named(LONG)], [LONG, f"{LONG}/deep", LONG], [LONG], [f"{LONG}/deep"]),
-    ([named(LONG)], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"], []),
-    ([named(LONG), named(f"{LONG}/deep", "4x5y6z")], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"], [])])
+    (["-work", "-work-api"], ["/work", "/work/api"], ["/work", "/work/api"], []), ([NAME], [LONG, f"{LONG}/deep"], [LONG], [f"{LONG}/deep"]),
+    ([paths.project_of(f"{LONG}/deep")], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"], []),
+    ([paths.project_of(f"{LONG}/deep")], [LONG], [LONG, paths.project_of(f"{LONG}/deep")], []),
+    ([OLDER], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep", OLDER], [])])
 def test_the_places_of_a_session(names, folders, chosen, passed):
     found = list(projects.places(iter(names), iter(folders)))
     by_the_user = [place for place, is_chosen in found if is_chosen]
@@ -78,9 +88,9 @@ def test_a_word_alone_does_not_keep_a_session_out_of_the_record_because_of_a_fol
 
 @pytest.mark.parametrize("project, folders, expected", [
     ("-work-shop-web", ["/work", "/work/shop-web/src", "/work/shop/web"], ["/work/shop-web"]), ("-work-shop-web", ["/work", "/work/shop"], []), ("-work", [], []),
-    (named(LONG), [LONG, f"{LONG}/deep", "/work", LONG], [LONG]), (named(LONG), [f"{LONG}/deep", LONG], [LONG]), (named(LONG), ["", "/work"], []),
-    (named(LONG), [f"{LONG}/deep", LONG, f"{LONG}/deep", "/work"], [LONG, f"{LONG}/deep"]),
-    (named(LONG), [f"{LONG}/one", f"{LONG}/two", f"{LONG}/two/deep"], [f"{LONG}/two", f"{LONG}/two/deep"])])
+    *((NAME, folders, [LONG]) for folders in ([f"{LONG}/deep", LONG], [LONG, f"{LONG}/deep"], [f"{LONG}er", f"{LONG}/deep"])),
+    (NAME, ["", "/work"], []), (NAME, [f"{LONG}er", "/work", f"{LONG}er"], [f"{LONG}er"]),
+    (OLDER, [f"{LONG}/deep", "/work", LONG, f"{LONG}/deep"], [f"{LONG}/deep", LONG])])
 def test_the_folders_that_a_project_may_be_named_after(project, folders, expected):
     assert projects.homes(project, iter(folders)) == expected
     assert projects.folder_of(project, folders) == next(iter(expected), "")
@@ -113,7 +123,7 @@ def test_how_well_a_word_fits(text, folder, expected):
     ("-work-my-api", ["/work/my_api"], "my_api"), ("-work-my-api", ["", "/work/my_api/deep"], "my_api"), ("-work-beta", ["/work/alpha", "/work/beta"], "beta"),
     ("-work-shop-web", ["/work/shop-web", "/work/shop/web", "/work/shop/web"], "web"), ("-", ["/"], "/"), ("-work-api", [], "-work-api"),
     ("-work-api", ["/other/place"], "place"), ("tenant-a", ["/srv/jobs/17"], "tenant-a"),
-    (paths.project_of("/w/" + "a" * 220) + "-1x2y3z", ["/w/" + "a" * 220], "a" * 220)])
+    (NAME, [f"{LONG}/deep", f"{LONG}/deep", LONG], "a" * 220), (OLDER, [LONG], "a" * 220)])
 def test_what_a_project_is_called(project, folders, name):
     assert projects.called(project, folders) == name
 

@@ -9,9 +9,10 @@ import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import chain, takewhile
 from pathlib import Path
 
-from . import db, facts, legacy, library, paths, pipeline, projects, settings, sources, story
+from . import db, legacy, library, paths, pipeline, projects, settings, sources, story
 
 HERE = "."  # the project of the current folder
 
@@ -58,7 +59,8 @@ class Project:
     """What is known of a project that Claude Code or Chronicle has sessions of."""
     name: str  # Claude Code's, as under `sessions/`
     folders: list[str] = field(default_factory=list)  # for each session the project's own, or else the first that it ran in
-    homes: dict[str, bool] = field(default_factory=dict)  # that a long name fits and every session was in, and whether all ended there
+    ways: list[list[str]] = field(default_factory=list)  # of a long name, for each session: all that it ran in and that the name may mean
+    homes: list[str] = field(default_factory=list)  # of a long name: its own folder or, where its hash is unknown, each that may be it
     recorded: bool = False
     waiting: list[sources.Session] = field(default_factory=list)  # that are not recorded
 
@@ -82,42 +84,23 @@ def every_project() -> dict[str, Project]:
     def of(name: str, folders: Iterable[str]) -> Project:
         project = known.setdefault(name, Project(name))
         if len(name) > paths.PROJECT_LENGTH:
-            folders = list(folders)
-            ended = projects.homes(name, folders)
-            homes = {home: home in ended for folder in dict.fromkeys(folders) for home in projects.homes(name, [folder])}
-            project.homes = {home: project.homes[home] and homes[home] for home in project.homes if home in homes} or project.homes | homes
+            folders = list(dict.fromkeys(folders))
+            project.ways.append([folder for folder in folders if projects.homes(name, [folder])])
         project.folders += filter(None, [projects.folder_or_first(name, folders)])
         return project
 
     for stored in library.index(db.list_sessions):
-        of(stored.project, facts.way(stored.facts, stored.project)).recorded = True
+        of(stored.project, stored.facts["directories"]).recorded = True
     for old in legacy.sessions():
         of(old.project, [old.directory]).recorded = True
     settled = library.index(db.states).keys() | set(library.removed())
     for session in sources.discover():
         if session.id not in settled:
             of(session.project, sources.folders(session)).waiting.append(session)
-    _tell_apart([one for one in known.values() if one.homes])
+    for one in known.values():
+        fitting = projects.homes(one.name, chain(*one.ways))
+        one.homes = [home for home in fitting if all(home in way for way in one.ways)] or fitting
     return known
-
-
-def _tell_apart(long: list[Project]) -> None:
-    """Give each project with a long name the likeliest folder of those that are not certainly another's.
-
-    Certain is the only one that all its sessions were in, then the only one that all ended in.
-    """
-    def possible(one: Project, at_the_end: bool) -> list[str]:
-        return [home for home, ended in one.homes.items() if ended or not at_the_end]
-
-    for at_the_end in (False, True):
-        before = None
-        while before != (certain := {homes[0] for one in long if len(homes := possible(one, at_the_end)) == 1}):
-            before = certain
-            for one in long:
-                if len(possible(one, at_the_end)) != 1:
-                    one.homes = {home: ended for home, ended in one.homes.items() if home not in certain} or one.homes
-    for one in long:
-        one.folders = [min(one.homes, key=lambda home: (not one.homes[home], len(home)))]  # Claude's own commands go deeper
 
 
 def project(text: str, to_record: bool = False) -> str:
@@ -137,7 +120,7 @@ def project(text: str, to_record: bool = False) -> str:
     elif folder:
         found = _of_folder(folder, known, text == HERE)
     else:
-        how_well = {name: max((projects.fits(text, name, one.folders), True), (projects.fits(text, name, one.homes), False))
+        how_well = {name: max((projects.fits(text, name, one.homes or one.folders), True), (projects.fits(text, name, chain(*one.ways)), False))
                     for name, one in known.items()}
         best = max(how_well.values(), default=(projects.NO, True))
         least = projects.WHOLE if text.startswith("-") else projects.PART  # `-a` may be a mistyped option
@@ -155,17 +138,20 @@ def project(text: str, to_record: bool = False) -> str:
 
 
 def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Project]:
-    """The projects of a folder or, inside a project, of the nearest folder above."""
+    """The projects of a folder or, inside a project, of the nearest folder above.
+
+    If there is none, those whose sessions were in one of these folders for a time.
+    """
     if here and (chosen := paths.chosen_project()) in known:
         return [known[chosen]]
-    for place in (folder, *folder.parents):
-        if place in (Path.home(), Path("/")) and place != folder:
-            break
-        spellings, every = projects.spelled(str(place)), [one for _, one in sorted(known.items())]
-        if found := ([one for one in every if one.name in map(paths.project_of, spellings) or one.homes and one.folders[0] in spellings]
-                     or [one for one in every if spellings.intersection([*one.folders, *one.homes])]):
+    every = [one for _, one in sorted(known.items())]
+    above = takewhile(lambda place: place not in (Path.home(), Path("/")), folder.parents)
+    around = [projects.spelled(str(place)) for place in (folder, *above)]
+    for spellings in around:
+        if found := ([known[name] for name in sorted(known.keys() & map(paths.project_of, spellings))]
+                     or [one for one in every if spellings.intersection(one.homes or one.folders)]):
             return found
-    return []
+    return next(filter(None, ([one for one in every if spellings.intersection(chain(*one.ways))] for spellings in around)), [])
 
 
 def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:

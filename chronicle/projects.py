@@ -12,7 +12,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from itertools import chain, islice
+from itertools import chain
 from pathlib import Path
 
 from . import paths
@@ -24,21 +24,19 @@ _SAYS_SOMETHING = re.compile(rf"[^\W_]|[^\x00-\x7f{CUT}]")  # punctuation alone 
 
 
 def homes(project: str, folders: Iterable[str]) -> list[str]:
-    """The folder that Claude Code named a project after, among those where a session was, in their order, and those around them.
+    """The folder that Claude Code named a project after, among those where a session was and those around them.
 
-    A long name fits several, because Claude Code keeps only its beginning. Then it may be each that the session was still in
-    at the end, because only the user takes a session elsewhere, with /cd. The outermost is first: Claude's own commands go deeper.
+    A long name ends with a hash. Where it is none that we know, nothing tells which of the folders that the rest of the
+    name fits is the one: then all of them.
     """
-    fitting = (home for folder in folders if folder and (home := _named_so(project, folder)))
-    if len(project) <= paths.PROJECT_LENGTH:
-        return list(islice(fitting, 1))
-    found = list(fitting)
-    return sorted({home for home in found if _is_inside(found[-1], home)}, key=len)
-
-
-def _named_so(project: str, folder: str) -> str:
-    return next((str(place) for place in (Path(folder), *Path(folder).parents)
-                 if paths.project_of(str(place)) == project[:paths.PROJECT_LENGTH]), "")
+    alike: dict[str, None] = {}
+    for folder in filter(None, folders):
+        names = {str(place): paths.project_of(str(place)) for place in (Path(folder), *Path(folder).parents)}
+        if own := next((place for place, name in names.items() if name == project), ""):
+            return [own]
+        cut = paths.PROJECT_LENGTH + 1
+        alike |= dict.fromkeys([place for place, name in names.items() if name[:cut] == project[:cut]][:1])
+    return list(alike)
 
 
 def folder_of(project: str, folders: Iterable[str]) -> str:
@@ -59,7 +57,7 @@ def called(project: str, folders: Iterable[str]) -> str:
     Where its folder is not among `folders`, the one that is there most often stands in.
     """
     known = [folder for folder, _ in Counter(filter(None, folders)).most_common()]
-    folder = next(filter(None, (_named_so(project, folder) for folder in known)), "") or (known[0] if known and project.startswith("-") else "")
+    folder = folder_of(project, known) or (known[0] if known and project.startswith("-") else "")
     return Path(folder).name or folder or project
 
 
@@ -78,14 +76,17 @@ def places(projects: Iterable[str], folders: Iterable[str]) -> Iterator[tuple[st
 
     With each, whether the user chose it. To a folder inside an earlier one, only a command of Claude's may have gone.
     """
-    seen, last = [], ""
-    for last in folders:
-        if last not in seen:
-            inside = any(_is_inside(last, place) for place in seen)
-            seen.append(last)
-            yield last, not inside
+    seen: list[str] = []
+    for folder in folders:
+        if folder not in seen:
+            inside = any(_is_inside(folder, place) for place in seen)
+            seen.append(folder)
+            yield folder, not inside
     for name in dict.fromkeys(projects):
-        yield from ((place, True) for place in homes(name, [*seen, last]) or [name])
+        known = homes(name, seen)
+        yield from ((place, True) for place in known)
+        if name not in map(paths.project_of, known):
+            yield name, True
 
 
 def leaves_out(entries: Iterable[str], places: Iterable[tuple[str, bool]], from_record: bool = False) -> bool:
@@ -101,13 +102,13 @@ def leaves_out(entries: Iterable[str], places: Iterable[tuple[str, bool]], from_
 def _means(entry: str, place: str) -> bool:
     """A path means the folder with all that is in it, a word every folder with this word in its path."""
     if "/" not in entry:
-        return fits(entry, paths.project_of(place), [place]) != NO
+        return fits(entry, paths.project_of(place)[:paths.PROJECT_LENGTH], [place]) != NO
     if not entry.startswith("/"):
         return f"/{_plain(entry).strip('/')}/" in f"{_plain(place)}/"
     spellings = spelled(entry)
     if place.startswith("/"):
         return any(_is_inside(_plain(place), _plain(folder)) for folder in spellings)
-    return place[:paths.PROJECT_LENGTH] in map(paths.project_of, spellings)
+    return place in map(paths.project_of, spellings)
 
 
 def spelled(folder: str) -> set[str]:

@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from difflib import SequenceMatcher
 
-from . import noted, projects
+from . import noted, projects, sources
 from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
 from .record import is_cut
@@ -45,7 +45,7 @@ def compute(session: Session) -> dict:
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
         "unread": session.unread,
-        "captured": session.captured_at, "directories": state.directories, "last_directory": state.last_directory,
+        "captured": session.captured_at, "directories": state.directories, "been_in": _been_in(session),
         "git_branches": state.branches, "versions": state.versions, "permission_modes": state.permission_modes, "origins": state.origins,
         "prompts": sum(turns[origin] for origin in PROMPTS), "turns": dict(turns.most_common()),
         "steps": len(steps), "unanswered": sum(step["usage"] is None and not step["blocks"] for step in steps),
@@ -115,17 +115,14 @@ def _own_requests(calls: list[dict]) -> dict:
 
 def folders(facts: dict) -> list[str]:
     """Where the session was, first the folder of its project: it may have been moved out of the one it began in."""
-    home = projects.folder_of(facts["project"], way(facts, facts["project"]))
+    home = projects.folder_of(facts["project"], facts["directories"])
     return sorted(facts["directories"], key=lambda place: place != home)
 
 
-def way(facts: dict, project: str) -> list[str]:
-    """The folders of a session in the order that projects.homes asks for: the last is where it was as one of this project.
-
-    It stays under the project in which it was first recorded, also when the user took it to another one since.
-    """
-    been = facts["directories"]
-    return [*been, facts["last_directory"]] if project == facts["project"] else [*been, *reversed(been)]
+def _been_in(session: Session) -> list[str]:
+    """Every place that something in the record comes from, as sources.been_in tells it of the transcripts."""
+    names = session.project, *(sources.project_in(source["path"]) for source in session.sources)
+    return list(dict.fromkeys(place for place, _ in projects.places(names, session.state.been_in)))
 
 
 def output(call: dict) -> str:
