@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -22,7 +23,8 @@ from .claude_cli import CHANGE_SETUP, TIME_LIMIT, Outcome, Result, call_claude, 
 DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
 LONGEST_LIMIT_PAUSE = 8 * 86400
 SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to sign in or change something
-TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure
+TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure; twice as long after the next
+LONGEST_TROUBLE_PAUSE = 60 * 60     # short, and so long that a day without a network does not use up the daily cap
 RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
 GENERAL = 4                         # so many questions that fail one after the other are not to blame themselves
 POLL = 0.3                          # while somebody else asks the same thing
@@ -36,6 +38,7 @@ _unwritten: dict[int, tuple] = {}  # how calls of this process ended, while the 
 class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
     not_before: float | None = None  # when to try again, if that can be known
+    calls: int = 0                   # how many were started for it
 
 
 @dataclass(frozen=True)
@@ -94,7 +97,7 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
         "key": _key(prompt, schema, config["model"], config["effort"]), "purpose": purpose, "session_id": session_id,
         "automatic": automatic, "asked_model": config["model"], "effort": config["effort"],
         "settings": _settings(config)}
-    reply, oldest, awaited = None, math.inf if fresh else 0, None
+    reply, calls, oldest, awaited = None, 0, math.inf if fresh else 0, None
     while True:
         for late in list(_unwritten.values()):
             _finish(*late)
@@ -115,9 +118,10 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
             _tried = _tried or result.outcome is Outcome.LIMIT
         finally:
             _finish(taken, call, result, trial)
-        if reply or not result.bad_answer:
-            return Reply(**vars(result) | {"called": reply is not None or result.called})
-        reply = Reply(**vars(result))
+        calls += result.called
+        ended, reply = reply is not None or not result.bad_answer, Reply(**vars(result) | {"called": calls > 0}, calls=calls)
+        if ended:
+            return reply
 
 
 def status() -> Status:
@@ -214,7 +218,7 @@ def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now:
 
 
 def _automatic_today(conn: sqlite3.Connection) -> int:
-    return conn.execute("SELECT count(*) FROM calls WHERE day = ? AND automatic AND spent", (_today(),)).fetchone()[0]
+    return conn.execute("SELECT count(*) FROM calls WHERE day = ? AND automatic", (_today(),)).fetchone()[0]
 
 
 def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
@@ -226,8 +230,9 @@ def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
     if history[0]["outcome"] in ("refused", "too_long"):
         return _no_call(Outcome(history[0]["outcome"]), history[0]["message"])
     by_hand = next((place for place, row in enumerate(history) if not row["automatic"]), len(history))
-    failed = [row for row in history[:by_hand + 1] if row["outcome"] == "transient"]  # the user began the count anew
-    if sum(row["spent"] for row in failed) > len(RETRY_DELAYS):
+    # Only what may be about the question counts, and the user began anew by asking it by hand.
+    failed = [row for row in history[:by_hand + 1] if row["outcome"] == "transient" and row["spent"]]
+    if len(failed) > len(RETRY_DELAYS):
         return _no_call(Outcome.TRANSIENT, f"failed {len(failed)} times: {failed[0]['message']}")
     if failed:
         again = failed[0]["ended_at"] + RETRY_DELAYS[min(len(failed), len(RETRY_DELAYS)) - 1]
@@ -261,6 +266,8 @@ def _finish(call_id: int, call: dict, result: Result, trial: bool) -> None:
                 "output_tokens = ?, cost_estimate = ?, answer = ? WHERE id = ?",
                 (now, result.outcome, result.spent, result.message, result.model, result.input_tokens,
                  result.output_tokens, result.cost_estimate, answer, call_id))
+            if not result.called:
+                conn.execute("DELETE FROM calls WHERE id = ?", (call_id,))
             if result.outcome is Outcome.OK:
                 conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
             if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
@@ -287,10 +294,16 @@ def _pauses_after(conn: sqlite3.Connection, result: Result, settings_used: str, 
         only_for = settings_used if result.outcome is Outcome.CONFIG else ""
         yield result.outcome, True, now + SETUP_PAUSE, only_for, result.message, result.hint
     elif result.outcome is Outcome.TRANSIENT and not result.spent:
-        yield "transient", True, now + TROUBLE_PAUSE, "", result.message, ""
+        yield "transient", True, now + _trouble_pause(conn), "", result.message, ""
     elif result.outcome is Outcome.TRANSIENT and _all_fail(conn):
         yield ("transient", True, now + SETUP_PAUSE, "",
                f"the last {GENERAL} questions to Claude failed, the latest with: {result.message}", CHANGE_SETUP)
+
+
+def _trouble_pause(conn: sqlite3.Connection) -> float:
+    last = conn.execute("SELECT outcome, spent FROM calls WHERE outcome IS NOT NULL ORDER BY id DESC LIMIT 4").fetchall()
+    in_a_row = len(list(itertools.takewhile(lambda row: row["outcome"] == Outcome.TRANSIENT and not row["spent"], last)))
+    return min(TROUBLE_PAUSE * 2 ** max(0, in_a_row - 1), LONGEST_TROUBLE_PAUSE)
 
 
 def _all_fail(conn: sqlite3.Connection) -> bool:

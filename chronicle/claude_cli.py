@@ -54,7 +54,7 @@ class Result:
     resets_at: float | None = None   # when the usage limit ends, if Claude said so
     limit_reached: bool = False      # also true for a call paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
-    called: bool = True              # False when nobody tried to start claude
+    called: bool = True              # False when claude did not start
     spent: bool = True               # False when nobody can have read the question: no login, no network
     model: str = ""
     input_tokens: int = 0
@@ -201,7 +201,7 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
         except OSError as error:
             broken = error.errno not in _PASSING
             return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",
-                          hint="Check that `claude --version` works." if broken else "", spent=False)
+                          hint="Check that `claude --version` works." if broken else "", called=False, spent=False)
 
 
 def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: float, api_key_billing: bool) -> Result:

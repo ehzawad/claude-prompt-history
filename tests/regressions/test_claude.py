@@ -362,6 +362,12 @@ def test_text_is_never_taken_for_the_answer_nor_asked_for_without_end(capture, h
     assert summary.read(onions) is None and asked(fake) - before <= 5
 
 
+def test_the_calls_are_counted_as_they_were_started(shell):
+    shell.session("/work/garden")
+    shell.claude.plan("schema_enforcement", "ok")
+    assert "Wrote 1 summary with 2 Claude calls." in shell("process").out and len(shell.claude.calls) == 2
+
+
 @pytest.mark.parametrize("mode", ["no_answer", "quiet_refusal"])
 def test_prose_never_replaces_a_story_or_the_observations(garden, fake, mode):
     beans = garden.add(1)

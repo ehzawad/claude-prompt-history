@@ -147,6 +147,16 @@ def test_a_bad_answer_is_tried_once_more(fake):
     assert reply.outcome is Outcome.TRANSIENT and reply.answer is None
     assert len(fake.calls) == 4
     assert [row["answer"] is None for row in rows()] == [True, False, True, True]
+    assert reply.calls == 2 and gate.status().automatic_today == 0
+
+
+def test_every_call_that_was_started_counts(fake):
+    settings.save("daily_cap", 4)
+    fake.plan("invalid", "ok", "signed_out", "ok")
+    assert (auto().calls, auto().calls, auto("Another.").calls) == (2, 0, 1)
+    gate.resume()
+    assert auto("Another.").calls == 1 and gate.status().automatic_today == 4
+    assert auto("One more.").outcome is Outcome.LIMIT and len(fake.calls) == 4
 
 
 @pytest.mark.parametrize("mode", ["overloaded", "refusal", "crash", "limit"])
@@ -199,10 +209,29 @@ def test_being_offline_never_gives_up(fake):
         assert auto().called
         assert "transient" in pauses()
         assert not auto("Summarize: something else.").called
-        pass_time(7 * HOUR)
-    assert gate.status().automatic_today == 0
+        pass_time(HOUR)  # the longest that a question waits after the network came back
     fake.plan("ok")
     assert auto().outcome is Outcome.OK
+
+
+def test_a_day_without_a_network_does_not_use_up_the_daily_cap(fake):
+    fake.plan("offline")
+    hours = 0
+    while hours < 24:
+        assert auto(f"Question at {hours}.").called
+        wait = pauses()["transient"].until - time.time()
+        assert wait <= HOUR
+        hours += wait / HOUR
+        pass_time(wait + 1)
+    assert len(fake.calls) == gate.status().automatic_today < settings.load()["daily_cap"] * 3 / 4
+    fake.plan("ok", "offline")
+    assert auto().called and auto("Another.").called and pauses()["transient"].until < time.time() + gate.TROUBLE_PAUSE + 1
+
+
+def test_a_claude_that_did_not_start_made_no_call(fake):
+    fake.command.write_text("#!/no/such/interpreter\n")
+    reply = auto()
+    assert (reply.outcome, reply.calls, rows()) == (Outcome.CONFIG, 0, []) and "config" in pauses()
 
 
 def test_a_cancelled_call_is_not_a_failure(fake, monkeypatch):
@@ -213,7 +242,7 @@ def test_a_cancelled_call_is_not_a_failure(fake, monkeypatch):
     fake.plan("terminated", "ok")
     assert auto().outcome is Outcome.CANCELLED
     assert auto().outcome is Outcome.OK
-    assert [row["outcome"] for row in rows()] == ["cancelled", "cancelled", "ok"]
+    assert [row["outcome"] for row in rows()] == ["cancelled", "ok"], "without the one that was not begun"
 
 
 # --- pauses ---
@@ -358,7 +387,7 @@ def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outc
     assert not auto("Another.").called
     assert ask("Another.").outcome is Outcome.OK
     assert auto("A third.").called
-    assert gate.status().automatic_today == 1  # a call that never reached the model is not counted
+    assert gate.status().automatic_today == 2  # also the one that failed
 
 
 @pytest.mark.parametrize("mode", ["crash", "invalid"])

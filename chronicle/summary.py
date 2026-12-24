@@ -220,7 +220,7 @@ class _Asking:
 
     def __call__(self, prompt: str, fresh: bool = False) -> gate.Reply:
         reply = gate.ask(prompt, ANSWER, purpose="summary", session_id=self.session_id, automatic=self.automatic, fresh=fresh)
-        self.calls += reply.called
+        self.calls += reply.calls
         return reply
 
 
