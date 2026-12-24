@@ -51,7 +51,7 @@ _PEM_BEGIN = re.compile(r"----[- ]BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?[- 
 _PEM_END = re.compile(r"----[- ]END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?[- ]----")
 _PEM_RUN = re.compile(r"[A-Za-z0-9+/=]{32,}")
 # Before a line of a key may stand what a tool puts there: its number, or the name of the file.
-_PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,})[^\w+/=]*$")
+_PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,})(?:</\w+>|[^\w+/=])*$")
 _PEM_REST = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{1,31})[^\w+/=]*$")
 _NUMBER = re.compile(r"[ \t]*\d+")
 # Or its lines stand in one, as a shell prints them that takes the breaks away, and a page of HTML.

@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import belongings, install_hooks, links, locks, paths, service
+from . import belongings, install_hooks, links, locks, paths, service, terminal
 from .wording import many
 
 _SHOWN = 10  # problems
@@ -58,38 +58,37 @@ def plan() -> Plan:
     return found
 
 
-def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> int:
+def uninstall(purge: bool = False, ask: Callable[[str], bool | None] = terminal.ask) -> int:
     """Remove the program, and with `purge` the data `ask` agrees to. Returns the exit code."""
     home = paths.home()
     if not home.is_dir():
-        return _uninstall(purge, ask or _ask)[0]
+        return _uninstall(purge, ask)[0]
     with locks.home_lock(alone=True) as free:
         if not free:
             return _stopped(_BUSY)
-        code, done = _uninstall(purge, ask or _ask)
+        code, done = _uninstall(purge, ask)
     if not done:
         return code
     with contextlib.suppress(OSError):
         home.rmdir()  # only if nothing is left in it
     if home.is_dir():
         left = sorted(item.name for item in home.iterdir())
-        print(f"Still in {home}:" if left else f"{home} is empty now" + (f". It is a link to {home.resolve()}." if home.is_symlink() else "."),
-              *left, sep="\n  ")
+        _tell(f"Still in {home}:" if left else f"{home} is empty now" + (f". It is a link to {home.resolve()}." if home.is_symlink() else "."), left)
     if code == _INTERRUPTED:
-        print("Interrupted. The same command deletes the rest.", file=sys.stderr)
+        terminal.say("Interrupted. The same command deletes the rest.", sys.stderr)
     return code
 
 
-def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
+def _uninstall(purge: bool, ask: Callable[[str], bool | None]) -> tuple[int, bool]:
     """Also returns whether anything was removed."""
     try:
         found = plan()
     except install_hooks.HooksError as error:
         return _stopped(error), False
     for note in found.notes:
-        print(note)
+        _tell(note)
     if not found.program() and not (purge and (found.data or found.old_data)):
-        print("Chronicle is not installed for this user.")
+        _tell("Chronicle is not installed for this user.")
         return 0, False
 
     unwanted: list[tuple[belongings.Layout, list[Path]]] = []
@@ -97,7 +96,7 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
         for layout, items, what in ((belongings.RECORDED, found.data, "Everything Chronicle recorded"),
                                     (belongings.OLD, found.old_data, "Written by Chronicle 0.12, which cannot be made again")):
             if items:
-                print(f"{what}:", *map(_shown, items), sep="\n  ")
+                _tell(f"{what}:", map(_shown, items))
                 if ask("Delete this for ever?"):
                     unwanted.append((layout, items))
     home, layouts = paths.home(), [*(layout for layout, _ in unwanted), belongings.PROGRAM]
@@ -132,9 +131,9 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
     for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
         gone = [item for item in items if not os.path.lexists(item)]
         if gone:
-            print(f"{word}:", *gone, sep="\n  ")
+            _tell(f"{word}:", gone)
     if problems:
-        print(f"ERROR: {_some(problems)}", file=sys.stderr)
+        terminal.say(f"ERROR: {_some(problems)}", sys.stderr)
     return (_INTERRUPTED if interrupted else 1 if problems else 0), True
 
 
@@ -162,17 +161,15 @@ def _put_back(before: service.Before, why: object) -> int:
 
 
 def _stopped(why: object) -> int:
-    print(f"ERROR: {why}\nThe program and its records are still here.", file=sys.stderr)
+    terminal.say(f"ERROR: {why}\nThe program and its records are still here.", sys.stderr)
     return 1
+
+
+def _tell(text: str, items: Iterable[object] = ()) -> None:
+    # Not flushed: a reader that is gone must not end the work halfway.
+    print(terminal.fitted(text, sys.stdout), *(terminal.fitted(str(item), sys.stdout, "  ") for item in items), sep="\n")
 
 
 def _shown(item: Path) -> str:
     return f"{item}, a link to {item.resolve()}" if item.is_symlink() else str(item)
 
-
-def _ask(question: str) -> bool:
-    try:
-        return input(f"{question} Type yes to confirm: ").strip().lower() == "yes"
-    except EOFError:
-        print()
-        return False

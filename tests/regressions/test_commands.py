@@ -8,7 +8,7 @@ import pytest
 from chronicle import paths
 from chronicle.cli import COMMANDS
 from tests.support.sessions import call, everything, image
-from tests.support.shell import PROGRAM, Shell, from_source
+from tests.support.shell import PROGRAM, Done, Shell, from_source
 
 
 @pytest.fixture
@@ -323,11 +323,13 @@ def test_search_names_the_command_that_shows_what_it_found(shell):
     assert said(shell("search", "on the roof")).endswith("1 session. `chronicle open ID` opens one; the page has a search of its own.")
 
 
-def test_ctrl_c_at_a_question_ends_its_line(shell):
+@pytest.mark.parametrize("words", [["delete", "shed"], ["uninstall", "--purge"]])
+def test_ctrl_c_at_a_question_ends_its_line(shell, words):
     three(shell, "shed")
     shell("process", "--no-summaries")
-    done = shell.terminal("delete", "shed", interrupt=lambda out: "confirm:" in out)
+    done = shell.terminal(*words, interrupt=lambda out: "confirm:" in out)
     assert done.code == 130 and re.search(r"confirm: \^C\r\n$", done.out), done.out[-60:]
+    assert len(rows(shell("list"))) == 1
 
 
 @pytest.mark.parametrize("closing", ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"])
@@ -339,6 +341,15 @@ def test_a_question_that_nobody_can_read_or_answer_is_a_no(shell, closing):
     assert done.returncode == 2 and b"mistake" not in done.stderr and len(rows(shell("list"))) == 1
     if ">&-" not in closing.split():
         assert "Nothing was deleted. There was nobody to ask; `--yes` deletes without asking." in " ".join(done.stdout.decode().split())
+
+
+@pytest.mark.parametrize("closing", ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"])
+def test_uninstall_deletes_no_records_where_nobody_can_read_or_answer_its_question(shell, closing):
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    done = subprocess.run(["bash", "-c", f"{shlex.join(PROGRAM)} uninstall --purge {closing}"], cwd=shell.root, env=shell.env, input=b"yes\n",
+                          capture_output=True, timeout=60)
+    assert (done.returncode, done.stderr) == (shell("uninstall", "--purge").code, b"") == (0, b"") and len(rows(shell("list"))) == 1
 
 
 @pytest.mark.parametrize("typed, meant", [
@@ -364,9 +375,20 @@ def test_a_title_of_several_words_needs_quotes_and_the_help_says_so(shell):
     assert "quotes" not in said(shell("show", session.id, "--fast"))
 
 
+@pytest.mark.parametrize("line, is_cut", [
+    ("list garden", False), ("list garden --project", False), ("process garden", False), ("process garden work", False),
+    ("process --limit 3 garden", False), ("show 3 --fast beds --diff", False), ("restore Garden work", False), ("open 1 2", False), ("show 0a1b2c3d 4e5f6a7b", False),
+    ("search peas --project shop --full beans", False), ("list --project my shop", True), ("list --project=my shop", True),
+    ("search peas --full --project my shop", True), ("insight my shop", True), ("show Shed - roof", True), ("show 3 beds", True),
+    ("show Chapter 2", True)])
+def test_only_a_name_that_was_cut_at_a_space_is_said_to_need_quotes(shell, line, is_cut):
+    done = shell(*shlex.split(line))
+    assert done.code == 2 and "unrecognized arguments: " in done.err and ("needs quotes" in done.err) == is_cut, done.err
+
+
 def fits(done, width: int) -> bool:
-    """Whether every line fits, but for those with a path, which stays whole."""
-    return all(len(line) <= width or "/" in line for line in done.lines)
+    """Whether every line fits, but for a path that is longer than a line. It stands alone, or behind the name of its row."""
+    return all(len(line) <= width or re.fullmatch(r"(.*  |- )?/\S+", line) for line in done.lines)
 
 
 @from_source
@@ -378,9 +400,25 @@ def test_what_service_says_fits_the_terminal(shell):
 
 def test_what_commands_say_fits_a_narrow_terminal(shell):
     three(shell)
-    for words in (["process", "--dry-run"], ["process"], ["process", "--force", "--limit", 1], ["process"], ["search", "zeppelins at the fence"],
-                  ["config", "summaries", "on"], ["service"], ["delete", "beds", "--yes"], ["restore", "beef"]):
+    assert "without using Claude" in said(done := shell.terminal("list", columns=40)) and fits(done, 40), done.lines
+    by_0_12(shell, "Mend it", "The roof leaks where the two halves meet, and rain comes in there.\n\n- Tar holds for a year, and new boards for ten.")
+    for words in (["show", "0c0c"], ["process", "--dry-run"], ["process"], ["process", "--force", "--limit", 1], ["process"], ["search", "zeppelins at the fence"],
+                  ["config", "summaries", "on"], ["service"], ["open", "shed"], ["story", "shed"], ["doctor"],
+                  ["delete", "beds", "--yes"], ["restore", "beef"]):
         assert fits(done := shell.terminal(*words, columns=40), 40), (words, done.lines)
+
+
+@from_source
+def test_what_config_update_and_uninstall_say_fits_the_terminal(shell):
+    three(shell, "shed")
+    by_0_12(shell, "Mend it")
+    shell("service", "on")
+    (shell.root / "home/.local/bin").mkdir(parents=True)
+    (shell.root / "home/.local/bin/chronicle").write_text("another program")
+    for words in (["config"], ["update"], ["uninstall", "--purge"], ["uninstall"]):
+        done = shell.terminal(*words, typed="yes\nno\n", columns=60)
+        lines = Done(done.code, done.out.replace("confirm: ", "confirm:\n"))  # what was typed ahead stands above the question
+        assert done.code == (2 if "update" in words else 0) and fits(lines, 60), (words, lines.lines)
 
 
 @pytest.mark.parametrize("width", [50, 60, 80])
