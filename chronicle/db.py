@@ -602,7 +602,8 @@ def terms(text: str) -> list[str]:
 
 def plain(text: str) -> str:
     """Text as it is searched: accents written the one way, and one space for any number of spaces and line breaks."""
-    return " ".join(_clean(text).split())
+    text = _clean(text).replace("\0", " ")  # behind it older versions of SQLite, such as that of the Linux release, index nothing
+    return " ".join(text.split())
 
 
 def folded(text: str) -> str:
