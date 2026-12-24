@@ -54,7 +54,7 @@ class Clever:
     def __init__(self):
         self.prompts, self.fresh, self.known = [], 0, {}
 
-    def __call__(self, prompt, schema, *, purpose, fresh=False):
+    def __call__(self, prompt, schema, *, purpose, gone, fresh=False):
         assert purpose == "story" and claude_cli.fits(prompt) and not prompt.lstrip().startswith("/")
         if prompt in self.known and not fresh:
             return Reply(Outcome.OK, answer=self.known[prompt], model="claude-test-1", called=False)

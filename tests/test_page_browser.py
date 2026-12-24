@@ -170,7 +170,7 @@ def test_text_from_the_session_stays_text(home, made):
     assert missing == []
     assert not {"svg", "iframe", "object", "embed"} & set(results[3])
     assert set(results[4]) <= {"style"}  # indentation of list items, set by the page's own script
-    assert all(re.match(r"#|https?://|files/", href) for href in results[5])
+    assert all(re.match(r"#|https?://|files/|summary\.md$", href) for href in results[5])
     assert results[6] and all(src.startswith("files/") for src in results[6])
     assert results[-2].endswith(" results") and results[-1] == 0
     assert log == []
@@ -361,6 +361,37 @@ def test_keys_and_buttons_work_without_a_mouse(home, made):
     assert log == []
 
 
+@pytest.mark.parametrize("width", [390, 1440])
+def test_every_step_offers_its_prompt(home, made, width):
+    main = home.session().main
+    main.prompt("Plant")
+    main.result(*main.reply("Digging.", call("Bash", command="dig")), "dug")
+    main.result(*main.reply(call("Bash", command="rake"), usage={
+        "input_tokens": 9, "output_tokens": 1200, "cache_read_input_tokens": 18420,
+        "output_tokens_details": {"thinking_tokens": 1000}}), "raked")
+    main.reply("Planted.")
+    _, address = made()
+    opener = "document.querySelector('.work > .opener')"
+    button = "document.querySelectorAll('.step > .when')[1]"
+    results, log = drive(
+        {"view": {"width": width, "height": 900, "touch": width == 390}}, {"open": address}, {"run": f"{opener}.click()"},
+        {"until": button}, {"run": f"""[...document.querySelectorAll('.step > .when')].map(one => [
+            one.querySelector('.word').textContent, getComputedStyle(one.querySelector('.word')).textDecorationLine,
+            one.getBoundingClientRect().height >= 24])"""},
+        {"run": f"{button}.focus()"}, {"press": "Enter"}, {"until": f"{button}.parentElement.querySelector('.panel')"},
+        {"run": f"[{button}.getAttribute('aria-expanded'), {button}.nextElementSibling.textContent, "
+                f"{button}.parentElement.lastElementChild.className]"},
+        {"press": " "}, {"run": f"{button}.nextElementSibling.className"},
+        {"run": "document.querySelector('.reply .opener').textContent"})
+    assert results[4] == [["prompt", "underline", True]] * 2
+    expanded, said, last = results[8]
+    assert expanded == "true" and last == "blocks"  # what was sent opens under the word, above what came back
+    assert "Input tokens18,429: 18,420 from the cache, 9 not cached" in said
+    assert "Output tokens1,200, 1,000 of them thinking" in said and "Added to the prompt since the request before" in said
+    assert results[10:] == ["blocks", "prompt and tokens"]
+    assert log == []
+
+
 def test_markdown_is_styled_and_keeps_every_character(home, made):
     words = ("# Plan\n\nPlant **beans** and *peas* near `the_fence`, see [the map](https://example.invalid/a_(b)) "
              "or https://example.invalid/x.\n"
@@ -380,6 +411,44 @@ def test_markdown_is_styled_and_keeps_every_character(home, made):
     assert results[5][:2] == ["Bed", "Rows"] and "north" in results[5]
     assert results[6] == ["Plan"]
     assert results[7] == ["https://example.invalid/a_(b)", "https://example.invalid/x"]
+    assert log == []
+
+
+def test_everything_opens_and_closes_with_one_button(home, made):
+    sessions.everything(home)
+    _, address = made()
+    button = "document.querySelector('.all')"
+    closed = """[...document.querySelectorAll('.step > .blocks > .call > .opener, .reply .call > .opener, #agents > ul > li > .work > .opener')]
+        .filter(one => one.getAttribute('aria-expanded') === 'false').length"""
+    count = "document.querySelectorAll('.call').length"
+    results, log = drive(
+        {"open": address}, {"run": f"{button}.textContent"}, {"run": f"{button}.click()"}, {"run": """(async () => {
+            for (let before = -1, now = 0; before !== now || document.querySelector('[aria-busy]');) {
+              await new Promise(later => setTimeout(later, 300));
+              [before, now] = [now, document.querySelectorAll('*').length];
+            } })()"""},
+        {"run": f"[{button}.textContent, {closed}, {count} > 20, document.querySelectorAll('#agents .call').length > 5]"},
+        {"run": f"{button}.click()"}, {"run": f"[{button}.textContent, {count}]"})
+    assert results[1] == "Open all steps and calls"
+    assert results[4] == ["Close all", 0, True, True]
+    assert results[6] == ["Open all steps and calls", 0]
+    assert log == []
+
+
+def test_a_page_that_is_too_long_opens_as_far_as_it_stays_quick(home, made):
+    main = home.session().main
+    for number in range(6):
+        main.prompt(f"Bed {number}")
+        main.result(*main.reply(call("Bash", command="dig")), "dug")
+        main.reply("Done.")
+    _, address = made()
+    results, log = drive(
+        {"open": address}, {"run": """{ const all = document.getElementsByTagName("*"); let asked = 0;
+            document.getElementsByTagName = () => ({get length() { return all.length + 40000 * asked++; }}); }"""},
+        {"run": "document.querySelector('.all').click()"}, {"until": STATUS}, {"run": STATUS},
+        {"run": "document.querySelectorAll('#conversation .inside').length"})
+    assert results[4] == "This is as much as the page can hold open; the rest opens one at a time."
+    assert 0 < results[5] < 6
     assert log == []
 
 
@@ -451,6 +520,17 @@ CONTRAST = """(() => {
   }
   return [...low];
 })()"""
+
+
+def test_links_in_a_row_say_the_day_once(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    for content in ("one", "two"):
+        main.result(*main.reply(call("Edit", file_path="/bed", old_string="", new_string=content)), "ok")
+    _, address = made()
+    results, _ = drive({"open": address}, {"run": "[...document.querySelectorAll('td time')].map(one => one.textContent)"})
+    first, second = results[1]
+    assert first.endswith(second) and re.search("[A-Z][a-z]{2}", first) and not re.search("[A-Z][a-z]{2}", second)
 
 
 def test_a_damaged_segment_costs_only_itself(home, made, tmp_path):

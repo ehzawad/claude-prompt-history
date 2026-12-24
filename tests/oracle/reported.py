@@ -11,7 +11,7 @@ from rawsession import Source, plain, result_blocks
 from textmatch import hidden
 
 # Heads of the tables whose rows name a call, and the figure that counts them.
-COMMITS, PUSHES, PULLS = ["Commit", "Subject", "Call"], ["To", "Call"], ["Pull request", "Repository", "Calls"]
+COMMITS, PUSHES, PULLS = ["Commit", "Subject", "When"], ["To", "When"], ["Pull request", "Repository", "When"]
 # What the page has to say where it lists commits and pushes: that one which prints nothing is not among them.
 QUIET = re.compile(r"[^.]*\bquiet\b[^.]*\bcalls?\b", re.I)
 
@@ -70,7 +70,7 @@ class Reported(Nodes):
             subjects = set().union(*known[key].values()) if key else set()
             if key is None:
                 self.fault("wrong-table", "Commits", why="nobody reported it")
-            elif self.call_named.get(node) not in known[key]:
+            elif len(linked := self.linked_from(node)) != 1 or linked[0] not in known[key]:
                 self.fault("wrong-table", "Commits", why="another call")
             elif shown[key] > 1:
                 self.fault("wrong-table", "Commits", why="the same commit twice")
@@ -82,7 +82,7 @@ class Reported(Nodes):
 
     def check_pushes(self, rows: list) -> None:
         self.figure("Pushes", {"": len(rows)})
-        shown = Counter((self.call_named.get(node), to) for to, node in rows)
+        shown = Counter((*self.linked_from(node), to) for to, node in rows)
         for source, call, report in self.live_reports():
             for branch, times in report.pushes.items():
                 listed = shown.pop((call, branch), 0)
@@ -137,10 +137,14 @@ class Reported(Nodes):
                 self.fault("wrong-table", "Pull requests", why="twice" if shown[address] else "missing")
         self.figure("Pull requests", {"": len(wanted)})
 
+    def linked_from(self, cell: str) -> list[str | None]:
+        """The calls that the links in a cell lead to."""
+        return [self.call_named.get(node) for node in re.findall(r"\bc-[\w-]+", cell)]
+
     def names_calls(self, cell: str, wanted: set[str]) -> bool:
-        """`c-one c-two and 3 more`."""
+        """Two links `and 3 more`."""
         nodes, _, more = cell.partition(" and ")
-        named = {self.call_named.get(node) for node in nodes.split()}
+        named = set(self.linked_from(nodes))
         left = re.fullmatch(r"([\d,]+) more", more)
         return bool(named or not wanted) and named <= wanted and \
             len(named) + (int(left[1].replace(",", "")) if left else 0) == len(wanted)

@@ -36,13 +36,28 @@ def is_session_id(text: str) -> bool:
 
 # --- Chronicle's own files ---
 
+class NoPlace(ValueError):
+    """CHRONICLE_HOME does not name one place; the message says what to do."""
+
+
 def home() -> Path:
     value = os.environ.get("CHRONICLE_HOME")
-    return Path(value).expanduser().absolute() if value else Path.home() / ".chronicle"
+    if not value:
+        return Path.home() / ".chronicle"
+    place = os.path.expanduser(value)
+    if not os.path.isabs(place):
+        raise NoPlace(f"CHRONICLE_HOME is {value!r}, which is another place in every folder. Give it the whole path, "
+                      "which begins with / or ~/.")
+    return Path(place)
 
 
 def config_file() -> Path:
     return home() / "config.json"
+
+
+def hooked_file() -> Path:
+    """Holds the settings files of Claude Code that have Chronicle's hook."""
+    return home() / "hooked.json"
 
 
 def database() -> Path:

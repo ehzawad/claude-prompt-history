@@ -113,7 +113,8 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
     for session_id, group in groupby(found, key=lambda hit: hit.session_id):
         first, *others = group
         stored = library.index(db.get_session, session_id)
-        at, name = (stored.ended_at, folder(stored)) if stored else (first.at, folder(old[session_id]))
+        at = stored.ended_at if stored else first.at
+        name = folder(stored or old[session_id]) if stored or session_id in old else first.project  # deleted just now
         begin = f"{session_id[:8]}  {when(at):12}  "
         say(("\n" if count else "") + begin + cut(f"{name}: {first.title or 'without a title'}", width() - len(begin)))
         for hit in (first, *others[:2]):

@@ -60,8 +60,13 @@ class Project:
     def called(self) -> str:
         return projects.called(self.name, self.folders)
 
-    def is_left_out(self, entries: Iterable[str]) -> bool:
-        return projects.leaves_out(entries, projects.places([self.name], self.folders))
+    def left_out(self, entries: Iterable[str]) -> dict[str, bool]:
+        """Whether skip_projects means it, for each of the folders that share its name, such as shop/web and shop-web."""
+        ran_in: dict[str, list[str]] = {}
+        for folder in self.folders or [""]:
+            ran_in.setdefault(projects.folder_of(self.name, [folder]), []).append(folder)
+        return {projects.called(self.name, [own, *folders]): projects.leaves_out(entries, projects.places([self.name], filter(None, folders)))
+                for own, folders in ran_in.items()}
 
 
 def every_project() -> dict[str, Project]:
@@ -108,8 +113,8 @@ def project(text: str, to_record: bool = False) -> str:
         return choice[0].name
     if choice:
         raise _ambiguous(str(folder or text), choice)
-    if found and recorded:
-        raise library.NotFound(_why_not(found) + _names(recorded))
+    if found:
+        raise library.NotFound(_why_not(found) + (_names(recorded) if recorded else ""))
     raise library.NotFound((f"no session of {folder} is recorded" if folder else f"no project fits {text!r}") + _names(recorded))
 
 
@@ -137,7 +142,7 @@ def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
 def _why_not(found: list[Project]) -> str:
     """Why nothing is recorded of these projects, and what to do."""
     skipped, names = settings.load()["skip_projects"], " or ".join(one.called for one in found)
-    if all(one.is_left_out(skipped) for one in found):
+    if all(all(one.left_out(skipped).values()) for one in found):
         return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
     count = story.many(sum(one.waiting for one in found), "session")
     return f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process --no-summaries` records what is new"

@@ -15,6 +15,7 @@ from operator import or_
 from . import noted, projects
 from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
+from .record import is_cut
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PROMPTS = ("typed", "midturn", "command", "sdk")
@@ -25,6 +26,9 @@ _WHERE = re.compile(r"(To|From) \S")
 _REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)\s+-> (\S+)")
 
 
+# What a request holds. Most of it was sent before and comes from a cache, which the API counts apart.
+INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
+         "input_tokens": "not cached"}
 _WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?=/)")
 
 
@@ -127,6 +131,12 @@ def _tools(calls: list[dict]) -> list[dict]:
     names = Counter(call["tool"] or "without a name" for call in calls)
     bad = Counter(call["tool"] or "without a name" for call in calls if failed(call))
     return [{"tool": name, "calls": count, "failed": bad[name]} for name, count in names.most_common()]
+
+
+def input_tokens(usage: dict) -> tuple[int, str]:
+    """How many tokens went in, and in words how the cache took part."""
+    counts = {how: usage[name] for name, how in INPUT.items() if usage[name]}
+    return sum(counts.values()), ", ".join(f"{count:,} {how}" for how, count in counts.items())
 
 
 def in_repository(path: str) -> str:
@@ -281,6 +291,6 @@ def _missing(session: Session, steps: list[dict], calls: list[dict]) -> dict:
         "agents without a transcript": sum(not agent.recorded for agent in session.agents),
         "commands whose changes to files are not known": sum(
             dig(call, "result", "notes", "bashEditDiff") == "unavailable" for call in calls),
-        "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources),
+        "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources if not is_cut(source)),
     }
     return {name: count for name, count in counts.items() if count}

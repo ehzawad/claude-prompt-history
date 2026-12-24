@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from chronicle import install_hooks, paths, settings
+from chronicle import install_hooks, links, paths, settings
 from chronicle.install_hooks import HooksError
 
 
@@ -87,6 +87,15 @@ def test_layout_is_kept(home, file, indent, ending):
         {"ü": "日本 😀", "hooks": {"Stop": [group]}}, indent=indent, ensure_ascii=False) + ending
 
 
+@pytest.mark.parametrize("text", ["", "\n"])
+def test_a_byte_order_mark_is_kept(home, file, text):
+    """Claude Code reads such a file, see its changelog, also when nothing else is in it."""
+    file.write_text(f"\ufeff{text}", "utf-8")
+    assert install_hooks.count() == install_hooks.remove() == 0 and install_hooks.problems() == []
+    file.write_text("\ufeff" + json.dumps({"x": 1, "hooks": {"Stop": [{"hooks": [old_entry(home)]}]}}), "utf-8")
+    assert install_hooks.remove() == 1 and file.read_text("utf-8") == '\ufeff{"x": 1}'
+
+
 def test_half_a_surrogate_pair_survives(home, file):
     file.write_text(json.dumps({"x": "\ud83d", "hooks": {"Stop": [{"hooks": [old_entry(home)]}]}}))
     install_hooks.remove()
@@ -108,7 +117,7 @@ def test_links_mode_and_neighbours_are_kept(home, file):
     assert os.listdir(real.parent) == ["settings.json"] and os.listdir(file.parent) == ["settings.json"]
 
 
-@pytest.mark.parametrize("text", ['{"a": 1,}', "{} // note", "[]", '{"hooks": []}', '{"a": NaN}', '\ufeff{}', "\x00"])
+@pytest.mark.parametrize("text", ['{"a": 1,}', "{} // note", "[]", '{"hooks": []}', '{"a": NaN}', "\x00"])
 def test_a_file_that_is_not_plain_json_is_left_alone(file, text):
     file.write_text(text, "utf-8")
     for action in (install_hooks.sync, install_hooks.remove, install_hooks.count):
@@ -188,9 +197,12 @@ def test_titles_on_and_off(home, file):
     inode = file.stat().st_ino
     assert install_hooks.sync() == 0 and file.stat().st_ino == inode
     assert "is missing" in install_hooks.problems()[0]
+    program = paths.make_dir(paths.runtime_dir() / "current") / "chronicle"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
     paths.make_dir(home / ".local/bin")
-    install_hooks.command_path().write_text("#!/bin/sh\n")
-    install_hooks.command_path().chmod(0o755)
+    links.command().symlink_to(program)
+    links.hook().symlink_to("chronicle")
     assert install_hooks.problems() == []
     settings.save("session_titles", False)
     assert "outdated" in install_hooks.problems()[0]
@@ -216,6 +228,57 @@ def test_config_dir_and_default_are_both_cleaned(home, file, monkeypatch):
     assert install_hooks.sync() == 2
     assert json.loads(file.read_text()) == {}
     assert list(json.loads((home / "work/settings.json").read_text())["hooks"]) == ["SessionStart"]
+
+
+def test_every_directory_that_got_the_hook_is_remembered(home, file, monkeypatch):
+    """Two accounts have a directory each, and the next command comes from a shell that knows only one of them."""
+    settings.save("session_titles", True)
+    install_hooks.sync(here=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "work"))
+    install_hooks.sync(here=True)
+    both = [file, home / "work/settings.json"]
+    before = [place.read_text() for place in both]
+    assert all("SessionStart" in text for text in before)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "third"))
+    assert install_hooks.sync() == 0 and [place.read_text() for place in both] == before and not (home / "third").exists()
+    assert not [problem for problem in install_hooks.problems() if "outdated" in problem]
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    assert install_hooks.count() == 2
+    settings.save("session_titles", False)
+    assert install_hooks.sync() == 2 and [json.loads(place.read_text()) for place in both] == [{}, {}]
+    assert not paths.hooked_file().exists()
+
+
+def test_a_directory_that_is_gone_does_not_come_back(home, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "work"))
+    settings.save("session_titles", True)
+    install_hooks.sync(here=True)
+    (home / "work/settings.json").unlink()
+    (home / "work").rmdir()
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    install_hooks.sync()
+    assert install_hooks.count() == install_hooks.remove() == 0 and install_hooks.problems() == [] and not (home / "work").exists()
+
+
+def give_the_command_to(home):
+    paths.make_dir(home / "runtime/current")
+    paths.make_dir(links.command().parent)
+    links.command().symlink_to(home / "runtime/current/chronicle")
+    links.hook().symlink_to("chronicle")
+
+
+def test_hooks_of_a_chronicle_in_another_home_stay(home, file, monkeypatch):
+    settings.save("session_titles", True)
+    install_hooks.sync()
+    before = file.read_text()
+    give_the_command_to(home / ".chronicle")
+    monkeypatch.setenv("CHRONICLE_HOME", str(home / "trial"))
+    assert install_hooks.count() == install_hooks.sync() == install_hooks.remove() == 0 and install_hooks.problems() == []
+    settings.save("session_titles", True)
+    with pytest.raises(HooksError, match="chronicle-hook belongs to the Chronicle in .*/.chronicle"):
+        install_hooks.sync()
+    assert "belongs to the Chronicle in" in install_hooks.problems()[0]
+    assert file.read_text() == before
 
 
 def test_same_file_through_two_names_is_handled_once(home, file, monkeypatch):

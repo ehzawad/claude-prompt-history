@@ -16,6 +16,7 @@ from .record import File, Omitted
 REMINDER_START, REMINDER_END = "<system-reminder>", "</system-reminder>"
 _REMINDER = re.compile(rf"\A\s*{REMINDER_START}\n?(.*?)\n?{REMINDER_END}\s*\Z", re.S)
 
+_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 _LATEST = 253_402_300_800_000  # the year 10000 in epoch milliseconds
 
 
@@ -30,6 +31,11 @@ def dig(value: object, *path: str) -> object:
 
 def string(value: object) -> str:
     return value if isinstance(value, str) else ""
+
+
+def plain_id(value: object) -> str:
+    """An id from a row or a file name, without what no id holds: it is shown, linked and cited as it is."""
+    return _UNSAFE.sub("", string(value))
 
 
 def fields(value: object) -> dict:

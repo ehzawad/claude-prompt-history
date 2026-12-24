@@ -46,6 +46,14 @@ def test_a_folder_behind_a_link_is_left_out(tmp_path):
     assert left_out(str(tmp_path / "link"), real, f"{real}/deep", f"{real}er") == [real, f"{real}/deep"]
 
 
+@pytest.mark.parametrize("names, folders, expected", [
+    (["-work-api"], ["/work/api", "/work/api/deep", "/work/api"], ["/work/api"]), (["-work-my-api"], ["/work", "/work/my_api"], ["/work", "/work/my_api"]),
+    (["-work-api"], ["/", "/work/other"], ["/", "-work-api"]), (["-work-api", "-work-web"], ["/work/api/deep"], ["/work/api/deep", "-work-web"]),
+    (["tenant"], ["/srv/jobs/17"], ["/srv/jobs/17", "tenant"]), (["-work-api"], [], ["-work-api"])])
+def test_the_places_of_a_session(names, folders, expected):
+    assert list(projects.places(iter(names), iter(folders))) == expected
+
+
 def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():
     for entry, expected in (("/work/my_api", True), ("my-api", True), ("my_api", False), ("家", False)):
         assert projects.leaves_out([entry], ["-work-my-api"]) == expected, entry

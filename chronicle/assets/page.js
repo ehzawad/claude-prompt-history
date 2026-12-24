@@ -6,6 +6,7 @@ const CHUNK = 100;          // nodes shown at once when a run of work is long
 const CLIP_LINES = 30;
 const CLIP_CHARACTERS = 2500;
 const KEPT_SEGMENTS = 8;
+const ROOM = 150000;        // elements that opening everything may add before the page gets slow
 const PROMPTS = new Set(["typed", "midturn", "command", "sdk"]);
 const SPEAKERS = {
   typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
@@ -44,7 +45,7 @@ function short(text, limit) {
 
 function size(bytes) {
   if (typeof bytes !== "number") return "";
-  if (bytes < 1000) return `${bytes} bytes`;
+  if (bytes < 1000) return many(bytes, "byte");
   return bytes < 1e6 ? `${Math.round(bytes / 1000).toLocaleString("en")} kB` : `${(bytes / 1e6).toFixed(1)} MB`;
 }
 
@@ -61,6 +62,7 @@ const clocks = {
   short: new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}),
   full: new Intl.DateTimeFormat(undefined, {dateStyle: "long", timeStyle: "medium"}),
   second: new Intl.DateTimeFormat(undefined, {timeStyle: "medium"}),
+  minute: new Intl.DateTimeFormat(undefined, {timeStyle: "short"}),
 };
 
 function clock(at, form) {
@@ -143,7 +145,7 @@ function foldable(box, button, fill) {
       if (inside) return filled;
       const content = inside = h("div", {class: "inside", "aria-busy": "true"});
       button.setAttribute("aria-expanded", "true");
-      box.append(inside);
+      button.after(inside);
       filled = Promise.resolve().then(fill).then(
         parts => content.append(...parts.flat().filter(Boolean)),
         () => content.append(h("p", {class: "bad"}, "This part of the page is damaged and cannot be shown.")),
@@ -262,8 +264,8 @@ function filesSaid(parts) {
 // --- Steps ---
 
 function step(node) {
-  const button = h("button", {type: "button", class: "when", title: "Model, tokens and prompt of this step"},
-    clock(node.at, "second") || "step");
+  const button = h("button", {type: "button", class: "when", title: "What was sent to the model for this step, and its model, effort and tokens"},
+    clock(node.at, "second"), " ", span("word", node.request.status === "not recorded" ? "details" : "prompt"));
   const blocks = node.blocks.map(block => ({
     text: () => h("div", {class: "text"}, prose(block.text)),
     note: () => h("div", {class: "text thought"}, prose(block.text)),
@@ -282,17 +284,20 @@ function aboutReply(node) {
     : block.t === "call" ? callRow(block) : null), aboutStep(node));
 }
 
+const INPUT = {cache_read_input_tokens: "from the cache", cache_creation_input_tokens: "written to the cache", input_tokens: "not cached"};
+
 function aboutStep(node) {
   const {request, usage} = node;
-  const cached = [["cache_creation_input_tokens", "written to the cache"], ["cache_read_input_tokens", "read from it"]]
-    .filter(([name]) => usage?.[name]).map(([name, what]) => `${usage[name].toLocaleString("en")} ${what}`);
+  const said = count => count.toLocaleString("en");
+  const into = Object.entries(INPUT).filter(([name]) => usage?.[name]);
+  const how = into.map(([name, what]) => `${said(usage[name])} ${what}`).join(", ");
   const thought = usage?.output_tokens_details?.thinking_tokens;
-  const tokens = usage ? [`${(usage.input_tokens ?? 0).toLocaleString("en")} in`,
-    `${(usage.output_tokens ?? 0).toLocaleString("en")} out${thought ? ` (${thought.toLocaleString("en")} thinking)` : ""}`, ...cached].join(", ") : null;
   const added = request.added ?? [];
   return h("div", {class: "panel"},
     facts([
-      ["Time", clock(node.at, "full")], ["Model", node.model], ["Effort", node.effort], ["Stopped because", node.stop], ["Tokens", tokens],
+      ["Time", clock(node.at, "full")], ["Model", node.model], ["Effort", node.effort], ["Stopped because", node.stop],
+      ["Input tokens", how && `${said(into.reduce((sum, [name]) => sum + usage[name], 0))}: ${how}`],
+      ["Output tokens", usage?.output_tokens && said(usage.output_tokens) + (thought ? `, ${said(thought)} of them thinking` : "")],
       ["Thinking", node.blocks.some(block => block.t === "reasoning") ? "took place; its text is not recorded" : null],
       ["Prompt", PROOFS[request.status] + (request.why ? ` (${request.why})` : "")],
       ["System prompt", request.shape ? link(request.shape, "system prompt and tools of this request") : null],
@@ -937,7 +942,7 @@ function buildBar() {
     h("button", {type: "button", "aria-label": "Next result", onclick: () => goTo(current + 1)}, "↓"),
     h("button", {type: "button", class: "list", onclick: () => { tools.found.hidden = !tools.found.hidden; }}, "Results"),
     h("button", {type: "button", onclick: closeSearch}, "Close"));
-  tools.all = h("button", {type: "button", class: "all", onclick: toggleAll}, "Open all steps");
+  tools.all = h("button", {type: "button", class: "all", onclick: () => isOpen ? closeAll() : openAll()}, OPEN_ALL);
   tools.list = h("ol");
   tools.found = document.getElementById("found");
   tools.more = h("button", {type: "button", class: "more", hidden: true, onclick: () => showHits(listed + 200)});
@@ -948,14 +953,40 @@ function buildBar() {
   bar.hidden = false;
 }
 
-async function toggleAll() {
-  const runs = works.filter(one => one.closest("#conversation") && !one.classList.contains("about"));
-  const opening = tools.all.textContent.startsWith("Open");
-  tools.all.textContent = opening ? "Close all" : "Open all steps";
-  for (const run of runs) {
-    if (!opening) folds.get(run).close();
-    else if (tools.all.textContent === "Close all") await folds.get(run).open();
+const OPEN_ALL = "Open all steps and calls";
+let isOpen = false;         // by the button for everything
+// Runs of steps, and final replies that hold more than how they were made.
+const runsIn = area => works.filter(one => one.closest(area) && (!one.matches(".about") || one.querySelector(".opener > span + span")));
+
+// The conversation first and then the agents, each time the steps before their calls, as long as there is room.
+async function openAll() {
+  isOpen = true;
+  tools.all.textContent = "Close all";
+  const elements = document.getElementsByTagName("*"), most = elements.length + ROOM;
+  let rested = performance.now();
+  const open = async some => {
+    for (const one of some) {
+      if (!isOpen || elements.length > most) return;
+      openAround(one);
+      await folds.get(one).open();
+      if (one.matches(".work")) await open(one.querySelectorAll(":scope > .inside > .part"));
+      if (performance.now() - rested < 100) continue;
+      await new Promise(later => setTimeout(later));
+      rested = performance.now();
+    }
+  };
+  for (const area of ["#conversation", "#agents"]) {
+    await open(runsIn(area));
+    await open(document.querySelectorAll(`${area} .call`));
   }
+  if (isOpen && elements.length > most) say("This is as much as the page can hold open; the rest opens one at a time.");
+}
+
+function closeAll() {
+  isOpen = false;
+  tools.all.textContent = OPEN_ALL;
+  say("");
+  for (const run of ["#conversation", "#agents"].flatMap(runsIn)) folds.get(run).close();
 }
 
 function keyboard() {
@@ -990,7 +1021,10 @@ function start() {
     return;
   }
   for (const at of document.querySelectorAll("time")) {
-    at.textContent = clock(at.dateTime, "full" in at.dataset ? "full" : "short");
+    // In a row of links the day is said once.
+    const before = at.closest("td a")?.previousElementSibling?.firstChild;
+    const isSameDay = before && new Date(before.dateTime).toDateString() === new Date(at.dateTime).toDateString();
+    at.textContent = clock(at.dateTime, "full" in at.dataset ? "full" : isSameDay ? "minute" : "short");
     at.title = clock(at.dateTime, "full");
   }
   buildBar();

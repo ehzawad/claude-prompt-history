@@ -42,6 +42,7 @@ def test_a_session_is_captured_and_indexed(home):
     directory = stored(session.id)
     assert row.record_sha256 in (directory / paths.DETAIL_NAME).read_text()
     assert "no summary yet" in (directory / paths.SUMMARY_NAME).read_text()
+    assert f'<a href="{paths.SUMMARY_NAME}">' in (directory / paths.DETAIL_NAME).read_text()
     found = {text: library.index(db.search, text)[0] for text in ("three rows", "ground is frozen", "--deep", "Exit code 1")}
     assert [hit.kind for hit in found.values()] == ["prompt", "reply", "command", "error"]
     detail = (directory / paths.DETAIL_NAME).read_text()

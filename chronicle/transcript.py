@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
 from .branches import Link, rewound
-from .record import Event, File, Record
+from .record import Event, File, Record, is_cut
 from .texts import Search, Texts
 
 # Claude Code says in the first line of a result that it saved the output, and in the last that it saved a file it
@@ -514,8 +514,7 @@ class Transcript:
                 self.shared.outputs[source] = node
                 self.nodes.append(node)
             place = self.shared.outputs[source]
-        cut = any(string(reason).startswith("only the first") for _, reason in line["bad_rows"])
-        return {"file": place, "bytes": line["bytes"], "complete": not cut}
+        return {"file": place, "bytes": line["bytes"], "complete": not is_cut(line)}
 
 
 def copied_from(row: object, record: Record) -> str:
