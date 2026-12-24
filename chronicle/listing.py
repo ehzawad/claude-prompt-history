@@ -154,7 +154,7 @@ def _around(text: str, term: str, letters: int = 60) -> str:
 
 def _texts(node: dict) -> Iterator[tuple[str, str]]:
     """Everything that a node of the model says, with a word for what it is."""
-    if node["branch"] == "inherited":
+    if model.is_repeated(node):
         return
     if node["t"] != "step":
         said = "\n".join(string(part.get("text")) for part in node.get("body", ()))

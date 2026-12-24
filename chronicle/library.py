@@ -132,7 +132,7 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
         if thread.id not in (model.MODEL_CALLS, model.FILES):
-            for node in thread.nodes:
+            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own prompts name it
                 yield from _entries_of(node)
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
@@ -142,9 +142,8 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
 
 
 def _entries_of(node: dict) -> Iterator[db.Entry]:
-    """A row that was copied into another transcript counts once."""
     ref, at = node["id"], node["at"] or ""
-    if node["branch"] == "inherited":
+    if model.is_repeated(node):
         return
     if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
         text = _text(node["body"])

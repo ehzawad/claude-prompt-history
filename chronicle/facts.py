@@ -42,7 +42,7 @@ def compute(session: Session) -> dict:
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
         "captured": session.captured_at, "directories": state.directories, "git_branches": state.branches,
-        "versions": state.versions, "permission_modes": state.permission_modes,
+        "versions": state.versions, "permission_modes": state.permission_modes, "origins": state.origins,
         "prompts": sum(turns[origin] for origin in PROMPTS), "turns": dict(turns.most_common()),
         "steps": len(steps), "unanswered": sum(step["usage"] is None and not step["blocks"] for step in steps),
         "compactions": turns["compaction"], "api_errors": sum(node.get("kind") == "API error" for node in live),

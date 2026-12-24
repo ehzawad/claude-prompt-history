@@ -254,8 +254,8 @@ def _body(session: Session, facts: dict, record_sha256: str) -> str:
 
 
 def _title(session: Session, facts: dict) -> str:
-    first = next((_typed(node) for node in session.threads[0].nodes
-                  if node["t"] == "turn" and node["origin"] in counted.PROMPTS), "")
+    prompts = [node for node in session.threads[0].nodes if node["t"] == "turn" and node["origin"] in counted.PROMPTS]
+    first = next((_typed(node) for node in sorted(prompts, key=lambda node: node["branch"] == "inherited")), "")
     return facts["title"] or _short(first, 90) or f"Session {session.id[:8]}"
 
 
@@ -495,6 +495,8 @@ def _header(session: Session, facts: dict) -> str:
     if len(places) > 1:
         where += f" and {len(places) - 1} more"
     lines_said = [", ".join(when), where]
+    lines_said += [f"A branch of session <code>{_text(name)}</code>. What was said there before is at the top, and not counted here."
+                   for name, how in facts["origins"].items() if how == "branch"]
     if facts["open"]:
         lines_said.append('<strong class="warn">The session was still being written when this was captured.</strong>')
     lists = [(name, _details(name, count, table)) for name, count, table in _fact_lists(facts) if count]
@@ -548,6 +550,8 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Session", f"<code>{_text(session.id)}</code>"),
         ("Project folder", f"<code>{_text(session.project)}</code>"),
         ("Captured", f'{_time(facts["captured"], full=True)}, capture {session.capture}'),
+        ("Came from", "<br>".join(f"<code>{_text(name)}</code>" + (f" ({_text(how)})" if how else "")
+                                  for name, how in facts["origins"].items())),
         ("Other titles", "<br>".join(map(_text, facts["other_titles"]))),
         ("Directories", "<br>".join(f"<code>{_text(place)}</code>" for place in facts["directories"])),
         ("Claude Code", _text(", ".join(facts["versions"]))),

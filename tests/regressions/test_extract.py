@@ -530,8 +530,18 @@ def test_a_branch_of_a_conversation_is_not_told_as_other_work(home):  # noqa: F8
     branch.main.prompt("Try streams instead")
     branch.main.reply("Streams work too.")
     library.scan()
+    first, row = (library.index(db.get_session, one.id) for one in (parent, branch))
+    assert (first.prompts, first.replies, first.facts["origins"]) == (2, 2, {})
+    assert (row.prompts, row.replies, row.title, row.facts["origins"]) == (1, 1, "Try streams instead", {parent.id: "branch"})
+    assert row.started_at > first.ended_at and row.facts["steps"] == 1
     told = (stored(branch.id) / paths.DETAIL_NAME).read_text()
-    assert library.index(db.get_session, branch.id).prompts == 1 or parent.id in told
+    assert f"A branch of session <code>{parent.id}</code>" in told and "Move the queue to the database" in told
+    session = model.derive(record.load(stored(branch.id) / paths.RECORD_NAME))
+    lines = digest.build(session, facts.compute(session)).text.splitlines()
+    assert "| Move the queue to the database" not in lines and {"| Add a limit", "| Five attempts."} <= set(lines)
+    assert sum(line.startswith("[t-") for line in lines) == 1
+    # What was copied may be all that is left of the session it came from.
+    assert {hit.session_id for hit in library.index(db.search, "Move the queue")} == {parent.id, branch.id}
 
 
 def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
@@ -664,3 +674,13 @@ def test_a_command_is_found_by_text_with_quotes_and_backslashes(home, words):  #
     library.scan()
     hit, = library.index(db.search, words)
     assert (hit.kind, hit.session_id) == ("command", session.id)
+
+
+def test_a_session_that_another_one_started_names_it(main, tell):
+    main.note("derived-from", v=1, sessions=[{"type": "session", "id": main.session.id, "via": "compact"},
+                                             {"type": "session", "id": "0f7e2c1a-aaaa-4bbb-8ccc-123456789abc", "via": "subprocess"}])
+    main.prompt("Count the beds")
+    main.reply("Four.")
+    told = tell()
+    assert told.facts["origins"] == {"0f7e2c1a-aaaa-4bbb-8ccc-123456789abc": "subprocess"} and told.facts["prompts"] == 1
+    assert "<code>0f7e2c1a-aaaa-4bbb-8ccc-123456789abc</code> (subprocess)" in told.page and "BRANCH" not in told.digest

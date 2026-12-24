@@ -165,11 +165,22 @@ class _Told:
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
         self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node)), None)
+        self._copied([node for node in session.threads[0].nodes if node["branch"] == "inherited"])
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
         self._run()
         self._others(main)
         self._end(main)
+
+    def _copied(self, nodes: list[dict]) -> None:
+        """What a branch of another session goes on from: that is told where it was said."""
+        parents = [name for name, how in self.session.state.origins.items() if how == "branch"]
+        prompts = [_text(node["body"]) for node in nodes if node.get("origin") in REQUESTS]
+        if parents and prompts:
+            replies = [_text(block for block in node["blocks"] if block["t"] == "text") for node in nodes if _is_reply(node)]
+            self._add(f"THIS SESSION IS A BRANCH of session {_line(', '.join(parents), 200)}. The {len(prompts)} prompts there are "
+                      "not told here and are no work of this session. The last one was:", _quote(prompts[-1], self.level.note),
+                      "Claude's last reply there was:" if replies else "", _quote("".join(replies[-1:]), self.level.note))
 
     def _add(self, *lines: str) -> None:
         self.entries.append((self._prompt, "\n".join(line for line in lines if line)))
