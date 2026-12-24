@@ -311,3 +311,21 @@ def test_an_edit_shows_only_the_lines_that_changed(home, made):
         ["-one", "+ONE", " two", " three", " four", "-five", "+FIVE"], ["-bed", " path", " bed", "+bed", "+shed"],
         ["+new", "+bed"], ["-old"], [" end", "-"], ["+first", "-row 3000", "+last"]]
     assert log == []
+
+
+def test_a_step_names_its_rows(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("I dig.", *(call("Bash", command=f"dig {number}") for number in range(30)))
+    main.reply("Done.")
+    session, address = made()
+    step = of(session, "step")[0]
+    rows = {}
+    for path, row in step["src"]:
+        rows.setdefault(path.rsplit("/")[-1], []).append(row)
+    (name, numbers), = rows.items()
+    results, log = drive({"open": f"{address}#{step['id']}"}, {"until": shown(step["id"])}, {"run": "document.querySelector('.here > .when').click()"},
+                         {"until": "document.querySelector('.here .foot')"}, {"run": "document.querySelector('.here > .inside > .panel > .foot > span').innerText"})
+    assert len(numbers) > 30
+    assert results[4] == f"from {name}:{', '.join(map(str, numbers[:20]))} and {len(numbers) - 20} more rows"
+    assert log == []

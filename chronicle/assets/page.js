@@ -356,10 +356,14 @@ function sentAs(part) {
 
 const first = parts => (parts ?? []).find(part => part.text)?.text ?? filesSaid(parts);
 
+const ROWS = 20;            // of a file that are named under what came from them
+
 function foot(node, ...said) {
-  const rows = (node.src ?? []).map(([path, row]) => `${path.split("/").slice(-1)[0]}:${row}`);
-  return h("p", {class: "foot"}, said.filter(Boolean).map(text => h("span", {}, text)), rows.length ? h("span", {title: (node.src ?? []).map(place => place.join(":")).join("\n")},
-    "from ", short(rows.join(", "), 90)) : null, copier("Copy link", () => location.href.split("#")[0] + "#" + encodeURIComponent(node.id)));
+  const places = node.src ?? [];
+  const files = [...Map.groupBy(places, ([path]) => path)].map(([path, its]) => `${path.split("/").at(-1)}:${its.slice(0, ROWS).map(([, row]) => row).join(", ")}`
+    + (its.length > ROWS ? ` and ${many(its.length - ROWS, "more row")}` : ""));
+  return h("p", {class: "foot"}, said.filter(Boolean).map(text => h("span", {}, text)), files.length ? h("span", {title: places.map(place => place.join(":")).join("\n")},
+    "from ", files.join("; ")) : null, copier("Copy link", () => location.href.split("#")[0] + "#" + encodeURIComponent(node.id)));
 }
 
 // --- Tool calls ---
