@@ -152,7 +152,7 @@ def test_a_worktree_counts_as_the_project_and_a_server_as_one_tool(garden, tmp_p
         return {"path": path, "state": "changed", "added": 1, "removed": 0, "exact": True, "calls": ["c-1"]}
     garden.add(0, calls=5, failed=0, directories=["/home/kim/garden/lower", "/home/kim/garden"], commits=[], tools=[
         {"tool": "mcp__plugin_weather__rain", "calls": 2, "failed": 0}, {"tool": "mcp__plugin_weather__wind", "calls": 3, "failed": 0}],
-        pushes=[], tests=[], missing={}, **{"files": 0})
+        pushes=[], missing={}, **{"files": 0})
     with db.connect() as conn:
         facts = json.loads(conn.execute("SELECT facts FROM sessions").fetchone()[0])
         facts["files"] = [file("/home/kim/garden/lower/a.py"), file("/home/kim/garden/.claude/worktrees/w1/lower/a.py"),

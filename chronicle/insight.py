@@ -259,8 +259,6 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
                        ("Workflows started", ("workflows", "count")), ("Commits", ("commits",)),
                        ("Pull requests", ("pull_requests",))):
         yield name, f"{used.total(*fact):,}"
-    runs = [run for session in used.sessions for run in session.facts["tests"]]
-    yield "Test runs", f"{len(runs):,}, of which {sum(run['passed'] is False for run in runs):,} failed"
     yield "Time Claude worked, without agents in the background", duration(used.total("worked_ms"))
     yield "Files changed", f"{len(used.files):,}"
     added, removed = used.lines

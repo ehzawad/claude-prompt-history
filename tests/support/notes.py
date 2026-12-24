@@ -61,7 +61,7 @@ class Project:
             "tools": [{"tool": "Bash", "calls": calls, "failed": failed}] if calls else [],
             "files": [{"path": f"{self.directory}/bed{number}.py", "state": "changed", "added": 5, "removed": 2, "exact": True,
                        "calls": [f"c-{number}"]} for number in range(files)],
-            "commits": [], "pushes": [], "pull_requests": [], "tests": [], "agents": {"count": 0, "in_workflows": 0, "outcomes": {}},
+            "commits": [], "pushes": [], "pull_requests": [], "agents": {"count": 0, "in_workflows": 0, "outcomes": {}},
             "workflows": {"count": 0, "outcomes": {}}, "missing": {}} | facts
         given = made_up(title) if notes == "made up" else notes
         row = db.Session(session, self.name, self.directory, title, started, ended, ended, prompts=prompts, tool_calls=calls,

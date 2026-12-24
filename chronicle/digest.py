@@ -420,21 +420,11 @@ def _about(session: Session, facts: dict) -> str:
                           for file in most)
         lines.append(f"Files changed with Claude's tools, {len(files)} in all, those with most changes first: {named}")
     for commit in facts["commits"][:40]:
-        name = f" {commit['hash']}" if commit["hash"] else ""
-        lines.append(f"Commit{name}: {_line(commit['subject'], 200) or 'subject not known'}")
+        lines.append(f"Commit {commit['hash']}: {_line(commit['subject'], 200) or 'subject not reported'}")
     if facts["pushes"]:
         lines.append(f"Pushed to: {_line(', '.join(dict.fromkeys(push['ref'] for push in facts['pushes'])), 300)}")
     lines += [f"Pull request: {_line(pull['url'], 300)}" for pull in facts["pull_requests"][:10]]
-    if facts["tests"]:
-        lines.append(f"Test runs: {tally(facts['tests'])}")
     return "\n".join(lines)
-
-
-def tally(tests: list[dict]) -> str:
-    """How the test runs of a session went, in words."""
-    names = {True: "passed", False: "failed", None: "with an unknown result"}
-    results = Counter(run["passed"] for run in tests)
-    return f"{len(tests):,}: {', '.join(f'{results[known]:,} {name}' for known, name in names.items() if results[known])}"
 
 
 def _short_path(session: Session, path: str) -> str:
