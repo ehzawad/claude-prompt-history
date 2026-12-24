@@ -3,7 +3,9 @@ import signal
 
 import pytest
 
-signal.signal(signal.SIGINT, signal.default_int_handler)  # what a job in the background ignores, all that the tests start would ignore too
+# What a job in the background ignores, all that the tests start would ignore too.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 LIMIT = 300  # seconds, several times what the slowest test takes on a busy computer
 
 

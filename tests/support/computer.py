@@ -165,7 +165,10 @@ def systemctl(user, verb, *rest):
     elif verb != "reset-failed":
         say(64, "unexpected: " + verb)
 
-{"launchctl": launchctl, "systemctl": systemctl}[name](*args)
+try:
+    {"launchctl": launchctl, "systemctl": systemctl}[name](*args)
+except OSError as error:
+    say(1, f"Failed to {args[1]} unit: {error.strerror}")
 '''
 
 CURL = r'''
@@ -192,7 +195,10 @@ path = url.removeprefix(os.environ["FAKE_URL"]).replace("/latest/download/", f"/
 file = releases / path.removeprefix("/download/")
 if not file.is_file():
     fail(22, "The requested URL returned error: 404")
-shutil.copyfile(file, args[args.index("-o") + 1])
+try:
+    shutil.copyfile(file, args[args.index("-o") + 1])
+except OSError:
+    fail(23, "Failure writing output to destination")
 '''
 
 # Stands in for the packaged program: the code of this repository plus the parts

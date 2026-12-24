@@ -45,9 +45,8 @@ def test_a_link_works_each_time_it_is_clicked(home, made):
     edit, = calls(session)
     results, log = drive(
         {"open": address}, {"run": "document.querySelectorAll('header details').forEach(one => { one.open = true; })"},
-        {"click": "td a"}, {"until": shown(edit["id"])}, {"run": "scrollTo(0, 0)"}, {"run": shown(edit["id"])},
+        {"click": "td a"}, {"until": shown(edit["id"])}, {"until": f"scrollTo(0, 0), !{shown(edit['id'])}"},
         {"click": "td a"}, {"until": shown(edit["id"]), "within": 3000})
-    assert results[5] is False
     assert log == []
 
 

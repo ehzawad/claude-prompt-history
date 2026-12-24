@@ -268,8 +268,8 @@ def test_damage_found_while_working_is_repaired_at_the_next_connection(home):
     file = home / "chronicle.db"
     size = file.stat().st_size
     with file.open("r+b") as raw:
-        raw.seek(8192)
-        raw.write(os.urandom(size - 8192))
+        raw.seek(size // 4)  # beyond what is read to open it
+        raw.write(os.urandom(size - size // 4))
     with pytest.raises(sqlite3.DatabaseError):
         with db.connect() as conn:
             assert db.problems(conn)

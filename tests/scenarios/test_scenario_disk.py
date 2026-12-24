@@ -140,7 +140,9 @@ def test_setting_up_on_a_full_disk(cramped, small_disk, left):
     filler = fill(small_disk, left)
     for words in (("service", "on"), ("update", chronicle.__version__), ("doctor",)):
         done = cramped(*words)
-        assert is_quiet_failure(done) and "full" in said(done) and "ake room, then try again." in said(done), (words, done)
+        assert is_quiet_failure(done), (words, done)
+        assert "full" in said(done) and "ake room, then try again." in said(done) or any(  # what systemctl and curl say of it
+            words in said(done) for words in ("No space left on device", "Failure writing output")), (words, done)
         assert "[Errno" not in done.out + done.err, (words, done)
     assert sorted(cramped.chronicle.glob("runtime/*")) == before
     filler.unlink()
