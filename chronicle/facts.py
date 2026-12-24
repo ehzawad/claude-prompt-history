@@ -15,6 +15,7 @@ from operator import or_
 from . import noted
 from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
+from .record import is_cut
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PROMPTS = ("typed", "midturn", "command", "sdk")
@@ -275,6 +276,6 @@ def _missing(session: Session, steps: list[dict], calls: list[dict]) -> dict:
         "agents without a transcript": sum(not agent.recorded for agent in session.agents),
         "commands whose changes to files are not known": sum(
             dig(call, "result", "notes", "bashEditDiff") == "unavailable" for call in calls),
-        "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources),
+        "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources if not is_cut(source)),
     }
     return {name: count for name, count in counts.items() if count}
