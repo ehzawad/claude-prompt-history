@@ -593,11 +593,14 @@ function prose(text) {
   const parts = document.createDocumentFragment();
   const lines = text.split("\n").map((line, number, all) => number < all.length - 1 ? line + "\n" : line);
   for (let at = 0; at < lines.length;) {
-    const line = lines[at], fence = /^\s*(`{3,}|~{3,})[\w+#.-]{0,20}\s*$/.exec(line);
+    const line = lines[at], fence = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line);
     if (fence) {
+      const [marks, fenced] = fence, info = line.slice(marks.length);
       let end = at + 1;
-      while (end < lines.length && lines[end].trim() !== fence[1]) end++;
-      parts.append(h("div", {class: "code"}, sign(line), h("code", {}, lines.slice(at + 1, end).join("")), end < lines.length ? sign(lines[end]) : null));
+      while (end < lines.length && !(lines[end].trim().startsWith(fenced) && /^\s*(`+|~+)\s*$/.test(lines[end]))) end++;
+      // A language goes without saying; anything else, such as the name of a file, does not.
+      parts.append(h("div", {class: "code"}, sign(marks), (/^[\w+#.-]*\s*$/.test(info) ? sign : text => span("info", text))(info),
+        h("code", {}, lines.slice(at + 1, end).join("")), end < lines.length ? sign(lines[end]) : null));
       at = end + 1;
     } else if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s|:-]+\|\s*$/.test(lines[at + 1] ?? "")) {
       let end = at + 2;

@@ -225,6 +225,7 @@ summary::-webkit-details-marker { display: none; }
 .message .text code { background: var(--paper); }
 .code { margin: .3rem 0; padding: .7rem .9rem; background: var(--raised); border-radius: 6px; font-style: normal; }
 .code code { display: block; padding: 0; font-size: .8125rem; line-height: 1.55; background: none; }
+.info { display: block; font-size: .8125rem; color: var(--soft); }
 .quote { padding-inline-start: .9rem; border-inline-start: 2px solid var(--line); color: var(--soft); }
 .rule { height: 0; margin: .8rem 0; border-top: 1px solid var(--line); }
 .url { color: var(--soft); font-size: .8125em; }

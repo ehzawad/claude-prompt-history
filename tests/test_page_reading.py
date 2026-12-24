@@ -92,3 +92,19 @@ def test_a_result_in_the_thinking_opens_nothing_else(home, made):
                          {"run": "document.querySelectorAll('.panel').length"}, *search("shed is"), {"click": "#found a"}, marked("shed is"))
     assert results[4] == results[10] == "1 result" and results[7] == 0
     assert log == []
+
+
+@pytest.mark.parametrize("fence, says", [
+    ('```sh title="water.sh"', 'sh title="water.sh"'), ("```12:14:src/app.ts", "12:14:src/app.ts"), ("~~~ sh `x`", "sh `x`"), ("```c++", ""), ("````", "")])
+def test_a_code_block_ends_where_its_fence_does(home, made, fence, says):
+    words = f"Run this:\n{fence}\necho **dry**\n{fence[:3] * 2}\nThen *rest*, not ``` or ```this```.\n\n- north\n\n| Bed |\n|---|\n| south |"
+    main = home.session().main
+    main.prompt("Water")
+    main.reply(words)
+    _, address = made()
+    results, log = drive({"open": address}, {"run": "document.querySelector('.reply .text').textContent"}, *(
+        {"run": f"[...document.querySelectorAll('.reply .text {kind}')].map(one => one.innerText.trim())"} for kind in (".code > code", ".code", ":is(em, .item, tr:not(.sign) > td, strong)")))
+    assert results[1] == words
+    assert results[2] == ["echo **dry**"] and results[3][0].split() == [*says.split(), "echo", "**dry**"]
+    assert results[4] == ["rest", "- north", "south"]
+    assert log == []
