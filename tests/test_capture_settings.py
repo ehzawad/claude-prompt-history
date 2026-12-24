@@ -62,6 +62,12 @@ def test_a_failed_write_leaves_the_old_file_and_no_other(home, monkeypatch):
     assert (directory / "file").read_text() == "old"
 
 
+def test_settings_with_a_byte_order_mark_are_read(home):
+    paths.make_dir(home)
+    paths.config_file().write_text('\ufeff{"model": "opus"}', "utf-8")
+    assert settings.load()["model"] == "opus"
+
+
 def test_writing_keeps_a_link_to_a_file_and_replaces_one_to_a_device(home):
     directory, elsewhere = paths.make_dir(home), paths.make_dir(home / "elsewhere")
     (elsewhere / "old").write_text("old")

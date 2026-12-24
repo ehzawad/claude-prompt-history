@@ -88,7 +88,7 @@ def leaves_out(entries: Iterable[str], project: str) -> bool:
 def _read() -> dict:
     file = paths.config_file()
     try:
-        content = json.loads(file.read_text("utf-8"))
+        content = json.loads(file.read_text("utf-8-sig"))  # some editors begin a file with a byte order mark
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:

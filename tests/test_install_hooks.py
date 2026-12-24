@@ -87,6 +87,15 @@ def test_layout_is_kept(home, file, indent, ending):
         {"ü": "日本 😀", "hooks": {"Stop": [group]}}, indent=indent, ensure_ascii=False) + ending
 
 
+@pytest.mark.parametrize("text", ["", "\n"])
+def test_a_byte_order_mark_is_kept(home, file, text):
+    """Claude Code reads such a file, see its changelog, also when nothing else is in it."""
+    file.write_text(f"\ufeff{text}", "utf-8")
+    assert install_hooks.count() == install_hooks.remove() == 0 and install_hooks.problems() == []
+    file.write_text("\ufeff" + json.dumps({"x": 1, "hooks": {"Stop": [{"hooks": [old_entry(home)]}]}}), "utf-8")
+    assert install_hooks.remove() == 1 and file.read_text("utf-8") == '\ufeff{"x": 1}'
+
+
 def test_half_a_surrogate_pair_survives(home, file):
     file.write_text(json.dumps({"x": "\ud83d", "hooks": {"Stop": [{"hooks": [old_entry(home)]}]}}))
     install_hooks.remove()
@@ -108,7 +117,7 @@ def test_links_mode_and_neighbours_are_kept(home, file):
     assert os.listdir(real.parent) == ["settings.json"] and os.listdir(file.parent) == ["settings.json"]
 
 
-@pytest.mark.parametrize("text", ['{"a": 1,}', "{} // note", "[]", '{"hooks": []}', '{"a": NaN}', '\ufeff{}', "\x00"])
+@pytest.mark.parametrize("text", ['{"a": 1,}', "{} // note", "[]", '{"hooks": []}', '{"a": NaN}', "\x00"])
 def test_a_file_that_is_not_plain_json_is_left_alone(file, text):
     file.write_text(text, "utf-8")
     for action in (install_hooks.sync, install_hooks.remove, install_hooks.count):

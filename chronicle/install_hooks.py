@@ -5,6 +5,7 @@ The one hook is SessionStart, and only while the setting `session_titles` is on.
 """
 from __future__ import annotations
 
+import codecs
 import contextlib
 import json
 import os
@@ -185,7 +186,8 @@ def _edit(file: Path, change: Callable[[dict], int]) -> int:
 def _load(file: Path) -> tuple[dict, bytes]:
     try:
         raw = file.read_bytes()
-        content = json.loads(raw.decode("utf-8"), parse_constant=_refuse_constant) if raw.strip() else {}
+        text = raw.decode("utf-8-sig")  # Claude Code also reads a file that begins with a byte order mark
+        content = json.loads(text, parse_constant=_refuse_constant) if text.strip() else {}
     except (OSError, ValueError) as error:
         raise HooksError(f"cannot read {file}: {error}") from error
     if not isinstance(content, dict):
@@ -208,14 +210,15 @@ def _hooks(content: dict, file: Path) -> dict:
 
 def _dump(content: dict, before: bytes) -> bytes:
     """JSON laid out like the text it replaces."""
-    text = before.decode("utf-8")
+    encoding = "utf-8-sig" if before.startswith(codecs.BOM_UTF8) else "utf-8"
+    text = before.decode(encoding)
     indented = re.search(r"\n([ \t]+)\S", text)
     indent = indented[1] if indented else None if text.strip() and "\n" not in text.strip() else 2
     ending = text[len(text.rstrip()):] if text.strip() else "\n"
     try:
-        return (json.dumps(content, indent=indent, ensure_ascii=False) + ending).encode("utf-8")
+        return (json.dumps(content, indent=indent, ensure_ascii=False) + ending).encode(encoding)
     except UnicodeEncodeError:  # half of a surrogate pair, which only an escape can hold
-        return (json.dumps(content, indent=indent) + ending).encode("utf-8")
+        return (json.dumps(content, indent=indent) + ending).encode(encoding)
 
 
 def _write(file: Path, data: bytes, expected: bytes | None) -> None:
