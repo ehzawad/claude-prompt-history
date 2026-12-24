@@ -30,7 +30,7 @@ import chronicle
 from tests.support.computer import MANAGER, REPO, TARGETS, Computer, script, wait_for
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import Home, Session
-from tests.support.shell import _ANSWERS, Done, Shell
+from tests.support.shell import Done, Shell
 
 RELEASE = os.environ.get("CHRONICLE_TEST_RELEASE")
 OLD_RELEASE = os.environ.get("CHRONICLE_TEST_OLD_RELEASE")
@@ -84,9 +84,7 @@ class Person(Shell):
         self.chronicle, self.command = self.computer.chronicle, self.computer.command
         self.home = ClaudeFiles(self.computer.home / ".claude", root / "tmp" / f"claude-{os.getuid()}")
         self.claude = FakeClaude(root)
-        self._claude_command = self.claude.command.read_text().replace("\nexec ", "\n" + _ANSWERS.format(state=self.claude.state) + "exec ", 1)
-        self.has_claude()
-        self.signed_in()
+        self._claude_command = self.claude.command.read_text()
         (self.computer.bin / "claude").unlink()
         for manager in ("launchctl", "systemctl"):  # the real ones do not pass on which signals their caller ignores
             script(self.computer.bin / manager, "import signal\n[signal.signal(number, signal.SIG_DFL) for number in (1, 2, 15)]\n" + MANAGER)

@@ -56,9 +56,6 @@ class Shell:
         self.home.tasks = root / "tmp" / f"claude-{os.getuid()}"
         self.chronicle = root / "home/.chronicle"
         self.claude = FakeClaude(root)
-        command = self.claude.command
-        command.write_text(command.read_text().replace("\nexec ", "\n" + _ANSWERS.format(state=self.claude.state) + "exec ", 1))
-        self.signed_in()
         self.manager = root / "manager"  # what the service manager knows, see tests/support/computer.py
         for directory in (root / "home", self.manager):
             directory.mkdir()
@@ -87,9 +84,6 @@ class Shell:
                 if session.id in str(path):
                     os.utime(path, (at, at))
         return session
-
-    def signed_in(self, yes: bool = True) -> None:
-        (self.claude.state / "auth").write_text('{"loggedIn": true, "authMethod": "claude.ai"}' if yes else '{"loggedIn": false}')
 
     def without_claude(self) -> None:
         self.claude.command.unlink()
@@ -145,14 +139,6 @@ class Shell:
         if process.poll() is None and time.monotonic() >= deadline:
             os.killpg(process.pid, signal.SIGKILL)
         return Done(process.wait(10), out.decode("utf-8", "replace"))
-
-
-# What else than a call is asked of `claude`.
-_ANSWERS = '''case "$1" in
-    --version) echo "2.1.357 (Claude Code)"; exit ;;
-    auth) cat {state}/auth; grep -q true {state}/auth; exit ;;
-esac
-'''
 
 
 def _take_terminal() -> None:

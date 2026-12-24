@@ -99,7 +99,7 @@ def test_the_service_waits_for_the_reset_and_then_goes_on(busy):
 @pytest.mark.parametrize("mode", ["signed_out", "login_expired"])
 def test_signed_out_then_signed_in(busy, mode):
     busy.claude.plan(mode)
-    busy.signed_in(False)
+    busy.claude.signed_in(False)
     first = busy("process")
     assert first.code == 3 and "Recorded 5 sessions: 5 new." in first.out
     assert "Claude Code's sign-in does not work" in said(first) and "Sign in with `claude auth login`" in said(first)
@@ -108,7 +108,7 @@ def test_signed_out_then_signed_in(busy, mode):
     assert "Claude Code is not signed in, which summaries need. Sign in with `claude auth login`" in said(busy("doctor"))
 
     busy.claude.plan("ok")
-    busy.signed_in()
+    busy.claude.signed_in()
     done = busy("process")
     assert done.code == 0 and "Wrote 5 summaries with 5 Claude calls." in done.out
     all_recorded(busy, 5)

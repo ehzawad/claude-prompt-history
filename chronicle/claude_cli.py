@@ -169,6 +169,24 @@ def environment(api_key_billing: bool) -> dict[str, str]:
     }
 
 
+def about(claude: str, *arguments: str, api_key_billing: bool) -> subprocess.CompletedProcess | None:
+    """What `claude` answers of itself, with the environment of a call. None if it hangs or cannot start."""
+    try:
+        return subprocess.run([claude, *arguments], env=environment(api_key_billing), cwd="/", stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def login_in(answer: subprocess.CompletedProcess | None) -> dict | None:
+    """What `claude auth status` said of the login, None if that cannot be read."""
+    try:
+        state = json.loads(answer.stdout if answer else "")
+    except ValueError:
+        return None
+    return state if isinstance(state, dict) else None
+
+
 # --- The call ---
 
 # Trouble of the computer that ends by itself. Every other error at the start is about the program, and systems have
@@ -215,7 +233,7 @@ def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: f
                                    env=env, start_new_session=True)
         events = _Events(stdout.fileno())
         cut_short = _follow(process, events, time_limit, api_key_billing)
-        if cut_short and (events.result is None or cut_short.outcome is Outcome.CONFIG):
+        if cut_short and (events.result is None or cut_short.outcome is Outcome.AUTH):
             return cut_short
         return classify(events, process.returncode, _tail(stderr.fileno()), schema)
 
@@ -242,7 +260,7 @@ def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_k
         _end_group(process)
     events.read(last=True)
     if events.api_key and not api_key_billing:  # also when the call was over before anybody looked
-        return Result(Outcome.CONFIG, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
+        return Result(Outcome.AUTH, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
                       hint="Sign in to your plan with `claude auth login`, or allow this with `chronicle config api_key_billing on`.")
     return cut_short
 

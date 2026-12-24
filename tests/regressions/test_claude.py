@@ -157,13 +157,13 @@ def test_nothing_from_the_shell_decides_who_pays_or_how_hard_claude_thinks(fake,
 @pytest.mark.parametrize("method", ["api_key_helper", "third_party"])
 def test_doctor_warns_when_the_calls_would_not_use_the_login_to_claude(shell, method):
     """`claude auth status` says "loggedIn" for these too. A call that would bill the key of a helper is refused."""
-    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "authMethod": method}))
+    shell.claude.signed_in(authMethod=method)
     login, = (check for check in json.loads(shell("doctor", "--json").out)["checks"] if check["name"] == "login")
     assert login["state"] == "note" and "`claude auth login`" in login["text"], login
 
 
 def test_doctor_accepts_an_api_key_that_the_user_agreed_to(shell):
-    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "authMethod": "api_key"}))
+    shell.claude.signed_in(authMethod="api_key")
     shell("config", "api_key_billing", "on")
     assert re.search(r"^ok +login +signed in \(api_key\)$", shell("doctor").out, re.M)
 
