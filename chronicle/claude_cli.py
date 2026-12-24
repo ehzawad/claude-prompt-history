@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -118,22 +118,22 @@ def fits(prompt: str) -> bool:
     return len(prompt.encode("utf-8", "replace")) <= MAX_PROMPT_BYTES and estimate_tokens(prompt) <= PROMPT_TOKENS
 
 
-def _search_path() -> str:
+def _search_path(shell: Mapping[str, str]) -> str:
     """The caller's PATH plus usual places, which a service started at login lacks."""
     home = Path.home()
     usual = [home / ".local/bin", home / ".local/share/mise/shims", home / ".asdf/shims", home / ".volta/bin",
              "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-    given = [part for part in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(part)]
+    given = [part for part in shell.get("PATH", "").split(os.pathsep) if os.path.isabs(part)]
     return os.pathsep.join(dict.fromkeys([*given, *map(str, usual)]))
 
 
-def find_claude() -> str | None:
-    """The `claude` command as the user's shell would find it.
+def find_claude(shell: Mapping[str, str] = os.environ) -> str | None:
+    """The `claude` command as the user's shell, which has this environment, would find it.
 
     Links are not resolved: version managers link every command to one program
     that looks at the name it was called by.
     """
-    return shutil.which("claude", path=_search_path())
+    return shutil.which("claude", path=_search_path(shell))
 
 
 # What it takes to reach Claude and to use the user's login. All else could choose who pays, where the text goes or how
@@ -166,7 +166,7 @@ def environment(api_key_billing: bool) -> dict[str, str]:
     env = {name: value for name, value in users_environment().items()
            if _PASSED_ON.fullmatch(name) or api_key_billing and name == "ANTHROPIC_API_KEY"}
     return env | {
-        "PATH": _search_path(),
+        "PATH": _search_path(os.environ),
         "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
         "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",   # a word that a transcript may hold
@@ -217,7 +217,7 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
     claude = find_claude()
     if claude is None:
         return Result(Outcome.CONFIG, message="the claude command was not found", called=False, spent=False,
-                      hint="Install Claude Code, or put `claude` on the PATH.")
+                      hint="Install Claude Code, or put `claude` on the PATH. `chronicle service on` tells the background service a new PATH.")
     command = [claude, "--safe-mode", "-p", "--model", model, "--effort", effort,
                "--setting-sources", "project",  # those of the empty directory: none
                "--tools", "", "--disallowed-tools", "mcp__*", "--no-session-persistence",

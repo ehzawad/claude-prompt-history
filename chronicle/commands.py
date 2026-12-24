@@ -219,6 +219,8 @@ def _say_summaries() -> None:
     say(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today.")
     for pause in state.pauses:
         say(wrap(f"They {doctor.waiting(pause)}"))
+    if lacking := doctor.lacking():
+        say(wrap(lacking))
 
 
 def configure(given: Namespace) -> int:
@@ -252,6 +254,8 @@ def configure(given: Namespace) -> int:
                  "(`chronicle config daily_cap N`)."))
         if not service.status().pid:
             say("The service is off now: `chronicle service on` turns it on.")
+        if lacking := doctor.lacking():
+            say(wrap(lacking))
     return OK
 
 

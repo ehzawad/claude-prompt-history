@@ -180,10 +180,10 @@ def blocked(automatic: bool = False) -> Reply | None:
             return _stopped_by(conn, time.time(), automatic, config, trial)
 
 
-def resume() -> None:
-    """Forget every pause, because the user says calls work again."""
+def set_up_anew() -> None:
+    """Forget that the setup was wrong: a daemon that starts may have another PATH, and so another `claude`, than the one before."""
     with db.connect() as conn:
-        conn.execute("DELETE FROM pauses")
+        conn.execute("DELETE FROM pauses WHERE kind = 'config'")
 
 
 def _settings(config: dict) -> str:

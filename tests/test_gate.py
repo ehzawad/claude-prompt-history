@@ -50,6 +50,11 @@ def pauses():
     return {pause.kind: pause for pause in gate.status().pauses}
 
 
+def forget_pauses():
+    with db.connect() as conn:
+        conn.execute("DELETE FROM pauses")
+
+
 def pass_time(seconds):
     """Move everything written down into the past."""
     with db.connect() as conn:
@@ -180,7 +185,7 @@ def test_every_call_that_was_started_counts(fake):
     settings.save("daily_cap", 4)
     fake.plan("invalid", "ok", "signed_out", "ok")
     assert (auto().calls, auto().calls, auto("Another.").calls) == (2, 0, 1)
-    gate.resume()
+    forget_pauses()
     assert auto("Another.").calls == 1 and gate.status().automatic_today == 4
     assert auto("One more.").outcome is Outcome.LIMIT and len(fake.calls) == 4
 
@@ -665,11 +670,12 @@ def test_changing_the_model_lifts_the_pause_it_caused(fake):
     assert auto().outcome is Outcome.OK
 
 
-def test_resume(fake):
-    fake.plan("limit", "ok")
-    ask()
-    gate.resume()
-    assert ask().outcome is Outcome.OK
+@pytest.mark.parametrize("mode, stays", [("bad_model", []), ("limit", ["limit"]), ("signed_out", ["auth"]), ("offline", ["transient"])])
+def test_a_daemon_that_starts_tries_again_only_what_its_environment_can_change(fake, mode, stays):
+    fake.plan(mode)
+    auto()
+    gate.set_up_anew()
+    assert list(pauses()) == stays
 
 
 # --- the daily cap ---

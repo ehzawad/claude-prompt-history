@@ -79,7 +79,7 @@ class _Daemon:
     def look_first(self) -> None:
         """Say at once whether sessions can be recorded: whoever starts the daemon waits for it, and a first scan can take minutes."""
         self.lock.tell(locks.LOOKING)
-        self._note(_Child(first_look, self.lock).answer().get("trouble", ""))
+        self._note(_Child(_begin, self.lock).answer().get("trouble", ""))
 
     def start_what_is_due(self, now: float) -> None:
         if self.scan is None and now >= self.look_at:
@@ -190,6 +190,12 @@ def first_look() -> dict:
         os.close(os.open(paths.lock_file(), os.O_RDWR))
     with db.connect() as conn:
         db.check_writable(conn)
+    return {}
+
+
+def _begin() -> dict:
+    first_look()
+    gate.set_up_anew()
     return {}
 
 

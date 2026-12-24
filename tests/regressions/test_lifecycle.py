@@ -36,7 +36,7 @@ from chronicle import claude_cli, service
 service.STEADY_SECONDS = 0.3
 # Only programs of this test and of the system: the usual places could hold the real `claude`.
 _usual = claude_cli._search_path
-claude_cli._search_path = lambda: ":".join(p for p in _usual().split(":") if p.startswith(({root!r}, "/usr/bin", "/bin", "/usr/sbin", "/sbin")))
+claude_cli._search_path = lambda shell: ":".join(p for p in _usual(shell).split(":") if p.startswith(({root!r}, "/usr/bin", "/bin", "/usr/sbin", "/sbin")))
 """
 
 SLOW_TO_STOP = """

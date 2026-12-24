@@ -281,7 +281,8 @@ def test_every_failure_keeps_the_numbers_new_and_the_observations(garden, fake, 
     assert first.outcome is outcome and first.message.startswith("Claude did not write observations: ")
     assert Page(first.path).figure("Prompts") == "3" and "Claude did not write observations: " in Page(first.path).text
 
-    gate.resume()
+    with db.connect() as conn:
+        conn.execute("DELETE FROM pauses")
     _, ids = given(fake.calls[0]["prompt"])
     fake.plan("ok")
     fake.answer = observations(("Few", "There were 3 prompts.", [ids["Prompts"]]))

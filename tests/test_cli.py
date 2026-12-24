@@ -9,6 +9,7 @@ import pytest
 
 from chronicle import __version__, commands
 from chronicle.cli import _OLD_NAMES, COMMANDS
+from tests.support.computer import wait_for
 from tests.support.sessions import call, everything
 from tests.support.shell import Shell, from_source
 
@@ -440,6 +441,25 @@ def test_service(shell):
 
 
 @from_source
+def test_a_claude_that_moved_is_found_by_the_service_once_it_is_turned_on_again(shell):
+    """Another version of Node, which has a folder of its own."""
+    shell.session("/work/garden")
+    shell("config", "summaries", "on")
+    elsewhere = shell.root / "node-24/bin"
+    elsewhere.mkdir(parents=True)
+    shell.claude.command.rename(elsewhere / "claude")
+    shell("service", "on")
+    wait_for(lambda: "the claude command was not found" in " ".join(shell("service").out.split()))
+    assert "`chronicle service on` tells the background service a new PATH." in " ".join(shell("service").out.split())
+    shell.env["PATH"] = f"{elsewhere}:{shell.env['PATH']}"
+    advice = "The background service does not find `claude`, because it looks where the PATH led when the service was turned on. `chronicle service on`"
+    assert advice in " ".join(shell("service").out.split()) and advice in " ".join(shell("doctor").out.split())
+    renewed = " ".join(shell("service", "on").out.split())
+    assert advice not in renewed and "wait until" not in renewed
+    wait_for(lambda: shell.claude.calls)
+    assert "No problem found." in shell("doctor").out
+
+
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")

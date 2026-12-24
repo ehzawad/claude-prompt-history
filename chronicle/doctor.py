@@ -152,6 +152,8 @@ def _service() -> Iterator[Check]:
         yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(
             "service", NOTE, f"off, but a daemon runs (process {now.pid})" if now.pid else
             "off: sessions are recorded only by `chronicle process --no-summaries`. `chronicle service on` turns it on.")
+    if text := lacking():
+        yield Check("service", PROBLEM, text)
 
 
 def _hooks() -> Iterator[Check]:
@@ -203,6 +205,17 @@ def _login(claude: str, missing: str, keys: bool) -> Check:
     if ends and ends < time.time() + LOGIN_ENDS_SOON:
         return Check("login", NOTE, f"signed in, but only until {when(ends).strip()}. `claude auth login` renews it.")
     return Check("login", OK, f"signed in ({method})")
+
+
+def lacking() -> str:
+    """What the background service cannot use for automatic summaries although this shell can, "" if there is nothing."""
+    config, given = settings.load(), service.given()
+    if not (config["summaries"] and given and claude_cli.find_claude()):
+        return ""
+    if not claude_cli.find_claude(given):
+        return ("The background service does not find `claude`, because it looks where the PATH led when the service was turned on. "
+                "`chronicle service on` tells it the PATH of now.")
+    return ""
 
 
 _NO_LOGIN = {"third_party": "another provider", "api_key": "an API key", "api_key_helper": "the API key of a helper"}
