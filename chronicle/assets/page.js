@@ -792,7 +792,8 @@ async function lookFor(element, pattern) {
   if (ranges) return ranges;
   for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
   ranges = whole(element);
-  for (const part of ranges ? [] : element.querySelectorAll(".plain")) {
+  // What nobody typed, such as the summary of a conversation, is under its first line.
+  for (const part of ranges ? [] : element.querySelectorAll(".plain, :scope.aside > .work")) {
     const state = folds.get(part);
     if (state.isOpen) continue;
     await state.open();

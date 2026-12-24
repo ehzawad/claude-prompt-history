@@ -365,3 +365,17 @@ def test_a_notification_reads_as_it_was_meant_and_is_found_so(home, made):
     assert results[4] == 'Workflow "read plan -> draft & check beds <= 5" completed'
     assert results[7] == results[12] == "1 result"
     assert log == []
+
+
+def test_a_result_in_a_message_that_is_folded_opens_it(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    main.compact("The north bed has peas now.\n" + "All is well. " * 30 + "Mind the hedgehog.")
+    main.notification("b1", result="The kettle boils.")
+    main.reply("Going on.")
+    _, address = made()
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *search("mind the hedgehog"), {"click": "#found a"}, marked("Mind the hedgehog"),
+                         *search("kettle"), {"click": "#found a"}, marked("kettle"))
+    assert results[4] == results[9] == "1 result"
+    assert log == []
