@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from tests.support.computer import Computer
+from tests.support.computer import Computer, wait_for
 
 NEW_DATA = ["sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz", "stories/x/story.md",
             "deleted/22222222-2222-4222-8222-222222222222", "chronicle.db", "chronicle.db-wal", "chronicle.lock"]
@@ -106,14 +106,44 @@ def test_foreign_commands_and_unknown_service_stay(pc):
     assert not os.path.lexists(pc.command) and pc.service_pid() is None
 
 
-def test_waits_for_no_running_command(pc):
-    install(pc, old=False)
-    with (pc.chronicle / "chronicle.lock").open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        result = uninstall(pc, "--purge", answers="yes\n")
+def everything(pc: Computer) -> tuple:
+    return (pc.service_file().read_bytes(), pc.settings.read_text(), os.readlink(pc.command), os.readlink(pc.hook), pc.runtimes(), pc.hashes(),
+            data_left(pc))
+
+
+@pytest.mark.parametrize("name, mode", [("commands.lock", fcntl.LOCK_SH), ("chronicle.lock", fcntl.LOCK_EX)])
+def test_nothing_changes_while_another_command_runs(pc, name, mode):
+    install(pc)
+    before = everything(pc)
+    with (pc.chronicle / name).open("a") as lock:
+        fcntl.flock(lock, mode)
+        result = uninstall(pc, "--purge", answers="yes\nyes\n")
     assert result.returncode == 1 and "Another `chronicle` command is running" in result.stderr
-    assert data_left(pc) and pc.command.exists()
-    assert uninstall(pc, "--purge", answers="yes\n").returncode == 0 and not pc.chronicle.exists()
+    assert everything(pc) == before and pc.service_pid() == pc.holder() is not None
+    assert uninstall(pc, "--purge", answers="yes\nyes\n").returncode == 0 and program_is_gone(pc) and not data_left(pc)
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_the_daemon_runs_again_when_the_hooks_cannot_be_changed(pc, by_hand):
+    """The settings can be read, but not written."""
+    install(pc)
+    entry = {"type": "command", "command": str(pc.hook), "args": []}
+    pc.settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [entry]}]}}))
+    if by_hand:
+        assert pc.run(pc.command, "service", "off").returncode == 0
+        subprocess.Popen([pc.command, "daemon"], env=pc.env, start_new_session=True)
+        wait_for(lambda: pc.holder() is not None)
+    before, folder = None if by_hand else everything(pc), pc.settings.resolve().parent
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        result = uninstall(pc)
+    finally:
+        folder.chmod(0o700)
+    assert result.returncode == 1 and "The program and its records are still here" in result.stderr
+    assert "does not run any more" not in result.stderr and pc.holder() is not None
+    assert by_hand and pc.service_pid() is None or everything(pc) == before and pc.service_pid() == pc.holder()
 
 
 def test_twice(pc):

@@ -12,9 +12,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import belongings, install_hooks, links, locks, paths, service
+from . import belongings, install_hooks, links, locks, paths, service, settings
 
 _SHOWN = 10  # problems
+_BUSY = "Another `chronicle` command is running. Uninstall again when it is done."
+
+
+class _Refused(Exception):
+    """Something changed since the plan was made."""
 
 
 @dataclass
@@ -56,7 +61,22 @@ def plan() -> Plan:
 
 def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> int:
     """Remove the program, and with `purge` the data `ask` agrees to. Returns the exit code."""
-    ask = ask or _ask
+    home = paths.home()
+    if not home.is_dir():
+        return _uninstall(purge, ask or _ask)
+    with locks.home_lock(alone=True) as free:
+        if not free:
+            return _stopped(_BUSY)
+        code = _uninstall(purge, ask or _ask)
+    with contextlib.suppress(OSError):
+        home.rmdir()  # only if nothing is left in it
+    if home.is_dir():
+        left = sorted(item.name for item in home.iterdir())
+        print(f"Still in {home}:" if left else f"{home} is empty now. It is a link to {home.resolve()}.", *left, sep="\n  ")
+    return code
+
+
+def _uninstall(purge: bool, ask: Callable[[str], bool]) -> int:
     try:
         found = plan()
     except install_hooks.HooksError as error:
@@ -76,31 +96,23 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
                 if ask("Delete this for ever?"):
                     unwanted.append((layout, items))
 
+    before = service.remember()
     try:
-        # Hooks first: one that starts a deleted program would complain in every session.
-        install_hooks.remove()
-        service.turn_off() if found.service else service.stop()
-    except (install_hooks.HooksError, service.ServiceError) as error:
-        return _stopped(error)
-    home = paths.home()
-    with _work_lock() as free:
-        if not free:
-            return _stopped("Another `chronicle` command is running. Uninstall again when it is done.")
-        problems = [problem for layout, _ in unwanted for problem in belongings.delete(home, layout)]
-        for link in found.links:
-            link.unlink(missing_ok=True)
-        if home.is_dir():
-            problems += belongings.delete(home, belongings.PROGRAM)
+        service.stop()
+        with locks.work_lock(wait=False) if paths.lock_file().exists() else contextlib.nullcontext(True) as free:
+            if not free:
+                raise _Refused(_BUSY)
+            install_hooks.remove()
+            if found.service:
+                service.turn_off()
+            problems = _delete(found, [layout for layout, _ in unwanted])
+    except (_Refused, install_hooks.HooksError, service.ServiceError) as error:
+        return _put_back(before, error)
 
     for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
         gone = [item for item in items if not os.path.lexists(item)]
         if gone:
             print(f"{word}:", *gone, sep="\n  ")
-    with contextlib.suppress(OSError):
-        home.rmdir()  # only if nothing is left in it
-    if home.is_dir():
-        left = sorted(item.name for item in home.iterdir())
-        print(f"Still in {home}:" if left else f"{home} is empty now. It is a link to {home.resolve()}.", *left, sep="\n  ")
     for problem in problems[:_SHOWN]:
         print(f"ERROR: {problem}", file=sys.stderr)
     if len(problems) > _SHOWN:
@@ -108,8 +120,27 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
     return 1 if problems else 0
 
 
-def _work_lock():
-    return locks.work_lock(wait=False) if paths.lock_file().exists() else contextlib.nullcontext(True)
+def _delete(found: Plan, layouts: list[belongings.Layout]) -> list[str]:
+    """Everything that nothing starts or uses any more. Returns what did not work."""
+    problems = []
+    for link in found.links:
+        try:
+            link.unlink(missing_ok=True)
+        except OSError as error:
+            problems.append(f"cannot remove {link}: {error}")
+    for layout in (*layouts, belongings.PROGRAM) if paths.home().is_dir() else ():
+        problems += belongings.delete(paths.home(), layout)
+    return problems
+
+
+def _put_back(before: service.Before, why: Exception) -> int:
+    try:
+        service.put_back(before)
+        with contextlib.suppress(install_hooks.HooksError, settings.SettingsError):
+            install_hooks.sync()
+    except (service.ServiceError, OSError) as error:
+        why = f"{why}\nThe background service does not run any more: {error}\n`chronicle service on` starts it."
+    return _stopped(why)
 
 
 def _stopped(why: object) -> int:

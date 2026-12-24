@@ -191,13 +191,10 @@ def refresh(directory: Path, facts: dict, why: str = "") -> None:
 
     The caller holds the work lock. `why` says why there is no summary, if there is none.
     """
-    text = render(read(directory), facts, why) + _WRITTEN_AGAIN
-    try:
-        if (directory / paths.SUMMARY_NAME).read_text("utf-8") == text:
-            return
-    except (FileNotFoundError, ValueError):
-        pass
-    paths.write_atomic(directory / paths.SUMMARY_NAME, text)
+    path = directory / paths.SUMMARY_NAME
+    page = paths.with_notes(path, render(read(directory), facts, why))
+    if not path.is_file() or path.read_bytes() != page:
+        paths.write_atomic(path, page)
 
 
 def _settle(directory: Path, outcome: Outcome, facts: dict, deleted: dict[str, str]) -> Outcome:
@@ -319,7 +316,6 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
 
 # --- Markdown ---
 
-_WRITTEN_AGAIN = "\n*Chronicle writes this whole file again when the session changes. Keep your own notes in another one.*\n"
 _FILES_SHOWN = 15
 _ENDED = re.compile(r"""[.!?…]["'”’)]*\Z""")
 

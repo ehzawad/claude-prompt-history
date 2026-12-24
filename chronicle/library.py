@@ -470,7 +470,7 @@ def said(error: Exception) -> str:
     if isinstance(error, sqlite3.OperationalError):
         return db.explain(error)
     text = " ".join(str(error).split())
-    if isinstance(error, (OSError, LibraryError, record.Damaged)):
+    if isinstance(error, (OSError, LibraryError, record.Damaged, db.DatabaseTooNew)):
         return text
     place = error.__traceback__
     while place and place.tb_next:

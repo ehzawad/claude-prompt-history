@@ -69,6 +69,8 @@ def _say_what_is_lost(chosen: list[db.Stored]) -> None:
         say(wrap(f"No transcript is left of {', '.join(lost)}: deleting {'it' if len(lost) == 1 else 'them'} cannot be undone."))
     if lost := [name for name, much in only_here.items() if much == "some"]:
         say(wrap(f"Claude Code no longer has everything of {', '.join(lost)}: what only Chronicle still holds is lost for good."))
+    if noted := [one.id[:8] for one in chosen if remains.notes(one)]:
+        say(wrap(f"What you wrote below the summary of {', '.join(noted)} is deleted too, and nothing brings it back."))
 
 
 def _until_stopped(chosen: list[db.Stored], begun: list[db.Stored]) -> Iterator[str]:

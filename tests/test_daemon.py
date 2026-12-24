@@ -249,11 +249,35 @@ def test_unusable_settings_stop_it_until_they_are_repaired(home, start):
     sessions.small(home)
     running = start()
     until(lambda: "Nothing is captured" in running.said())
+    assert locks.daemon_state().startswith("Nothing is captured until this is repaired: ")
     time.sleep(1)
     assert running.said().count("Nothing is captured") == 1 and not paths.sessions_dir().exists()
     paths.config_file().write_text("{}")
     until(captured(1))
     until(lambda: "Working again" in running.said())
+    until(lambda: locks.daemon_state() == locks.WORKING)
+
+
+def test_its_first_look_does_not_wait_for_the_first_scan(home, start):
+    sessions.small(home)
+    start("daemon._scan = lambda: daemon.time.sleep(60)")
+    until(lambda: locks.daemon_state() == locks.WORKING)
+    assert not paths.sessions_dir().exists()
+
+
+def test_a_folder_of_sessions_that_may_not_be_read_is_told(home, start):
+    sessions.small(home)
+    projects = paths.claude_root() / "projects"
+    projects.chmod(0)
+    try:
+        if os.access(projects, os.R_OK):
+            pytest.skip("this user can read anything")
+        running = start()
+        until(lambda: str(projects) in locks.daemon_state())
+        time.sleep(1)
+        assert "Working again" not in running.said()
+    finally:
+        projects.chmod(0o700)
 
 
 def test_a_newer_database_is_left_alone(home, start):

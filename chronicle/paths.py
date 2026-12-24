@@ -4,6 +4,7 @@ Every function reads the environment when called, so nothing is fixed at import.
 """
 from __future__ import annotations
 
+import codecs
 import contextlib
 import os
 import re
@@ -14,6 +15,10 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+WRITTEN_AGAIN = "*Chronicle writes everything above this line again. What you write below it stays.*"
+_ENCODINGS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
+              (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 
 RECORD_NAME = "record.jsonl.gz"
 DETAIL_NAME = "detail.html"
@@ -74,6 +79,10 @@ def daemon_pid() -> Path:
 
 def lock_file() -> Path:
     return home() / "chronicle.lock"
+
+
+def commands_lock() -> Path:
+    return home() / "commands.lock"
 
 
 def runtime_dir() -> Path:
@@ -185,11 +194,23 @@ def as_the_user_would() -> Iterator[None]:
         os.umask(before)
 
 
+class HomeRemoved(OSError):
+    """Somebody deleted the home while this process worked, and so did not want what it still has to write."""
+
+
+_seen: Path | None = None  # the home, once this process has used it
+
+
 def make_dir(path: Path) -> Path:
     """Create a directory and its missing parents, each readable by the owner only."""
+    global _seen
     if not path.is_dir():
+        if path == _seen:
+            raise HomeRemoved(f"{path} was removed. Nothing is written any more.")
         make_dir(path.parent)
         path.mkdir(mode=0o700, exist_ok=True)
+    if path == home():
+        _seen = path
     return path
 
 
@@ -211,8 +232,25 @@ def private(path: str, flags: int) -> int:
 
 
 def read_edited(path: Path) -> str:
-    """The text of a file that a person may have saved in another encoding. Plain English letters are right in all of them."""
-    return path.read_bytes().replace(b"\0", b"").decode("utf-8", "replace")  # UTF-16 is ASCII with zeros between
+    """The text of a page that a person may have saved in another encoding. Bytes that are no UTF-8 can be written back."""
+    data = path.read_bytes()
+    marked = next((name for mark, name in _ENCODINGS if data.startswith(mark)), None)
+    if not marked and b"\0" in data[:2]:  # a page begins with "#"
+        marked = "utf-16-le" if data[1:2] == b"\0" else "utf-16-be"
+    return data.decode(marked, "replace") if marked else data.decode("utf-8", "surrogateescape")
+
+
+def notes_below(path: Path) -> str:
+    """What the user wrote below a page of Chronicle."""
+    try:
+        return read_edited(path).partition(f"\n{WRITTEN_AGAIN}")[2]
+    except FileNotFoundError:
+        return ""
+
+
+def with_notes(path: Path, text: str) -> bytes:
+    """A new Markdown page for `path`, with what the user wrote below the one that is there."""
+    return f"{text}\n{WRITTEN_AGAIN}{notes_below(path) or '\n'}".encode("utf-8", "surrogateescape")
 
 
 def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:

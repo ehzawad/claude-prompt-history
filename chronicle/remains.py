@@ -34,7 +34,7 @@ def why_not_empty(session_id: str) -> str:
         return "its record cannot be read"
     if any(map(_says_something, nodes)) or any(_was_typed_last(event.row) for event in held.events):
         return "something was said or done in it"
-    return ""
+    return "you wrote something below its summary" if notes(stored) else ""
 
 
 def _says_something(node: dict) -> bool:
@@ -50,6 +50,11 @@ def _was_typed_last(row: dict | str) -> bool:
     """Whether this is Claude Code's note of the last prompt, which may be all that is left of it."""
     last = string(row.get("lastPrompt")).strip() if isinstance(row, dict) and row.get("type") == "last-prompt" else ""
     return bool(last) and not last.startswith("/")
+
+
+def notes(session: db.Stored) -> str:
+    """What the user wrote below the summary."""
+    return paths.notes_below(paths.session_dir(session.id, session.project) / paths.SUMMARY_NAME).strip()
 
 
 def only_here(session: db.Stored) -> str:

@@ -101,6 +101,15 @@ def test_what_only_the_history_of_the_record_holds_counts(home, capsys):
     assert "Deleted" not in said and "Which seeds" in str(library.index(library.db.search, "seeds"))
 
 
+def test_a_session_with_words_of_the_user_is_not_empty(home, capsys):
+    session = noted(home)
+    age(home, DAY)
+    library.scan()
+    with open(stored(session.id) / paths.SUMMARY_NAME, "a") as file:
+        file.write("\nHere I chose the beans.\n")
+    assert "you wrote something below its summary" in prune(home, capsys, long_ago=0) and stored(session.id).exists()
+
+
 def test_a_damaged_record_is_not_empty(home, capsys):
     session = noted(home)
     age(home, DAY)
