@@ -31,6 +31,8 @@ _QUIET = frozenset(
     " read trap wait exit return".split())
 _READS = re.compile(
     r"\b(?:open|Path|readFile(?:Sync)?|load_dotenv|dotenv_values|config)\(\s*(?:\{\s*path:\s*)?[\"']([^\"'\n]+)[\"']")
+_BOUND = re.compile(r"\b(\w+)\s*=[^\"'\n;=]{0,200}[\"']([^\s\"'\n]+)[\"']")  # a variable of code, and the path in it
+_READS_BOUND = re.compile(r"\b(?:open|readFile(?:Sync)?|load_dotenv|dotenv_values)\(\s*(\w+)|\b(\w+)\.(?:read_|open\()")
 _VARIABLE = re.compile(r"\$\{?[A-Za-z_]")
 _ONLY_NAMES = re.compile(  # of the settings in a file
     r"\bcut (?:-s )?-d ?= -f ?1(?![\d,-])|\bawk -F ?=(?: [^{]*)? ?\{ ?print \$1 ?;? ?\}|\bsed (?:-\w+ )*s/=\.\*/[^/]*/")
@@ -52,7 +54,7 @@ def shows(tool_input: object) -> str:
             code = [text for text, is_document in parts if not is_document]
     shown = _Shown()
     shown.add(shell.commands("".join(text for text, is_document in parts if not is_document)))
-    if opened := [path for text in code for path in _READS.findall(text) if is_sensitive_path(path)]:
+    if opened := [path for text in code for path in _opened(text) if is_sensitive_path(path)]:
         shown.files += opened
         shown.other = True
     if not shown.files:
@@ -60,6 +62,13 @@ def shows(tool_input: object) -> str:
     if not shown.is_names and (not shown.other or shown.is_changed):
         return WHOLE
     return PAIRS if not shown.is_names and all(_OF_PAIRS.fullmatch(file_name(file)) for file in shown.files) else LINES
+
+
+def _opened(code: str) -> Iterator[str]:
+    """The files that code reads."""
+    yield from _READS.findall(code)
+    read = {name for names in _READS_BOUND.findall(code) for name in names}
+    yield from (path for name, path in _BOUND.findall(code) if name in read)
 
 
 def _scripts(tool_input: dict) -> Iterator[str]:
