@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import db, locks, settings
 from .claude_cli import (
@@ -52,6 +52,7 @@ class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
     not_before: float | None = None  # when to try again, if that can be known
     calls: int = 0                   # how many were started for it
+    at: float = field(default_factory=time.time)  # when the answer was given: a stored one is older
 
 
 @dataclass(frozen=True)
@@ -205,7 +206,7 @@ def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awa
         history = conn.execute("SELECT * FROM calls WHERE key = ? ORDER BY id DESC", (question["key"],)).fetchall()
         for row in history:
             if row["id"] >= oldest and row["outcome"] == "ok" and row["answer"]:
-                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False)
+                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False, at=row["ended_at"])
             if row["id"] == awaited and row["outcome"] == "ok":
                 return _no_call(Outcome.CANCELLED, _GONE)
         for row in history:

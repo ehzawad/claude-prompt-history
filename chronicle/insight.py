@@ -55,7 +55,7 @@ def write(project: str | None = None, before_call: Callable[[], None] = lambda: 
             return Written(None, message=f"there is no session{f' of {project}' if project else ''} with anything in it to write about")
         used = Use(sessions, project)
         if seen:
-            kept, why = {"on": long_date(date.today()), "model": reply.model, "observations": seen}, ""
+            kept, why = {"on": long_date(date.fromtimestamp(reply.at)), "model": reply.model, "observations": seen}, ""
         else:
             kept = _kept(path, _figures(used))
             why = f"Claude did not write {'new observations' if kept else 'observations'}: {reply.message}"

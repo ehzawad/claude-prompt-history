@@ -10,7 +10,6 @@ import itertools
 import json
 import os
 import shlex
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -85,6 +84,7 @@ class Story:
     turning_points: list[Passage] = field(default_factory=list)
     still_open: list[Passage] = field(default_factory=list)
     model: str = ""
+    at: float = 0  # when Claude wrote it
 
 
 def write(project: str, before_call: Callable[[], None] = lambda: None) -> Written:
@@ -317,7 +317,7 @@ def _tell(sessions: list[Session], to_claude: ToClaude) -> tuple[Story | None, g
         prompt = _prompt(_OUTLINE_GIVEN, _ASK_WHOLE, chapters=_outline(chapters), open_items=_left_open(sessions))
         story, reply = ask(to_claude, prompt, _object(**_WHOLE), "story", lambda answer: _story(answer, sessions, chapters))
     if story:
-        story.model = reply.model
+        story.model, story.at = reply.model, reply.at
     return story, reply
 
 
@@ -439,7 +439,7 @@ def _render(project: str, sessions: list[Session], story: Story | None, message:
     dates = [day(session.at) for session in used if session.at]
     span = many(len(used), "session") + (f", {_period(dates[0], dates[-1])}" if dates else "")
     if story:
-        made = f"Written by Claude ({prose(story.model)}) on {day(time.time())} from the notes on {span}."
+        made = f"Written by Claude ({prose(story.model)}) on {day(story.at)} from the notes on {span}."
         body = [prose(story.overview), *_section("What is still open", map(_point, story.still_open)),
                 *_section("Turning points", map(_turn, story.turning_points)), *itertools.chain(*map(_chapter, story.chapters))]
     else:

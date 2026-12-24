@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -168,7 +167,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
                               asking.calls))
     answer = _checked(reply.answer, told)
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
-            "input_hash": told.hash, "at": iso(time.time()), "model": reply.model, "effort": effort,
+            "input_hash": told.hash, "at": iso(reply.at), "model": reply.model, "effort": effort,
             **answer, "unknown_numbers": _unknown_numbers(answer, told), "facts": facts}
     return settle(Outcome("ok", data, calls=asking.calls))
 

@@ -140,6 +140,15 @@ def test_a_turning_point_and_its_reason_are_two_sentences(garden, fake, what, wh
     assert f"- {shown}[2031-03-02]" in text()
 
 
+def test_a_stored_answer_keeps_the_day_it_was_given(garden, fake, monkeypatch):
+    fake.answer = answer(garden.add(1))
+    story.write(GARDEN)
+    written, now = text(), time.time()
+    assert f"on {story.day(now)} from" in written
+    monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
+    assert story.write(GARDEN).outcome is Outcome.OK and len(fake.calls) == 1 and text() == written
+
+
 def test_the_period_is_that_of_the_sessions_with_notes(garden, fake):
     fake.answer = answer(garden.add(0))
     garden.add(40, "Later", notes=None)

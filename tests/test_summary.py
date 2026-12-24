@@ -1,10 +1,12 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
 import json
 import re
+import time
 
 import pytest
 
 from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
+from chronicle.bodies import seconds
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -369,6 +371,16 @@ def test_a_number_is_known_however_its_thousands_stand_apart(home, capture, fake
     main.reply("C'est fait : 1804 haricots, 12500,00 pois, 250 au lit 7 à 09:15.")
     fake.answer = ANSWER | {"outcome": outcome}
     assert summary.write(capture()).data["unknown_numbers"] == unknown
+
+
+def test_a_stored_answer_keeps_the_time_it_was_given(home, capture, fake, monkeypatch):
+    home.session().main.prompt("Plant beans")
+    directory = capture()
+    written, now = summary.write(directory).data["at"], time.time()
+    (directory / paths.SUMMARY_DATA_NAME).unlink()
+    monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
+    again = summary.write(directory).data["at"]
+    assert seconds(again) - seconds(written) < 60 and len(fake.calls) == 1
 
 
 def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):

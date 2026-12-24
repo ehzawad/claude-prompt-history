@@ -259,6 +259,17 @@ def test_observations_with_the_figures_they_rest_on(garden, fake):
     assert not {"Invented", "Not cited", "Unknown 3", "Empty"} & set(shown.lines)
 
 
+def test_a_stored_answer_keeps_the_day_it_was_given(garden, fake, monkeypatch):
+    garden.add(0)
+    fake.plan("ok")
+    fake.answer = observations(("Bean days", "You worked on 1 session.", ["f1"]))
+    today, now = charts.long_date(date.today()), time.time()
+    assert today in page().text
+    monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
+    monkeypatch.setattr(insight, "date", type("Later", (date,), {"today": classmethod(lambda cls: date.today() + timedelta(days=40))}))
+    assert today in page().text and len(fake.calls) == 1
+
+
 def test_only_useless_observations(garden, fake):
     garden.add(0)
     fake.plan("ok")
