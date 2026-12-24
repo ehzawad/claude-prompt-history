@@ -235,7 +235,7 @@ def test_every_failure_leaves_a_good_story_alone(garden, fake, mode, outcome):
     fake.plan(mode)
     first = story.write(GARDEN)
     assert first.outcome is outcome and first.message
-    assert "Plant beans is done." in text() and story.BY_CLAUDE not in text()
+    assert "Plant beans is done." in text() and story.BY_CLAUDE not in text() and not re.search(r"\.\.(?!/)", text())
 
     gate.resume()
     fake.plan("ok")
@@ -331,7 +331,7 @@ def test_hostile_text_stays_text(garden, fake):
         assert set(re.findall(r"(?<!\\)\[[^]\\]*\](?:\([^)]*\)|\[[^]]*\])?", plain)) == {f"[2031-03-02][{session[:8]}]"}
         assert not re.search(r"(?<!\\)<(?!!-- chronicle)|(?<![\\~])~~|(?<!\\)&lt;|^- (?:\d+\.|[#>-])|^\[[^\]\n]*\]: ", plain, re.M)
         assert len([line for line in text().splitlines() if line.startswith("#")]) == len(re.findall("^#+ (?:The|What|Left|Turning|2031|All|March)", text(), re.M))
-        assert text().count(f"\n[{session[:8]}]: ") == 1
+        assert text().count(f"\n[{session[:8]}]: ") == 1 and r"\&lt;" in text().partition(f"\n[{session[:8]}]: ")[2]
     prompt = fake.calls[0]["prompt"]
     assert prompt.count("</sessions>") == 1 and json.loads(between(prompt, "sessions")[0])["outcome"] == f"{HOSTILE} is done."
 
@@ -405,6 +405,20 @@ def test_what_the_user_wrote_below_the_story_stays(garden, fake, encoding):
         assert told.startswith(b"# The story") and b"Mow the lawn" in told
 
 
+@pytest.mark.parametrize("line", [
+    "_Chronicle writes everything above this line again. What you write below it stays._",
+    "*Chronicle writes everything above this line again. What you write below it\nstays.*",
+    "_Chronicle writes everything above this line again. What you write below it\r\nstays._"])
+def test_words_below_a_story_stay_when_an_editor_formats_it(garden, fake, line):
+    """Prettier, for one, writes _so_ for *so* and may break long lines."""
+    garden.add(1)
+    path = story.write(GARDEN).path
+    path.write_bytes((text().replace(paths.WRITTEN_AGAIN, line) + "\nMy own note.\n").encode())
+    garden.add(2, "Mow the lawn")
+    story.write(GARDEN)
+    assert text().endswith(f"\n{paths.WRITTEN_AGAIN}\n\nMy own note.\n") and text().count("Chronicle writes") == 1 and "Mow the lawn" in text()
+
+
 def test_a_note_of_the_user_about_a_deleted_session_does_not_cost_the_story(garden, fake):
     beans = garden.add(1)
     fake.answer = answer(beans)
@@ -412,7 +426,7 @@ def test_a_note_of_the_user_about_a_deleted_session_does_not_cost_the_story(gard
     gone = "0a0a0a0a-0000-4000-8000-000000000000"
     paths.make_dir(paths.deleted_dir())
     (paths.deleted_dir() / gone).touch()
-    path.write_text(f"{text()}\nThe talk about seeds was {gone}.\n")
+    path.write_text(f"{text()}\nThe talk about seeds was {gone}.\n".replace(paths.WRITTEN_AGAIN, f"_{paths.WRITTEN_AGAIN.strip('*')}_"))
     before = text()
     fake.plan("overloaded")
     garden.add(2)

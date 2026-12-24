@@ -19,7 +19,7 @@ import quiet
 import reference
 import stated
 from drawn import Drawing
-from rawsession import Session, body_digest, files_of, sent_form
+from rawsession import Session, body_digest, files_of, sent_form, written_beside
 from unpack import SCRIPT, SCRIPT_END, Page
 
 SEGMENTS = re.compile(r'<script type="application/x-chronicle"[^>]*>[^<]*</script>\n?')
@@ -1518,6 +1518,13 @@ def test_background_output_named_below_what_was_printed_so_far(correct, tmp_path
                                          "\nSession cwd remains /tmp/x; directory changes do not apply.")
     reference.build(changed, tmp_path / "out", redact, extra_files=[task])
     assert oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults"] == []
+
+
+@pytest.mark.parametrize("tool, before, kept", [
+    ("WebFetch", "Two pages.\n\n", "a.pdf"), ("WebFetch", "It ends with ", None), ("Grep", "3:", None), ("Bash", "", None)])
+def test_only_webfetch_says_in_its_last_line_that_it_kept_a_file(tool, before, kept):
+    line = "[Binary content (application/pdf, 1KB) also saved to /invented/tool-results/a.pdf]"
+    assert written_beside(before + line, {}, tool) == (kept, None)
 
 
 @pytest.mark.parametrize("before, after", [("It once said: ", ""), ("", "\nAnd then it went on with something else")])

@@ -15,7 +15,7 @@ SHELLS = {"Bash", "PowerShell"}
 WORD = re.compile(r"\b(?:git|gh)\b")
 COMMITTED = re.compile(r"\[[^\]\n]{1,250} ([0-9a-f]{7,40})\] (.*)")
 # `   1234567..89abcde  main -> main`, with a sign in front for anything but a plain step forward.
-REF = re.compile(r"\s*([+*!=-]?)\s*(\[[^\]\n]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)(?:\s+->\s+(\S+))?")
+REF = re.compile(r"\s*([+*!=-]?)\s*(\[[^\]\n]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)(?:(\s+)->\s+(\S+))?")
 # The line above those of a push, and that above those of a fetch, which look the same.
 ABOVE = re.compile(r"(To|From) \S")
 
@@ -60,9 +60,10 @@ def noted(details: dict, what: str) -> dict:
     return operation[what] if isinstance(operation.get(what), dict) else {}
 
 
-def count_ref(found: Said, above: str, sign: str, what: str, name: str, target: str | None) -> None:
+def count_ref(found: Said, above: str, sign: str, what: str, name: str, gap: str | None, target: str | None) -> None:
     branch = (target or name).removeprefix("refs/heads/")
-    fetched = branch in (f"origin/{name}", f"upstream/{name}") or above == "From" and branch.endswith(f"/{name}")
+    fetched = branch in (f"origin/{name}", f"upstream/{name}") or above == "From" and branch.endswith(f"/{name}") \
+        or not above and len(gap or "") > 1  # only a fetch puts its names in columns
     if sign in ("!", "=") or above != "To" and fetched:
         return
     if above != "From" and target and (what == "[new branch]" or what[0] != "["):

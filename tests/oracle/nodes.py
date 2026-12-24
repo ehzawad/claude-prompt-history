@@ -403,20 +403,20 @@ class Nodes(Beside):
         details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
         self.check_beside(block, shown, details, bool(given.get("is_error")), where)
         live = node.get("branch") == "live" and source.rows[answered].branch == "live"
-        self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, str(node.get("thread")), live)
+        place = self.file_beside(plain(given.get("content")), details, source.worked.names.get(call, ""))
+        self.check_saved(shown.get("saved"), *place, details, where, str(node.get("thread")), live)
 
-    def file_beside(self, text: str, details: dict) -> tuple[str | None, list[str], Source | None]:
+    def file_beside(self, text: str, details: dict, tool: str) -> tuple[str | None, list[str], Source | None]:
         """(file in tool-results, paths where the output may be, the file with the output)"""
-        kept, task = written_beside(text, details)
+        kept, task = written_beside(text, details, tool)
         names = [f"{folder}/tool-results/{kept}" for folder in self.session.folders if kept]
         names += [f"tmp/{folder}/tasks/{task}.output" for folder in self.session.folders if task]
         present = self.session.sources
         side = next((present[key] for name in names for key in (name, f"{name}#old") if key in present), None)
         return kept, names, side
 
-    def check_saved(self, saved, text: str, answer: dict, where: str, thread: str, live: bool) -> None:
-        details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
-        kept, names, side = self.file_beside(text, details)
+    def check_saved(self, saved, kept: str | None, names: list[str], side: Source | None, details: dict, where: str,
+                    thread: str, live: bool) -> None:
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")
         saved = saved if isinstance(saved, dict) else {}

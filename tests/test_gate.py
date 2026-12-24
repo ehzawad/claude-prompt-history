@@ -408,6 +408,12 @@ def test_a_bad_answer_that_cost_extra_is_not_asked_for_again_automatically(fake)
     assert ask("Another.").outcome is Outcome.TRANSIENT and len(fake.calls) == 3
 
 
+def test_what_goes_wrong_while_extra_usage_pays_is_no_limit(fake):
+    fake.plan("overage_and_refusal", "ok")
+    assert ask().outcome is Outcome.REFUSED and list(pauses()) == ["extra"]
+    assert ask("Another.").outcome is Outcome.OK
+
+
 def test_a_limit_wins_over_what_else_is_wrong_with_the_answer(fake):
     fake.plan("limit_and_invalid")
     for question in ("One.", "Two."):
@@ -438,17 +444,64 @@ def days_pass(days):
         pass_time(gate.LOGIN_LOOK + 1)
 
 
-@pytest.mark.parametrize("after", [{"yes": False}, {"loginExpiresAt": "2030-01-01T00:00:00Z"}], ids=["signed out", "login refused"])
-def test_nothing_is_sent_until_the_user_has_signed_in_again(fake, after):
+@pytest.mark.parametrize("after, tries", [({"yes": False}, 0), ({"loginExpiresAt": "2030-01-01T00:00:00Z"}, 3)],
+                         ids=["signed out", "login refused"])
+def test_nothing_of_a_session_is_sent_until_the_user_has_signed_in_again(fake, after, tries):
     fake.signed_in(**after)
     fake.plan("signed_out")
     assert auto().outcome is Outcome.AUTH
     days_pass(1)
-    assert len(fake.calls) == 1 and list(pauses()) == ["auth"]
+    assert [call["prompt"] for call in fake.calls[1:]] == [gate._TRY] * tries and list(pauses()) == ["auth"]
     fake.signed_in(loginExpiresAt="2031-01-01T00:00:00Z")
     fake.plan("ok")
     pass_time(gate.LOGIN_LOOK + 1)
     assert gate.blocked(automatic=True) is None and auto().outcome is Outcome.OK and not pauses()
+
+
+@pytest.mark.parametrize("name, method", [("CLAUDE_CODE_OAUTH_TOKEN", "oauth_token"), ("ANTHROPIC_API_KEY", "api_key")])
+def test_a_new_token_in_the_environment_is_noticed(fake, monkeypatch, name, method):
+    """`claude auth status` tells nothing about it."""
+    fake.signed_in(authMethod=method)
+    settings.save("api_key_billing", method == "api_key")
+    monkeypatch.setenv(name, "invented-1")
+    fake.plan("login_expired", "ok")
+    assert auto().outcome is Outcome.AUTH
+    monkeypatch.setenv(name, "invented-2")
+    assert not auto().called
+    pass_time(gate.LOGIN_LOOK + 1)
+    assert gate.blocked(automatic=True) is None and auto().outcome is Outcome.OK
+    assert len(fake.calls) == 2 and not pauses()
+
+
+def test_a_login_that_looks_the_same_is_tried_with_nothing_of_a_session(fake):
+    fake.plan("login_expired", "ok")
+    assert auto().outcome is Outcome.AUTH
+    pass_time(gate.SETUP_PAUSE + 1)
+    assert gate.blocked(automatic=True) is None and len(fake.calls) == 1, "only a question that waits is a reason to try"
+    assert auto().outcome is Outcome.OK and not pauses()
+    assert ["renamed" in call["prompt"] for call in fake.calls] == [True, False, True]
+    assert gate.status().automatic_today == 3
+
+
+@pytest.mark.parametrize("mode, again", [("offline", HOUR), ("crash", gate.SETUP_PAUSE), ("limit", RESETS_IN), ("bad_model", gate.SETUP_PAUSE)])
+def test_a_try_of_the_login_that_tells_nothing_is_made_again_later(fake, mode, again):
+    fake.plan("login_expired", mode, "ok")
+    auto()
+    pass_time(gate.SETUP_PAUSE + 1)
+    assert not auto().called and not auto().called and len(fake.calls) == 2
+    assert gate.blocked(automatic=True).not_before > time.time()
+    pass_time(again + 1)
+    assert auto().outcome is Outcome.OK and not pauses()
+
+
+def test_a_login_is_not_tried_when_no_automatic_call_may_be_made(fake):
+    fake.plan("login_expired", "ok")
+    auto()
+    pass_time(gate.SETUP_PAUSE + 1)
+    assert auto(unwanted=lambda: "they were turned off").outcome is Outcome.CANCELLED
+    settings.save("daily_cap", 1)
+    assert not auto().called and "daily cap" in gate.blocked(automatic=True).message
+    assert len(fake.calls) == 1
 
 
 def test_a_call_by_hand_ends_the_wait_for_a_login_that_looks_the_same(fake):

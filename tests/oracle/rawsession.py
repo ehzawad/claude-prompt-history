@@ -33,7 +33,7 @@ SENSITIVE_FILE = re.compile(
 # anywhere else in a result are only a quotation.
 SPILLED = re.compile(r"\A(?:<persisted-output>\n(?:<[\w-]+/>\n)?|Error: result \()"
                      r"[^\n]*saved to:? [^\n]*/tool-results/([^/\n]+)")
-FETCHED = re.compile(r"\[Binary content [^\]\n]*saved to [^\]\n]*/tool-results/([^/\]\n]+)\]\s*\Z")
+FETCHED = re.compile(r"^\[Binary content [^\]\n]*saved to [^\]\n]*/tool-results/([^/\]\n]+)\]\s*\Z", re.M)
 # How a result says that a command goes on without it, and the task whose output file it writes to. What the command
 # printed before that stands above it, and nothing but a line on the working directory below.
 WENT_ON = re.compile(r"^Command [^\n]*/tasks/([\w-]+)\.output[^\n]*(?:\nSession cwd remains [^\n]*)?\s*\Z", re.M)
@@ -232,9 +232,9 @@ def result_blocks(row: dict) -> dict[str, dict]:
     return {b.get("tool_use_id"): b for b in as_blocks(content) if b.get("type") == "tool_result"}
 
 
-def written_beside(text: str, details: dict) -> tuple[str | None, str | None]:
-    """(file in tool-results, background task) that a result says its output went to."""
-    spilled = SPILLED.match(text) or FETCHED.search(text)
+def written_beside(text: str, details: dict, tool: str) -> tuple[str | None, str | None]:
+    """(file in tool-results, background task) that the result of a tool says its output went to."""
+    spilled = SPILLED.match(text) or tool == "WebFetch" and FETCHED.search(text)
     kept = spilled[1].rstrip(".") if spilled else Path(details.get("persistedOutputPath") or "").name
     went_on = WENT_ON.search(text) or MONITOR.match(text)
     return kept or None, details.get("backgroundTaskId") or (went_on[1] if went_on else None)

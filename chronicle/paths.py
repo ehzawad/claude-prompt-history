@@ -17,6 +17,8 @@ from pathlib import Path
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 WRITTEN_AGAIN = "*Chronicle writes everything above this line again. What you write below it stays.*"
+_WRITTEN_AGAIN = re.compile(  # as an editor may write it when it formats the page
+    rf"\n[*_]+{r'\s+'.join(map(re.escape, WRITTEN_AGAIN.strip('*').split()))}[*_]+")
 _ENCODINGS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
               (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 
@@ -240,17 +242,18 @@ def read_edited(path: Path) -> str:
     return data.decode(marked, "replace") if marked else data.decode("utf-8", "surrogateescape")
 
 
-def notes_below(path: Path) -> str:
-    """What the user wrote below a page of Chronicle."""
+def page_and_notes(path: Path) -> tuple[str, str]:
+    """A page of Chronicle, and what the user wrote below it; both empty when there is no file."""
     try:
-        return read_edited(path).partition(f"\n{WRITTEN_AGAIN}")[2]
+        page, *notes = _WRITTEN_AGAIN.split(read_edited(path), 1)
     except FileNotFoundError:
-        return ""
+        return "", ""
+    return page, "".join(notes)
 
 
 def with_notes(path: Path, text: str) -> bytes:
     """A new Markdown page for `path`, with what the user wrote below the one that is there."""
-    return f"{text}\n{WRITTEN_AGAIN}{notes_below(path) or '\n'}".encode("utf-8", "surrogateescape")
+    return f"{text}\n{WRITTEN_AGAIN}{page_and_notes(path)[1] or '\n'}".encode("utf-8", "surrogateescape")
 
 
 def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:

@@ -192,6 +192,12 @@ def login_in(answer: subprocess.CompletedProcess | None) -> dict | None:
     return state if isinstance(state, dict) else None
 
 
+def is_usable(login: dict, api_key_billing: bool) -> bool:
+    """Whether a call may use what login_in() found, and not another provider or a key that would be billed."""
+    return bool(login.get("loggedIn")) and login.get("authMethod") not in (
+        "third_party", *(() if api_key_billing else ("api_key", "api_key_helper")))
+
+
 # --- The call ---
 
 # Trouble of the computer that ends by itself. Every other error at the start is about the program, and systems have
@@ -395,8 +401,8 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
 def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
     outcome, told = Outcome.TRANSIENT if bad_answer else _why(events, reason), _usage(events)
     bad_answer = bad_answer or outcome is Outcome.TRANSIENT and _broke_the_schema(events)
-    if events.limit.get("status") == "rejected" and outcome is not Outcome.CANCELLED:
-        # It comes first, whatever else is wrong: until it ends no answer is better.
+    if events.limit.get("status") == "rejected" and not events.limit.get("isUsingOverage") and outcome is not Outcome.CANCELLED:
+        # It comes first, whatever else is wrong: until it ends no answer is better. Usage beyond the plan lets calls through.
         reason = reason if outcome is Outcome.LIMIT else "the usage limit is reached"
         outcome, bad_answer = Outcome.LIMIT, False
     if outcome is None:
