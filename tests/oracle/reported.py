@@ -74,7 +74,7 @@ class Reported(Nodes):
                 self.fault("wrong-table", "Commits", why="another call")
             elif shown[key] > 1:
                 self.fault("wrong-table", "Commits", why="the same commit twice")
-            elif not any(is_subject(subject, words) for words in subjects or {""}):
+            elif not any(is_subject(subject, words) for words in subjects or {"not reported"}):
                 self.fault("wrong-table", "Commits", why="not the subject")
             self.gaps["commit_only_in_a_saved_output"] += key is not None and key not in required
         for key in required.keys() - shown.keys():
@@ -101,7 +101,7 @@ class Reported(Nodes):
 
     def check_quiet(self) -> None:
         """Commits and pushes that print nothing are only among the calls, which the page has to say at the lists."""
-        said_so = QUIET.search(" ".join(" ".join(self.page.static.loose).split()))
+        said_so = QUIET.search(self.page.static.own(""))
         if not said_so or not re.search("commit|push", said_so[0]):
             self.fault("fact-missing", "that quiet commits and pushes are not listed")
 

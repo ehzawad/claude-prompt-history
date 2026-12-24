@@ -17,12 +17,14 @@ import oracle
 import quiet
 import reference
 import stated
-from rawsession import Session, body_digest, sent_form
+from drawn import Drawing
+from rawsession import Session, body_digest, files_of, sent_form
 from textmatch import hidden, hidden_in, too_much
 from unpack import SCRIPT, SCRIPT_END, Page
 
 SEGMENTS = re.compile(r'<script type="application/x-chronicle"[^>]*>[^<]*</script>\n?')
 INDEX = re.compile(r'<script type="application/gzip" id="index">[^<]*</script>\n?')
+OUTLINE, HEADER = re.compile(r"<main>.*</main>", re.S), re.compile(r"<header>(.*)</header>", re.S)
 FIRST, NESTED, FORK = "a-a1111111111111111", "a-a2222222222222222", "a-a3333333333333333"
 WORKER, FLOW = "a-a4444444444444444", "w-wf_12345678-abc"
 
@@ -36,7 +38,7 @@ def correct(tmp_path_factory) -> tuple[Path, Path]:
     folder = tmp_path_factory.mktemp("correct")
     transcript = invented.write_session(folder / invented.PROJECT)
     (folder / "out").mkdir()
-    reference.build(transcript, folder / "out", redact, invented.old_rows())
+    reference.build(transcript, folder / "out", redact, invented.old_rows(), invented.gone_files())
     return transcript, folder / "out"
 
 
@@ -45,22 +47,34 @@ def read_nodes(out: Path) -> list[dict]:
 
 
 def write_nodes(out: Path, nodes: list[dict], separate: bool = True) -> None:
+    """The page as one made of these nodes would be, so that the damage itself has to be found."""
     threads = defaultdict(list)
     for node in nodes:
-        threads[node.get("thread") if separate else ""].append(json.dumps(node).encode())
-    blocks = "".join(f'<script type="application/x-chronicle" data-seg="{number}">'
+        threads[node.get("thread") or f"{node.get('t')}s" if separate else "main"].append(json.dumps(node).encode())
+    blocks = "".join(f'<script type="application/x-chronicle" data-seg="{number}" data-thread="{thread}" data-first="0">'
                      f"{base64.b64encode(gzip.compress(chr(10).encode().join(lines))).decode()}</script>\n"
-                     for number, lines in enumerate(threads.values()))
+                     for number, (thread, lines) in enumerate(threads.items()))
     page = out / "detail.html"
     page.write_text(SEGMENTS.sub("", page.read_text()) + blocks)
     if (index := Page(page).index) is not None:
-        # As a page made of these nodes would have it, so that the damage itself has to be found.
         write_index(out, {**index, "places": stated.places_of([n for _, n in Page(page).nodes()])})
+
+
+def redraw(out: Path) -> None:
+    """The outline as it follows from the nodes and the index, unless they are too damaged to draw one."""
+    page = out / "detail.html"
+    read, whole = Page(page), page.read_text()
+    try:
+        drawn = Drawing([node for _, node in read.nodes()]).outline(read.index["about"], HEADER.search(whole)[1])
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        return
+    page.write_text(OUTLINE.sub(lambda _: drawn, whole))
 
 
 def write_index(out: Path, index: dict) -> None:
     page = out / "detail.html"
     page.write_text(INDEX.sub(lambda _: reference.index_block(index), page.read_text()))
+    redraw(out)
 
 
 def change_index(out: Path, change) -> None:
@@ -99,6 +113,10 @@ def block(nodes: list[dict], words: str) -> dict:
 
 def swap(first: dict, second: dict, key: str) -> None:
     first[key], second[key] = second[key], first[key]
+
+
+def link(name: str) -> str:
+    return f'<a href="#{name}">{name}</a>'
 
 
 def static(out: Path, old: str, new: str) -> None:
@@ -276,11 +294,6 @@ def invented_agent_link(nodes, out):
 @fault("wrong-workflow")
 def dropped_workflow_link(nodes, out):
     call(nodes, "invented-flow")["workflow"] = None
-
-
-@fault("wrong-workflow")
-def agent_listed_under_another_workflow(nodes, out):
-    static(out, "id='w-wf_12345678-abc'", "id='w-wf_99999999-fff' data-run='wf_12345678-abc'")
 
 
 @fault("counted-twice")
@@ -718,21 +731,6 @@ def lines_hidden_together(nodes, out):
     turn(nodes, "/look")["body"][0]["text"] = "<command-name>/lo[redacted:key]again</command-args>"
 
 
-@fault("static-prompt-missing")
-def prompt_missing_from_the_static_part(nodes, out):
-    static(out, "Run the workflow", "")
-
-
-@fault("static-reply-missing")
-def reply_missing_from_the_static_part(nodes, out):
-    static(out, "Both agents are done.", "")
-
-
-@fault("static-agent-missing")
-def agent_missing_from_the_static_part(nodes, out):
-    static(out, f"<li id='{NESTED}'>completed</li>", "")
-
-
 @fault("wrong-time")
 def wrong_time(nodes, out):
     turn(nodes, "Run the workflow")["at"] = "2030-01-02T04:04:05.000Z"
@@ -857,11 +855,6 @@ def outcome_of_an_agent_changed(nodes, out):
 @fault("wrong-outcome")
 def outcome_of_a_workflow_changed(nodes, out):
     change_index(out, lambda about: about[FLOW].update(status="failed"))
-
-
-@fault("wrong-outcome")
-def another_outcome_on_the_card(nodes, out):
-    static(out, f"<li id='{NESTED}'>completed", f"<li id='{NESTED}'>killed")
 
 
 @fault("report-text")
@@ -1005,7 +998,7 @@ def commit_with_another_subject(nodes, out):
 def drop_row(out: Path, table: str, words: str) -> None:
     """Take a row out of a table, and one from its figure, so that nothing but the row is missing."""
     page = out / "detail.html"
-    content, rows = re.subn(rf"<tr><td>{words}</td>.*?</tr>", "", page.read_text(), count=1)
+    content, rows = re.subn(rf"<tr><td>(?:<a [^>]*>)?{words}</td>.*?</tr>", "", page.read_text(), count=1)
     content, figures = re.subn(rf"(?<=<dt>{table}</dt><dd>)\d+", lambda found: str(int(found[0]) - 1), content)
     assert (rows, figures) == (1, 1)
     page.write_text(content)
@@ -1028,7 +1021,7 @@ def push_not_listed(nodes, out):
 
 @fault("table-row-missing")
 def forced_push_not_listed(nodes, out):
-    drop_row(out, "Pushes", f"topic</td><td>{call(nodes, '--force')['id']}")
+    drop_row(out, "Pushes", f"topic</td><td>{link(call(nodes, '--force')['id'])}")
 
 
 @fault("table-row-missing")
@@ -1086,14 +1079,14 @@ def commit_listed_once_more_with_fewer_digits(nodes, out):
 
 @fault("wrong-table")
 def commit_under_another_call(nodes, out):
-    static(out, f"<td>Say two as a number</td><td>{call(nodes, 'git add')['id']}</td>",
-           f"<td>Say two as a number</td><td>{call(nodes, '--amend')['id']}</td>")
+    static(out, f"<td>Say two as a number</td><td>{link(call(nodes, 'git add')['id'])}</td>",
+           f"<td>Say two as a number</td><td>{link(call(nodes, '--amend')['id'])}</td>")
 
 
 @fault("wrong-table")
 def push_under_another_call(nodes, out):
-    static(out, f"<td>release</td><td>{call(nodes, './release')['id']}</td>",
-           f"<td>release</td><td>{call(nodes, '--amend')['id']}</td>")
+    static(out, f"<td>release</td><td>{link(call(nodes, './release')['id'])}</td>",
+           f"<td>release</td><td>{link(call(nodes, '--amend')['id'])}</td>")
 
 
 @fault("wrong-table")
@@ -1108,7 +1101,7 @@ def digit_of_a_commit_dropped(nodes, out):
 
 @fault("wrong-table")
 def subject_that_nobody_reported(nodes, out):
-    static(out, "<td>0f1e2d</td><td></td>", "<td>0f1e2d</td><td>Release it</td>")
+    static(out, "<td>0f1e2d</td><td>not reported</td>", "<td>0f1e2d</td><td>Release it</td>")
 
 
 @fault("wrong-table")
@@ -1145,7 +1138,7 @@ def file_of_a_worktree_listed_apart(nodes, out):
 
 @fault("wrong-table")
 def linked_pull_request_not_listed(nodes, out):
-    drop_row(out, "Pull requests", "https://example.invalid/pull/5 .merged.")
+    drop_row(out, "Pull requests", "https://example.invalid/pull/5</a> .merged.")
 
 
 @fault("wrong-table")
@@ -1155,7 +1148,7 @@ def pull_request_that_only_a_result_names_not_listed(nodes, out):
 
 @fault("wrong-table")
 def pull_request_that_a_result_names_with_its_address_not_listed(nodes, out):
-    drop_row(out, "Pull requests", "https://example.invalid/pull/7 .commented.")
+    drop_row(out, "Pull requests", "https://example.invalid/pull/7</a> .commented.")
 
 
 @fault("wrong-table")
@@ -1177,13 +1170,13 @@ def opened_pull_request_shown_as_merged(nodes, out):
 
 @fault("wrong-table")
 def merge_of_a_pull_request_not_shown(nodes, out):
-    static(out, "pull/5 (merged)", "pull/5")
+    static(out, "pull/5</a> (merged)", "pull/5</a>")
 
 
 @fault("wrong-table")
 def pull_request_with_another_call(nodes, out):
     merging, opening = call(nodes, "gh pr merge")["id"], call(nodes, "gh pr create")["id"]
-    static(out, f"<td>{merging}</td></tr><tr><td>#6", f"<td>{opening}</td></tr><tr><td>#6")
+    static(out, f"<td>{link(merging)}</td></tr><tr><td>#6", f"<td>{link(opening)}</td></tr><tr><td>#6")
 
 
 @fault("wrong-table")
@@ -1286,14 +1279,14 @@ def test_correct_page_is_accepted(correct):
     page = report["page"]
     assert {key: value for key, value in page.items() if key.startswith(("origin", "turn", "step"))} == {
         "origin:typed": 14, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
-        "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 26, "turn:rewound": 1, "turn:inherited": 1,
-        "turn:old": 2, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
+        "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 27, "turn:rewound": 1, "turn:inherited": 1,
+        "turn:old": 1, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
     assert (page["call"], page["result"], page["result:error"], page["image"]) == (46, 46, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
     assert report["usage"]["output_tokens"] == 30 * 31
     assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
     assert (report["exceptions"]["background_output_not_kept"], report["exceptions"]["beside:file/agent"],
-            report["exceptions"]["beside:file/workflow"]) == (2, 5, 1)
+            report["exceptions"]["beside:file/workflow"]) == (2, 6, 1)
     assert report["redaction"]["sensitive-file"]["times"] == 1
 
 
@@ -1413,7 +1406,7 @@ def test_capture_that_ended_inside_a_row(correct, tmp_path):
     before = growing.read_bytes()
     growing.write_bytes(before + whole[:30])
     (tmp_path / "out").mkdir()
-    reference.build(growing, tmp_path / "out", redact, invented.old_rows())
+    reference.build(growing, tmp_path / "out", redact, invented.old_rows(), invented.gone_files())
     assert check(growing, tmp_path / "out")["faults"] == []
     growing.write_bytes(before + whole)
     assert check(growing, tmp_path / "out")["faults"] == []
@@ -1466,7 +1459,7 @@ def test_quoted_background_message_is_no_link(correct, tmp_path, before, after):
 
 
 def test_prompt_from_a_program(correct, tmp_path):
-    """The specification has no word for it yet, so it is counted. To call it typed is a fault."""
+    """Nobody typed it, so to say that somebody did is a fault."""
     transcript, _ = correct
     shutil.copytree(transcript.parent, tmp_path / invented.PROJECT)
     changed = tmp_path / invented.PROJECT / transcript.name
@@ -1475,8 +1468,7 @@ def test_prompt_from_a_program(correct, tmp_path):
     changed.write_bytes(changed.read_bytes().replace(old, b'"promptSource": "sdk"', 1))
     (tmp_path / "out").mkdir()
     reference.build(changed, tmp_path / "out", redact)
-    report = check(changed, tmp_path / "out")
-    assert (report["faults"], report["gaps"]["origin_not_in_the_specification:sdk"]) == ([], 1)
+    assert check(changed, tmp_path / "out")["faults"] == []
     nodes = read_nodes(tmp_path / "out")
     next(node for node in nodes if node.get("origin") == "sdk")["origin"] = "typed"
     write_nodes(tmp_path / "out", nodes)
@@ -1492,23 +1484,19 @@ def test_state_of_an_agent_may_end_in_any_character(correct, tmp_path):
     (tmp_path / "out").mkdir()
     reference.build(changed, tmp_path / "out", redact)
     assert check(changed, tmp_path / "out")["faults"] == []
-    static(tmp_path / "out", "done (nearly).</li>", "done (nearly)</li>")
-    assert "wrong-outcome" in check(changed, tmp_path / "out")["faults_by_code"]
+    static(tmp_path / "out", "<span>done (nearly).</span><span>invented", "<span>done (nearly)</span><span>invented")
+    assert "static-card" in check(changed, tmp_path / "out")["faults_by_code"]
 
 
 def test_background_output_that_only_the_record_still_has(correct, tmp_path):
     changed, task = with_background_task(correct, tmp_path, "")
     task.unlink()
-    reference.build(changed, tmp_path / "out", redact, {TASK: {1: "Printed before it was swept"}})
-    codes = check(changed, tmp_path / "out")["faults_by_code"]
-    assert codes == {"saved-output": 1, "saved-file-missing": 1, "wrong-fact": 1}
-    static(tmp_path / "out", "4 saved outputs that are gone", "3 saved outputs that are gone")
-    nodes = read_nodes(tmp_path / "out")
-    nodes.append({"t": "notice", "id": "n-task", "thread": "files", "kind": "output", "at": None, "branch": "old",
-                  "src": [[TASK, 1]], "body": [{"text": "Printed before it was swept"}]})
-    call(nodes, "invented-flow")["result"]["saved"] = {"file": "n-task", "bytes": 27, "complete": True}
-    write_nodes(tmp_path / "out", nodes)
+    reference.build(changed, tmp_path / "out", redact, gone={TASK: [(1, "Printed before it was swept")]})
     assert check(changed, tmp_path / "out")["faults"] == []
+    nodes = read_nodes(tmp_path / "out")
+    call(nodes, "invented-flow")["result"]["saved"] = {"file": None, "bytes": None, "complete": False}
+    write_nodes(tmp_path / "out", nodes)
+    assert check(changed, tmp_path / "out")["faults_by_code"] == {"saved-output": 1, "saved-file-missing": 1}
 
 
 def test_row_type_without_a_notice_may_not_hide_a_sentence(correct, tmp_path):
@@ -1663,7 +1651,7 @@ def test_background_output(correct, tmp_path):
     (tmp_path / "out").mkdir()
     built = reference.build(changed, tmp_path / "out", redact, extra_files=[task])
     assert oracle.Oracle([changed], tmp_path / "out", extra_files=[task]).report()["faults"] == []
-    assert check(changed, tmp_path / "out")["gaps"]["saved_output_only_the_capture_saw"] == 1
+    assert check(changed, tmp_path / "out")["faults"] == [], "the record has it, wherever the file went"
     nodes = read_nodes(tmp_path / "out")
     call(nodes, "old_string")["result"]["saved"] = None
     write_nodes(tmp_path / "out", nodes)
@@ -1677,7 +1665,6 @@ def test_command_may_be_shown_as_it_was_typed(copied):
     nodes = read_nodes(out)
     turn(nodes, "/look")["body"] = [{"text": "/look twice &amp; again"}]
     write_nodes(out, nodes)
-    static(out, "/look&lt;/command-name&gt;\n&lt;command-args&gt;", "/look ")
     report = check(transcript, out)
     assert (report["faults"], report["exceptions"]["command_shown_as_typed"]) == ([], 1)
 
@@ -1722,7 +1709,7 @@ def test_accepted_page_exits_with_zero(correct, capsys):
 
 
 def test_parallel_results_are_not_a_rewind(correct):
-    session = Session([correct[0]])
+    session = Session(files_of([correct[0]], []))
     rows = session.sources[f"{invented.PROJECT}/{correct[0].name}"].rows
     assert sum(row.branch == "rewound" for row in rows if row.want == "result") == 0
     assert sum(row.branch == "rewound" for row in rows if row.want == "turn") == 1

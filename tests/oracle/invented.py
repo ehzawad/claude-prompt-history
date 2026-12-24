@@ -531,17 +531,23 @@ def write_meta(folder: Path, agent: str, **fields) -> None:
         "agentType": "invented", "spawnDepth": 1, "model": "model-one", **fields}))
 
 
-def old_rows() -> dict[str, dict[int, dict]]:
-    """Rows that only an earlier capture saw: two in the main transcript, one in a file that has gone."""
-    prompt = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000001", "timestamp": "2030-01-01T00:00:00.000Z",
+def old_rows() -> dict[str, list[tuple[int, dict]]]:
+    """Rows that an earlier capture saw in the main transcript and that are no longer there, by number."""
+    prompt = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000001", "timestamp": "2030-01-02T03:00:00.000Z",
               "origin": {"kind": "human"}, "message": {"role": "user", "content": "An old prompt. " * 20}}
     reply = {"type": "assistant", "uuid": "eeeeeeee-0000-4000-8000-000000000002", "effort": "high",
-             "parentUuid": prompt["uuid"], "timestamp": "2030-01-01T00:00:01.000Z",
+             "parentUuid": prompt["uuid"], "timestamp": "2030-01-02T03:00:01.000Z",
              "message": {"id": "msg_old0old0old0", "model": "model-one", "role": "assistant", "stop_reason": "end_turn",
                          "content": [text("An old answer")],
                          "usage": dict.fromkeys(("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                                  "cache_read_input_tokens"), 5000)}}
-    lost = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000003", "timestamp": "2030-01-01T00:00:02.000Z",
+    return {f"{PROJECT}/{SESSION}.jsonl": [(1, prompt), (2, reply)]}
+
+
+def gone_files() -> dict[str, list[tuple[int, dict]]]:
+    """The rows of an agent whose files an earlier capture saw."""
+    task = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000003", "timestamp": "2030-01-02T03:00:02.000Z",
             "message": {"role": "user", "content": "The task of an agent whose file is gone"}}
-    return {f"{PROJECT}/{SESSION}.jsonl": {1: prompt, 2: reply},
-            f"{PROJECT}/{SESSION}/subagents/agent-a6666666666666666.jsonl": {1: lost}}
+    name = f"{PROJECT}/{SESSION}/subagents/agent-a6666666666666666"
+    return {f"{name}.jsonl": [(1, task)],
+            f"{name}.meta.json": [(1, {"agentType": "invented", "description": "Lost", "spawnDepth": 1})]}

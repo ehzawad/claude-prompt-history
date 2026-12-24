@@ -10,7 +10,7 @@ from placing import instant
 from rawsession import Source
 from reported import COMMITS, PULLS, PUSHES, Reported
 from textmatch import hidden
-from worked import Change, in_repository
+from worked import Change, in_all, in_repository
 
 OWN_WORDS = {"typed", "midturn", "command", "sdk"}
 AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+\u2212\u00b7][^\d\n,;+\u2212\u00b7]*)?")
@@ -97,7 +97,7 @@ class Facts(Reported):
         """The values a field of the main transcript took on, in the order they came up."""
         found = []
         for source in self.session.sources.values():
-            if source.kind == "main" and source.old is None:
+            if source.kind == "main" and not source.old:
                 rows = [self.session.row(source, p) for p, row in enumerate(source.rows) if row.uuid and row.first == p]
                 found += [row[field] for row in rows if row.get(field)]
         return list(dict.fromkeys(found))
@@ -274,7 +274,8 @@ class Facts(Reported):
     def check_file_table(self, rows: list, files: dict) -> None:
         plus = minus = 0
         left = dict(files)
-        for name, lines, calls in rows:
+        for cell, lines, calls in rows:
+            name, *beside = cell.split("\n")
             fate = next((word for word in ("created", "deleted") if name.endswith(f"({word})")), "")
             path = name.removesuffix(f"({fate})").strip()
             shown = amounts(lines)
@@ -287,15 +288,19 @@ class Facts(Reported):
             if not self.names_calls(calls, {call for call, _ in left[known]}):
                 self.fault("wrong-table", "Files changed", why="other calls")
             changes = [change for _, change in left.pop(known)]
-            if fate and fate not in {change.fate for change in changes}:
-                self.fault("wrong-table", "Files changed", why=f"not {fate}")
-            total = [sum(change.lines[side] for change in changes if change.lines) for side in (0, 1)]
+            if fate not in ({change.fate for change in changes if change.fate} or {""}):
+                self.fault("wrong-table", "Files changed", why=f"not {fate or 'said that it was created or deleted'}")
+            places = {f"in a worktree: {change.path}" for change in changes} - {f"in a worktree: {known}"}
+            if len(beside) != len(places) or any(
+                    all(hidden(line, place) is None for place in places) for line in beside):
+                self.fault("wrong-table", "Files changed", why="other worktrees")
+            total = in_all(changes)
             stated = [shown.get("+", 0), shown.get("\u2212", 0)]
             if not {"+", "\u2212"} <= shown.keys():
                 right = False
             elif any(change.lines is None for change in changes):
                 self.gaps["changed_lines_not_known"] += 1
-                right = stated[0] >= total[0] and stated[1] >= total[1]
+                right = stated == total and lines.endswith(" or more")
             else:
                 right = stated == total and "more" not in lines
             if not right:

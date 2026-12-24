@@ -22,12 +22,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 from bodies import FILE_REFERENCE  # noqa: E402
 from findings import as_text  # noqa: E402
 from nodes import COUNTERS  # noqa: E402
+from outline import Outline  # noqa: E402
 from quiet import rule_of  # noqa: E402
 from rawsession import Row, Source, as_blocks, plain, prompt_of  # noqa: E402
-from silent import Silent  # noqa: E402
 
 
-class Oracle(Silent):
+class Oracle(Outline):
     def __init__(self, transcripts: list[Path], output: Path, jobs: int = 1, extra_files: list[Path] = ()):
         super().__init__(transcripts, output, jobs, extra_files)
         for _, node in self.page.nodes():
@@ -71,7 +71,7 @@ class Oracle(Silent):
         self.check_facts(totals)
 
     def missing(self, source: Source, position: int, code: str) -> None:
-        self.fault(code, (source, position + 1 if source.old is None else source.rows[position].n),
+        self.fault(code, (source, source.rows[position].n + 1),
                    type=source.rows[position].type, branch=source.rows[position].branch)
 
     def finish_row(self, source: Source, position: int, row: Row) -> None:
@@ -163,32 +163,16 @@ class Oracle(Silent):
 
     def finish_static(self) -> None:
         static = self.page.static
-        text, cursor = static.text(), Counter()
-        attributes = " ".join(static.attributes)
-        for kind, where, wanted in self.said:
-            wanted = " ".join(wanted.split())
-            found = text.find(wanted, cursor[kind]) if kind != "other" else text.find(wanted)
-            if found >= 0:
-                cursor[kind] = found + len(wanted) if kind != "other" else 0
-            elif kind == "other":
-                self.allowed["other_turn_not_in_static_part"] += 1
-            else:
-                self.fault(f"static-{kind}-missing", where, characters=len(wanted))
-        for agent, source in self.session.agents.items():
-            if agent not in text and agent not in attributes:
-                self.fault("static-agent-missing", agent)
-            if not source.run:
-                continue
-            outer = [name for name in static.inside.get(f"a-{agent}", []) if name.startswith("w-")]
-            if not outer:
-                self.gaps["workflow_of_an_agent_not_shown_by_nesting"] += 1
-            elif outer[-1] != f"w-{source.run}":
-                self.fault("wrong-workflow", f"a-{agent}", why="listed under another workflow")
-        for run in self.session.runs:
-            if run not in text and run not in attributes:
-                self.fault("static-workflow-missing", run)
-        for name in FILE_REFERENCE.finditer(text + " " + attributes):
-            self.check_file({"file": name[0]}, "static part")
+        for code, names in (("static-agent-missing", [f"a-{agent}" for agent in self.session.agents]),
+                            ("static-workflow-missing", [f"w-{run}" for run in self.session.runs])):
+            for name in names:
+                if name not in static.by_id:
+                    self.fault(code, name)
+        self.check_outline()
+        for element in static.elements:
+            for value in element.attrs.values():
+                if found := FILE_REFERENCE.search(value):
+                    self.check_file({"file": found[0]}, "static part")
         if self.record and not self.page.contains(self.record_digest()):
             self.fault("page-of-another-record", "detail.html")
 

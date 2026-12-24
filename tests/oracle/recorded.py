@@ -1,0 +1,92 @@
+"""What the record holds: every row of the present files again, and rows that only the record still has."""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from textmatch import clean, hidden
+
+# Fields the record leaves out, each with the reason it gives.
+LEFT_OUT = {"signature": "thinking signature", **dict.fromkeys((
+    "account", "accountUuid", "bridgeSessionId", "credential", "organizationUuid", "ownerAccountUuid",
+    "ownerOrganizationUuid", "preCompactOrganizations"), "account label")}
+
+
+def wanted_by(value) -> set[str]:
+    """The ids of the long texts that rows only name."""
+    if isinstance(value, dict):
+        return {value["$v"]} if isinstance(value.get("$v"), str) else set().union(*map(wanted_by, value.values()))
+    return set().union(*map(wanted_by, value)) if isinstance(value, list) else set()
+
+
+def fill(value, values: dict[str, str | bytes]):
+    """The same rows with their long texts, and a file as the base64 text it was written in."""
+    if isinstance(value, dict) and value.keys() == {"$v"}:
+        found = values.get(value["$v"], value)
+        return base64.b64encode(found).decode() if isinstance(found, bytes) else found
+    if isinstance(value, dict):
+        return {key: fill(item, values) for key, item in value.items()}
+    return [fill(item, values) for item in value] if isinstance(value, list) else value
+
+
+def whole(row, values: dict[str, str | bytes]):
+    """A row as it was. The one row of a file that is no text is its bytes."""
+    found = values.get(row["$v"]) if isinstance(row, dict) and row.keys() == {"$v"} else None
+    return fill(row, values) if found is None else found
+
+
+class Record:
+    """Read once, line by line. `raw` gives the row of a present file by the hash of its line, to compare it with."""
+
+    def __init__(self, path: Path, present: set[str]):
+        self.path, self.present = path, present
+        self.header: dict = {}
+        self.sources: dict[int, dict] = {}
+        self.digests: dict[int, list[str]] = {}
+        # Rows that are no longer in their file, and the rows of files that are not there, by number.
+        self.old: dict[int, list[tuple[int, object]]] = defaultdict(list)
+        self.kept: dict[int, list[tuple[int, object]]] = defaultdict(list)
+        self.proofs: dict[str, dict] = {}
+        self.redactions: dict[str, int] = {}
+        self.ended = False
+        for item in self.lines():
+            kind = item.get("k")
+            if kind == "header":
+                self.header = item
+            elif kind == "source":
+                self.sources[item["i"]] = item
+            elif kind == "event" and item.get("old") and not item.get("gone"):
+                self.old[item["s"]].append((item["n"], item.get("row")))
+            elif kind == "event" and self.sources[item["s"]]["path"] not in present:
+                self.kept[item["s"]].append((item["n"], item.get("row")))
+            elif kind == "event":
+                self.digests.setdefault(item["s"], []).append(item.get("h"))
+            elif kind == "proof":
+                self.proofs[item["request"]] = item
+            elif kind == "end":
+                self.ended = True
+                self.redactions = item.get("redactions") or {}
+        values = self.values(wanted_by([row for held in (self.old, self.kept) for rows in held.values()
+                                        for _, row in rows]))
+        for held in (self.old, self.kept):
+            for source, rows in held.items():
+                held[source] = [(n, whole(row, values)) for n, row in rows]
+
+    def lines(self):
+        with gzip.open(self.path, "rb") as handle:
+            for line in handle:
+                yield json.loads(line)
+
+    def values(self, wanted: set[str]) -> dict[str, str | bytes]:
+        """Long texts by their hash, and the files the record put beside itself as bytes."""
+        found = {}
+        for item in self.lines() if wanted else ():
+            if item.get("k") == "value" and item.get("id") in wanted:
+                file = self.path.parent / item.get("file", "")
+                found[item["id"]] = item["text"] if "text" in item else file.read_bytes() if file.is_file() else b""
+        return found

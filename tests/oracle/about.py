@@ -71,7 +71,6 @@ class About(Agents):
         status = entry.get("status")
         if status != value["status"] if value.get("status") else status not in UNFINISHED:
             self.fault("wrong-outcome", name, source=value.get("status") or "not finished", page=str(status)[:20])
-        self.state_on_card(name, str(status))
         begun = [told.source.rows[self.calls[told.source.name, told.call]].when for told in starts
                  if (told.source.name, told.call) in self.calls]
         self.same_time(name, "started", entry.get("started"), [value["startTime"]] if value.get("startTime") else begun,

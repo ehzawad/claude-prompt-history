@@ -16,7 +16,8 @@ from rawsession import (
 from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "other"}
+ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "sdk",
+           "other"}
 
 
 def counted(usage: dict) -> Counter:
@@ -78,11 +79,6 @@ class Nodes(Beside):
         if "sent" in node:
             sent = [part for block in self.blocks_of(raw[0]) for part in body_parts([block])]
             self.check_body(node["sent"], sent, [], where, "sent")
-        if source.kind == "main" and row.branch == "live":
-            texts = [str(part.get("text")) for part in node.get("body") or [] if isinstance(part, dict)
-                     and part.get("text")]
-            self.said += [("prompt" if row.origins & {"typed", "midturn", "command"} else "other", where, text)
-                          for text in texts]
         self.check_id(where, "t-", row, str(row.uuid or ""), start=True)
 
     def check_id(self, name: str, prefix: str, row: Row, full: str, start: bool) -> None:
@@ -261,9 +257,6 @@ class Nodes(Beside):
             elif item[0] in ("text", "thinking"):
                 text = item[1][item[0]]
                 self.hide(hidden(str(block.get("text")), text) or [], where, text)
-                if item[0] == "text" and source.kind == "main" and node.get("branch") == "live" \
-                        and item[3]["message"].get("stop_reason") == "end_turn":
-                    self.said.append(("reply", where, block["text"]))
         if found != sorted(found):
             self.fault("block-order", where)
         for kind, block, _, _ in unmet:

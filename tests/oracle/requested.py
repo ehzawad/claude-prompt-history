@@ -19,9 +19,6 @@ class Requested(Bodies):
         status = shown.get("status")
         self.shown[f"request:{status if status in STATUSES else 'status not in the list'}"] += 1
         request = source.requests.get(request_id)
-        if source.old is not None:
-            self.gaps["request_of_an_old_row"] += 1
-            return
         for parent in self.session.parents.get(source.name, []) if request is None else ():
             if request_id in parent.requests:
                 if status == "not recorded":

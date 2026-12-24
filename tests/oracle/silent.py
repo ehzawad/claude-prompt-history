@@ -40,7 +40,7 @@ class Silent(About):
                             self.check_ledger(value, (source, row.n + 1))
             for (kind, name), times in judged.items():
                 self.gaps[f"field_not_judged:{kind}.{name}"] += times
-        self.look_in([*self.shapes.values(), self.page.static.text(), (self.page.index or {}).get("about")])
+        self.look_in([*self.shapes.values(), self.page.static.root.raw(), (self.page.index or {}).get("about")])
         if self.unsaid:
             self.look_in(node for _, node in self.page.nodes())
         for text, (where, kind) in self.unsaid.items():

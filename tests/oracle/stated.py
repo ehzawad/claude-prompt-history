@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,7 +45,7 @@ class Stated:
         return [row for p, row in enumerate(rows) if isinstance(row, dict) and source.rows[p].first == p]
 
     def index(self) -> dict:
-        main = [row for source in self.session.sources.values() if source.kind == "main" and source.old is None
+        main = [row for source in self.session.sources.values() if source.kind == "main" and not source.old
                 for row in self.raw(source)]
         self.main_rows = main
         about = {f"a-{agent}": self.agent_entry(agent, source) for agent, source in self.session.agents.items()}
@@ -114,7 +115,7 @@ class Stated:
     def run_file(self, run: str | None) -> dict:
         source = next((source for source in self.session.sources.values()
                        if run and source.name.endswith(f"/workflows/{run}.json")), None)
-        return json.loads(source.path.read_text()) if source else {}
+        return json.loads(source.whole()) if source else {}
 
     def workflow_entry(self, run: str) -> dict:
         value = self.clean(self.run_file(run))
@@ -190,7 +191,9 @@ class Stated:
                 written = details.get("content") or call["input"]["content"]
                 found[call["input"]["file_path"]].append((len(written.splitlines()), 0, "created", call["id"]))
             elif call["tool"] == "Edit":
-                found[call["input"]["file_path"]].append((*(count if patch else (None, None)), "", call["id"]))
+                given = [Counter(call["input"][key].splitlines()) for key in ("new_string", "old_string")]
+                asked = ((given[0] - given[1]).total(), (given[1] - given[0]).total())
+                found[call["input"]["file_path"]].append((*(count if patch else asked), "", call["id"]))
             for item in details.get("bashEditDiff", {}).get("files", []):
                 patch = [line for hunk in item["hunks"] for line in hunk["lines"]]
                 found[item["filePath"]].append((sum(line[0] == "+" for line in patch),
@@ -198,9 +201,11 @@ class Stated:
             for path in details.get("bashEditDiff", {}).get("deletedFiles", []):
                 found[path].append((None, None, "deleted", call["id"]))
         merged: dict[str, list[tuple]] = defaultdict(list)
+        self.beside: dict[str, list[str]] = defaultdict(list)
         for path, changes in found.items():
             repository, _, rest = path.partition("/.claude/worktrees/")
-            merged[f"{repository}/{rest.partition('/')[2]}" if rest else path] += changes
+            merged[whole := f"{repository}/{rest.partition('/')[2]}" if rest else path] += changes
+            self.beside[whole] += [f"\nin a worktree: {path}"] * bool(rest)
         return merged
 
     def tables(self) -> dict[str, list[list[str]]]:
@@ -210,7 +215,7 @@ class Stated:
             fate = "".join(f" ({change[2]})" for change in changes if change[2])
             more = " or more" if any(change[0] is None for change in changes) else ""
             added, removed = (sum(change[side] or 0 for change in changes) for side in (0, 1))
-            files.append([path + fate, f"+{added} \u2212{removed}{more}",
+            files.append([path + fate + "".join(self.beside[path]), f"+{added} \u2212{removed}{more}",
                           " ".join(dict.fromkeys(change[3] for change in changes))])
         tools = defaultdict(lambda: [0, 0])
         for _, call in calls:
@@ -226,7 +231,7 @@ class Stated:
             "Files changed": files,
             "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
                         ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")],
-                        ["0f1e2d", "", of("./release")]],
+                        ["0f1e2d", "not reported", of("./release")]],
             "Pushes": [["To", "Call"], ["main", of("git push origin")], ["topic", of("git push", whole=True)],
                        ["topic", of("--force")], ["release", of("./release")], ["trunk", of("gh repo create")]],
             "Pull requests": [["Pull request", "Repository", "Calls"],
@@ -260,14 +265,22 @@ class Stated:
         return [head, *([name, "" if name == "All agents" or "own" in name else f"{row['steps']:,}",
                          *(f"{row[key]:,}" for key in (*COUNTERS, "thinking"))] for name, row in rows.items())]
 
+    def title(self) -> str:
+        return next(row["customTitle"] for row in reversed(self.main_rows) if row["type"] == "custom-title")
+
     def head_part(self) -> str:
         figures, models = self.figures(), self.models()
         figures.append(("Models and tokens", str(sum(name.startswith("model") for name, *_ in models))))
-        tables = [*self.tables().values(), models]
-        title = [row["customTitle"] for row in self.main_rows if row["type"] == "custom-title"][-1:] or ["Untitled"]
         lines = "".join(f"<div><dt>{label}</dt><dd>{html.escape(value).replace(chr(10), '<br>')}</dd></div>"
                         for label, value in figures)
-        cells = "".join("<table>" + "".join("<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>"
-                                            for row in table) + "</table>" for table in tables)
-        return f"<title>{html.escape(title[0])}</title><style>p{{}}</style><dl>{lines}</dl>{cells}" \
+        cells = "".join("<table>" + "".join("<tr>" + "".join(f"<td>{self.cell(cell)}</td>" for cell in row) + "</tr>"
+                                            for row in table) + "</table>" for table in [*self.tables().values(), models])
+        return f"<title>{html.escape(self.title())}</title><style>p{{}}</style><dl id='record'>{lines}</dl>{cells}" \
                "<p>Quiet commits and pushes, which report nothing, are only in the calls.</p>\n"
+
+    @staticmethod
+    def cell(text: str) -> str:
+        """Calls and addresses in a table are links."""
+        shown = html.escape(text).replace("\n", "<br>")
+        return re.sub(r"(?<!\S)(?:(c-[\w-]+)|(https:\S+))",
+                      lambda found: f'<a href="{"#" * bool(found[1])}{found[0]}">{found[0]}</a>', shown)

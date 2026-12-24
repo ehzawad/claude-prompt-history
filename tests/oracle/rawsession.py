@@ -12,6 +12,7 @@ import bisect
 import copy
 import functools
 import hashlib
+import itertools
 import json
 import re
 from collections import Counter, defaultdict
@@ -94,9 +95,25 @@ class Source:
     outputs: set = field(default_factory=set)
     secrets: list = field(default_factory=list)
     worked: Worked = field(default_factory=Worked)
-    old: dict[int, object] | None = None
+    # Rows by number, when only the record has them: the whole file has gone, or these are `old` rows of it.
+    held: list[tuple[int, object]] | None = None
+    old: bool = False
     size: int | None = None
     sha256: str = ""
+
+    def lines(self):
+        """(number of the row, where it is, the line)"""
+        if self.held is not None:
+            for at, (number, row) in enumerate(self.held):
+                yield number - 1, at, as_line(row)
+            return
+        at = 0
+        with open(self.path, "rb") as handle:
+            for n, line in enumerate(handle):
+                if self.limit is not None and at >= self.limit:
+                    break
+                yield n, at, line if self.limit is None else line[: self.limit - at]
+                at += len(line)
 
     def raw(self, row: Row) -> bytes:
         with open(self.path, "rb") as handle:
@@ -106,14 +123,16 @@ class Source:
 
     def whole(self) -> bytes:
         """A file that has no rows, up to the size that was captured, or as the record kept it."""
-        if self.old is not None:
-            return str(next(iter(self.old.values()), "")).encode("utf-8", "replace")
-        return self.path.read_bytes()[: self.limit]
+        return self.path.read_bytes()[: self.limit] if self.held is None else as_line(self.held[0][1])
 
     def read(self, row: Row):
-        if self.old is not None:
-            return self.old[row.n]
-        return parse(self.raw(row))
+        return parse(self.raw(row)) if self.held is None else self.held[row.at][1]
+
+
+def as_line(row) -> bytes:
+    if isinstance(row, bytes):
+        return row
+    return (row if isinstance(row, str) else json.dumps(row, ensure_ascii=False)).encode("utf-8", "replace")
 
 
 def text_key(text: str) -> str:
@@ -346,7 +365,7 @@ def collect(row: dict, source: Source, position: int) -> None:
 class Prompts:
     """Rebuilds every recorded request of one file and compares it with its digest."""
 
-    def __init__(self, source: Source, elsewhere: list[tuple[str, Path]]):
+    def __init__(self, source: Source, elsewhere: list[Source]):
         self.source, self.elsewhere = source, elsewhere
         self.known: dict[str, tuple[bytes, object]] = {}
         self.shapes: dict[str, dict] = {}
@@ -389,13 +408,12 @@ class Prompts:
 
     def find(self, key: str) -> bool:
         while key not in self.known and self.elsewhere:
-            name, path = self.elsewhere.pop(0)
-            with open(path, "rb") as handle:
-                for n, line in enumerate(handle):
-                    if b'"api-request-blob"' in line:
-                        row = parse(line)
-                        if isinstance(row, dict) and row.get("type") == "api-request-blob":
-                            self.known.setdefault(row["hash"], (sent_form(row["message"]), ("blob", name, n)))
+            source = self.elsewhere.pop(0)
+            for n, _, line in source.lines():
+                if b'"api-request-blob"' in line:
+                    row = parse(line)
+                    if isinstance(row, dict) and row.get("type") == "api-request-blob":
+                        self.known.setdefault(row["hash"], (sent_form(row["message"]), ("blob", source.name, n)))
         return key in self.known
 
     def request(self, n: int, row: dict) -> None:
@@ -453,29 +471,24 @@ def put_mark(value, path: list, mark) -> None:
     value["cache_control"] = mark
 
 
-def load(source: Source, elsewhere: list[tuple[str, Path]] = ()) -> Source:
+def load(source: Source, elsewhere: list[Source] = ()) -> Source:
     """Fill in one file: a `Row` for each line and a `Request` for each recorded request."""
     prompts = Prompts(source, list(elsewhere))
     whole = hashlib.sha256()
-    at = 0
-    with open(source.path, "rb") as handle:
-        for n, line in enumerate(handle):
-            if source.limit is not None:
-                if at >= source.limit:
-                    break
-                line = line[: source.limit - at]
-            whole.update(line)
-            row = parse(line)
-            note = Row(n, at, str(row.get("type")) if isinstance(row, dict) else "unparsed")
-            note.digest = hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()[:32]
-            classify(row, note, source)
-            if isinstance(row, dict):
-                collect(row, source, n)
-                if source.kind != "journal":
-                    prompts.feed(n, row)
-            source.rows.append(note)
-            at += len(line)
-    source.size, source.sha256 = at, whole.hexdigest()
+    size = 0
+    for position, (n, at, line) in enumerate(source.lines()):
+        whole.update(line)
+        size += len(line)
+        row = parse(line)
+        note = Row(n, at, str(row.get("type")) if isinstance(row, dict) else "unparsed")
+        note.digest = hashlib.sha256(line.rstrip(b"\r\n")).hexdigest()[:32]
+        classify(row, note, source)
+        if isinstance(row, dict):
+            collect(row, source, position)
+            if source.kind != "journal":
+                prompts.feed(position, row)
+        source.rows.append(note)
+    source.size, source.sha256 = size, whole.hexdigest()
     finish(source)
     return source
 
@@ -531,6 +544,24 @@ def mark_rewound(rows: list[Row]) -> None:
         rows[position].branch = "rewound"
 
 
+def known_by_name(name: str, path: Path) -> Source:
+    """A file of a session. `name` is its path from the folder of all projects on."""
+    agent = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
+    run = re.search(r"/workflows/(wf_[^/]+?)(?:\.json)?(?:/|$)", name)
+    source = Source(name, path, "side", run=run[1] if run else None)
+    if ".orphaned-" in path.name or ".superseded-" in path.name:
+        source.kind = "extra"
+    elif name.count("/") == 1 and path.suffix == ".jsonl":
+        source.kind = "main"
+    elif agent and "/subagents/" in name:
+        source.kind, source.agent = "agent", agent[1]
+    elif path.name == "journal.jsonl" and source.run:
+        source.kind = "journal"
+    elif path.name == "calls.jsonl.record":
+        source.kind = "calls"
+    return source
+
+
 def inventory(transcripts: list[Path]) -> list[Source]:
     """Every regular file that belongs to the session, named from its project directory."""
     found = []
@@ -541,38 +572,32 @@ def inventory(transcripts: list[Path]) -> list[Source]:
         for path in dict.fromkeys(paths):
             if path.is_symlink() or path.name == ".DS_Store":
                 continue
-            name = f"{project.name}/{path.relative_to(project)}"
-            source = Source(name, path, "side")
-            agent = re.fullmatch(r"agent-(.+)\.jsonl", path.name)
-            run = re.search(r"/workflows/(wf_[^/]+?)(?:\.json)?(?:/|$)", name)
-            source.run = run[1] if run else None
-            if path == transcript:
-                source.kind = "main"
-            elif ".orphaned-" in path.name or ".superseded-" in path.name:
-                source.kind = "extra"
-            elif agent and "/subagents/" in name:
-                source.kind, source.agent = "agent", agent[1]
-            elif path.name == "journal.jsonl" and source.run:
-                source.kind = "journal"
-            elif path.name == "calls.jsonl.record":
-                source.kind = "calls"
-            found.append(source)
+            found.append(known_by_name(f"{project.name}/{path.relative_to(project)}", path))
     return found
 
 
-class Session:
-    """All sources of one session, with the links between them that the raw files prove."""
+def files_of(transcripts: list[Path], extra_files: list[Path]) -> list[Source]:
+    return inventory(transcripts) + [Source("tmp/" + "/".join(p.parts[-4:]), p, "side") for p in extra_files
+                                     if p.is_file() and not p.is_symlink()]
 
-    def __init__(self, transcripts: list[Path], limits: dict[str, int] | None = None, jobs: int = 1,
-                 extra_files: list[Path] = ()):
-        files = inventory(transcripts)
-        self.folders = [f"{path.parent.name}/{path.name.removesuffix('.jsonl')}" for path in transcripts]
-        files += [Source("tmp/" + "/".join(p.parts[-4:]), p, "side") for p in extra_files
-                  if p.is_file() and not p.is_symlink()]
+
+class Session:
+    """All sources of one session, with the links between them that the files prove.
+
+    `kept` are the rows of files that only the record still has, and `proofs` what it says of the requests in them.
+    """
+
+    def __init__(self, files: list[Source], limits: dict[str, int] | None = None, jobs: int = 1,
+                 kept: dict[str, list] | None = None, proofs: dict[str, dict] | None = None):
+        self.proofs = proofs or {}
+        for name, rows in (kept or {}).items():
+            files = [*files, known_by_name(name, Path(name))]
+            files[-1].held = rows
+        self.folders = [source.name.removesuffix(".jsonl") for source in files if source.kind == "main"]
         self.meta: dict[str, dict] = {}
         for source in files:
             if source.path.name.startswith("agent-") and source.path.name.endswith(".meta.json"):
-                meta = parse(source.path.read_bytes())
+                meta = parse(source.whole())
                 if isinstance(meta, dict):
                     self.meta[source.path.name[len("agent-"):-len(".meta.json")]] = meta
         for source in files:
@@ -587,14 +612,16 @@ class Session:
             named = by_agent.get(self.meta.get(source.agent, {}).get("parentAgentId"))
             return [named] if named and named is not source else mains
 
-        work = [(source, [(p.name, p.path) for p in parents(source)]) for source in readable]
+        work = [(source, parents(source)) for source in readable]
         if jobs > 1 and len(work) > 1:
-            work.sort(key=lambda item: -item[0].path.stat().st_size)
+            work.sort(key=lambda item: -item[0].path.stat().st_size if item[0].held is None else 0)
             with ProcessPoolExecutor(jobs) as pool:
                 loaded = list(pool.map(load, *zip(*work)))
         else:
             loaded = [load(*item) for item in work]
         done = {source.name: source for source in loaded}
+        for source in loaded:
+            self.trust(source)
         self.sources = {source.name: done.get(source.name, source) for source in files}
         self.agents = {source.agent: source for source in self.sources.values() if source.agent}
         self.transcripts = [s for s in self.sources.values() if s.kind in ("main", "agent", "extra")]
@@ -635,29 +662,28 @@ class Session:
     def row(self, source: Source, position: int):
         return self._row(source.name, position)
 
-    def add_old(self, name: str, rows: dict[int, dict]) -> None:
+    def trust(self, source: Source) -> None:
+        """A hash cannot be made again from rows with masks in them, so there the record says what it proved."""
+        for request in source.requests.values() if source.held is not None else ():
+            proof = self.proofs.get(request.id, {})
+            request.proven = proof.get("result") == "verified"
+            request.tail = [origin or self.origin_of(source, rows)
+                            for origin, rows in itertools.zip_longest(request.tail, proof.get("sent", []))]
+
+    @staticmethod
+    def origin_of(source: Source, numbers: list[int] | None) -> tuple | None:
+        places = [p for p, row in enumerate(source.rows) if row.n + 1 in (numbers or ())]
+        if places and source.rows[places[0]].want == "blob":
+            return ("blob", source.name, places[0])
+        return ("rows", tuple(places)) if places else None
+
+    def add_old(self, name: str, rows: list[tuple[int, object]]) -> None:
         """Rows only the record still has, kept apart from the current rows of the same file."""
-        present = self.sources.get(name)
-        kind = present.kind if present else inventory_kind(name)
-        agent = re.search(r"/subagents/(?:.*/)?agent-([^/]+)\.jsonl$", name)
-        source = Source(f"{name}#old", Path(name), kind, agent=agent[1] if agent else None, old=rows)
-        for n, row in sorted(rows.items()):
-            note = Row(n, 0, str(row.get("type")) if isinstance(row, dict) else "unparsed")
-            classify(row, note, source)
-            if isinstance(row, dict):
-                collect(row, source, len(source.rows))
-            note.branch = "old"
-            source.rows.append(note)
-        finish(source)
+        source = known_by_name(name, Path(name))
+        source.name, source.held, source.old = f"{name}#old", sorted(rows, key=lambda item: item[0]), True
+        if source.kind != "side":
+            self.trust(load(source))
         for note in source.rows:
             note.branch = "old"
         self.sources[source.name] = source
-        self.transcripts += [source] if kind in ("main", "agent", "extra") else []
-
-
-def inventory_kind(name: str) -> str:
-    if name.endswith("journal.jsonl"):
-        return "journal"
-    if re.search(r"/subagents/(?:.*/)?agent-[^/]+\.jsonl$", name):
-        return "agent"
-    return "main" if name.endswith(".jsonl") else "side"
+        self.transcripts += [source] if source.kind in ("main", "agent", "extra") else []
