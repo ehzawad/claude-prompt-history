@@ -99,6 +99,8 @@ def test_a_home_can_change_between_both_programs(garden, tmp_path):
 def test_folders_and_words_are_utf_8_in_every_locale(person, tmp_path):
     env, folder = {"LC_ALL": "en_US.ISO8859-1"}, tmp_path / "сад"
     if sys.platform != "darwin":  # where few computers have this one
+        if not os.path.exists("/usr/share/i18n/charmaps/ISO-8859-1.gz") and not os.environ.get("CI"):
+            pytest.skip("needs the package `locales`")
         subprocess.run(["localedef", "-i", "en_US", "-f", "ISO-8859-1", tmp_path / env["LC_ALL"]], check=True)
         env["LOCPATH"] = str(tmp_path)
     folder.mkdir()
