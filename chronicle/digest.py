@@ -25,7 +25,7 @@ from .facts import PROMPTS, output, short_path
 from .model import MAIN, Session, every_call
 from .speaker import as_typed
 
-PART_TOKENS = 100_000  # of the text for one call, as claude_cli.estimate_tokens counts them
+PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
 NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer

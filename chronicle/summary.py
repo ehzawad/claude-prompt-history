@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -283,7 +283,7 @@ def _retold(answer: dict, told: Digest) -> str:
     answer = _checked(answer, told)
     lines = [f"Outcome: {answer['outcome']}", "Decisions:"]
     for one in answer["decisions"]:
-        others = f" Alternatives: {_listed(one['alternatives'])}" if one["alternatives"] else ""
+        others = f" Alternatives: {_ended('; '.join(one['alternatives']))}" if one["alternatives"] else ""
         lines.append(f"- {_ended(one['what'])} Why: {_ended(one['why'] or 'not said')}{others} [{', '.join(one['evidence'])}]")
     lines += ["Open at its end:", *(f"- {item}" for item in answer["open_items"])]
     return "\n".join((*lines, "What happened, in order:", *(f"- {point}" for point in answer["what_happened"])))
@@ -355,14 +355,9 @@ def _decision(one: dict) -> str:
     if one["why"]:
         text += f" {_ended(prose(one['why']))}"
     if one["alternatives"]:
-        text += f" Instead of: {_listed(map(prose, one['alternatives']))}"
+        text += f" Instead of: {_ended('; '.join(map(prose, one['alternatives'])))}"
     links = ", ".join(f"[{name}](detail.html#{quote(name)})" for name in one["evidence"])
     return f"{text} ({links})" if links else text
-
-
-def _listed(texts: Iterable[str]) -> str:
-    """Several texts as one sentence, whether or not each was one."""
-    return _ended("; ".join(text.removesuffix(".") for text in texts))
 
 
 def _ended(text: str) -> str:

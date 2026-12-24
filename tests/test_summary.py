@@ -130,7 +130,7 @@ def test_a_decision_links_to_what_shows_it(home, capture, fake):
 
 
 @pytest.mark.parametrize("alternatives, shown", [
-    (["Wait."], "Instead of: Wait."), (["Wait.", "Dig twice."], "Instead of: Wait; Dig twice."), (["Why not wait?"], "Instead of: Why not wait?"),
+    (["Wait."], "Instead of: Wait."), (["Wait.", "Dig twice."], "Instead of: Wait.; Dig twice."), (["Why not wait?"], "Instead of: Why not wait?"),
     (["Rows (long ones.)", "Say \"no.\""], "Instead of: Rows (long ones.); Say \"no.\""), (["Wait"], "Instead of: Wait.")])
 def test_a_sentence_ends_once(home, capture, fake, alternatives, shown):
     sessions.small(home)
