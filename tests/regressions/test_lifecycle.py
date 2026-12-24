@@ -47,7 +47,8 @@ if sys.argv[1:] == ["daemon"]:
     def _run():
         code = _work()
         time.sleep(1.5)
-        (paths.make_dir(paths.home() / "sessions") / "late").write_text("written while stopping")
+        paths.make_dir(paths.insight_page().parent)
+        paths.insight_page().write_text("written while stopping")
         return code
     daemon.run = _run
 """
@@ -792,17 +793,18 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     """CHRONICLE_HOME is a folder in use, and some names in it are the ones Chronicle uses too."""
     person = account()
     home = person.computer.home / "work"
-    mine = [home / name for name in ("thesis.md", "taxes/2025.txt", "projects/boat/plan.md", "stories/novel.md")]
+    mine = [home / name for name in ("config.json", "thesis.md", "taxes/2025.txt", "projects/boat/plan.md", "stories/novel.md",
+                                     "sessions/of the choir.txt", "deleted/scenes.md", "runtime/of the film.txt")]
     for file in mine:
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text("mine")
+        file.write_text('{"port": 80}')
     person.release()
     ok(person.runs_installer("--no-service", CHRONICLE_HOME=str(home)))
     person.works("Plant beans")
     ok(person("process", "--no-summaries"))
     done = person("uninstall", "--purge", input="yes\nyes\n")
-    lost = [str(file.relative_to(home)) for file in mine if not file.exists()]
-    assert not (home / "sessions").exists() and not [name for name in lost if name not in done.out], f"lost: {lost}\n{done.out}"
+    assert done.code == 0 and {file for file in home.rglob("*") if file.is_file()} == set(mine), done.out
+    assert {file.read_text() for file in mine} == {'{"port": 80}'}
 
 
 def test_purge_names_the_records_before_it_asks(account):

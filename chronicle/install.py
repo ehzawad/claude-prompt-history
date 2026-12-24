@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import install_hooks, links, paths, service, settings, terminal
+from . import belongings, install_hooks, links, paths, service, settings, terminal
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -97,9 +97,11 @@ def install(new: Path, with_service: bool = True) -> None:
         for note in [_clean_hooks(), *_hints(upgrade_from_old)]:
             if note:
                 say(f"\n{note}")
-        _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
+        problems = _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
     except OSError as error:
-        say(f"\nNot everything could be tidied up: {error}")
+        problems = [str(error)]
+    if problems:
+        say(f"\nNot everything could be tidied up: {problems[0]}")
 
 
 def say(text: str, file=None) -> None:
@@ -121,7 +123,10 @@ def check_modules() -> None:
 
 
 def check_links() -> None:
-    """Refuse to replace a command that is not this Chronicle's."""
+    """Refuse to replace a link that is not this Chronicle's."""
+    current = paths.runtime_dir() / "current"
+    if os.path.lexists(current) and not belongings.is_version(links.target(current) or ""):
+        raise InstallError(f"{current} is not Chronicle's. Move it away, then run the installer again.")
     for link in filter(links.is_of_others, (links.command(), links.hook())):
         owner = links.owner(link)
         raise InstallError(f"{links.whose(link)}. " + (
@@ -290,20 +295,13 @@ def _bash_login_file() -> str:
     return next((name for name in names if os.access(os.path.expanduser(name), os.R_OK)), names[0])
 
 
-def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> None:
-    """Remove what neither `current` nor the version just replaced needs."""
-    runtime = paths.runtime_dir()
+def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> list[str]:
+    """Remove what neither `current` nor the version just replaced needs. Returns what did not work."""
+    keep = keep | {"current"}
     if keep_oldest_layout:  # 0.12.x lies directly in runtime/
-        keep = keep | {"chronicle", "chronicle-hook", "_internal"}
-    for item in runtime.iterdir():
-        if item.name not in keep | {"current"} and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS:
-            _remove(item)
-    for name in ("runtime.new", "runtime.old"):  # left behind by interrupted 0.12.x installs
-        _remove(paths.home() / name)
-
-
-def _remove(item: Path) -> None:
-    if item.is_dir() and not item.is_symlink():
-        shutil.rmtree(item, ignore_errors=True)
-    else:
-        item.unlink(missing_ok=True)
+        keep |= {"chronicle", "chronicle-hook", "_internal"}
+    problems = belongings.delete(paths.home(), belongings.LEFTOVERS)
+    for item, kind in belongings.ours(paths.runtime_dir(), belongings.RUNTIME):
+        if item.name not in keep and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS:
+            problems += belongings.delete_item(item, kind)
+    return problems
