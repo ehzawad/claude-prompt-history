@@ -45,8 +45,8 @@ class _Parser(argparse.ArgumentParser):
                    and not (_NUMBER_OR_ID.fullmatch(word) and _NUMBER_OR_ID.fullmatch(after)) for word, after in pairwise(words))
 
     def error(self, message: str):
-        if message == "argument P: not allowed with argument --session":  # which it says when P is the second word of a title
-            message += ". A title of several words needs quotes"
+        if message == "argument P: not allowed with argument --session":  # P can be a project or the second word of a title
+            message = "--session goes without a project, and a title of several words needs quotes"
         warn(f"{message}\nSee `{self.prog} -h`.")
         raise SystemExit(USAGE)
 

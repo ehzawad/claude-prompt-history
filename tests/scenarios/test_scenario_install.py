@@ -11,7 +11,7 @@ from tests.scenarios.checks import is_quiet_failure, is_whole, listed, rows, sai
 from tests.scenarios.person import DOES_NOT_START, OLD_RELEASE, VERSION
 from tests.support import sessions
 
-NEWER, BROKEN = "1.0.8", "1.0.9"
+NEWER, BROKEN = "99.0.8", "99.0.9"  # than any real one
 
 
 CHANGING = {"runtime", "daemon.pid", "daemon.log", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm", "chronicle.lock", "chronicle-commands.lock"}

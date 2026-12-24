@@ -203,17 +203,18 @@ def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
             warn(f"the prompts of session {session.id[:8]} cannot be read: {library.said(error)}")
             unread += 1
             continue
-        new = []
+        new, moment = [], 0.0
         for node in asked:
             one = node["at"] or "", typed(node).strip("\n") or f"[{page.files_said(node)}]"
+            moment = seconds(one[0]) or moment  # without a time it stays behind the one before it
             if not one[0] or one not in printed:
-                new.append(one)
+                new.append((moment, *one))
                 printed.add(one)
         if not new:
             continue
         begin = f"{session.id[:8]}  {when(session.ended_at):12}  "
         say(("\n" if count else "") + begin + cut(f"{folder(session)}: {session.called}", width() - len(begin)))
-        for at, text in sorted(new, key=lambda one: seconds(one[0]) or 0):
+        for _, at, text in sorted(new, key=lambda one: one[0]):
             begin = f"  {when(at):12}  "
             for line in text.split("\n"):
                 say(fitted(line, sys.stdout, begin).rstrip())

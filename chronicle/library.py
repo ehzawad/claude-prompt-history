@@ -173,8 +173,10 @@ def every_node(directory: Path) -> Iterator[dict]:
 
 
 def prompts(directory: Path) -> list[dict]:
-    """The turns of a stored session in which something was asked. Its page is read, if that is whole, because it takes less time."""
-    if page.is_whole(detail := directory / paths.DETAIL_NAME):
+    """The turns of a stored session in which something was asked. Its page is read, if that is whole and shows all of the record,
+    because it takes less time."""
+    detail, stored = directory / paths.DETAIL_NAME, directory / paths.RECORD_NAME
+    if page.is_whole(detail) and (not stored.exists() or page.is_made_from(detail, record.sha256(directory))):
         nodes = [node for thread, node in page.nodes(detail) if thread != page.SHAPES]
         nodes += [node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes})]
     else:

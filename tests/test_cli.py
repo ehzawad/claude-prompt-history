@@ -84,7 +84,7 @@ def test_h_only_prints_help(shell, name):
     (["show", "gate", "worktree"], "unrecognized arguments: worktree. A title or name of several words needs quotes\nSee `chronicle show -h`."),
     (["process", "--session", "gate", "worktree"], "A title or name of several words needs quotes"),
     (["story", "my", "shop"], "A title or name of several words needs quotes"),
-    (["prompts", "--session", "gate", "worktree"], "A title of several words needs quotes"),
+    (["prompts", "--session", "gate", "worktree"], "--session goes without a project, and a title of several words needs quotes"),
     (["config", "effort", "low", "high"], "unrecognized arguments: high\nSee `chronicle config -h`."),
     (["process", "--limit", "0"], "'0' is not a whole number of 1 or more"),
     (["process", "--limit", "many"], "'many' is not a whole number of 1 or more"),
@@ -361,6 +361,38 @@ def test_prompts_are_printed_once_after_their_rows_were_rewritten(shell):
     assert "1 changed" in shell("process", "--no-summaries").out
     after = shell("prompts", "garden").out
     assert "1 prompt in 1 session." in before and after.splitlines()[1:] == before.splitlines()[1:]
+
+
+def test_prompts_that_a_page_does_not_show_yet_are_printed(shell):
+    session = shell.session("/work/garden", "Plant beans", hours=3)
+    shell("process", "--no-summaries")
+    page = shell.chronicle / f"sessions/-work-garden/{session.id}/detail.html"
+    before = page.read_bytes()
+    session.main.prompt("Plant leeks")
+    session.main.reply("Planted.")
+    shell.settle(session, hours=2)
+    shell("process", "--no-summaries")
+    page.write_bytes(before)  # as when the computer was turned off between the record and the page
+    assert "2 prompts in 1 session." in shell("prompts", "garden").out
+    page.with_name("record.jsonl.gz").unlink()
+    assert "1 prompt in 1 session." in shell("prompts", "garden").out
+
+
+def test_a_prompt_without_a_time_stays_in_its_place(shell):
+    session = shell.home.session()
+    for words in ("Plant beans", "Plant leeks", "Plant onions"):
+        session.main.prompt(words)
+        session.main.reply("Planted.")
+    shell.settle(session, hours=2)
+    path = session.main.path
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for row in rows:
+        if "Plant leeks" in json.dumps(row.get("message", "")):
+            row.pop("timestamp")
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    shell.settle(session, hours=2)
+    shell("process", "--no-summaries")
+    assert re.findall(r"^  (\w+) .*Plant (\w+)$", shell("prompts", "garden").out, re.M)[1] == ("unknown", "leeks")
 
 
 def test_prompts_are_read_from_the_record_where_the_page_is_damaged(garden):
