@@ -285,6 +285,28 @@ def test_a_reply_that_was_made_again_after_something_else_came_is_not_set_apart(
     assert (said(green), green["branch"], green["turn"]) == ("It is green.", "live", first["id"]) and said(painted) == "Painted."
 
 
+def test_a_reply_that_was_made_again_twice_stands_under_no_other_prompt(home, out):
+    main = home.session(requests=False).main
+    asked = main.prompt("Which colour?")
+    main.reply("It is red.")
+    shape = main.prompt("Which shape?")
+    main.reply("It is round.")
+    for colour in ("green", "blue"):
+        main.parent = asked["uuid"]
+        if colour == "blue":
+            main.linked("system", subtype="informational", content="Another model answers", level="info")
+        main.result(main.reply(call("Bash", command="ls paint"))[0], "paint")
+        main.reply(f"It is {colour}.")
+    text = render(derive(home, out), out)
+    shown = Apart(text)
+    words = "Which \\w+|red|round|tool call|green|blue|note"
+    assert re.findall(words, shown.outside) == ["Which colour", "tool call", "blue"]
+    assert re.findall(words, shown.inside) == ["red", "Which shape", "round", "tool call", "green"]
+    under = re.search(rf'<article class="turn prompt" id="t-{shape["uuid"][:4]}.*?</article>', text, re.S)[0]
+    assert "It is round." in under and "green" not in under
+    assert text.count('<div class="turn start">') == 2  # what was said again, each time in one piece
+
+
 def test_the_tokens_of_replies_that_were_all_taken_back_are_named(home, out):
     main = home.session(requests=False).main
     dead = main.prompt("Paint it red")

@@ -60,6 +60,8 @@ class Facts(Reported):
                     self.live_calls += [(source, call) for call in row.ids]
                 elif row.want == "step" and not row.inside and self.parts_of(source, position)[0] == position:
                     self.count_step(source, self.parts_of(source, position), counted)
+                elif row.want == "request" and row.branch == "rewound" and not source.requests[row.text].answered:
+                    self.usage["Not counted: rewound"]["steps"] += 1
                 elif row.want == "request" and row.branch == "live" and not source.requests[row.text].answered:
                     self.live_steps += 1
                     model = (self.session.row(source, position).get("params") or {}).get("model")
@@ -162,7 +164,7 @@ class Facts(Reported):
         self.figure("Input tokens", {"": sum(totals[key] for key in INPUT), **{how: totals[key] for key, how in INPUT.items()}})
         self.figure("Output tokens", {"": totals["output_tokens"]})
         self.figure("Models and tokens", {"": sum(not name.startswith(("All agents", "Not counted", "Claude Code's"))
-                                                  for name in self.usage)})
+                                                  for name in self.usage) or len(self.usage)})
         self.figure("Prompts sent", dict(self.sent_status))
         self.unlisted = sum(call in source.worked.unlisted for source, call in self.live_calls)
         self.figure("Not there", {MISSING["saved"]: self.lost_outputs, MISSING["queued"]: self.queued_lost,

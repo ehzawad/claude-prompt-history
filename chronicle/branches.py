@@ -1,4 +1,4 @@
-"""Which rows of a transcript the user went back from."""
+"""How the rows of a transcript hang together, and which of them the user went back from."""
 from __future__ import annotations
 
 from bisect import bisect_left
@@ -12,6 +12,25 @@ class Link(NamedTuple):
     parent: str | None  # parentUuid, or logicalParentUuid across a compaction
     prompt: bool  # whether the row starts a turn and is no attachment, such as what was typed while Claude worked
     reply: str = ""  # the id of the reply that the row is part of
+    turn: bool = False  # whether the row is a turn, even one that came while Claude worked on another
+    old: bool = False  # whether the row is no longer in the file
+
+
+def turns_above(links: dict[int, Link]) -> dict[int, int | None]:
+    """For each row, by its place in the file, the nearest turn on the way up from it.
+
+    A row that names none that is there goes on from the one before it. Rows that are no longer in the file
+    may go on from those that are, but not the other way round.
+    """
+    above: dict[int, int | None] = {}
+    copies: dict[tuple[str, bool], int] = {}  # the last row with a uuid, by whether old ones count
+    last: dict[bool, int] = {}
+    for place, link in links.items():
+        parent = copies.get((link.parent or "", link.old), last.get(link.old))
+        above[place] = parent if parent is None or links[parent].turn else above[parent]
+        for old in {True, link.old}:
+            copies[link.uuid, old] = last[old] = place
+    return above
 
 
 def rewound(links: list[Link], noted: tuple[int, str] | None = None) -> set[int]:

@@ -294,11 +294,16 @@ class _Item(NamedTuple):
 
 
 def _turns(nodes: list[dict]) -> list[list[_Item]]:
-    """The nodes by turns. What goes on after a turn that is set apart, but not with it, stands by itself."""
+    """The nodes by turns. What goes on after a turn that is set apart, or goes back to an earlier one, stands by itself."""
     turns: list[list[_Item]] = []
+    begun: str | None = ""  # the turn that the last group belongs to, "" as long as only notices are in it
     for item in map(_Item, itertools.count(), nodes, _shown_with(nodes)):
-        if not turns or item.node["t"] == "turn" or turns[-1][0].branch not in ("live", item.branch):
+        node = item.node
+        its = node["id"] if node["t"] == "turn" else node["turn"] if node["t"] == "step" else begun
+        if not turns or node["t"] == "turn" or begun not in ("", its) or turns[-1][0].branch not in ("live", item.branch):
             turns.append([])
+            its = "" if node["t"] == "notice" else its
+        begun = its
         turns[-1].append(item)
     return turns
 

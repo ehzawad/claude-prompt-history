@@ -96,7 +96,7 @@ class Outline(Silent):
         self.moments: dict[str, list[float | None]] = defaultdict(list)
         self.place: dict[str, int] = {}
         self.homes: dict[str, str] = {}  # what each reply of the conversation has to stand in
-        self.home, self.home_branch = "conversation", "live"
+        self.home, self.home_branch, self.home_turn = "conversation", "live", None
         self.branches: dict[str, list[str | None]] = defaultdict(list)  # of each node; notices have no say in where they stand
         self.moment_of: dict[str, str | None] = {}
         super().__init__(*given, **options)
@@ -110,10 +110,10 @@ class Outline(Silent):
         self.moment_of.update((str(part.get("id")), node.get("at")) for part in (node, *calls_of(node)))
         self.branches[thread].append(None if node.get("t") == "notice" else str(node.get("branch")))
         if thread == "main" and node.get("t") == "turn":
-            self.home, self.home_branch = name, str(node.get("branch"))
+            self.home, self.home_branch, self.home_turn = name, str(node.get("branch")), name
         elif thread == "main" and node.get("t") == "step":
-            if node.get("branch") != self.home_branch != "live":
-                self.home, self.home_branch = "conversation", "live"  # it goes on after a turn that is set apart
+            if node.get("turn") != self.home_turn or node.get("branch") != self.home_branch != "live":
+                self.home, self.home_branch, self.home_turn = "conversation", "live", node.get("turn")  # it goes back to another
             self.homes[name] = self.home
         if name in self.page.static.by_id:
             self.outlined[name] = node

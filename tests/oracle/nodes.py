@@ -136,20 +136,21 @@ class Nodes(Beside):
         self.check_blocks(node, source, raw, where)
 
     def check_turn_of(self, node: dict, source: Source, position: int, asked: int) -> None:
-        """A step belongs to the prompt before it, or to something that arrived while that prompt was worked on.
-
-        A reply that was made again belongs to none that the user went back from before that.
-        """
+        """A step belongs to the prompt it goes back to, or to something that arrived while that prompt was worked on."""
         if node.get("branch") == "old":
             return
-        allowed = []
-        for name, turn_source, turn_position in reversed(self.turns[str(node.get("thread"))]):
-            row = source.rows[turn_position] if turn_source == source.name else None
-            if row is None or turn_position > position or row.branch == "rewound" != node.get("branch"):
-                continue
-            allowed.append(name)
-            if turn_position < asked and not row.type.startswith("attachment") and not row.may_be_notice:
-                break
+        turns = {place: name for name, where, place in self.turns[str(node.get("thread"))] if where == source.name}
+        allowed, above, begun = [], position, -1
+        is_dead = source.rows[position].branch == "rewound"
+        while above is not None and begun < 0:
+            row = source.rows[above]
+            if above in turns and (is_dead or row.branch != "rewound"):
+                allowed.append(turns[above])
+                if above < asked and not row.type.startswith("attachment") and not row.may_be_notice:
+                    begun = above
+            above = row.above
+        allowed += [name for place, name in turns.items() if begun < place < position
+                    and source.rows[place].type.startswith("attachment") and (source.rows[place].branch == "rewound") == is_dead]
         turn = node.get("turn")
         if turn not in allowed and not (turn is None and not allowed):
             self.fault("wrong-turn", node.get("id"), known=str(turn) in self.nodes)
