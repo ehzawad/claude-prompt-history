@@ -708,6 +708,7 @@ async function reveal(id, seek) {
   target.classList.add("here");
   target.focus({preventScroll: true});
   const range = seek?.pattern ? await highlight(target, seek.pattern) : null;
+  range?.startContainer.parentElement.closest(".tall")?.nextElementSibling.click();
   scrollTo(range ?? target, Boolean(range));
   // Images and closed parts above may still change the place.
   requestAnimationFrame(() => scrollTo(range ?? target, Boolean(range)));

@@ -69,3 +69,14 @@ def test_a_search_gets_no_results_of_the_one_before_it(home, made, monkeypatch):
       }})()"""})
     assert results[1] == ["12 results", 0]
     assert log == []
+
+
+def test_a_result_in_the_folded_part_of_a_prompt_is_unfolded(home, made):
+    main = home.session().main
+    main.prompt("\n".join(f"{number}. line of the plan number {number}" for number in range(1, 60)))
+    main.reply("A line.\n" * 100)
+    _, address = made()
+    results, log = drive({"open": address}, {"run": "document.querySelectorAll('.tall').length"}, *search("plan number 55"),
+                         {"click": "#found a"}, marked("plan number 55"), {"run": "document.querySelectorAll('.tall, .said .more').length"})
+    assert results[1] == 1 and results[4] == "1 result" and results[-1] == 0
+    assert log == []
