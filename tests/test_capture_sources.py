@@ -144,6 +144,18 @@ def test_symlinks_are_not_followed(home, tmp_path):
     assert sorted(file.kind for file in session.files) == ["main", "task-output"]
 
 
+def test_a_project_directory_that_the_user_named(home, monkeypatch):
+    """CLAUDE_CODE_PROJECT_DIR_NAME gives it another name than that of the folder. Commands may still write under the latter."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home.root))
+    monkeypatch.setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "tenant")
+    made = sessions.small(home, project="tenant")
+    made.task_output("shell", "real output")
+    (home.tasks / "tenant").rename(home.tasks / "-work-garden")
+    session, = sources.discover(tasks=home.tasks)
+    assert (session.project, [file.kind for file in session.files]) == ("tenant", ["main", "task-output"])
+    assert sources.folder(session) == "/work/garden"
+
+
 @pytest.mark.parametrize("linked", [0, 1, 2])
 def test_no_folder_on_the_way_to_a_file_may_be_a_link(home, tmp_path, linked):
     made = sessions.small(home)
