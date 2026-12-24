@@ -18,7 +18,7 @@ AUTHORIZATION, COOKIE, LOGIN = "authorization", "cookie", "login"  # what they h
 _PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 # What may stand behind the word that says what a name holds: API_KEY_2, passwordProd, client-key-data.
 _ADDED = frozenset(
-    "v data value string text raw plain base old new prod production dev staging test live sandbox default primary"
+    "v data value str string text raw plain base old new prod production dev staging test live sandbox default primary"
     " secondary current previous backup local".split())
 _PASSWORDS = re.compile(
     r".*(?:passwor[dt]|passwd|passphrase|passcode)|(?:.*[^aeiou])?pwd|pw"
@@ -36,8 +36,8 @@ _ORDINARY = frozenset(
     "alt arrow bos cache child cls column composite continuation count ctrl current cursor dedup dedupe dict end eos"
     " field file first foreign group hash hot i18n idempotency index input is item job last lock locale lookup map mask"
     " max message meta min natural next node num object on output pad page parent partition path prefix press previous"
-    " primary prompt pub public query queue registry route row s3 sep shift shortcut sort special start stop storage"
-    " sub surrogate tab task total translation unique unk".split())
+    " primary progress prompt pub public query queue registry resume route row s3 sep shift shortcut sort special start"
+    " stop storage sub surrogate sync tab tag task total translation unexpected unique unk".split())
 
 
 @lru_cache(8192)
@@ -61,7 +61,7 @@ def kind_of(name: str) -> str | None:
     if last == "pass":
         return PASSWORD if name == "--pass" or before and (marked or before in _ACCOUNTS) else MAYBE if before else WORD
     if last == "auth":
-        return KEY if name.isupper() and before else MAYBE
+        return None if before == "o" else KEY if name.isupper() and before else MAYBE
     if before in _ORDINARY:
         return None
     if token := _TOKENS.fullmatch(last):
@@ -73,21 +73,46 @@ def kind_of(name: str) -> str | None:
     return MAYBE if last == "key" and (before or marked) else None
 
 
+def is_plural(name: str) -> bool:
+    return name.rstrip("0123456789_-")[-1:] in ("s", "S")
+
+
 # --- Values ---
 
-NOTHING, ANY, MIXED, RANDOM = range(4)  # how much a text looks like a secret
+# How much a text looks like a secret: any word; with digits or special characters; not even a name of code; random.
+NOTHING, ANY, MIXED, ODD, RANDOM = range(5)
 _LEAST = {PASSWORD: ANY, KEY: ANY, WORD: MIXED, MAYBE: RANDOM}
 
+# What stands in the place of a value: a variable, a gap to fill in, a pattern, the name of a type.
 _PLACEHOLDER = re.compile(
-    r"(?i)[$<*?{\[]|%(?![0-9a-f]{2})|--|.*(?:&lt;|\{[a-z_][^{}]*\}|\{\{|<[a-z_ -]+>|\*\*\*|xxxx|\[redacted)"
-    r"|.*(?:\[[a-z0-9^]+-|\\[dswb][+*{)|]|\\[$.(\[]|\\[nrt].)"  # patterns and texts of many lines
-    r"|\d+\.\d+\w{0,3}$|.{0,24}(?:\.\.\.|\u2026).{0,12}$"
-    r"|(?:none|null|undefined|unset|empty|true|false|yes|no|string|str|text|bytes|optional|required|missing|invalid"
-    r"|disabled|enabled|change[_-]?me|example|placeholder|redacted|hidden|value)$"
+    r"(?i)[<{\[]|\$(?:[a-z_]\w*[\])}]?$|\W|$)|%(?![0-9a-f]{2})|--|\*\*|\?+$"
+    r"|.*(?:&lt;|[$#]\{|\{[a-z_][^{}]*\}|\{\d?\}|\{\{|<[a-z_ -]+>|\*\*\*|xxxx|\[redacted)"
+    r"|.*(?:\[[a-z0-9^]+-|\(\?[:=!<]|\\[dswb][+*{)|]|\\[$.(\[]|\\[nrt].)"
+    r"|.{0,24}(?:\.\.\.|\u2026).{0,12}$"
+    r"|(?:none|null|nil|undefined|unset|empty|true|false|yes|no|optional|required|missing|invalid|disabled|enabled"
+    r"|example|placeholder|redacted|hidden|values?\d*|string|str|text|varchar|char|bytes?|buffer|blob|bool|boolean"
+    r"|int|integer|float|double|number|any|object|function|symbol|unknown|never|void|change[_-]?me|to[_-]?do)[!?]*$"
     r"|your[_-]|my[_-](?:\w+[_-])*(?:secret|password|token|key)$")
-_CODE = re.compile(r"[A-Za-z_]\w*(?:(?:[?!]?[.:][A-Za-z_]\w*)+(?:\([^()]*\))?|\([^()]*\)|=+[^=].*)")
-_NAME_OF_SECRET = re.compile(r"[A-Z0-9_]+|[a-z0-9_]+|[A-Za-z][a-z]+(?:[A-Z][a-z]+|API)*")
-_FILE = re.compile(r"/[^/]*\.[A-Za-z]{1,5}(?::\d+)*$")
+# What has a form of its own: numbers, versions, times, colours, other kinds of address, escaped characters.
+_DATA = re.compile(
+    r"(?i)[-+]?(?:0x[0-9a-f_]{1,16}|0b[01_]+|0o[0-7]+|[\d_]*\.?\d+e[-+]?\d+)"
+    r"|[~^<>= ]{0,3}v?\d+(?:\.\d+)+(?:[-+.]?[a-z][\w.+-]*)?|\d{4}-\d\d-\d\d(?:[t ]\d\d:\d\d.*)?|#[0-9a-f]{3,8}"
+    r"|(?:arn|blob|data|file|magnet|mailto|urn):.*|(?:\\u[0-9a-f]{4}|\\x[0-9a-f]{2})+")
+_OPERATORS = re.compile(r"(?:!|&|\*|\+|~|\.\.\.)+(?=[A-Za-z_$])")
+_CODE = re.compile(
+    r"[A-Za-z_$][\w$]*(?:(?:(?:[?!]?\.|::?|->)[A-Za-z_$][\w$]*|\[[^\[\]]*\])+(?:\([^()]*\)?)?|\([^()]*\)|=+[^=].*)[,;:]?")
+_TYPE = re.compile(
+    r"(?i)(?:\w+\.)?(?:list|dict|set|tuple|map|array|optional|union|sequence|option|secret|vec)\w*[\[<].*[\]>]")
+_IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
+_SYNTAX = re.compile(r"[()\[\]{}|<>\\;*]|\$[A-Za-z_]")
+_NAME_OF_SECRET = re.compile(r"[A-Z0-9_]+|[a-z0-9_]+|[A-Za-z][a-z]+(?:[A-Z][a-z]+|API)*\d{0,2}")
+_CHOSEN = re.compile(r"(?i)[a-z](?<!_)\d{3,}$|^[a-z]*(?:passwor[dt]|passwd|pwd?)\d+$")
+_TAILS = frozenset(
+    "here name id hash str field input type file path env var label error hint url schema model param arg ref".split())
+_FILE = re.compile(
+    r"(?i)/[^/]*\.[a-z]{1,5}(?::\d+)*$|[\w@.-]+\.(?:pem|key|crt|cer|der|p8|p12|pfx|jks|json|ya?ml|toml|ini|txt|env|conf"
+    r"|pub|asc|gpg|py|js|ts|go|rb|sh|html?|md|xml|csv|log)$")
+_PATH_START = re.compile(r"@?(?:~\w*/|\.\.?/|[A-Za-z]:\\)|@/")
 _NAMELIKE = re.compile(r"[\w.:@#/-]+")
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -96,25 +121,36 @@ _SPECIAL = re.compile(r"[A-Za-z0-9][!$%^&*~][A-Za-z0-9]")
 _TECHNICAL = re.compile(
     r"(?i)(?<![a-z0-9])(?:sha|md|base|utf|argon|pbkdf|aes|rsa|ed|es|hs|rs|int|uint|float|oauth|step|part|line|page)"
     r"-?\d+\w{0,3}(?![a-z0-9])")
-# Words that tell about a password instead of being one.
+
+# Words of a sentence that tells about a password instead of being one: what it is about, and what it says of it.
 _ABOUT = re.compile(
-    r"(?i)\b(?:enter|your|passwords?|passphrase|must|required?|invalid|incorrect|wrong|missing|characters?|fields?"
-    r"|login|users?|username|please|choose|forgot|reset|confirm|minimum|optional|used|default|this|that|which|when|if"
-    r"|is|are|not|cannot|should)\b|[.:?]$")
+    r"(?i)\b(?:pass(?:words?|phrases?|codes?)|credentials?|tokens?|secrets?|(?:api|access|private|secret) keys?"
+    r"|(?:log|sign)(?:ged)?[ -]?(?:in|on|out|up)|username|passwort|kennwort|mot de passe|contrase\u00f1a|senha|wachtwoord)\b"
+    r"|\u043f\u0430\u0440\u043e\u043b|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638")
+_SAYS = re.compile(
+    r"(?i)\b(?:enter|your|please|must|requires?d?|invalid|incorrect|wrong|missing|characters?|choose|forgot|reset"
+    r"|confirm|minimum|at least|optional|cannot|should|here|expired|not (?:\w+ )?(?:found|set|match|allowed|valid|specified)|change (?:me|this)"
+    r"|too (?:short|long|weak|common)|fields?|does not|do not|don't|goes)\b")
+# Names of what somebody chose, perhaps some words. A token or the key of an API is given, and has no spaces.
+_FREE = re.compile(r"(?i)pass|pwd|pw$|secret|encrypt|sign|master|hmac")
+_SENTENCE = re.compile(r"[A-Z][a-z]*(?: \S+){3,}[.!?]")
+_FAULT = re.compile(r"(?i)invalid|missing|wrong|expired|incorrect|weak|bad|forgot|empty|unknown|error")
 
 
 def is_secret(name: str, value: str, least: int = ANY) -> bool:
     """Whether `value`, found where the value of `name` stands, is a secret.
 
     `least` is how much it must look like one because of the place: ANY where nothing but a value can stand, MIXED where
-    code or a word of a sentence may stand too, RANDOM where that is likely.
+    a word may stand too, ODD where that is mostly code, RANDOM where it is only likely to be about the name.
     """
     kind = kind_of(name)
     if kind not in _LEAST:
         return False
-    look = _look(value, literal=least == ANY)
-    if look == ANY and kind != PASSWORD and (
-            len(value) < 8 or value.isdigit() or " " in value or _CODE.fullmatch(value)):
+    look = _look(value, sure=least == ANY)
+    if any(map(str.isspace, value)):
+        return look == least and kind != MAYBE and not _is_told(name, value)
+    if kind != PASSWORD and (look == ANY and (len(value) < 8 or value.isdigit() or _CODE.fullmatch(value))
+                             or look < RANDOM and _repeats(name, value)):
         return False
     if kind == MAYBE and not name.isupper() and (_UUID.fullmatch(value) or _CHECKSUM.fullmatch(value)):
         return False
@@ -123,7 +159,7 @@ def is_secret(name: str, value: str, least: int = ANY) -> bool:
 
 def is_credential(value: str, least: int = RANDOM) -> bool:
     """Whether a text without a name, as in a header or an address, is a secret."""
-    return _look(value, literal=True) >= least
+    return _look(value, sure=True) >= least
 
 
 def is_secret_alone(name: str, value: str) -> bool:
@@ -139,21 +175,27 @@ def is_placeholder(value: str) -> bool:
     return bool(_PLACEHOLDER.match(value))
 
 
-def _look(value: str, literal: bool) -> int:
-    """How much `value` looks like a secret. `literal`: it is certain not to be an expression of code."""
+def _look(value: str, sure: bool) -> int:
+    """How much `value` looks like a secret. `sure`: nothing but a value stands there, and no expression of code."""
     value = value[:200]
-    if len(value) < 4 or value != value.strip() or _PLACEHOLDER.match(value) or _is_path(value, literal):
+    if len(value) < 4 or value != value.strip() or _PLACEHOLDER.match(value) or _DATA.fullmatch(value):
         return NOTHING
-    if kind_of(value) and _NAME_OF_SECRET.fullmatch(value) or value[-1] == "=" and _is_name(value.rstrip("=")):
+    if _TYPE.fullmatch(value) or _names_secret(value) or value[-1] == "=" and _is_name(value.rstrip("=")):
         return NOTHING
+    if not sure:
+        value = _OPERATORS.sub("", value, count=1)
+        if _SYNTAX.search(value):
+            return NOTHING
     digits = any(map(str.isdigit, _TECHNICAL.sub("", value)))
-    if _CODE.fullmatch(value) and not (literal and (digits or not _tells_of_secrets(value))):
+    if _is_path(value, sure) or _CODE.fullmatch(value) and not (sure and (digits or not _tells_of_secrets(value))):
         return NOTHING
     if any(map(str.isspace, value)):
-        return ANY if literal and len(value) <= 100 and not _ABOUT.search(value) else NOTHING
+        return ANY if sure else NOTHING
     if looks_random(value):
         return RANDOM
-    return MIXED if len(value) >= 6 and any(map(str.isalpha, value)) and (digits or _SPECIAL.search(value)) else ANY
+    if len(value) < 6 or not any(map(str.isalpha, value)) or not (digits or _SPECIAL.search(value)):
+        return ANY
+    return ODD if digits and not _IDENTIFIER.fullmatch(value) else MIXED
 
 
 def looks_random(text: str) -> bool:
@@ -176,14 +218,41 @@ def _is_name(text: str) -> bool:
             and sum(map(len, words)) >= 3 * len(words) and len(re.findall(r"\d[A-Za-z]", text)) < 2)
 
 
-def _is_path(value: str, literal: bool) -> bool:
-    if value.startswith(("~", "./", "../")) or "://" in value or _FILE.search(value):
+def _names_secret(value: str) -> bool:
+    """Whether a text is itself the name of a secret: DB_PASSWORD, secretStr, NEW_PASSWORD_HERE, but not password123."""
+    if not _NAME_OF_SECRET.fullmatch(value) or _CHOSEN.search(value):
+        return False
+    words = [word.lower() for word in _PARTS.findall(value)]
+    while len(words) > 1 and words[-1] in _TAILS:
+        words.pop()
+    return bool(kind_of("_".join(words)))
+
+
+def _repeats(name: str, value: str) -> bool:
+    """Whether a value only says the name again, as constants do: USE_CREDENTIALS = "use-credentials"."""
+    said = re.sub(r"\W|_", "", value).lower()
+    own = re.sub(r"\W|_", "", name).lower()
+    return said == own or said.isalpha() and said in own or _names_secret(value.replace("-", "_"))
+
+
+def _is_path(value: str, sure: bool) -> bool:
+    if _PATH_START.match(value) or "://" in value or _FILE.search(value):
         return True
     parts = value.strip("/").split("/")
+    if not sure:
+        return len(parts) > 1 and all(part.isdigit() or _is_name(part) for part in parts)
     return _is_name(parts[0]) and (value.startswith("/") or len(parts) > 2 and _is_name(parts[-1])
-                                   and not (literal and not _tells_of_secrets(value)))
+                                   and _tells_of_secrets(value))
 
 
 def _tells_of_secrets(value: str) -> bool:
     """Whether a text is about secrets, as config.api_key and login.password are, and so none itself."""
     return "(" in value or any(map(kind_of, re.findall(r"\w+", value)))
+
+
+def _is_told(name: str, value: str) -> bool:
+    """Whether words under the name of a secret tell about it. In the environment they mostly are the secret itself."""
+    about, says, is_free = _ABOUT.search(value), _SAYS.search(value), _FREE.search(name)
+    if name.isupper() and not _FAULT.search(name):
+        return bool(about and says) if is_free else bool(about or says)
+    return bool(not is_free or about or says or _SENTENCE.fullmatch(value) or _FAULT.search(name))
