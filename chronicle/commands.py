@@ -159,7 +159,7 @@ def _written(write: Callable[..., story.Written], wanted: str) -> int:
         progress.show("Reading what is stored")
         done = write(before_call=before_call)
     calls.end()
-    if done.outcome is Outcome.CANCELLED:
+    if done.outcome is Outcome.CANCELLED and claude_cli.stopping():
         return INTERRUPTED
     if done.message:
         limited = process.after_the_limit() if done.outcome is Outcome.LIMIT else ""
@@ -171,7 +171,7 @@ def _written(write: Callable[..., story.Written], wanted: str) -> int:
         _browse(done.path)
     if done.outcome in (Outcome.LIMIT, Outcome.AUTH, Outcome.CONFIG):
         return NEEDS_USER
-    return OK if done.outcome is Outcome.OK else SOME_FAILED
+    return OK if done.outcome is Outcome.OK else INTERRUPTED if done.outcome is Outcome.CANCELLED else SOME_FAILED
 
 
 def delete(given: Namespace) -> int:
