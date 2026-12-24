@@ -79,10 +79,12 @@ class Lossless(Placing):
     def check_source(self, item: dict, source: Source) -> None:
         """What the record says of a file: its size, its rows, and which of them cannot be read."""
         side = source.kind == "side"
-        size = len(source.whole()) if side else source.size
+        size = source.length if side else source.size
         rows = 1 if side else len(source.rows)
         if (item.get("bytes"), item.get("rows")) != (size, rows):
             self.fault("record-source", source.name, rows=rows)
+        if source.is_cut and not item.get("bad_rows"):
+            self.fault("record-source", source.name, why="does not say that the file was cut")
         bad = [row.n + 1 for row in source.rows if row.type == "unparsed"]
         if not side and not set(bad) <= {number for number, _ in item.get("bad_rows") or []}:
             self.fault("record-source", source.name, bad_rows=len(bad))
@@ -90,7 +92,7 @@ class Lossless(Placing):
     @staticmethod
     def one_row(source: Source):
         """A file without rows is a JSON object, a text, or bytes that are no text."""
-        data = source.whole()
+        data = source.kept()
         found = parse(data) if source.path.suffix == ".json" else data
         return found if isinstance(found, dict) else data
 

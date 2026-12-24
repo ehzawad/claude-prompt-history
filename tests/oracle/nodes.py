@@ -435,16 +435,16 @@ class Nodes(Beside):
                 self.fault("saved-output", where, why="the result names no such file")
             return
         self.shown["saved output"] += 1
-        if not saved.get("complete") or not saved.get("file"):
-            self.fault("saved-output", where, why="not linked")
+        if not saved.get("file") or bool(saved.get("complete")) == side.is_cut:
+            self.fault("saved-output", where, why="not linked, or not said whether the file was cut")
             return
         self.saved_shown.add(side.name)
-        data, name = side.whole(), str(saved["file"])
+        data, name = side.kept(), str(saved["file"])
         if FILE_REFERENCE.fullmatch(name):
             self.check_file({"file": name}, where)
             path = self.output / name
             stored = path.read_bytes() if path.is_file() else b""
-            if saved.get("bytes") not in (len(stored), len(data)):
+            if saved.get("bytes") not in (len(stored), side.length):
                 self.fault("saved-output", where, why="wrong size")
             spans = [] if stored == data else hidden(stored.decode("utf-8", "replace"), data.decode("utf-8", "replace"))
             if spans is None:
@@ -453,7 +453,7 @@ class Nodes(Beside):
                 self.hide(spans, where)
         elif not any(s is side for s, _ in self.referenced(name) or []):
             self.fault("saved-output", where, why="points to something else")
-        elif saved.get("bytes") not in (len(data) if side.held is None else side.limit, len(clean("".join(self.bodies.get(name, []))).encode())):
+        elif saved.get("bytes") not in (side.length, len(clean("".join(self.bodies.get(name, []))).encode())):
             self.fault("saved-output", where, why="wrong size")
         else:
             self.expected_side.setdefault(side.name, where)
@@ -501,12 +501,12 @@ class Nodes(Beside):
     def fields(source: Source) -> dict:
         """What Claude Code noted about an agent, a workflow run or the session in a JSON file of its own."""
         saved = "/tool-results/" in source.name or source.name.startswith("tmp/")
-        value = parse(source.whole()) if source.name.removesuffix("#old").endswith(".json") and not saved else None
+        value = parse(source.kept()) if source.name.removesuffix("#old").endswith(".json") and not saved else None
         return value if isinstance(value, dict) else {}
 
     def file_parts(self, source: Source, body: list) -> list[tuple]:
         """A file is shown whole, as text or as a file. Of the JSON files above a notice may pick what it shows."""
-        data, text = source.whole(), self.source_text(source)
+        data, text = source.kept(), self.source_text(source)
         if any("file" in part for part in body if isinstance(part, dict)):
             return [("file", hashlib.sha256(data).hexdigest(), None, len(data), "")]
         if self.fields(source) and not any(hidden(str(part.get("text")), text) is not None for part in body

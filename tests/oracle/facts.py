@@ -21,7 +21,7 @@ MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output
 SHA = re.compile(r"[0-9a-f]{64}")
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
-           "requests": "requests not recorded",
+           "requests": "requests not recorded", "cut": "files of which only the start was kept",
            "unlisted": "commands whose changes to files are not known"}
 
 
@@ -165,6 +165,7 @@ class Facts(Reported):
                                   MISSING["calls"]: sum((source.name, call) not in self.results
                                                         for source, call in self.live_calls),
                                   MISSING["requests"]: self.sent_status["not recorded"],
+                                  MISSING["cut"]: sum(source.is_cut for source in self.session.sources.values()),
                                   MISSING["unlisted"]: self.unlisted,
                                   MISSING["unreadable"]: sum(
                                       row.type == "unparsed" for source in self.session.sources.values()

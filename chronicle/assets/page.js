@@ -76,6 +76,8 @@ const ready = new Promise(done => addEventListener("DOMContentLoaded", done, {on
 const cache = new Map();
 let segments = null;        // thread -> its script elements in order
 let index = null;
+let directories = [];
+const cut = new Map();      // files too long to be kept whole: path -> what the record says about it
 
 async function unpack(script) {
   const packed = script.textContent.trim();
@@ -113,12 +115,17 @@ async function load(thread, from, to) {
 
 function theIndex() {
   index ??= ready.then(() => unpack(document.getElementById("index"))).then(text => {
-    const {places, about, directories} = JSON.parse(text);
+    const {places, about, sources, directories: folders} = JSON.parse(text);
+    directories = folders;
+    for (const {path, bad_rows} of sources) {
+      const why = bad_rows.map(([, why]) => why).find(why => why.startsWith("only the first"));
+      if (why) cut.set(path, `Of this file ${why.replace(/\d+/g, digits => Number(digits).toLocaleString("en"))}.`);
+    }
     const where = new Map();
     for (const [thread, lines] of Object.entries(places)) {
       lines.forEach((line, place) => line.split(" ").forEach(id => where.set(id, {thread, place, node: line.split(" ")[0]})));
     }
-    return {where, about, directories};
+    return {where, about};
   });
   return index;
 }
@@ -188,7 +195,7 @@ function newWork(thread, from, to, kind, ...label) {
 
 async function fillWork(element) {
   const {thread} = element.dataset, from = Number(element.dataset.from);
-  const nodes = await load(thread, from, Number(element.dataset.to));
+  const [nodes] = await Promise.all([load(thread, from, Number(element.dataset.to)), theIndex().catch(() => {})]);
   if (element.classList.contains("about")) return [aboutReply(nodes[0])];
   if (element.classList.contains("notes")) return nodes.map(notice);
   if (nodes.length <= CHUNK * 1.5) return shown(nodes, thread, from, element.parentElement.matches(".aside"));
@@ -251,9 +258,16 @@ const kindOf = node => String(node.kind).replaceAll("_", " ");
 
 function notice(node) {
   const text = (node.body ?? []).map(part => part.text ?? "").join("\n");
-  const bad = node.kind === "API error";
-  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " "), 200) || filesSaid(node.body)), badge(node)],
-    () => [...body(node.body), node.unsent ? fold("plain", ["The long form, which was not sent"], () => body(node.unsent)) : null, foot(node)]), node);
+  const bad = node.kind === "API error", isCut = cutAt(node);
+  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " "), 200) || filesSaid(node.body)), isCut ? span("state warn", "not complete") : null, badge(node)],
+    () => [...contents(node), node.unsent ? fold("plain", ["The long form, which was not sent"], () => body(node.unsent)) : null, foot(node)]), node);
+}
+
+const cutAt = node => node.branch === "old" ? undefined : (node.src ?? []).map(([path]) => cut.get(path)).find(Boolean);
+
+function contents(node) {
+  const said = cutAt(node);
+  return said ? [h("p", {class: "quiet"}, said), ...body(node.body, text => clipped(text, "text", "the first"))] : body(node.body);
 }
 
 function filesSaid(parts) {
@@ -354,7 +368,6 @@ const serverOf = tool => /^mcp__(.+?)__./.exec(tool ?? "")?.[1];
 
 const MAIN_INPUTS = ["command", "file_path", "notebook_path", "pattern", "query", "url", "skill", "message", "to", "prompt",
   "description", "path", "code", "script", "text", "task_id"];
-let directories = [];
 
 // What a call is about: the description Claude gave and the input that matters most.
 function gist(call) {
@@ -407,9 +420,9 @@ function result(call) {
   if (call.result.error) parts.forEach(part => part.classList.add("failed"));
   if (!parts.length) parts.push(h("p", {class: "quiet"}, "The result is empty."));
   if (!saved) return parts;
-  const name = ["The whole output", saved.bytes ? `, ${size(saved.bytes)}` : "", saved.complete ? "" : ", not complete"];
+  const name = [saved.complete ? "The whole output" : "The start of the output, which was cut", saved.bytes ? `, ${size(saved.bytes)}` : ""];
   if (fileName(saved.file)) parts.push(h("p", {}, h("a", {href: saved.file}, name.join(""))));
-  else if (saved.file) parts.push(fold("plain", name, async () => body((await find(saved.file))?.body)));
+  else if (saved.file) parts.push(fold("plain", name, async () => contents(await find(saved.file))));
   else parts.push(h("p", {class: "quiet"}, `The whole output${saved.bytes ? ` (${size(saved.bytes)})` : ""} went to a file that was not kept.`));
   return parts;
 }
@@ -480,8 +493,8 @@ function body(parts, show = plainText) {
 const plainText = text => clipped(text, "text");
 const block = text => clipped(text, "block");
 
-// Long text shows its start and a button for the rest.
-function clipped(text, kind) {
+// Long text shows its start and a button for the rest: "all" lines, or "the first" ones that were kept.
+function clipped(text, kind, which = "all") {
   let end = -1;
   for (let lines = 0; lines < CLIP_LINES && (end = text.indexOf("\n", end + 1)) >= 0;) lines++;
   if (end < 0 || end > CLIP_CHARACTERS) end = CLIP_CHARACTERS;
@@ -489,7 +502,7 @@ function clipped(text, kind) {
   const box = h("div", {class: kind}, content, copier("Copy", () => text));
   if (text.length > end * 1.2) {
     const more = h("button", {type: "button", class: "more", onclick: () => { content.textContent = text; more.remove(); }},
-      `Show all ${many(text.split("\n").length, "line")}, ${size(text.length)}`);
+      `Show ${which} ${many(text.split("\n").length, "line")}, ${size(text.length)}`);
     box.append(more);
   }
   return box;
@@ -1046,7 +1059,7 @@ function start() {
       (entry.querySelector(":scope > .work") ?? card).after(aboutAgent(entry.id, said));
     });
   });
-  theIndex().then(known => { directories = known.directories; });
+  theIndex();
   const follow = () => location.hash.length > 1 && reveal(idIn(location.hash));
   addEventListener("hashchange", follow);
   follow();

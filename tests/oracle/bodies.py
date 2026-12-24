@@ -69,7 +69,7 @@ class Bodies(Lossless):
 
     @staticmethod
     def source_text(source: Source) -> str:
-        return source.whole().decode("utf-8", "replace")
+        return source.kept().decode("utf-8", "replace")
 
     def matches(self, part: dict, expected: tuple, where: str) -> bool:
         kind = expected[0]

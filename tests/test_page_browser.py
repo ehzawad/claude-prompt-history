@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import facts, page
+from chronicle import facts, page, sources
 from chronicle.model import every_call
 from tests.browser.chrome import drive, needs_chrome
 from tests.support import sessions
@@ -476,6 +476,30 @@ def test_a_page_that_is_too_long_opens_as_far_as_it_stays_quick(home, made):
         {"run": "document.querySelectorAll('#conversation .inside').length"})
     assert results[4] == "This is as much as the page can hold open; the rest opens one at a time."
     assert 0 < results[5] < 6
+    assert log == []
+
+
+def test_a_file_that_was_too_long_says_there_that_only_its_start_was_kept(home, made, monkeypatch):
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
+    main = home.session().main
+    main.prompt("Drip")
+    dripped, = main.reply(call("Bash", command="./drip"))
+    main.persisted(dripped, "drip\n" * 9000)
+    main.session.write("notes/seeds.txt", "seed\n" * 9000)
+    main.session.write("notes/beds.txt", "bed\n" * 90)
+    session, address = made()
+    name = next(calls(session))["id"]
+    said = "Of this file only the first 40,000 of 45,000 bytes are kept."
+    click = lambda place: [{"run": f"document.querySelectorAll('{place}').forEach(one => one.click())"},
+                           {"until": "!document.querySelector('[aria-busy]')"}]
+    results, log = drive(
+        {"open": f"{address}#{name}"}, {"until": shown(name)}, *click(f"[data-id={name}] .plain > .opener"),
+        {"run": f"document.querySelector('[data-id={name}]').innerText"}, *click("[data-thread=files] > .opener"), *click("[data-thread=files] .note > .opener"),
+        {"run": """[...document.querySelectorAll('[data-thread=files] .note')].map(one => [one.querySelector('.gist').textContent.slice(0, 4),
+            one.querySelector('.state')?.textContent, one.querySelector('.more').textContent])"""},
+        {"run": f"document.querySelector('#more').textContent.split({json.dumps(said)}).length - 1"})
+    assert "The start of the output, which was cut, 45 kB" in results[4] and said in results[4]
+    assert results[9:] == [[["bed ", None, "Show all 91 lines, 360 bytes"], ["seed", "not complete", "Show the first 8,001 lines, 40 kB"]], 1]
     assert log == []
 
 
