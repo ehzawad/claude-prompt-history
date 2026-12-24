@@ -65,3 +65,21 @@ def test_search_and_list_call_a_session_the_same(shell):
     row, = rows(shell("list"))
     found = shell("search", "trellis").out
     assert "Work on the garden" in row and "garden: Work on the garden\n" in found and "Beans by old" not in found.split("\n")[0]
+
+
+def test_show_prints_the_title_of_the_list_and_what_it_prints_finds_the_session(shell):
+    session = shell.home.session()
+    session.main.prompt("Look into it")
+    session.main.reply("Done.")
+    session.title("API retries")
+    shell.settle(session)
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    assert shell("show", "api retries").out.count("API retries") == 1
+    shell.claude.answer = {"title": "The uploader waits longer", "outcome": "It works.", "what_happened": ["It was changed."],
+                           "decisions": [], "open_items": []}
+    shell("process", "--project", "garden")
+    shown = shell("show", "api retries")
+    assert shown.out.startswith("The uploader waits longer\n") and re.search("^Title +API retries$", shown.out, re.M)
+    assert shell("show", "uploader waits").out == shown.out
+    assert shell("show", "uploader", "--diff", "shed").code == 0

@@ -583,7 +583,7 @@ def remember(ids: Iterable[str]) -> None:
 
 def resolve(text: str) -> db.Stored:
     """The stored session that `text` names: a number from the last list, the start of an id
-    (4 characters or more), or words of a title. Raises NotFound or Ambiguous."""
+    (4 characters or more), or words of a title, else of one that Claude wrote. Raises NotFound or Ambiguous."""
     text = text.strip()
     listed = json.loads(index(db.get_meta, _LISTED) or "[]")
     if re.fullmatch(r"[1-9][0-9]*", text) and int(text) <= len(listed):
@@ -591,12 +591,19 @@ def resolve(text: str) -> db.Stored:
         if not found:
             raise NotFound(f"number {text} of the last list is not stored any more")
         return found
-    candidates = index(db.find_sessions, text)
+    candidates = index(db.find_sessions, text) or list(_with_summary_titled(text.split()))
     if not candidates:
         raise NotFound(f"no session fits {text!r}")
     if len(candidates) > 1:
         raise Ambiguous(text, candidates)
     return candidates[0]
+
+
+def _with_summary_titled(words: list[str]) -> Iterator[db.Stored]:
+    for session in index(db.list_sessions, states=("ok", "stale")) if words else ():
+        written = summary.read(paths.sessions_dir() / session.project / session.id)
+        if written and db.holds(written["title"], words):
+            yield session
 
 
 # --- Removing ---

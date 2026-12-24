@@ -188,7 +188,8 @@ def told(session: db.Stored, why_none: str) -> str:
         text = f"{_by_0_12(old)}\n\n{legacy.written(old)}\n\n{plain(text)}"
     else:
         text = plain(text)
-    return f"{text}\n\nSession  {session.id}\nPage     {directory / paths.DETAIL_NAME}"
+    title = [wrap(session.called, "Title    ")] if written or old else []  # what the other commands call it, where that is not its heading
+    return "\n".join((f"{text}\n", *title, f"Session  {session.id}", f"Page     {directory / paths.DETAIL_NAME}"))
 
 
 def told_by_0_12(old: legacy.Old) -> str:
