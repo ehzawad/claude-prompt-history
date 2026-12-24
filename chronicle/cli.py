@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, naming, process, record, removing,
+from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, naming, paths, process, record, removing,
                service, settings, uninstall, update)
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, say, warn, wrap
 
@@ -218,7 +218,7 @@ def _run(words: list[str]) -> int:
     except settings.SettingsError as error:
         warn(doctor.unusable(error))
         return NEEDS_USER
-    except (install_hooks.HooksError, db.DatabaseTooNew) as error:
+    except (install_hooks.HooksError, db.DatabaseTooNew, paths.NoPlace) as error:
         warn(str(error))
         return NEEDS_USER
     except sqlite3.Error as error:
