@@ -232,6 +232,27 @@ def test_an_agent_that_was_stopped(home, out):
     assert derive(home, out).agents[0].outcome == "killed"
 
 
+@pytest.mark.parametrize("notified", ["at once", "late", "never"])
+@pytest.mark.parametrize("minutes, outcome", [(0, "running"), (31, "interrupted")])
+def test_an_agent_that_was_stopped_and_sent_on(home, out, notified, minutes, outcome):
+    session = home.session()
+    session.clock = sessions.datetime.now(sessions.UTC) - sessions.timedelta(minutes=minutes, seconds=60)
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Counting.")
+    stop, = session.main.reply(call("TaskStop", task_id=child.agent_id))
+    session.main.result(stop, "Stopped")
+    if notified == "at once":
+        session.main.notification(child.agent_id, "killed", tool_use_id=made.id)
+    session.resume(child, "Count the shed only")
+    if notified == "late":
+        session.main.notification(child.agent_id, "killed", tool_use_id=made.id)
+    child.reply("Looking into the shed.")
+    agent, = derive(home, out).agents
+    assert [run.outcome for run in agent.runs] == ["killed", outcome]
+
+
 def test_an_agent_without_a_transcript_is_still_listed(home, out):
     session = home.session()
     session.main.prompt("Go")

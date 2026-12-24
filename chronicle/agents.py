@@ -121,7 +121,7 @@ class _Calls:
     agents: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
     woken: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
     workflows: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
-    stopped: dict[str, Call] = field(default_factory=dict)
+    stopped: dict[str, list[Call]] = field(default_factory=lambda: defaultdict(list))
 
 
 def link(threads: dict[str, list[Transcript]], files: Files) -> tuple[list[Agent], list[Workflow]]:
@@ -154,7 +154,7 @@ def _find_calls(threads: dict[str, list[Transcript]]) -> _Calls:
             elif block["tool"] in ("Agent", "Task") and (name := plain_id(details.get("agentId") or details.get("taskId"))):
                 found.agents[name].append((thread, call))
             elif block["tool"] == "TaskStop" and call.answered and not block["result"]["error"]:
-                found.stopped[string(dig(block["input"], "task_id"))] = call
+                found.stopped[string(dig(block["input"], "task_id"))].append(call)
             run = plain_id(details.get("runId"))
             if not run and block["tool"] == "Workflow" and call.answered:
                 run = next(iter(_RUN_ID.findall(plain(call.given))), "")
@@ -243,8 +243,8 @@ def _workflow(run_id: str, threads: dict[str, list[Transcript]], files: Files, c
     elif known:
         flow.status, flow.ended = known[-1].status, known[-1].node["at"]
         flow.result = "\n".join(string(part.get("text")) for part in known[-1].report) or None
-    elif stop := calls.stopped.get(string(flow.task_id)):
-        flow.status, flow.ended = "killed", iso(stop.at)
+    elif stops := calls.stopped.get(string(flow.task_id)):
+        flow.status, flow.ended = "killed", iso(stops[-1].at)
     else:
         flow.status = "unknown" if flow.copied else files.idle(max(times, default=begun))
     return flow
@@ -313,7 +313,8 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
             over = flow.status if flow.status not in ("completed", "running") else "interrupted"
             run.outcome = _STATES.get(state, over if flow.status != "running" else "running")
         if run.outcome == "running":
-            run.outcome = "killed" if name in calls.stopped else files.idle(max(mine)) if mine else "unknown"
+            stopped = any(begin <= (stop.at or 0) < later for stop in calls.stopped.get(name, ()))
+            run.outcome = "killed" if stopped else files.idle(max(mine)) if mine else "unknown"
         words, found = _last_words([node for node in nodes if node["t"] == "step"
                                     and begin - 1 <= (seconds(node["at"]) or 0) < later])
         # To the parent Claude Code then only says that the report was handed back.
