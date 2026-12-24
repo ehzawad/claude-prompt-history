@@ -30,7 +30,13 @@ def update(version: str | None = None) -> int:
     named = version.removeprefix("v") if version else ""
     wanted = f"download/v{named}" if named else "latest/download"
     url = f"{os.environ.get('CHRONICLE_BASE_URL') or RELEASES}/{wanted}/install.sh"
-    with tempfile.TemporaryDirectory(prefix="chronicle-update-") as directory:
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix="chronicle-update-")
+    except OSError as error:
+        print(f"Nothing was updated: there is no place for temporary files ({error}). Free some space, or set TMPDIR to the "
+              "whole path of a folder that you can write to.", file=sys.stderr)
+        return 1
+    with temporary as directory:
         installer = Path(directory) / "install.sh"
         problem = _download(url, installer)
         if problem:
