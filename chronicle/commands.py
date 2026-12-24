@@ -54,8 +54,7 @@ def _nothing_yet() -> str:
     waiting, left_out = process.look(found, settings.load())
     there = len(waiting)
     if not there:
-        return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {many(len(found), 'session')} here"
-                    + (f"; the setting skip_projects leaves out {left_out:,}." if left_out else "."))
+        return process.nothing_waits(found, left_out)
     if service.status().pid:
         return wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here. The background service "
                     "records them within a minute, or `chronicle process --no-summaries` does so now.")

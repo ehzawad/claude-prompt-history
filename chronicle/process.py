@@ -86,6 +86,9 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
                 say(wrap("Stopped before everything was recorded. `chronicle process` goes on where it stopped."))
                 return INTERRUPTED
             code = SOME_FAILED if any(result.error for result in scan.results) else OK
+            if not (scan.results or scan.left_out or library.index(db.list_sessions)):
+                say(nothing_waits(found))
+                return code
             return max(code, _summaries(wanted, scan, for_claude)) if wanted.limit != 0 else code
         except BrokenPipeError:
             return INTERRUPTED  # whoever read the output has left
@@ -116,6 +119,16 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
             due += [] if skipped else [session]
         left_out += bool(skipped and changed)
     return due, left_out
+
+
+def nothing_waits(found: list[sources.Session], left_out: int = 0) -> str:
+    """Why nothing is recorded, although no session that Claude Code has is still to be recorded."""
+    deleted = len({session.id for session in found}.intersection(library.removed()))
+    return wrap("; ".join(filter(None, (
+        f"Nothing is recorded, and nothing waits to be. Claude Code has {many(len(found), 'session')} here",
+        left_out and f"the setting skip_projects leaves out {left_out:,}",
+        deleted and (f"{deleted:,} {'was' if deleted == 1 else 'were'} deleted from Chronicle, and `chronicle restore` lists "
+                     f"{'it' if deleted == 1 else 'them'}")))) + ".")
 
 
 def with_named(project: str | None, config: dict) -> dict:
@@ -205,7 +218,8 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
     choice = _choose(wanted, config, scan.busy)
     if not choice.now:
         skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.session and choice.empty
-        say("No summary to write." if skipped or wanted.failed else f"{'The' if wanted.session else 'Every'} session has its summary.")
+        all_done = not skipped and not wanted.failed and any(map(has_content, library.index(db.list_sessions, wanted.project)))
+        say(f"{'The' if wanted.session else 'Every'} session has its summary." if all_done else "No summary to write.")
         _say_skipped(choice, wanted)
         return OK
     if claude_cli.stopping():
