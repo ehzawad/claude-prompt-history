@@ -348,7 +348,7 @@ def test_a_deleted_current_folder_is_explained(shell):
         done = subprocess.run(["bash", "-c", f"mkdir gone; cd gone; rmdir ../gone; {shlex.join(PROGRAM)} {command}"], cwd=shell.root, env=shell.env,
                               capture_output=True, text=True, timeout=60)
         assert done.returncode in (1, 2) and "Traceback" not in done.stderr and "No such file or directory" not in done.stderr, command
-        assert "folder" in done.stderr
+        assert "the current folder was deleted, so nothing tells which project is meant. Name it, or go to another folder" in done.stderr
     assert not shell.claude.calls
 
 
