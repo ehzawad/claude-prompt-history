@@ -19,40 +19,46 @@ from . import columns, headers
 from .judge import ANY, AUTHORIZATION, COOKIE, LOGIN, MAYBE, MIXED, ODD, PASSWORD, RANDOM
 from .judge import is_credential, is_plural, is_secret, kind_of
 from .plain import flat
-from .syntax import CLOSE, QUOTE, QUOTED, TO_QUOTE
+from .syntax import CLOSE, QUOTE, QUOTED, TO_QUOTE, inside
 
 # --- Names ---
 
-_STEMS = (b"pass", b"pw", b"secret", b"token", b"credential", b"key", b"auth", b"cookie", b"login", b"log in",
+_STEMS = (b"pass", b"pw", b"psk", b"secret", b"token", b"cred", b"key", b"auth", b"cookie", b"login", b"log in",
           b"sign in", b"identified", b"signature", b"httponly", b"samesite", b"_pat")
 _STEM = re.compile(
-    rb"passphrase|passcode|passwor[dt]|passwd|pass|pwd?|secret|token|credential|key|auth(?:orization)?|cookie|login"
+    rb"passphrase|passcode|passwor[dt]|passwd|pass|pwd?|psk|secret|token|cred(?:ential)?|key|auth(?:orization)?|cookie|login"
     rb"|log in|sign in|signature|httponly|samesite|_pat"
     rb"|identified(?:\s{1,9}with\s{1,9}\w{1,60})?\s{1,9}by(?:\s{1,9}values)?(?!\w)")
 _REST = re.compile(r"[A-Za-z0-9_\-]{0,40}(?<!-)")
-# "api key", and as settings write it "stripe.api.key"; "private.key" and "service.key" are files.
+# Before key, secret or token: "api key", and as settings write it "stripe.api.key". "private.key" and "service.key"
+# are files, and api.login is a method.
 _TWO_WORDS = re.compile(
     r"(?i)(?<!\w)(?:(?:access|account|api|auth|client|encryption|master|secret|signing)[ .:/]"
     r"|(?:bearer|private|service) )$")
-# "password for dana: ...", and in SQL SET PASSWORD FOR 'dana'@'%' = '...'
+# "password for dana: ...", in SQL SET PASSWORD FOR 'dana'@'%' = '...', and fs.azure.account.key.HOST=...
 _WHOSE = re.compile(
     rf" (?:for|of|on|in|to|at)(?: (?:{QUOTE})?[\w.@-]{{0,60}}\w(?:{QUOTE})?){{1,4}}?(?=:| is )"
+    r"|(?<=key)(?:\.[\w-]{1,60}){1,8}\.(?:net|com|org|io|cn)(?![\w.-])"
     rf"| (?:FOR|for) (?:{QUOTE}[^\n\"'`]{{0,60}}{QUOTE}|[@\w.%-]{{1,60}}){{1,3}}(?=\s?=)")
 _NO_VALUE = re.compile(
     rf"{CLOSE}\s?[:=]\s?(?:"
-    r"-?\d[\d._]*(?![\w.+/=-])|(?:null|true|false|None)\b|\[\](?!\w)|\{(?:\}|\"\$)|[\"']{2}(?![\"']))")
+    r"-?\d[\d._]*+(?=[\s\"'`\\)\]}<>;]|,(?![^\s\d])|[.:!?](?!\S)|$)|(?:null|true|false|None)\b|\[\](?!\w)|\{(?:\}|\"\$)"
+    r"|[\"']{2}(?![\"']))")
 # How a test ends: "--- PASS: TestBeds/north_2 (0.00s)". A password under this name stands in quotes, behind "=" or
 # beside other settings.
 _PASSED = re.compile(rf"PASS(?!(?:[ \t]{{0,4}}:[ \t]{{1,9}})?{QUOTE}|\s{{0,20}}=)")
-_UPPER_SETTING = re.compile(
-    r"(?:^|[\"'`])[ \t]*(?:- )?(?!PASS|FAIL|SKIP|ERROR|OK\b|XFAIL|XPASS|WARN|INFO|NOTE)[A-Z][A-Z\d_]*(?::[ \t]|[ \t]:|:(?=\S+$))")
+_ACCOUNT_SETTING = re.compile(
+    r"(?:^|[\"'`])[ \t]*(?:- )?(?:\w*(?:USER(?:NAME)?|LOGIN|HOST(?:NAME)?|SERVER|DATABASE|EMAIL|ACCOUNT)|DB\w*|PORT|URL)(?::[ \t]|[ \t]:|:(?=\S+$))")
 # A sentence goes on behind the name. What reads like one in a .netrc file does not.
 _SENTENCE = re.compile(r"[,.;]? (?!(?:or|else|is|was|to|be|string|str|String)\b)[A-Za-z]{2,40}(?=[ .;)]|,(?!\w)|$)")
 # Around the name in a label of a field: "Enter your ...", but not "Reset ..." and other things to do.
 _IN_LABEL = (r"(?!(?i:add|change|check|copy|create|delete|edit|forgot|generate|get|hide|how|invalid|manage|missing|no|of"
              r"|remember|remove|reset|revoke|rotate|save|send|set|show|to|update|use|verify|view|what|which|why|wrong)\b)")
 _LABEL = re.compile(rf"\W*(?:{_IN_LABEL}[\w'.-]+\s+){{0,4}}")
-_LABEL_END = re.compile(r"(?i)(?:\W|\([^()]*\)|field|text ?box|input|box|for\s.+)*")
+_LABEL_END = re.compile(r"(?i)(?:\W|\([^()]*\)|field|text ?box|input|box|here|for\s.+)*")
+_LABEL_GOES_ON = re.compile(r" (?!(?i:field|text ?box|input|box|here|for|in|on)\b)[A-Za-z]++(?!=)")  # "Password rules" is another thing
+_ACTION = re.compile(r"(?:add|change|copy|delete|edit|forgot|generate|hide|remove|reset|show|toggle|update|verify)(?=[\W_A-Z])", re.I)
+_PRESSED = re.compile(rf"(?i)\btype(?:{QUOTE})?\s?[:=]\s?(?:{QUOTE})?(?:button|checkbox|link|radio|submit)\b")
 
 
 class Name(NamedTuple):
@@ -112,17 +118,19 @@ def _is_mark_of_cookie(name: str) -> bool:
 
 
 def _is_result(text: str, start: int, end: int) -> bool:
+    if text.endswith("--- ", 0, start):  # go test
+        return True
     if end - start != 4 or not _PASSED.match(text, start) or _NAMES_IT.search(text[max(0, start - 40):start]):
         return False
     value = _BARE.match(text, _OPERATOR.match(text, end).end()) if text[end:end + 1] == ":" else None
-    return not (value and is_credential(value[0]) or any(map(_UPPER_SETTING.search, _lines_around(text, start, end, 1))))
+    return not (value and is_credential(value[0]) or any(map(_ACCOUNT_SETTING.search, _lines_around(text, start, end, 1))))
 
 
 def _start(text: str, at: int) -> int:
     start = at
     while start and at - start < 60 and (text[start - 1].isalnum() or text[start - 1] in "_-"):
         start -= 1
-    if start == at and (words := _TWO_WORDS.search(text, max(0, at - 12), at)):
+    if start == at and text[at] in "KSTkst" and (words := _TWO_WORDS.search(text, max(0, at - 12), at)):
         return words.start()
     return start
 
@@ -131,20 +139,31 @@ def _start(text: str, at: int) -> int:
 
 _THRICE = re.compile(r"(\\{0,16}[\"'])\1(?=\1)")  # as Python quotes a text of many lines
 _BARE = re.compile(r"(?:\*(?!\*)|[^\s\"'`,;&|()\[\]{}<>\\\0*])++(?![(\[{])")
+_BARE_PASSWORD = re.compile(r"(?:\([\w.-]{1,40}\)(?=\w)|[^\s\"'`,;&|()\[\]{}<>\\\0]|&(?![\w.-]*=|&|\s)|,(?![\w.-]*=|[\s\"'`\\]|$))++(?![(\[{])")
 _WORD = re.compile(r"(?:[^\s\"'`\\\0<]|<(?!/?[A-Za-z]+\s?/?>))+")  # where no code stands
 _TO_LINE_END = re.compile(rf"{_WORD.pattern}(?=[ \t]{{0,20}}(?:{QUOTE}(?!\w)|$|\n)|[ \t]{{1,20}}(?:#|;|//|--)[ \t])")
-_TO_QUOTE_END = re.compile(rf"[^\s\"'`\\=,;&]+(?: (?!#|//|--)[^\s\"'`\\=]+)+(?={QUOTE}(?!\w))")
+# Words up to the end of their quotes or their line: walk to the barn, but not "tulip psql -U dana".
+_PHRASE = re.compile(
+    r"[^\s\"'`\\=,;&|]{1,80}+(?: (?![-#&|]|//|(?:psql|pg_\w+|mysql\w*|make|npm|node|python3?|docker|curl|env|sudo|sh|bash|go|cargo)\b)"
+    rf"[^\s\"'`\\=|/]{{1,80}}+){{1,12}}(?={QUOTE}(?!\w)|[ \t]{{0,20}}(?:$|\n))")
+# What tells about a password behind "password:" instead of being one: "stored as a hash", "used by the shop".
+_DESCRIBES = re.compile(
+    r"(?i)\b(?:an?|as|by|for|from|with|via|when|which|that|who|whose|if|or|and|because|used?|uses|using|stored|hashed|encrypted|encoded"
+    r"|sent|passed|moved|known|kept|given|shared|rotated|checked|read|written|taken|generated|plain|string|text|value|users?|accounts?"
+    r"|database|login|see|set|same|new|old|random|default|unique|this|these|not|no|none|never|only|is|are|was|be|has|have|can|may|will"
+    r"|must|should|min|max|length|long|short|strong|secure|ok|fine|works|fails?|failed|passe[ds]|on|off|in|of|at)\b|[.!?:(){}<>\[\]]")
 _CODE_BELOW = re.compile(r"[ \t]{0,20}(?:\n[ \t]{0,40}){1,2}[)}\]]")
 _COOKIES = re.compile(r"(?:(?!(?i:cookie:))[^\n\"'`\\])+")
+_LINE = re.compile(r"[^\s\\](?:[^\n]*[^\s\\])?")
 _LONGEST = 4000
 
 # The field that holds the value of a name in another field.
 _VALUE_FIELD = (
-    rf"(?<![A-Za-z_])(?!return)(?:\w{{0,20}}_?[Vv]alue|\w{{0,20}}_?VALUE|[Dd]efault"
-    rf"|(?:text|data|input)(?=(?:{QUOTE})?\s{{0,20}}[:=]\s{{0,20}}{QUOTE}))(?:{QUOTE})?\s{{0,20}}[:=]\s{{0,20}}")
+    rf"(?<![A-Za-z_])(?!return)(?:\w{{0,20}}_?[Vv]alue|\w{{0,20}}_?VALUE|[Dd]efault|val"
+    rf"|(?:text|data|input|v)(?=(?:{QUOTE})?\s{{0,20}}[:=]\s{{0,20}}{QUOTE}))(?:{QUOTE})?\s{{0,20}}[:=]\s{{0,20}}")
 
 # Behind the name: perhaps a type, an index or accessors, then an operator.
-_OF_TYPE = r"\[(?:[^\[\]\n=]|\[[^\[\]\n=]{0,40}\]){0,60}\]"
+_OF_TYPE = r"\[(?:[^\[\]\n]|\[[^\[\]\n]{0,40}\]){0,80}\]"
 _OPERATOR = re.compile(
     rf"[?!]?{CLOSE}[ \t]{{0,40}}(?:"
     rf"[?!]?:[ \t]{{0,4}}(?=[A-Za-z_&*\[])(?:[^\s=;(){{}}\[\]<,\"`]|{_OF_TYPE}|<[^=>\n]{{0,60}}>"
@@ -152,8 +171,8 @@ _OPERATOR = re.compile(
     r"(?==\s{0,20}(?:[\w.]{1,40}\((?:default=)?)?(?:[bfr]?\\{0,16}[\"'`]|[^\s\"'`=;(){}\[\]]{0,40}\s?[\[({]))"
     r"|(?:\*?string|String|str|\[\](?:byte|string))[ \t]{0,4}(?=:?=)|\[\w{0,12}\][ \t]{0,4}(?==)|[?!](?=:)"
     r"|\s{0,40}\{[^{}\"']{0,120}\}\s{0,4}(?==)|[ \t]{1,4}(?i:n?(?:var)?char|text)(?:\(\w{1,9}\))?[ \t]{0,4}(?==))?"
-    r"(?P<sign>[?|+:.]{0,2}=(?![=~>])|={2,3}|=>|->|<-|:(?![:=])|\uff1a|\u2192|(?<=[ \t])[-\u2013\u2014](?=[ \t]))"
-    r"(?:\*\*|__)?[ \t]{0,40}(?:\*\*)?")
+    r"(?P<sign>[?|+:.]{0,2}=(?![=~>])|={2,3}|=>|->|<-|:(?![:=])|\uff1a|[\u2190\u2192]|(?<=[ \t])[-\u2013\u2014](?=[ \t]))"
+    r"(?:\*\*|__)?[ \t]{0,40}(?:\*\*)?(?:!!\w{1,30}[ \t]{1,4})?")  # a tag of YAML
 _BLOCK = re.compile(r"[|>][+-]?\d?[ \t]{0,20}(?=\n)")  # YAML
 _LINE_OF_BLOCK = re.compile(r"\n([ \t]{1,40})([^\n\"\\]*[^\s\"\\])[ \t]*")
 _LINE_BELOW = re.compile(r"\n+([ \t]+)(?=\S)")
@@ -167,14 +186,17 @@ _OTHER_ARGUMENTS = r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^()\"']){0,100}?"
 _TO_VALUE = re.compile(
     r"\s{0,60}(?:(?P<made>(?:(?:new|await)\s)?[&*]?(?:(?:\[\]|[\w:.]{0,60}?(?<![\w]))"
     r"(?i:bytes?|bytearray|char|str|string\w*|secret\w*|securestring|password|from\w*|\w+encode|\w+decode|getbytes|quote"
-    r"|some|ok|just|ptr|field|new\w*|literal|text)\(\s{0,40}){1,3}"
-    r"|ConvertTo-SecureString[ \t]+(?:-String[ \t]+)?)"
+    r"|some|ok|just|ptr|to|ref|field|new\w*|literal|text)(?:\[\w+\])?\(\s{0,40}){1,3}"
+    r"|<\w{1,20}>|ConvertTo-SecureString[ \t]+(?:-String[ \t]+)?)"
     rf"|[\w.:]{{1,60}}\(\s{{0,40}}(?:{_OTHER_ARGUMENTS},\s{{0,20}})?{_DEFAULT_IS})?{TO_QUOTE}")
 _MAKES_SECRET = re.compile("PASSWORD|[Ss]ecret|Secure")
 _BRACKET = re.compile(r"\s{0,60}((?:[^\s\"'`=;,(){}\[\]]|[ \t]|\[[\w.*]{0,20}\]|\(\)){0,60}+)([\[({])\s{0,40}")
 # What may stand before the bracket of a list: []string{...}, new[] {...}, List.of(...), vec![...], new Set([...])
 _MAKES_LIST = re.compile(
-    r"[@&]?|%[wW]|.*\](?:[*&]?[\w.]{1,30})?|.*(?i:list|set|tuple|array|vec|of|from|freeze)!?(?:<[^<>]*>)?(?:\(\))?")
+    r"[@&]?|%[wW]|.*\](?:[*&]?[\w.]{1,30})?|.*(?i:list|set|tuple|array|vec|of|from|freeze|dict|map)!?(?:<[^<>]*>)?(?:\(\))?")
+_METHOD = re.compile(r"(?:\.|::)\w{1,20}\(\s{0,40}")
+_KEYWORD = re.compile(rf"([\w-]{{1,60}})\s{{0,4}}=\s{{0,4}}{TO_QUOTE}")  # dict(sid="...")
+_JOINED = re.compile(rf"\s{{0,40}}(?:[+&~]|\.\.?|\|\|)\s{{0,40}}{TO_QUOTE}")  # "..." + "..."
 # print("token:", "...")
 _LOGGED = re.compile(rf"(?:%[sr]|\{{\}})?{QUOTE}\s{{0,20}},\s{{0,20}}{TO_QUOTE}")
 _FALLBACK = re.compile(
@@ -182,7 +204,9 @@ _FALLBACK = re.compile(
 
 # Behind the name where there is no operator.
 # ${DB_PASSWORD:-...}, PASSWORD="${1:-...}", and in Spring ${db.password:...}
-_DEFAULT = re.compile(r"(?:\s?[:=]\s?[\"'\\]{0,16}\$\{\w{1,40})?:?[-=]([^\s}\"'`]{1,400})\}")
+_DEFAULT = re.compile(
+    r"(?:\s?[:=]\s?[\"'\\]{0,16}\$\{\w{1,40})?:?[-=]"
+    rf"(?:([^\s}}\"'`\\][^\s}}\"'`]{{0,400}})|{QUOTE}([^}}\"'`\n]{{1,400}}?){QUOTE})\}}")
 _SPRING = re.compile(r":([^\s}\"'`:?+-][^\s}\"'`]{0,400})\}")
 _CALL = re.compile(rf"[({{]\s{{0,40}}{TO_QUOTE}")
 _PAIR = re.compile(
@@ -197,7 +221,7 @@ _DEFAULT_ARGUMENT = re.compile(rf"{CLOSE}\s{{0,20}},{_OTHER_ARGUMENTS}\b{_DEFAUL
 _DECLARED = re.compile(rf"{QUOTE}\s{{0,4}}(?=\{{)")  # variable "db_password" { default = "..." }
 _FILLED = re.compile(  # page.fill("#password", "...") is a pair, get("#password").type("...") is this
     rf"{CLOSE}\s{{0,20}}\){{1,3}}\.(?:fill|type|set\w{{0,10}}|send_?keys|val|press\w{{0,20}}|(?:unwrap_)?or(?:_?else)?)\("
-    rf"(?:\|\w*\| ?)?{TO_QUOTE}|\.(?:fill|type|send_?keys)\({TO_QUOTE}"
+    rf"(?:\|\w*\| ?)?{TO_QUOTE}|\)?\.(?:fill|type|send_?keys|eq|equals\w*|to(?:be|equal|strictequal))\({TO_QUOTE}"
     rf"|{CLOSE}\)\s?\{{\s?{TO_QUOTE}|(?:{QUOTE})?\]{QUOTE}\s?,\s?{TO_QUOTE}", re.I)
 _TAG = re.compile(r"</?(?:[\w-]{1,60}[.:])*$")
 _CDATA = r"(?:<!\[CDATA\[)?"
@@ -231,11 +255,12 @@ _LINE_START = re.compile(
     rf"(?:\n|{QUOTE})[ \t]{{0,40}}(?:(?:[-*#>;]|//|\d\.)[ \t]{{0,4}})?(?:(?:export|set|ENV|ARG) )?[\w.\-/:$]{{0,60}}$")
 _WHOLE = re.compile(r"(?:\s?[:=]\s?|\s)\\{0,16}([\"'])(?=[\s)\]},;:.+*%]|$)(?!\s?,\s?\\{0,16}[\"'])")
 _FIELD = re.compile(
-    rf"(?i)(?:name|key|id|var|variable|field|param|parameter|header|property|label|element|selector|placeholder|target|string)"
+    rf"(?i)(?:name|key|(?<!\w)k|id|var|variable|field|param|parameter|header|property|label|title|description|element|selector|placeholder|target|string)"
     rf"(?:{QUOTE})?(?:\s{{0,20}}[:=]\s{{0,20}}(?:(?:\w+ ){{0,2}}(?:[\w.\-]{{1,40}}[./:]){{0,6}}"
-    rf"|{QUOTE}(?:(?:{_IN_LABEL}[^\"'`\s\\=]{{1,40}} ){{0,4}}(?:[^\"'`\s\\=]{{0,60}}(?:[^\w\"'`\s\\]|\[\w+=(?:{QUOTE})?))?))"
+    rf"|{QUOTE}(?:(?:{_IN_LABEL}[^\"'`\s\\=]{{1,40}} ){{0,4}}(?:[^\"'`\s\\=]{{0,60}}(?:[^\w\"'`\s\\]|\[\w+=(?:{QUOTE})?))?)(?:{QUOTE})?)"
     rf"|>\s{{0,40}})$"
     r"|<t[dh]>\s{0,40}$|<$|>(?:[\w-]{1,40}[./:]){1,6}$")
+_BULLET = re.compile(r"^[ \t]*(?:[-*#>;]|//|\d\.)")
 _LABEL_CLOSES = re.compile(rf" ?[:*]{{1,2}} ?{QUOTE}(?=\s{{0,20}}[,}}])")  # "name": "Password:", "value": ...
 _LAST_LINE = re.compile(r"[^\n\"'`]*$")
 _TYPE_FIELD = re.compile(rf"(?i)\btype(?:{QUOTE})?\s?[:=]\s?(?:{QUOTE})?$")  # <input type="password" value="...">
@@ -254,6 +279,7 @@ _NAMES_IT = re.compile(rf"{_COMMAND.pattern}|(?i:name|key)(?:{QUOTE})?\s{{0,20}}
 _SQL = re.compile(
     r"(?i)\b(?:create|alter|grant|set|connect)\s(?:[^\n;]{0,60}\s)?(?:role|user|login|database|link|to|mapping)\s"
     r"[^\n;]{0,80}$|\balter\s[^\n;]{0,80}\sset\s$|\bpragma\s$")
+_VALUE_ATTRIBUTE = re.compile(rf"\s[^<>]{{0,200}}?\b[Vv]alue\s?=\s?{TO_QUOTE}")  # <password value="..."/>
 _NETRC = re.compile(
     r"(?:machine\s{1,20}\S{1,80}|(?:^|\n)[ \t]*default)\s{1,20}(?:login|user)\s{1,20}\S{1,80}\s{1,20}$")
 _ACCOUNT = re.compile(
@@ -263,10 +289,15 @@ _ACCOUNT = re.compile(
 _IN_ARGUMENT = re.compile(
     r"(?:^|[\s\"'])-(?:[\w.\-/:]*|[\w\-]+(?:=|[ \t]{1,4})[\"']?(?:[\w.\-/]+=[^\s,=]*,)*[\w.\-/]*)$")
 # "..." is the password
+_SECTION = re.compile(r"^[ \t]*\[[\w .:\"-]+\][ \t]*$", re.M)  # of a settings file
+_OF_ACCOUNT = re.compile(r"(?i)[\w.-]*(?:user(?:name)?|login|host(?:name)?|server|port|database|db|url)[ \t]*=[ \t]*[^\s(\[{,;]+")
 _SAID_BEFORE = re.compile(r"[\"'`]([^\s\"'`]{6,100})[\"'`] (?:as|is) (?:the|your|my|our|its|a|an) (?:[\w.-]+ ){0,2}$")
 _VALUE_ELEMENT = re.compile(r"<[Vv]alue>\s{0,40}([^<>\n]{1,400}?)\s{0,40}</[Vv]alue>\s{0,40}<(?:[Nn]ame|[Kk]ey)>\s{0,40}$")
 _VALUE_BEFORE = re.compile(rf"{_VALUE_FIELD}{TO_QUOTE}")
-_ANY_VALUE = re.compile(r"[Vv]alue|VALUE|[Dd]efault|text|data|input")
+_ANY_VALUE = re.compile(r"[Vv]al|VALUE|[Dd]efault|text|data|input|\bv\b")
+# In YAML, - value: ... in the lines above "name:", and what begins the item they belong to.
+_ITEM_START = re.compile(rf"(?:^|{QUOTE})[ \t]*-(?=[ \t])", re.M)
+_VALUE_ABOVE = re.compile(rf"(?:\n[ \t]*|-[ \t]{{1,4}}){_VALUE_FIELD}(?=\S)")
 _NAME_KEY = re.compile(rf"(?i)(?:{QUOTE})?(?:name|key)\b")
 _SURE_VALUE = re.compile("(?i)value|default")
 _VALUE_KEY = re.compile(rf"(?:{QUOTE})?{_VALUE_FIELD}")
@@ -280,8 +311,9 @@ _CODE_LINE = re.compile(
     r"(?![#;]\s).*(?:[{(\[;]$|\w\()|\S+(?:\s?[:=].*)?,$|[)}\]]|@\w|#include|//|/?\*"
     r"|(?:def|class|const|func|fn|public|private|protected|static|struct|enum|interface|import|raise|throw|assert)\s\w"
     r"|(?:let|var|from)\s[\w.]+\s?(?:[:=]|import\b)|(?:if|for|while|elif|else|try|with|except|finally)\b.*:$|return(?:\s\S+)?$")
-_TYPE_NAME = re.compile(
-    r"(?:\w+\.)*[A-Z]\w*(?:Str|String|Text|Bytes|Hash|Type|Field|Input|Schema|Model|Options|Buffer|Array|Param|Ref"
+_TYPE_NAME = re.compile(  # or a value of code: hash, form_data
+    r"(?:[a-z]+_)*(?:arg|bytes|data|digest|env|field|hash|hashed|input|obj|param|ref|str|text|val|value|var)"
+    r"|(?:\w+\.)*[A-Z]\w*(?:Str|String|Text|Bytes|Hash|Type|Field|Input|Schema|Model|Options|Buffer|Array|Param|Ref"
     r"|Reference|Data|Dto|DTO|Column)[!?]?|(?:Text|Hash|Bytes|Buffer|Any|Option|Char|Data|Type|Self)[!?]?")
 
 
@@ -321,6 +353,8 @@ def _values(text: str, name: Name) -> Iterator[_Value]:
     """Each text that may be the value of a name."""
     before = "\n" * (name.start < 120) + text[max(0, name.start - 120):name.start]
     is_field = _FIELD.search(before[-100:]) or kind_of(name.text) == PASSWORD and _TYPE_FIELD.search(before[-40:])
+    if is_field and (_LABEL_GOES_ON.match(text, name.end) or _ACTION.match(name.text)):
+        is_field = False
     if is_field and _LABEL_CLOSES.match(text, name.end):
         yield from _in_object(text, name)
         return
@@ -334,7 +368,7 @@ def _values(text: str, name: Name) -> Iterator[_Value]:
     elif pair := _login(text, name, operator.end() if operator else name.end):
         yield pair
     elif default := _default(text, name, before):
-        yield _Value(*default.span(1))
+        yield _Value(*inside(default))
     elif operator:
         yield from _assigned(text, name, before, operator)
     elif is_field and (element := _NEXT_ELEMENT.match(text, name.end)):
@@ -353,8 +387,15 @@ def _values(text: str, name: Name) -> Iterator[_Value]:
         yield from _quoted(text, between.end())
     elif kind_of(name.text) == COOKIE and (opened := _brackets(text, name.end)):
         yield from _in_brackets(text, name, opened)
+    elif kind_of(name.text) == COOKIE and (method := _METHOD.match(text, name.end)):
+        if opened := _brackets(text, method.end()):
+            yield from _in_brackets(text, name, opened)
+        else:
+            yield from _keywords(text, method.end(), name)
     elif between := _CALL.match(text, name.end):
         yield from _arguments(text, name, between.end())
+    elif _TAG.search(before) and (between := _VALUE_ATTRIBUTE.match(text, name.end)):
+        yield from _quoted(text, between.end())
     elif _TAG.search(before) and (between := _ELEMENT.match(text, name.end)):
         yield _Value(*between.span(1))
     elif before[-1] not in "${" and (between := _SPACES.match(text, name.end)):
@@ -439,18 +480,24 @@ def _bare(text: str, name: Name, before: str, operator: re.Match) -> Iterator[_V
     at, sign, kind = operator.end(), operator["sign"], kind_of(name.text)
     marked = name.text.isupper() or name.text.startswith("-")
     tight = operator[0] == "="
-    value = _BARE.match(text, at, at + _LONGEST)
+    of_address = before[-1] in "?&"  # /login?password=...&user=dana
+    value = (_BARE_PASSWORD if kind == PASSWORD and not of_address else _BARE).match(text, at, at + _LONGEST)
     if tight and marked and is_plural(name.text):
         yield from _items(text, value)
         return
-    if kind == PASSWORD and tight and before[-1] in "\"'`" and (quoted := _TO_QUOTE_END.match(text, at)):
-        yield _Value(at, quoted.end())  # "password=walk to the barn"
+    if phrase := kind == PASSWORD and _phrase(text, name, before, operator):
+        yield phrase
         return
     around = before[-80:] if operator[0][0] in "\"'`\\" else _LAST_LINE.search(before)[0]
     told = kind == PASSWORD and ":" in sign and not tight and "{" not in around
     line = _to_line_end(text, at) if _LINE_START.search(before) else 0
     if line and (tight or _is_setting(text, name, before, operator, at, line)):
-        yield _Value(at, line, ANY if kind == PASSWORD or marked or tight else MIXED)
+        # Beside x = 1, password = marigold may as well be code.
+        lines = [other for other in _lines_around(text, name.start, line, 2) if " = " in other]
+        sure = marked or tight or kind == PASSWORD and (
+            ":" in sign or not lines or any(map(_OF_ACCOUNT.fullmatch, lines))
+            or _SECTION.search(text, max(0, name.start - 600), name.start))
+        yield _Value(at, line, ANY if sure else MIXED)
     elif not value:  # a bracket is in it
         if told and (word := _WORD.match(text, at, at + _LONGEST)):
             yield _Value(at, at + len(_without_stop(word[0])), MIXED)
@@ -464,6 +511,17 @@ def _bare(text: str, name: Name, before: str, operator: re.Match) -> Iterator[_V
         in_code = text[value.end():value.end() + 1] == "," or _CODE_BELOW.match(text, value.end())
         end = at + len(_without_stop(value[0] if in_code or not told else _WORD.match(text, at)[0]))
         yield _Value(at, end, MIXED if told and not in_code else ODD)
+
+
+def _phrase(text: str, name: Name, before: str, operator: re.Match) -> _Value | None:
+    """Words without quotes of their own that are a password: "password=walk to the barn", or a line of settings."""
+    phrase, tight = _PHRASE.match(text, operator.end()), operator[0] == "="
+    if not phrase:
+        return None
+    is_quoted = tight and before[-1] in "\"'`"
+    is_line = _LINE_START.search(before) and not _BULLET.search(_LAST_LINE.search(before)[0]) and not _DESCRIBES.search(phrase[0]) \
+        and (tight or _is_setting(text, name, before, operator, *phrase.span()))
+    return _Value(*phrase.span()) if is_quoted or is_line else None
 
 
 def _items(text: str, value: re.Match | None) -> Iterator[_Value]:
@@ -506,12 +564,12 @@ def _beside(text: str, name: Name, before: str, between: re.Match) -> Iterator[_
     if not between["comma"]:
         code = not between["word"] or before[-1] == "." or not name.text.islower() and " " not in name.text
         yield from _quoted(text, between.end(), ANY if code else MIXED)
-    elif between["quote"] and between["quote"][-1] != "`":
+    elif between["quote"] and between["quote"][-1] != "`" or before[-1] == ":":  # and set :password, "..." in Ruby
         is_first = _ARGUMENT_START.search(before) and name.text != "PASS"
         least = ANY if option or _SETTER.search(before) else MIXED if is_first else RANDOM
         for value in _quoted(text, between.end(), least, is_item=True):
             is_pair = least == RANDOM and _LIST_START.search(before) and _LIST_END.match(text, value.end)
-            yield value._replace(least=MIXED) if is_pair else value
+            yield value._replace(least=MIXED) if is_pair and not kind_of(text[value.start:value.end]) else value
 
 
 def _arguments(text: str, name: Name, at: int) -> Iterator[_Value]:
@@ -530,11 +588,13 @@ def _after_space(text: str, name: Name, before: str, between: re.Match) -> Itera
     if word == "pass" and not (between["table"] or told or _COMMAND.search(before)):
         return  # "pass `beds` to it"
     if quoted := QUOTED.match(text, at, at + _LONGEST):
-        sure = option or in_sql and ("'" in quoted[0] or word.startswith("identified"))
+        words = text[slice(*inside(quoted))]
+        said = kind == PASSWORD and (between["told"] and between["told"][:2] != "to" or words.count(" ") > 1 and not _DESCRIBES.search(words))
+        sure = said or option or in_sql and (quoted[0][-1] in "'$" or word.startswith("identified"))
         yield from _quoted(text, at, ANY if sure else MIXED)
         return
     value = _WORD.match(text, at, at + _LONGEST)
-    if not value or value[0][0] == "-" or kind == MAYBE and not between["table"] or word.startswith("identified") and not in_sql:
+    if not value or value[0][0] == "-" or kind == MAYBE and not (between["table"] or option) or word.startswith("identified") and not in_sql:
         return
     if option and (between["told"] or not between[0][0].isspace()):
         return  # "--password is needed", name == "--password" and
@@ -570,14 +630,22 @@ def _one(text: str, at: int, least: int = ANY) -> Iterator[_Value]:
 def _quoted(text: str, at: int, least: int = ANY, is_item: bool = False) -> Iterator[_Value]:
     """The text in quotes that begins at `at`. An item before a colon is itself a name."""
     if thrice := _THRICE.match(text, at):
-        at = thrice.end()
+        end = text.find(thrice[1] * 3, at + 3 * len(thrice[1]), at + _LONGEST)
+        lines = list(_LINE.finditer(text, at + 3 * len(thrice[1]), end)) if end >= 0 else []
+        if len(lines) == 1:
+            yield _Value(*lines[0].span(), least)
+        return
     value = QUOTED.match(text, at, at + _LONGEST)
-    if value and not (is_item and _KEY_END.match(text, value.end())):
-        yield _inside(value, max(MIXED, least) if (value[1] or value[3])[-1] == "`" else least)
+    if value and is_item and _KEY_END.match(text, value.end()):
+        return
+    while value:
+        yield _inside(value, max(MIXED, least) if value[0][-1] == "`" else least)
+        joined = _JOINED.match(text, value.end())
+        value = QUOTED.match(text, joined.end(), joined.end() + _LONGEST) if joined else None
 
 
 def _inside(quoted: re.Match, least: int, name: str = "") -> _Value:
-    return _Value(*quoted.span(2 if quoted[1] else 4), least, name)
+    return _Value(*inside(quoted), least, name)
 
 
 def _brackets(text: str, at: int) -> list[re.Match]:
@@ -593,7 +661,9 @@ def _in_brackets(text: str, name: Name, opened: list[re.Match]) -> Iterator[_Val
     """The values in the lists and objects that these brackets begin."""
     last, at = opened[-1][2], opened[-1].end()
     first = QUOTED.match(text, at, at + _LONGEST)
-    if last == "{" and (not first or _KEY_END.match(text, first.end())):
+    if last == "(" and _KEYWORD.match(text, at):
+        yield from _keywords(text, at, name)
+    elif last == "{" and (not first or _KEY_END.match(text, first.end())):
         yield from _fields(text, next((bracket.end() for bracket in opened if bracket[2] == "["), at), name)
     else:
         yield from _listed(text, at, is_alone=last == "(")
@@ -616,6 +686,20 @@ def _listed(text: str, at: int, is_alone: bool) -> Iterator[_Value]:
             yield _Value(*item.span(), ODD)
 
 
+def _keywords(text: str, at: int, name: Name) -> Iterator[_Value]:
+    """The texts in quotes among the arguments of a call that makes an object: dict(sid="...", theme="dark")."""
+    while (keyword := _KEYWORD.match(text, at)) and (quoted := QUOTED.match(text, keyword.end(), keyword.end() + _LONGEST)):
+        yield _of_field(quoted, name, keyword[1])
+        at = _SEPARATOR.match(text, quoted.end()).end()
+
+
+def _of_field(quoted: re.Match, name: Name, field: str) -> _Value:
+    """The text of a field in an object under a name: cookies = {"sid": "..."}, passwords = {"dana": "..."}."""
+    if kind_of(name.text) == COOKIE and headers.SESSION.search(field):
+        return _inside(quoted, MIXED, "token")
+    return _inside(quoted, ODD if is_plural(name.text) and not _TELLS.match(field) else RANDOM)
+
+
 def _fields(text: str, at: int, name: Name) -> Iterator[_Value]:
     """The texts in quotes in an object or a list of them that begins before `at`: {value: "..."}, {"dana": "..."}."""
     depth, is_cookie, others = 0, kind_of(name.text) == COOKIE, 0
@@ -625,13 +709,12 @@ def _fields(text: str, at: int, name: Name) -> Iterator[_Value]:
             depth += 1 if mark[0] in "{[" else -1
             others = min(others, depth)
         elif quoted := QUOTED.match(text, at, at + _LONGEST):
-            if depth and not is_cookie and _NAME_KEY.match(mark[0]) and not kind_of(quoted[2] or quoted[4] or ""):
+            if depth and not is_cookie and _NAME_KEY.match(mark[0]) and not kind_of(quoted[quoted.lastindex]):
                 others = depth  # {"name": "minLength", "value": "..."}
             elif _VALUE_KEY.fullmatch(text, mark.start(), at) and not (depth and others == depth):
                 yield _inside(quoted, MIXED if depth else ANY)
             elif not depth:
-                yield _inside(quoted, MIXED, "token") if is_cookie and headers.SESSION.search(mark[0]) else _inside(
-                    quoted, ODD if is_plural(name.text) and not _TELLS.match(mark[0]) else RANDOM)
+                yield _of_field(quoted, name, mark[0])
             at = quoted.end()
 
 
@@ -645,7 +728,12 @@ def _in_object(text: str, name: Name) -> Iterator[_Value]:
     start = max(start, text.rfind("{", start, name.start), text.rfind("<", start, name.start))
     for field in _VALUE_BEFORE.finditer(text, start, name.start):
         yield from _quoted(text, field.end())
+    for item in list(_ITEM_START.finditer(text, start, name.start))[-1:]:
+        for field in _VALUE_ABOVE.finditer(text, item.start(), name.start):
+            yield from _one(text, field.end())
     depth = 0
+    if _PRESSED.search(text, start, name.end + 200):
+        return
     for mark in _IN_OBJECT.finditer(text, name.end, name.end + 600):
         if mark["value"]:
             if depth and not _SURE_VALUE.search(mark[0]):
@@ -666,12 +754,14 @@ def _login(text: str, name: Name, at: int) -> _Value | None:
     if name.text.lower() != "auth" and (slashed := _SLASHED.match(text, name.end)):
         return _Value(slashed.start(1), slashed.start(1) + len(_without_stop(slashed[1])), MIXED, "password")
     both = QUOTED.match(text, at, at + 200) if at != name.end else None
-    if both and (login := _USER_AND_PASSWORD.fullmatch(both[2] or both[4] or "")):
-        end = both.end(2 if both[1] else 4)
+    if both and (login := _USER_AND_PASSWORD.fullmatch(both[both.lastindex])):
+        end = inside(both)[1]
         return _Value(end - len(login[1]), end, ODD, "password")  # basicAuth: "dana:..."
     pair = _PAIR.match(text, at)
     password = QUOTED.match(text, pair.end(), pair.end() + 200) if pair else None
     if not password or not _PAIR_END.match(text, password.end()):
-        return None
+        alone = _CALL.match(text, name.end)
+        token = QUOTED.match(text, alone.end(), alone.end() + _LONGEST) if alone else None
+        return _inside(token, RANDOM, "token") if token and _PAIR_END.match(text, token.end()) else None  # client.login("...")
     is_list = text[pair.start():pair.end()].lstrip(". ")[0] == "["
     return _inside(password, ODD if is_list else MIXED if name.text == "auth" and at == name.end else ANY, "password")

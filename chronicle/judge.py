@@ -22,15 +22,16 @@ _ADDED = frozenset(
     "v data value str string text raw plain base old new prod production dev staging test live sandbox default primary"
     " secondary current previous backup local".split())
 _PASSWORDS = re.compile(
-    r".*(?:passwor[dt]|passwd|passphrase|passcode)|(?:.*[^aeiou])?pwd|pw"
-    r"|(?:admin|db|my|pg|require|root|smtp|sql|ssh|user)pass")
+    r".*(?:passwor[dt]|passwd|passphrase|passcode)|(?:.*[^aeiou])?pwd|pw|masterauth|psk"
+    r"|(?:admin|db|my|pg|require|root|smtp|sql|ssh|user|(?:src|dest)?(?:key|store))pass")
 _TOKENS = re.compile(
     r"(access|api|app|auth|bearer|bot|client|csrf|db|id|jwt|personal|refresh|session|user|xsrf)?"
-    r"(?:secret|token|credential)")
+    r"(?:secret|token|cred(?:ential)?)")
 _KEYS = re.compile(
-    r"(?:access|account|api|app|auth|client|encryption|hmac|master|private|secret|service|shared|signing|ssh)key")
+    r"(?:access|account|api|app|auth|client|encryption|functions?|hmac|master|private|secret|service|shared|signing|ssh"
+    r"|subscription)key")
 _ACCOUNTS = frozenset(
-    "admin auth become bind database db email ftp http imap key keystore login mail mongo mysql pg redis root smtp ssh store"
+    "admin auth become bind database db default email ftp http imap key keystore login mail mongo mysql pg redis root smtp ssh store"
     " sudo user".split())
 # Before "key" or "token": what is looked up, sorted or counted by, not what opens a door.
 _ORDINARY = frozenset(
@@ -90,24 +91,26 @@ def is_plural(name: str) -> bool:
 
 # How much a text looks like a secret: any word; with digits or special characters; not even a name of code; random.
 NOTHING, ANY, MIXED, ODD, RANDOM = range(5)
+SHORTEST = 4  # characters of a secret that is recognised by its name or its place
 _LEAST = {PASSWORD: ANY, KEY: ANY, WORD: MIXED, MAYBE: RANDOM, SIGNATURE: RANDOM}
 
 # What stands in the place of a value: a variable, a gap to fill in, a pattern, the name of a type.
 _PLACEHOLDER = re.compile(
     r"(?i)[<{\[]|\$(?:[a-z_]\w*[\])}]?$|\W|$)|%(?![0-9a-f]{2})|--|\*\*|\?+$|[&*][a-z_-]+$"
     r"|.*(?:&lt;|[$#]\{|\{[a-z_][^{}]*\}|\{\d?\}|\{\{|<[a-z_ -]+>|\*\*\*|xxxx|\[redacted)"
-    r"|.*(?:\[[a-z0-9^]+-|\(\?[:=!<]|\\[dswb][+*{)|]|\\[$.(\[]|\\[nrt].)"
+    r"|.*(?:\[[a-z0-9^]+-|\(\?[:=!<]|\\[dswb][+*{)|]|\\[$.(\[]|\\[nrt].)|/(?:\^|.*[\\\[(+*{|]).*/[dgimsuvy]*$"
     r"|.{0,24}(?:\.\.\.|\u2026).{0,12}$"
     r"|(?:none|null|nil|undefined|unset|empty|true|false|yes|no|optional|required|missing|invalid|disabled|enabled"
     r"|example|placeholder|redacted|hidden|values?\d*|string|str|text|varchar|char|bytes?|buffer|blob|bool|boolean"
-    r"|int|integer|float|double|number|any|object|function|symbol|unknown|never|void|change[_-]?me|to[_-]?do)[!?]*$"
+    r"|int|integer|float|double|number|any|object|function|symbol|unknown|never|void|change[_-]?me|to[_-]?do|latest"
+    r"|(?:hashed|salted|encrypted)(?:&\w+)?)[!?\d]*$"
     r"|your[_-]|my[_-](?:\w+[_-])*(?:secret|password|token|key)$")
 # What has a form of its own: numbers, versions, times, colours, other kinds of address, escaped characters.
 _DATA = re.compile(
     r"(?i)[-+]?(?:0x[0-9a-f_]{1,16}|0b[01_]+|0o[0-7]+|[\d_]*\.?\d+e[-+]?\d+)"
     r"|[~^<>= ]{0,3}v?\d+(?:\.\d+)+(?:[-+.]?[a-z][\w.+-]*)?|\d{4}-\d\d-\d\d(?:[t ]\d\d:\d\d.*)?|#[0-9a-f]{3,8}"
     r"|(?:[a-z\d]-[a-z\d])+|(?:arn|blob|data|file|magnet|mailto|urn):.*|(?:\\u[0-9a-f]{4}|\\x[0-9a-f]{2})+")
-_OPERATORS = re.compile(r"(?:!|&|\*|\+|~|\.\.\.)+(?=[A-Za-z_$])")
+_OPERATORS = re.compile(r"^(?:!|&|\*|\+|~|\.\.\.)+(?=[A-Za-z_$])")
 _CODE = re.compile(
     r"[A-Za-z_$][\w$]*(?:(?:(?:[?!]?\.|::?|->)[A-Za-z_$][\w$]*|\[[^\[\]]*\])+(?:\([^()]*\)?)?|\([^()]*\)|=+[^=].*)[,;:]?")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
@@ -187,12 +190,12 @@ def is_placeholder(value: str) -> bool:
 def _look(value: str, sure: bool) -> int:
     """How much `value` looks like a secret. `sure`: nothing but a value stands there, and no expression of code."""
     value = value[:200]
-    if len(value) < 4 or value != value.strip() or _PLACEHOLDER.match(value) or _DATA.fullmatch(value):
+    if len(value) < SHORTEST or value != value.strip() or _PLACEHOLDER.match(value) or _DATA.fullmatch(value):
         return NOTHING
     if _CALL.fullmatch(value) or _names_secret(value.rstrip(":")) or value[-1] == "=" and _is_name(value.rstrip("=")):
         return NOTHING
     if not sure:
-        value = _OPERATORS.sub("", value, count=1)
+        value = _OPERATORS.sub("", value)
         if _SYNTAX.search(value) and not _is_strong(value):
             return NOTHING
     digits = any(map(str.isdigit, _TECHNICAL.sub("", value)))

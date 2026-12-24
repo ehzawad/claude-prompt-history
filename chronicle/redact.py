@@ -51,7 +51,11 @@ _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
 _PEM_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 # Before a line of a key may stand what a tool puts there: its number, or the name of the file.
 _PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,})[^\w+/=]*$")
-_PEM_REST = re.compile(r"[^\w+/=]*(?:\d+\W+|\S{1,150}[-:])?[A-Za-z0-9+/=]{1,31}[^\w+/=]*")
+# Or its lines stand in one, as a shell prints them that takes the breaks away.
+_PEM_JOINED = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,}+)(?:[ \t]++[A-Za-z0-9+/=]{32,}+)++")
+_PEM_REST = re.compile(r"[^\w+/=]*(?:\d+\W+|\S{1,150}[-:])?([A-Za-z0-9+/=]{1,31})[^\w+/=]*")
+_PEM_REST_JOINED = re.compile(r"[ \t]+([A-Za-z0-9+/=]{1,31})(?![\w+/=])")
+_NO_WORD = re.compile(r"[\d+/=]|[a-z][A-Z]|[A-Z]{2}.*[a-z]")
 _PEM_HEADER = re.compile(r"\b[A-Z][A-Za-z]+(?:-[A-Z][A-Za-z]+)*: ")
 _LETTER = re.compile(r"[A-Za-z]")
 _LONGEST_KEY = 40_000
@@ -174,9 +178,12 @@ def _end_of_key(text: str, at: int) -> int:
         end = most if end < 0 else end
         mark = _PEM_END.search(text, at, end)
         line = text[max(at, end - 200):end] if not mark else text[max(at, mark.start() - 200):mark.start()]
-        found = _PEM_LINE.search(line)
-        is_key = found and not found[1].islower() and not found[1].isupper() and is_credential(found[1])
-        if is_key or stop and end == len(text) and _PEM_REST.fullmatch(line):
+        found, joined = _PEM_LINE.search(line), _PEM_JOINED.search(text, at, mark.start() if mark else end)
+        rest = _PEM_REST.fullmatch(line) if stop else None
+        if joined and _is_key(joined[1]):
+            rest = _PEM_REST_JOINED.match(text, joined.end(), end)
+            stop, others = rest.end() if rest and _NO_WORD.search(rest[1]) else joined.end(), 0
+        elif found and _is_key(found[1]) or rest and (end == len(text) or stop == at - 1 and _NO_WORD.search(rest[1])):
             stop, others = end, 0
         elif _LETTER.search(line) and not _PEM_HEADER.search(line):
             others += 1
@@ -184,6 +191,10 @@ def _end_of_key(text: str, at: int) -> int:
             return mark.end() if stop else 0
         at = end + 1
     return stop
+
+
+def _is_key(line: str) -> bool:
+    return not line.islower() and not line.isupper() and is_credential(line)
 
 
 def _runs(flat_text: bytes) -> Iterator[tuple[int, int]]:
