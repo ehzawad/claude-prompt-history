@@ -15,7 +15,6 @@ _PUSH, _FETCH = re.compile(r"\bpush\b"), re.compile(r"\b(?:fetch|pull|remote upd
 _CUTS = re.compile(r"(?<!\|)\|(?!\|)|\b(?:tail|grep)\b")
 
 
-
 def refs(printed: str, command: str) -> list[str]:
     heads = [head[1] or "To" for head in map(_HEAD.match, printed.splitlines()) if head]
     pushes, fetches = ([word.start() for word in words.finditer(command)] for words in (_PUSH, _FETCH))

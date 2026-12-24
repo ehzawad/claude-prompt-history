@@ -845,7 +845,7 @@ def test_compaction_brings_nothing_from_before_a_branch_into_it(home, preserve, 
     assert {said(node): node["branch"] for node in of(session, "turn") if node["branch"] != "old"} == {
         "Plant beans": "inherited", "Plant peas": "inherited", "Try corn instead": "live",
         "Before: beans and peas, then corn": "live"}
-    assert "Plant peas" in "".join(lines) and "The 2 prompts there" in "".join(lines)
+    assert "Plant peas" in "".join(lines) and "What came before it there, 2 prompts, is not told here" in "".join(lines)
 
 
 @pytest.mark.parametrize("wanted", [
