@@ -177,6 +177,19 @@ def test_a_cut_off_key_with_line_numbers_is_masked_and_the_text_after_it_stays()
     assert LETTERS not in text and text.endswith("plain words follow") and counts == {"private-key": 1}
 
 
+@pytest.mark.parametrize("last", ["Qz7Rt5vW2xYk", "Qz7Rt5=="])
+@pytest.mark.parametrize("breaks", ["\n", " ", "\\\n"], ids=["lines", "spaces", "backslashes"])
+@pytest.mark.parametrize("around", ["{}", 'PRIVATE_KEY="{}"', "The beds were dug.\n{}"])
+def test_a_key_is_masked_to_its_last_line_whatever_parts_its_lines(around, breaks, last):
+    begin, *lines, end = PEM.splitlines()
+    for key in (breaks.join([begin, *lines, last, end]), breaks.join([begin, *lines, last]) + "\n\nThe beds follow."):
+        text = around.replace("{}", key)
+        for text in (text, json.dumps({"x": text})):
+            masked, _ = redact(text)
+            assert LETTERS not in masked and last not in masked and ("beds follow." in masked) == ("beds follow." in text)
+            assert Redactor().suspicious(json.dumps({"x": text}))
+
+
 def test_json_stays_json_and_masking_twice_changes_nothing():
     value = {"a": "x " + KEYS["jwt"], "env": {"password": 'pa"ss\\w0rd', "note": "PASSWORD=hunter2"}}
     text, _ = redact(json.dumps(value))
@@ -222,6 +235,7 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
     "identified with " * 30_000, "token = a || " * 30_000, "\\n" * 200_000, "%26" * 100_000, "\x1b[3" * 100_000, "https%3A%2F%2F" * 30_000,
     "PASS: a\n" * 50_000, "password = a\n" * 30_000, "echo a | docker login --password-stdin " * 10_000, " -uuuuuuuu" * 40_000, 'set_password("a","b",' * 20_000,
     "-Dpassword=a " * 30_000, "password:\n  a: b\n" * 20_000, '{"value":"a","httpOnly":true}' * 10_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000,
+    "-----BEGIN PRIVATE KEY----- " + "abcd " * 60_000,
     # Short, but there are more ways to read them than time to try each
     "insert into a (password) values (" + "f(a)," * 40 + "x", "insert into a (password) values (" + "a" * 60 + ";"])
 def test_no_input_is_slow(text):
