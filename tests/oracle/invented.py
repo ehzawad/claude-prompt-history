@@ -439,7 +439,7 @@ def hunk(*lines: str) -> dict:
 
 
 def write_and_ship(main: Transcript) -> None:
-    """Calls the facts of a page add up: files, commits, a push, a test run, and an output that is gone."""
+    """Calls the facts of a page add up: files, a commit, a push, and an output that is gone."""
     creating = main.call("Write", {"file_path": "/invented/new", "content": "one\ntwo\nthree"})
     editing = main.call("Edit", {"file_path": "/invented/new", "old_string": "two", "new_string": "2"})
     shell = main.call("Bash", {"command": "sed -i s/a/b/ other && rm old"})
@@ -458,66 +458,71 @@ def write_and_ship(main: Transcript) -> None:
     denied = main.call("Bash", {"command": "rm -r everything"})
     lost = main.call("Bash", {"command": "sleep 9", "run_in_background": True})
     watched = main.call("Monitor", {"command": "tail -f log"})
-    twice = main.call("Bash", {"command": 'commit() { for n in 1 2 3; do git commit -q -m "$1" && return; done; }\n'
-                                          'commit "Count in twos"; commit "Count in threes" && git push -q'})
-    quiet = main.call("Bash", {"command": "git commit -q -F - <<'E'\nCount in fours for $5\n\nAnd why.\nE"})
-    failing = main.call("Bash", {"command": "cd tests; timeout 60 $PY -m pytest -q 2>&1 | tail -1"})
-    looking = main.call("Bash", {"command": "grep -rn 'git push' notes | grep pytest  # git commit"})
-    main.reply(trying, noting, sending, denied, lost, watched, twice, quiet, failing, looking, stop="tool_use")
+    quiet = main.call("Bash", {"command": 'git commit -q -m "Count in twos" && git push -q'})
+    looking = main.call("Bash", {"command": "cat notes"})
+    main.reply(trying, noting, sending, denied, lost, watched, quiet, looking, stop="tool_use")
     main.result(trying["id"], "....\n4 passed in 0.1s")
-    main.result(noting["id"], "[main abc1234] Say two as a number\n 1 file changed")
+    main.result(noting["id"], "[main abc1234] Say two as a number\n 1 file changed",
+                toolUseResult={"gitOperation": {"commit": {"sha": "abc123", "kind": "committed"}}})
     main.result(sending["id"], "To example.invalid\n   1..2  main -> main")
     main.result(denied["id"], "The user said no", error=True, toolDenialKind="user-rejected")
     main.lines[-1]["permissionDecision"] = {"decision": "reject", "source": "user"}
     main.result(lost["id"], "Command running in background with ID: b55. Output is being written to: "
                             "/tmp/x/tasks/b55.output. Wait.", toolUseResult={"backgroundTaskId": "b55"})
     main.result(watched["id"], "Monitor started (task b56, timeout 300000ms). Wait for its events.")
-    main.result(twice["id"], "")
     main.result(quiet["id"], "")
-    main.result(failing["id"], "1 failed, 3 passed in 0.2s")
-    main.result(looking["id"], "notes: git push after pytest, 9 passed")
+    main.result(looking["id"], "[main fedcba9] What the notes say about git\n   1..2  notes -> notes")
     main.reply(text("All of it is done."))
 
 
 def ship_the_rest(main: Transcript) -> None:
-    """What the same facts take a closer look for: several runs in one call, a commit that git tells of twice, a branch
-    that only git names, pull requests, and what Claude Code itself noted about a call or changed in a file."""
+    """What the same facts take a closer look for: a commit that git tells of twice, one that only Claude Code noted, a
+    fetch and a push that was refused, pull requests, and what Claude Code noted about a call or changed in a file."""
     main.typed("Now the rest of it")
     main.attach("skill_listing", reminder("- drawing: Draws with ...\n- sorting: Sorts"),
                 content="- drawing: Draws with ...\n- sorting: Sorts",
                 contentWithoutServedSkills="- drawing: Draws with a pencil, a brush or the A&B tool\n- sorting: Sorts\n"
                                            f"- the drawing key: {SECRET}")
     commands = {
-        "often": "for n in 1 2 3; do pytest -q | tail -1; done", "elsewhere": "npm --prefix web test",
         "again": 'git commit -m "Count in fives" && git commit --amend --no-edit; git cherry-pick topic',
-        "sending": "git push", "merging": "gh pr merge 5 --squash", "opening": "gh pr create --fill",
-        "none": "grep -c nothing notes", "hidden": "./convert", "hidden too": "./convert --all",
-        "script": "./try all; tail -1 ../older.log", "shipped": './ship "Count in sevens, up to a hundred" a.py',
+        "sending": "git push", "forcing": "git push --force 2>&1 | tail -1", "refused": "git push origin main",
+        "tagging": "git push --tags", "fetching": "git pull", "cutting": "git fetch | tail -1", "releasing": "./release",
+        "merging": "gh pr merge 5 --squash", "opening": "gh pr create --fill", "telling": "gh pr comment 7",
         "making": "gh repo create invented/other --source . --push",
-        "to a file": "python -m pytest -q > new.log 2>&1; tail -1 older.log"}
+        "none": "grep -c nothing notes", "hidden": "./convert", "hidden too": "./convert --all"}
     calls = {name: main.call("Bash", {"command": command}) for name, command in commands.items()}
     noting = main.call("Write", {"file_path": "/invented/memory.md", "content": "Count aloud\n"})
     part = main.call("Edit", {"file_path": "/invented/new", "old_string": "thr", "new_string": "Thr"})
-    main.reply(*calls.values(), noting, part, stop="tool_use")
+    aside = main.call("Edit", {"file_path": "/invented/.claude/worktrees/side/new", "old_string": "one",
+                               "new_string": "One"})
+    main.reply(*calls.values(), noting, part, aside, stop="tool_use")
     unknown = {"bashEditDiff": {"files": [], "unavailable": True}}
     for name, printed, details in (
-            ("often", "5 passed in 0.3s\n1 failed, 4 passed in 0.4s\n5 passed in 0.50s", {}),
-            ("elsewhere", "Tests  12 passed (12)\nDone", {}),
             ("again", "[main def5678] Count in fives\n 1 file changed\n[main def5678] Count in fives\n"
                       " Date: today\n[main 9abcdef] Count in sixes", {}),
             ("sending", "To example.invalid\n * [new branch]      topic -> topic", {}),
+            ("forcing", " + 1234567...89abcde topic -> topic (forced update)", {}),
+            ("refused", "To example.invalid\n ! [rejected]        main -> main (fetch first)", {}),
+            ("tagging", "To example.invalid\n * [new tag]         v1 -> v1", {}),
+            ("fetching", "From example.invalid\n   1..2  main       -> origin/main\nUpdating 1..2", {}),
+            ("cutting", "   3..4  main       -> origin/main", {}),
+            ("releasing", "Released", {"gitOperation": {"commit": {"sha": "0f1e2d", "kind": "amended"},
+                                                        "push": {"branch": "release"}}}),
             ("merging", "Merged", {"gitOperation": {"pr": {"number": 5, "action": "merged"}}}),
             ("opening", "Opened", {"gitOperation": {"pr": {"number": 6, "action": "created"}}}),
+            ("telling", "Told", {"gitOperation": {"pr": {"number": 7, "url": "https://example.invalid/pull/7",
+                                                         "action": "commented"}}}),
+            ("making", "Created\n * [new branch]      HEAD -> trunk", {}),
             ("none", "0", {"returnCodeInterpretation": "No matches found"}), ("hidden", "", unknown),
-            ("hidden too", "", unknown), ("script", "part one: 7 passed in 0.6s\n3 failed in 0.7s", {}),
-            ("shipped", "sent\na1b2c3d Count in sevens, up to a\nabc1234 Say two as a number", {}),
-            ("making", "Created\n * [new branch]      HEAD -> trunk", {}), ("to a file", "3 failed in 0.7s", {})):
+            ("hidden too", "", unknown)):
         main.result(calls[name]["id"], printed, toolUseResult={"stdout": printed, "stderr": "", **details})
     main.result(noting["id"], "File created successfully at: /invented/memory.md", toolUseResult={
         "type": "create", "filePath": "/invented/memory.md", "content": "---\nkind: note\n---\nCount aloud\n",
         "structuredPatch": []})
     main.result(part["id"], "The file has been updated", toolUseResult={
         "filePath": "/invented/new", "structuredPatch": [hunk(" one", " 2", "-three", "+Three")]})
+    main.result(aside["id"], "The file has been updated", toolUseResult={
+        "filePath": "/invented/.claude/worktrees/side/new", "structuredPatch": [hunk("-one", "+One")]})
     main.reply(text("The rest is done."))
 
 
