@@ -79,8 +79,8 @@ class Transcript:
         self.worked_ms = 0  # how long the turns took, as Claude Code measured them
         self.wakes: dict[str, float] = {}  # when a message, by its id, woke this agent for another run
         self.model_calls: list[dict] = []  # requests of Claude Code's own, such as for a compaction
-        self._turn: dict | None = None
-        self._repl: Call | None = None
+        self._turns: dict[bool, dict] = {}  # the last turn before a row, by whether the row is old: those of now follow no old one
+        self._repl: dict[bool, Call] = {}  # the last such call, by whether it is old
         self._shown: dict[int, list[dict]] = {}  # position of a row -> what it became
         self._by_uuid: dict[str, list[dict]] = {}
         self._texts = Texts()
@@ -252,7 +252,7 @@ class Transcript:
             node["unsent"] = body(unsent)
         self._show(event, node)
         if said.what == "turn":
-            self._turn = node
+            self._turns |= {True: node} if event.old else {True: node, False: node}
             if said.label == "coordinator" and row.get("type") == "user" and row.get("isMeta") \
                     and node["branch"] != "inherited" and not self._is_elsewhere(row) and (at := seconds(node["at"])):
                 self.wakes[node["id"]] = at
@@ -296,7 +296,7 @@ class Transcript:
         if key is None:
             params, branch = event.row.get("params"), self._branch_here(event)
             self.nodes.append({
-                "t": "step", "id": name or event.h, "turn": self._turn, "thread": self.thread,
+                "t": "step", "id": name or event.h, "turn": self._turns.get(event.old), "thread": self.thread,
                 "at": _time(event.row), "model": string(dig(params, "model")) or None,
                 "effort": dig(params, "output_config", "effort"),
                 "stop": None, "usage": None, "branch": branch, "src": [[self.path, event.n]],
@@ -398,14 +398,14 @@ class Transcript:
             for event in reply:
                 self._show(event, self._node("notice", event, {"kind": kind}, body(event.row["message"]["content"])))
             return
-        branch = self._branch(reply[0])
+        branch, turn, repl = self._branch(reply[0]), self._turns.get(reply[0].old), self._repl.get(reply[0].old)
         node = {
-            "t": "step", "id": key[0], "turn": self._turn, "thread": self.thread,
+            "t": "step", "id": key[0], "turn": turn, "thread": self.thread,
             "at": (request and _time(request.row)) or _time(first), "model": string(message.get("model")) or None,
             "effort": first.get("effort"), "stop": message.get("stop_reason"), "usage": _usage(message.get("usage")),
             "branch": branch, "src": [[self.path, event.n] for event in ([request] if request else []) + reply],
             "request": self._request(request, branch), "blocks": []}
-        inside = self._repl if self._repl and not self._repl.answered and self._repl.step["turn"] is self._turn else None
+        inside = repl if repl and not repl.answered and repl.step["turn"] is turn else None
         for event in reply:
             wire = event.row.get("wireToolInputs")
             for block in event.row["message"]["content"]:
@@ -451,7 +451,7 @@ class Transcript:
         call = Call(made, step, event.row.get("uuid"), event.old, seconds(event.row.get("timestamp")))
         self.calls[made["id"]].append(call)
         if made["tool"] == "REPL":
-            self._repl = call
+            self._repl[event.old] = call
         return made
 
     # --- Results ---
@@ -552,6 +552,9 @@ class Transcript:
                 self.shared.outputs[source] = node
                 self.nodes.append(node)
             place = self.shared.outputs[source]
+            if place["branch"] == "old" and not event.old and any(node is place for node in self.nodes):
+                self.nodes = [*(node for node in self.nodes if node is not place), place]  # beside the result that is there now
+                place["branch"] = self._branch(event)
         return {"file": place, "bytes": line["bytes"], "complete": not is_cut(line)}
 
 

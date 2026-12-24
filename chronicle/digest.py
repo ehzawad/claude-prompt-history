@@ -169,7 +169,7 @@ class _Told:
         self._saved = {node["id"]: _text(node["body"]) for node in session.nodes
                        if node.get("kind") in ("saved output", "background output")}
         main = [node for node in session.threads[0].nodes
-                if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
+                if node["branch"] != "inherited" and not any(_OTHER_VERSION.search(one["id"]) for one in (node, *every_call(node)))]
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
         self._last_words = next((node["id"] for node in reversed(main) if _speaks(node) and node["branch"] == "live"), None)
