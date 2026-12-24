@@ -933,6 +933,29 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     assert "Written by Chronicle 0.12" not in done.out and not {str(path) for path in (*mine, *empty, home / "sessions", home / "stories")} & set(told)
 
 
+@pytest.mark.parametrize("other", ["beans=3\n" * 1000, ""], ids=["in another format", "empty"])
+def test_a_chronicle_db_of_another_program_is_neither_moved_nor_deleted(account, other):
+    person = account()
+    person.release()
+    file = person.chronicle / "chronicle.db"
+    file.parent.mkdir()
+    file.write_text(other)
+    refused = person.runs_installer()
+    assert refused.code == 1 and f"{file} is not a database of Chronicle. Move it away" in refused.err and "Nothing was changed." in refused.err
+    file.unlink()
+    ok(person.runs_installer())
+    ok(person("service", "off"))
+    for made in person.chronicle.glob("chronicle.db*"):
+        made.unlink()
+    file.write_text(other)
+    person.works("Plant beans")
+    for words in (["process", "--no-summaries"], ["list"]):
+        done = person(*words)
+        assert done.code == 3 and f"{file} is not a database of Chronicle" in " ".join(done.err.split()), done
+    done = person("uninstall", "--purge", input="yes\n")
+    assert str(file) not in ok(done) and os.listdir(person.chronicle) == ["chronicle.db"] and file.read_text() == other
+
+
 def test_purge_names_the_records_before_it_asks(account):
     person = account()
     person.release()

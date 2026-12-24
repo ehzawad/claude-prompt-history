@@ -91,6 +91,24 @@ def test_numbers_locks_and_logs_of_another_daemon_stay(home, name, text):
     assert everything_stays(home) == 3
 
 
+def cut_short(file):
+    with sqlite3.connect(file) as conn:
+        conn.execute("CREATE TABLE beans (kind)")
+    conn.close()
+    file.write_bytes(file.read_bytes()[:4096])
+
+
+@pytest.mark.parametrize("make", [
+    lambda file: file.write_text("beans=3\n" * 1000), lambda file: file.write_bytes(b"\0" * 8192), lambda file: file.touch(),
+    lambda file: file.mkdir(), cut_short, lambda file: (file.write_text("beans"), file.chmod(0))],
+    ids=["text", "zeros", "empty", "folder", "cut short", "closed"])
+def test_a_chronicle_db_that_is_no_database_of_chronicle_stays(home, make):
+    """Such as a file in the format of another program."""
+    home.mkdir()
+    make(home / "chronicle.db")
+    assert everything_stays(home) == (home / "chronicle.db").is_file()
+
+
 @pytest.mark.parametrize("log", ["wal", "delete"])
 def test_a_database_of_another_program_stays(home, log):
     home.mkdir()

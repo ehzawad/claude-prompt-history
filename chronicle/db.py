@@ -26,6 +26,7 @@ from pathlib import Path
 from . import locks, paths
 
 VERSION = 1
+APPLICATION = int.from_bytes(b"Chrc")  # SQLite keeps such a number in the head of a file, to tell whose it is
 BUSY_SECONDS = 20
 LEAST_SPACE = 1_000_000  # bytes; with less even reading fails, because SQLite makes files beside the database for it
 
@@ -266,8 +267,8 @@ def _open() -> _Connection:
     # database and opening its write-ahead log.
     with locks.directory_lock(path.parent, shared=True):
         inode = path.stat().st_ino
-        if is_of_others():
-            raise NotUsable(f"{path} is the database of another program. Move it away, or give Chronicle another CHRONICLE_HOME.")
+        if os.access(path, os.R_OK) and is_of_others():
+            raise NotUsable(f"{path} is not a database of Chronicle. Move it away, or give Chronicle another CHRONICLE_HOME.")
         _make_private(path)
         conn = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None, factory=_Connection)
         conn.inode = inode
@@ -288,16 +289,17 @@ def _open() -> _Connection:
 
 
 def is_of_others() -> bool:
-    """Whether another program made a database with the name of this one. Asking makes no file beside it."""
-    path, log, _ = _files(paths.database())
-    try:
-        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
-            tables = {name for name, in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    except sqlite3.Error:
-        return False  # there is none, or a damaged one
-    # What is only in the log is not seen so. A new database of this program has all its tables in the file.
-    is_used = bool(tables) or log.exists() and log.stat().st_size > 0
-    return is_used and not {"meta", "sessions", "entries"} <= tables
+    """Whether another program made the file with the name of the database. Asking makes no file beside it.
+
+    A file that tells nothing, because it is empty, no database or cannot be opened, is Chronicle's only where sessions are
+    recorded, which nothing does without the database.
+    """
+    uri = f"{paths.database().as_uri()}?mode=ro&immutable=1"
+    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        conn.execute("PRAGMA writable_schema = ON")  # or SQLite does not look at the head when pages are missing, as also while the file grows
+        if conn.execute("PRAGMA page_count").fetchone()[0]:
+            return conn.execute("PRAGMA application_id").fetchone()[0] != APPLICATION
+    return not any(paths.sessions_dir().glob(f"*/*/*{paths.RECORD_NAME}"))
 
 
 def _create(replacing: int | None = None) -> None:
@@ -316,7 +318,7 @@ def _create(replacing: int | None = None) -> None:
             conn = sqlite3.connect(new, isolation_level=None)
             try:
                 conn.execute("PRAGMA journal_mode = WAL")
-                conn.executescript(f"BEGIN; {_SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;")
+                conn.executescript(f"BEGIN; {_SCHEMA} PRAGMA application_id = {APPLICATION}; PRAGMA user_version = {VERSION}; COMMIT;")
                 if replacing or any(paths.sessions_dir().glob("*/*")):
                     _expect_rebuild(conn)
             finally:
