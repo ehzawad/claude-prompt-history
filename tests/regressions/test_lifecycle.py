@@ -24,7 +24,7 @@ from tests.scenarios.person import VERSION, Person
 from tests.support.computer import MANAGER, REPO, script, wait_for
 from tests.support.shell import Done
 
-NEWER = "1.0.8"
+NEWER = "99.0.8"  # than any real one
 PLATFORMS = ["darwin", "linux"]
 KEY = "sk-ant-api03-" + "Ab1" * 30 + "-AA"  # invented
 

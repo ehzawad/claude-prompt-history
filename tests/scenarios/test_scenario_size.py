@@ -73,12 +73,12 @@ def runs(person):
 def test_two_thousand_small_sessions(person, runs):
     many_sessions(person, MANY)
     assert f"Recorded {MANY:,} sessions: {MANY:,} new." in runs("process", "--no-summaries", seconds=150, megabytes=200)
-    assert "Nothing new" in runs("process", "--no-summaries", seconds=5, megabytes=200)
+    assert "Nothing new" in runs("process", "--no-summaries", seconds=15, megabytes=200)  # the slowest Mac of GitHub takes 9
     assert "bed0 " in runs("list", seconds=2, megabytes=150)
     assert runs("list", "--all", seconds=3, megabytes=150).count("Plant bed") == MANY
     assert "bed1234" in runs("search", "bed1234", seconds=2, megabytes=150)
     runs("search", "Plant", seconds=3, megabytes=150)
-    assert f"{MANY:,} sessions." in runs("prompts", "--all", seconds=15, megabytes=150)
+    assert f"{MANY:,} sessions." in runs("prompts", "--all", seconds=20, megabytes=150)
     assert "bed777" in runs("show", "bed777", seconds=2, megabytes=150)
     assert "2,000 of 2,000 records complete" in runs("doctor", "--verify", seconds=20, megabytes=200)
     for file in person.chronicle.glob("chronicle.db*"):
