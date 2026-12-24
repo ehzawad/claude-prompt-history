@@ -87,3 +87,14 @@ def test_a_session_that_moved_into_a_worktree_stays_in_one_project(shell):
     assert json.loads((stored(shell, session) / "summary.json").read_text())["project"] == stored(shell, session).parent.name == "-work-garden"
     assert "Folder /work/garden and 1 more " in said(shell("show", session.id))
     assert re.search(r"^ +1 .+ garden +yes ", shell("list", "--project", "garden").out, re.M)
+
+
+def test_a_session_has_the_title_of_its_summary_as_well(shell):
+    pruned, other = shell.session("/work/garden", "Prune the roses"), shell.session("/work/garden", "Prune the thorny hedge")
+    shell("process", "--no-summaries")
+    shell.claude.answer = {"title": "Cutting back thorny shrubs", "outcome": "Done.", "what_happened": [], "decisions": [], "open_items": []}
+    assert "Cutting back thorny shrubs" in shell("process", "--session", pruned.id).out
+    for words in ("Cutting shrubs", "Prune the roses"):
+        assert pruned.id in shell("show", words).out, words
+    several = shell("open", "thorny")
+    assert several.code == 2 and "fits 2 sessions" in several.err and pruned.id[:8] in several.err and other.id[:8] in several.err

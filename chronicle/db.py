@@ -529,15 +529,11 @@ def list_sessions(conn: sqlite3.Connection, project: str | None = None, states: 
     return [_stored(row) for row in rows]
 
 
-def find_sessions(conn: sqlite3.Connection, text: str) -> list[Stored]:
-    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title."""
-    prefix = text.strip().lower()
-    if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
-        rows = conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (prefix + "*",)).fetchall()
-        if rows:
-            return [_stored(row) for row in rows]
-    words = text.split()
-    return [s for s in list_sessions(conn) if words and holds(s.title, words)]
+def sessions_by_id(conn: sqlite3.Connection, start: str) -> list[Stored]:
+    """Those whose id starts so, if that is 4 characters or more."""
+    if not re.fullmatch(r"[0-9a-f-]{4,36}", start := start.lower()):
+        return []
+    return [_stored(row) for row in conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (start + "*",))]
 
 
 def forget_session(conn: sqlite3.Connection, session_id: str) -> None:

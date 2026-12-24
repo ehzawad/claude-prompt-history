@@ -93,9 +93,8 @@ def test_lists_and_lookup():
         assert [s.id for s in db.list_sessions(conn)] == [TWO, ONE]
         assert [s.id for s in db.list_sessions(conn, limit=1)] == [TWO]
         assert [s.id for s in db.list_sessions(conn, project="-work-demo")] == [ONE]
-        assert [s.id for s in db.find_sessions(conn, "1111")] == [ONE]
-        assert [s.id for s in db.find_sessions(conn, "parser gro\u0308ße")] == [TWO]
-        assert db.find_sessions(conn, "111") == db.find_sessions(conn, "") == db.find_sessions(conn, "*") == []
+        assert [s.id for s in db.sessions_by_id(conn, "1111")] == [ONE]
+        assert db.sessions_by_id(conn, "111") == db.sessions_by_id(conn, "") == db.sessions_by_id(conn, "1111*") == []
 
 
 def test_odd_text_is_stored():
