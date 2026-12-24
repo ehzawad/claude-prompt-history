@@ -105,8 +105,14 @@ def search(given: Namespace) -> int:
     if not db.terms(text):
         raise library.NotFound("there is nothing to look for")
     project = naming.project(given.project) if given.project is not None else None
-    if found := listing.hits(text, project, given.full):
-        say("\n" + wrap(f"{many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
+    found, without_page = listing.hits(text, project, given.full)
+    if found:
+        told = [f"{many(found, 'session')}."]
+        if found > without_page:
+            told.append("`chronicle open ID` opens one; the page has a search of its own.")
+            told += [f"{without_page:,} of them {'has' if without_page == 1 else 'have'} no page:"] if without_page else []
+        told += ["`chronicle show ID` prints what Chronicle 0.12 wrote."] if without_page else []
+        say("\n" + wrap(" ".join(told)))
         return OK
     if not library.index(db.list_sessions):
         say(_nothing_yet())

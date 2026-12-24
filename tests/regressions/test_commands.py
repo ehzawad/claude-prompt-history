@@ -309,3 +309,15 @@ def test_a_dry_run_foresees_that_a_session_which_may_go_on_is_skipped(shell, rec
     for words in (["--session", session.id], ["--force"]):
         assert "Then up to 1 summary would be written" in said(shell("process", "--dry-run", *words)), words
     assert not shell.claude.calls
+
+
+def test_search_names_the_command_that_shows_what_it_found(shell):
+    by_0_12(shell, "Mend it", "The roof leaks.")
+    only_old = said(shell("search", "leaks"))
+    assert only_old.endswith("1 session. `chronicle show ID` prints what Chronicle 0.12 wrote.")
+    three(shell, "roof")
+    shell("process", "--no-summaries")
+    both = said(shell("search", "roof"))
+    assert both.endswith("2 sessions. `chronicle open ID` opens one; the page has a search of its own. "
+                         "1 of them has no page: `chronicle show ID` prints what Chronicle 0.12 wrote.")
+    assert said(shell("search", "on the roof")).endswith("1 session. `chronicle open ID` opens one; the page has a search of its own.")

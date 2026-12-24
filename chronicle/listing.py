@@ -110,8 +110,8 @@ def _short(name: str, room: int) -> str:
 
 # --- search ---
 
-def hits(text: str, project: str | None, everywhere: bool) -> int:
-    """Print the sessions in which the text was found. Returns how many there are."""
+def hits(text: str, project: str | None, everywhere: bool) -> tuple[int, int]:
+    """Print the sessions in which the text was found. Returns how many there are, and how many of them only 0.12 stored."""
     found: dict[str, list[db.Hit]] = {}
     for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, per_session=3):
         found.setdefault(hit.session_id, []).append(hit)
@@ -131,7 +131,7 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
             say(wrap(hit.snippet, f"  {hit.kind:9} "))
         if (more := sum({hit.kind == legacy.KIND: hit.in_session for hit in group}.values()) - len(shown)) > 0:
             say(f"  {'':9} and {more:,} more")
-    return len(found)
+    return len(found), len(found.keys() - stored.keys())
 
 
 _NO_NODES = ("title", "file", "summary")  # what the index holds of a session that no node of it says
