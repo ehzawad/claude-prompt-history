@@ -427,11 +427,24 @@ def test_markdown_is_styled_and_keeps_every_character(home, made):
     assert log == []
 
 
+def ran_by_code(main, made, *inside):
+    """Give a REPL call the calls that its code made."""
+    for number, one in enumerate(inside):
+        one.id = f"repl_{made.id[-4:]}{number:04}"
+        main.reply(one, usage={"input_tokens": 0, "output_tokens": 0})
+        main.result(one, f"inner result {number}")
+    main.result(made, "outer result")
+
+
 def test_everything_opens_and_closes_with_one_button(home, made):
-    sessions.everything(home)
-    _, address = made()
+    main = sessions.everything(home).main
+    main.prompt("Run it")
+    ran_by_code(main, *main.reply(call("REPL", code="await sow()")), *(call("Bash", command=f"ls {number}") for number in range(3)))
+    main.reply("Ran.")
+    session, address = made()
+    assert max(len(one.get("calls", ())) for one in calls(session)) == 3
     button = "document.querySelector('.all')"
-    closed = """[...document.querySelectorAll('.step > .blocks > .call > .opener, .reply .call > .opener, #agents > ul > li > .work > .opener')]
+    closed = """[...document.querySelectorAll('.call > .opener, #agents > ul > li > .work > .opener')]
         .filter(one => one.getAttribute('aria-expanded') === 'false').length"""
     count = "document.querySelectorAll('.call').length"
     results, log = drive(
@@ -440,10 +453,11 @@ def test_everything_opens_and_closes_with_one_button(home, made):
               await new Promise(later => setTimeout(later, 300));
               [before, now] = [now, document.querySelectorAll('*').length];
             } })()"""},
-        {"run": f"[{button}.textContent, {closed}, {count} > 20, document.querySelectorAll('#agents .call').length > 5]"},
+        {"run": f"[{button}.textContent, {closed}, {count} > 20, document.querySelectorAll('#agents .call').length > 5, "
+                "document.querySelectorAll('.nested > .call > .inside').length]"},
         {"run": f"{button}.click()"}, {"run": f"[{button}.textContent, {count}]"})
     assert results[1] == "Open all steps and calls"
-    assert results[4] == ["Close all", 0, True, True]
+    assert results[4] == ["Close all", 0, True, True, 3]
     assert results[6] == ["Open all steps and calls", 0]
     assert log == []
 

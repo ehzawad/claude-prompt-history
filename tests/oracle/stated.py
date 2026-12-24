@@ -145,11 +145,11 @@ class Stated:
                and n["origin"] in ("typed", "midturn", "command", "sdk")]
         status = Counter(node["request"]["status"] for node in steps)
         lost = sum(bool(b["result"] and b["result"]["saved"] and not b["result"]["saved"]["complete"]) for b in calls)
+        self.unlisted = sum("bashEditDiff" in (block["result"] or {}).get("notes", {}) for block in calls)
         gone = [(lost, "saved outputs that are gone"),
                 (sum(node.get("kind", "").startswith("queued") for node in live), "queued texts of unknown fate"),
                 (sum(block["result"] is None for block in calls), "calls without a result"),
-                (sum("bashEditDiff" in (b["result"] or {}).get("notes", {}) for b in calls),
-                 "commands whose changes to files are not known"),
+                (self.unlisted, "commands whose changes to files are not known"),
                 (sum(node.get("kind") == "unreadable row" for node in live), "unreadable rows")]
         self.changes = self.changed(calls)
         lines = [sum(change[side] or 0 for changes in self.changes.values() for change in changes) for side in (0, 1)]
@@ -280,8 +280,9 @@ class Stated:
                         for label, value in figures)
         cells = "".join("<table>" + "".join("<tr>" + "".join(f"<td>{self.cell(cell)}</td>" for cell in row) + "</tr>"
                                             for row in table) + "</table>" for table in [*self.tables().values(), models])
-        return f"<title>{html.escape(self.title())}</title><style>p{{}}</style><dl id='record'>{lines}</dl>{cells}" \
-               "<p>Quiet commits and pushes, which report nothing, are only in the calls.</p>\n"
+        return f"<title>{html.escape(self.title())}</title><style>p{{}}</style><section id='record'><h2>About this record</h2><dl>{lines}</dl></section>{cells}" \
+               "<p>Quiet commits and pushes, which report nothing, are only in the calls.</p>" \
+               f"<p>Nobody knows what {self.unlisted} commands changed.</p>\n"
 
     def cell(self, text: str) -> str:
         """Calls and addresses in a table are links, a call by its time."""

@@ -84,7 +84,7 @@ class Requested(Bodies):
             if "file" in item:
                 self.check_file(item, where)
         walk = Walk(self, [item for item in added if item not in lost], source, request.n)
-        pieces = [piece for origin in request.tail if origin for piece in self.pieces(source, origin)]
+        pieces = [piece for origin in request.tail if origin for piece in self.pieces(origin)]
         walk.follow(pieces)
         self.check_answers(added, pieces, where)
         self.hide(walk.spans, where)
@@ -134,13 +134,14 @@ class Requested(Bodies):
                     found.append(name)
         return found
 
-    def pieces(self, source: Source, origin: tuple) -> list[Piece]:
+    def pieces(self, origin: tuple) -> list[Piece]:
         """The blocks of one message a request sent, without what no reader can see in them."""
+        source = self.session.sources[origin[1]]
         if origin[0] == "rows":
-            found = [Piece(block, row=(source.name, source.rows[n].first)) for n in origin[1]
+            found = [Piece(block, row=(source.name, source.rows[n].first)) for n in origin[2]
                      for block in self.blocks_of(self.session.row(source, n))]
         else:
-            message = self.session.row(self.session.sources[origin[1]], origin[2])["message"]
+            message = self.session.row(source, origin[2])["message"]
             beside = {key: value for key, value in message.items() if key not in ("role", "content")}
             found = [Piece(block) for block in as_blocks(message.get("content"))]
             found += [Piece({"type": "beside the text", "fields": beside})] if beside else []
@@ -275,9 +276,10 @@ class Walk:
 
     def was_there(self, row: tuple[str, int]) -> bool:
         """The same words of another file or a later time are not what was sent. A row can be written down late."""
-        if row[0] != self.source.name:
+        if row[0].removesuffix("#old") != self.source.name.removesuffix("#old"):
             return False
-        when, asked = (instant(self.source.rows[position].when) for position in (row[1], self.asked))
+        when, asked = (instant(self.oracle.session.sources[name].rows[position].when)
+                       for name, position in (row, (self.source.name, self.asked)))
         return when is None or asked is None or when <= asked
 
     def take(self, piece: Piece, place: Place) -> Place | None:

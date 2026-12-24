@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import html
 import re
-import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
@@ -78,12 +77,12 @@ def by_id() -> dict[str, Old]:
 def find(text: str) -> list[Old]:
     """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title. Also what
     1.0 holds, perhaps under another title."""
-    prefix, words, known = text.strip().lower(), text.casefold().split(), sessions(covered=True)
+    prefix, words, known = text.strip().lower(), text.split(), sessions(covered=True)
     if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
         by_id = [old for old in known if old.id.startswith(prefix) or prefix.startswith(old.id)]
         if by_id:
             return by_id
-    return [old for old in known if words and all(word in old.title.casefold() for word in words)]
+    return [old for old in known if words and db.holds(old.title, words)]
 
 
 def search(wanted: str, project: str | None = None) -> list[db.Hit]:
@@ -91,10 +90,9 @@ def search(wanted: str, project: str | None = None) -> list[db.Hit]:
     terms = db.terms(wanted)
     hits = []
     for old in sessions(project, covered=True) if terms else ():
-        content = " ".join(unicodedata.normalize("NFC", text(old)).split())
-        counts = [len(re.findall(re.escape(term), content, re.I)) for term in terms]
-        if all(counts):
-            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, db.snippet(content, terms[0]), counts[0]))
+        if db.holds(content := text(old), terms):
+            count = db.folded(content).count(db.folded(terms[0]))
+            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, db.snippet(content, terms[0]), count))
     return hits
 
 

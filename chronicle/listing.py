@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -135,7 +134,7 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
 
 def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
     """Like db.search, but in everything that a record holds, which has to be read for this."""
-    terms = [_folded(term) for term in db.terms(text)]
+    terms = db.terms(text)
     stored = library.index(db.list_sessions, project)
     with Progress() as progress:
         for number, session in enumerate(stored, 1):
@@ -145,14 +144,10 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
                 continue
-            texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in nodes for kind, said in _texts(node))
-            found = [text for text in texts if all(term in _folded(text[-1]) for term in terms)]
+            texts = ((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node))
+            found = [text for text in texts if db.holds(text[-1], terms)]
             yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
-
-
-def _folded(text: str) -> str:
-    return unicodedata.normalize("NFC", text).casefold()
 
 
 def _texts(node: dict) -> Iterator[tuple[str, str]]:

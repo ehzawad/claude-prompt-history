@@ -86,7 +86,7 @@ def install(new: Path, with_service: bool = True) -> None:
         _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
         _switch(links.hook(), "chronicle", undo)
         _check_command()
-        service_note = _set_up_service(wanted, had_service, foreign_service)
+        service_note = _set_up_service(wanted, had_service, foreign_service, before)
         if before.by_hand and locks.running_daemon() is None:
             service_note += f"\n           The daemon that ran without it (process {before.pid}) was stopped"
         _ignore_signals()
@@ -211,7 +211,7 @@ def _check_command() -> None:
         raise InstallError(f"{links.command()} does not work: {(result.stderr or result.stdout).strip()}")
 
 
-def _set_up_service(wanted: bool, had_service: bool, foreign: bool) -> str:
+def _set_up_service(wanted: bool, had_service: bool, foreign: bool, before: service.Before) -> str:
     """Bring the background service to its new state and describe it."""
     if foreign:
         return "not set up: this account's service belongs to another Chronicle or program"
@@ -228,7 +228,10 @@ def _set_up_service(wanted: bool, had_service: bool, foreign: bool) -> str:
             return (f"not available: {error}. `chronicle process --no-summaries` records sessions without it; "
                     "`chronicle service on` tries again")
         service.write_file(keep_environment=True)
-        return f"starts at your next login: {error}. {_TURN_OFF}"
+        if before.pid is None:
+            return f"starts at your next login: {error}. {_TURN_OFF}"
+        pid = service.start_by_hand()  # as in `docker exec`: the daemon was there, but whoever started it cannot be asked
+        return f"on (process {pid}); the service manager takes over when this computer starts again: {error}. {_TURN_OFF}"
     calls = "" if _automatic_summaries() else " and makes no Claude calls by itself"
     return f"on (process {pid}); it records sessions on this computer{calls}. {_TURN_OFF}"
 

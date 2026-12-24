@@ -22,14 +22,16 @@ class Silent(About):
         self.unsaid: dict[str, tuple] = self.stored
         self.known = {call for _, call in self.calls}
         self.called = {name for source in self.session.sources.values() for name in source.worked.names.values()}
+        judged: Counter = Counter()
         for source in self.session.sources.values():
             if source.kind == "side":
-                pieces = self.pieces_of_rows(source.run)
-                for key, item in self.fields(source).items():
+                pieces, kind, fields = self.pieces_of_rows(source.run), self.kind_of(source), self.fields(source)
+                for key, item in fields.items():
                     texts = [text for text in sentences({key: item}) if text not in pieces]
-                    self.expect(texts, (source, 1), f"{self.kind_of(source)}.{key}")
+                    self.expect(texts, (source, 1), f"{kind}.{key}")
+                if kind in SILENT:
+                    judged.update((kind, name) for name in not_judged(kind, fields))
                 continue
-            judged: Counter = Counter()
             for position, row in enumerate(source.rows):
                 if row.want == "quiet" and (source.name, position, "") not in self.claims:
                     value = self.session.row(source, position)
@@ -38,8 +40,8 @@ class Silent(About):
                         judged.update((row.type, name) for name in not_judged(row.type, value))
                         if SILENT[row.type][0] == "ledger":
                             self.check_ledger(value, (source, row.n + 1))
-            for (kind, name), times in judged.items():
-                self.unknown(f"field_not_judged:{kind}.{name}", kind, times)
+        for (kind, name), times in judged.items():
+            self.unknown(f"field_not_judged:{kind}.{name}", kind, times)
         self.look_in([*self.shapes.values(), self.page.static.root.raw().replace("\u2400", "\0"),
                       (self.page.index or {}).get("about")])
         if self.unsaid:
@@ -75,8 +77,9 @@ class Silent(About):
 
     @staticmethod
     def kind_of(source) -> str:
-        return "agent meta file" if source.name.endswith(".meta.json") else "workflow run file" if source.run \
-            else source.path.name
+        """The name of its rule."""
+        return "file/agent" if source.name.endswith(".meta.json") else "file/workflow" if source.run \
+            else f"file/{source.path.name}"
 
     def expect(self, texts: list[str], where: tuple, kind: str) -> None:
         for text in texts:

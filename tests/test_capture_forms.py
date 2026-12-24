@@ -500,6 +500,109 @@ https://{R}:x-oauth-basic@h/x
 sign in as dana@garden.example / {}
 credentials: dana / {}
 htpasswd -nbB dana {}
+password => '{}'
+:password => "{}"
+password := `{}`
+password: Optional[str] = Field(default="{}")
+password = os.getenv("DB_PASSWORD", "{}")
+password = os.environ.get('DB_PASSWORD') or '{}'
+const { password = "{}" } = opts
+let password: String = "{}".to_string();
+let password = String::from("{}");
+public const string Password = "{}";
+static let apiKey = "{}"
+val password = "{}"
+var password = "{}"
+#define DB_PASSWORD "{}"
+DB_PASSWORD ?= {}
+password=${1:-{}}
+echo "password: {}"
+echo "Password is {}"
+print("password:", "{}")
+console.log("token", "{}")
+logger.info("token=%s", "{}")
+curl "https://h/x?api_key={}"
+curl "https://h/x?token={}&y=1"
+curl https://h/x -d '{"password":"{}"}'
+curl https://h/x -d "password={}"
+curl https://h/x -F password={}
+curl https://h/x --data-urlencode 'password={}'
+curl -H "X-Auth-Token: {}" https://h
+curl -H "Api-Key: {}" https://h
+curl -H "X-API-Key:{}" https://h
+curl --cookie "sessionid={L}" https://h
+Set-Cookie: session={L}; HttpOnly
+Cookie: a=1; auth_token={}; b=2
+gcloud sql users set-password dana --password={}
+az sql server create --admin-password {}
+kubectl create secret generic x --from-literal=password={}
+kubectl create secret generic x --from-literal password='{}'
+helm install x --set db.password={}
+helm install x --set-string auth.password={}
+terraform apply -var="db_password={}"
+terraform apply -var 'db_password={}'
+ansible-playbook x.yml -e "ansible_password={}"
+npm login --auth-token {}
+git remote add o https://dana:{}@github.com/a/b.git
+export GH_TOKEN={}
+$env:GH_TOKEN="{}"
+set GH_TOKEN={}
+setx GH_TOKEN {}
+flyctl secrets set API_KEY={}
+vercel env add API_KEY production <<< "{}"
+printf '{}' | vercel env add API_KEY production
+consul kv put db/password {}
+redis-cli -h h -a '{}' ping
+redis-cli --pass {} ping
+redis-cli AUTH {}
+psql postgresql://dana:{}@h/db
+PGPASSWORD='{}' pg_dump
+pg_restore --dbname=postgres://dana:{}@h/x
+sqlplus dana/{}@h
+mysql --user=dana --password='{}'
+mysql -udana -p{} x
+mariadb -p{} x
+ftp: user dana password {}
+"auth": {"user": "dana", "pass": "{}"}
+"username": "dana", "password": "{}"
+username: dana\npassword: {}
+smtp_pass = "{}"
+SMTP_PASS={}
+email_password: {}
+admin_password = "{}"
+"adminPassword": "{}"
+default_password="{}"
+"x-amz-security-token": "{L}"
+DefaultEndpointsProtocol=https;AccountName=g;AccountKey={L}==;EndpointSuffix=x
+"connectionString": "Server=h;Password={};"
+Password={};Server=h
+"apikey":"{}"
+apikey: {}
+API-KEY: {}
+X-Token: {}
+x_api_key={}
+pin_code_token: {}
+webhook: https://outlook.office.com/webhook/{L}/IncomingWebhook/{L}/x
+https://discord.com/api/webhooks/123456789/{L}
+https://api.telegram.org/bot123456:{L}/sendMessage
+https://hooks.slack.com/services/T000/B000/{L}
+https://hooks.zapier.com/hooks/catch/123/{L}
+otpauth://totp/x?secret={L}
+wifi password is {}
+the root password on the box is {}
+pw: {}
+PW={}
+pwd = '{}'
+pass: {}
+pass = "{}"
+passphrase: "{}"
+Passcode: {}
+Passwort: {}
+password: "${DB_PW:-{}}"
+password: SecretStr = Field(default="{}")
+hvs.{L}
+pplx-{L}
+dckr_pat_{L}
 '''.strip().splitlines()
 
 

@@ -12,6 +12,7 @@ from datetime import datetime
 SPEAKERS = {"typed": "You", "command": "You", "midturn": "You, while Claude was working", "sdk": "Prompt from a program",
             "notification": "Task notification", "peer": "Message from another session",
             "compaction": "Conversation compacted"}
+APART = {"rewound": "Rewound: no part of how it ended", "old": "No longer in the transcript, but in an earlier capture"}
 OTHERS = {"shapes": ("System prompts and tools", "set"), "model-calls": ("Claude Code\u2019s own requests", "item"),
           "files": ("Other files of the session", "file")}
 
@@ -76,10 +77,11 @@ class Drawing:
                                 f"{self.prompt(node, said) if own else self.told(node)}")
                 waiting, above = [] if own else [place], node
             elif is_reply(node):
+                about = "details" if node["request"]["status"] == "not recorded" else "prompt and tokens"
                 texts = "".join(f"<p>{html.escape(block['text'])}</p>" for block in node["blocks"] if block["t"] == "text")
                 articles.append(f'{self.closed("main", waiting, above, node)}<div id="{html.escape(node["id"])}"><h4>Claude '
                                 f'{stamp(node["at"])}</h4>{texts}<div class="about" data-thread="main" data-from="{place}" '
-                                f'data-to="{place}"><span>prompt and tokens</span></div></div>')
+                                f'data-to="{place}"><span>{about}</span></div></div>')
                 waiting, above = [], node
             else:
                 waiting.append(place)
@@ -88,7 +90,7 @@ class Drawing:
             if node["t"] == "turn" and node["branch"] != "live":
                 start = text.index(f'<article id="{node["id"]}"')
                 end = text.index("</article>", start) + len("</article>")
-                text = f'{text[:start]}<details class="apart"><summary>Apart</summary>{text[start:end]}</details>{text[end:]}'
+                text = f'{text[:start]}<details class="apart"><summary>{APART[node["branch"]]}</summary>{text[start:end]}</details>{text[end:]}'
         return text, "".join(contents)
 
     @staticmethod

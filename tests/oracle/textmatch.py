@@ -5,15 +5,17 @@ from __future__ import annotations
 import functools
 import json
 import re
+from typing import NamedTuple
 
-from rawsession import canonical, leaves
+from rawsession import SENSITIVE_FILE, canonical, leaves
 
 MARK = re.compile(r"\[redacted:([^\]\s]{1,60})\]")
 SURROGATE = re.compile("[\ud800-\udfff]")
-NAMES = r"pass(?:word|wd|phrase)?|pwd|secret|token|api_?key|credential|auth|cookie|private_?key"
+NAMES = r"pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|credential|auth(?!or)|cookie|private[_-]?key"
 SECRET_NAME = re.compile(NAMES, re.I)
-# What stands before a value that a reader takes for a secret: its name with a sign, or an address with a user.
-NAMED_BEFORE = re.compile(rf"(?:{NAMES})[\w-]*[\"'`\\]*(?:\s*(?:[:=]|<<|\|)+|\s)\s*\S{{0,4}}\Z"
+# What stands before a value that a reader takes for a secret: its name, a type at most, and the signs that lead from
+# one to the other. Or an address with a user.
+NAMED_BEFORE = re.compile(rf"(?:{NAMES})[\w-]*(?:\s*:\s*\w+)?[^\w\n]{{1,12}}(?:\w{{1,2}}[\"'])?\Z"
                           r"|://[^\s/]*:\Z|\b(?:bearer|basic)\s+\S?\Z", re.I)
 REMINDER = re.compile(r"\A\s*<system-reminder(?: [^>]*)?>\n?(.*?)\n?</system-reminder>\s*\Z", re.S)
 LONG_TEXT_WORDS = 4
@@ -24,12 +26,15 @@ def clean(text: str) -> str:
     return SURROGATE.sub("\ufffd", text)
 
 
-type Span = tuple[str, str, bool]
+class Span(NamedTuple):
+    rule: str
+    text: str  # what the marker stands for
+    named: bool  # whether what stands before it names a secret
+    around: str  # the text it is a part of
 
 
 def hidden(shown: str, source: str) -> list[Span] | None:
-    """[(rule, text a marker stands for, whether the words before it name a secret)], or None when `shown` is not
-    `source` with markers put in."""
+    """What each marker stands for, or None when `shown` is not `source` with markers put in."""
     if shown == source:
         return []
     if "[redacted:" not in shown and len(shown) != len(source):
@@ -48,24 +53,26 @@ def hidden(shown: str, source: str) -> list[Span] | None:
         found = end if len(spans) == len(rules) - 1 else source.find(text, at, end)
         if found < at:
             return None
-        spans.append((rule, source[at:found], bool(NAMED_BEFORE.search(before[-80:].rpartition("\n")[2]))))
+        named = bool(NAMED_BEFORE.search(before[-80:].rpartition("\n")[2]))
+        spans.append(Span(rule, source[at:found], named, source))
         at = found + len(text)
-    return [span for span in spans if span[1] != f"[redacted:{span[0]}]"]
+    return [span for span in spans if span.text != f"[redacted:{span.rule}]"]
 
 
 def masks_a_part(shown: str, source: str) -> bool:
     """Whether `shown` is `source` with less than half of it masked, so that it still says which text it is."""
     spans = hidden(shown, source)
-    return spans is not None and 2 * sum(len(masked) for _, masked, _ in spans) < len(source)
+    return spans is not None and 2 * sum(len(span.text) for span in spans) < len(source)
 
 
 def hidden_in(shown, source, name: str = "") -> list[Span] | None:
     """The same for JSON values, where the name of a field may name the secret."""
     if isinstance(source, str) and isinstance(shown, str):
         spans = hidden(shown, source)
-        return spans and [(rule, text, named or bool(SECRET_NAME.search(name))) for rule, text, named in spans]
+        return spans and [span._replace(named=span.named or bool(SECRET_NAME.search(name))) for span in spans]
     if isinstance(shown, str) and (mark := MARK.fullmatch(shown)):
-        return [(mark[1], canonical(source), bool(SECRET_NAME.search(name)))]
+        text = canonical(source)
+        return [Span(mark[1], text, bool(SECRET_NAME.search(name)), text)]
     if isinstance(source, dict) and isinstance(shown, dict) and source.keys() == shown.keys():
         found = [hidden_in(shown[key], source[key], key) for key in source]
     elif isinstance(source, list) and isinstance(shown, list) and len(source) == len(shown):
@@ -138,14 +145,15 @@ class Known:
         return found
 
 
-def too_much(text: str, named: bool, secrets: str) -> bool:
-    """Whether a marker hides more than a secret.
+def too_much(span: Span, secrets: set[str]) -> bool:
+    """Whether a marker hides more than a secret. `secrets` are the texts read from or written to sensitive files.
 
-    A line with a secret name before it may hold any value, and a sensitive file is hidden line by line or whole.
-    Anything else that is masked has to be a key block or one word that nobody would say.
+    A value may be anything when a secret name stands before it, or when it stands in such a text or in a command that
+    names such a file. Elsewhere it has to be a key block, a good part of such a text, or one word that nobody would say.
     """
-    bare = text.strip()
-    if "PRIVATE KEY" in bare or named and "\n" not in bare or bare in secrets and (
-            len(bare) >= 16 or f"\n{bare}\n" in f"\n{secrets}\n"):
+    bare = span.text.strip()
+    if "PRIVATE KEY" in bare or len(bare) >= 16 and any(bare in text for text in secrets):
+        return False
+    if "\n" not in bare and (span.named or span.around in secrets or SENSITIVE_FILE.search(span.around)):
         return False
     return len(bare.split()) != 1 or len(bare) < 8 or bare.isalpha() and bare.islower()

@@ -39,7 +39,7 @@ _COLOUR_END = re.compile(r"\d{0,3}m")
 _TWO_WORDS = re.compile(
     r"(?i)(?:(?<!\w)|(?<=\\n))"
     r"(?:access|account|api|auth|bearer|client|encryption|master|private|secret|service|signing) $")
-_WHOSE = re.compile(rf" (?:for|of) (?:{_QUOTE})?[\w.@-]{{1,60}}(?:{_QUOTE})?(?=:| is )")
+_WHOSE = re.compile(rf" (?:for|of|on|in|to|at)(?: (?:{_QUOTE})?[\w.@-]{{1,60}}(?:{_QUOTE})?){{1,4}}?(?=:| is )")
 _NO_VALUE = re.compile(
     rf"{_CLOSE}\s?[:=]\s?(?:"
     r"-?\d[\d._]*(?![\w.+/=-])|(?:null|true|false|None)\b|\[\]|\{(?:\}|\"\$)|[\"']{2}(?![\"']))")
@@ -111,20 +111,25 @@ _LONGEST = 4000
 _OPERATOR = re.compile(
     rf"{_CLOSE}{_GAP}{{0,40}}(?:"
     r"[?!]?:[ \t]{0,4}[A-Za-z_&*](?:[^\s=;(){}\[\],\"`]|\[[^\]\n]{0,60}\]"
-    r"|[ \t](?=[ \t|&=])|(?<=[|&])[ \t]|(?<=static)[ \t]|(?<=const)[ \t]){0,60}?(?==\s{0,20}[bfr]?\\{0,16}[\"'`])"
+    r"|[ \t](?=[ \t|&=])|(?<=[|&])[ \t]|(?<=static)[ \t]|(?<=const)[ \t]){0,60}?"
+    r"(?==\s{0,20}(?:\w{1,30}\((?:default=)?)?[bfr]?\\{0,16}[\"'`])"
     r"|(?:\*?string|String|str|\[\]byte)[ \t]{0,4}(?=:?=)|\[\w{0,12}\][ \t]{0,4}(?==)|[?!](?=:))?"
-    rf"(?P<sign>[?|+:]{{0,2}}=(?![=~>])|={{2,3}}|=>|->|:(?![:=]))(?:\*\*)?{_GAP}{{0,40}}(?:\*\*)?")
+    rf"(?P<sign>[?|+:]{{0,2}}=(?![=~>])|={{2,3}}|=>|->|:(?![:=])|\uff1a)(?:\*\*)?{_GAP}{{0,40}}(?:\*\*)?")
 _BLOCK = re.compile(rf"[|>][+-]?\d?{_GAP}{{0,20}}{_BREAK}{_SPACE}{{0,40}}([^\n\r\\\"]+)")  # YAML
 _ITEM = re.compile(rf"{_BREAK}[ \t]{{0,40}}-[ \t]{{1,4}}(?:{_QUOTE})?([^\s\"'`\\]+)(?<!:)(?:{_QUOTE})?")  # YAML
 _TO_VALUE = re.compile(
     rf"{_SPACE}{{0,60}}("
-    r"(?:new )?(?:\w{1,30}\.){0,3}(?:Secret\w{0,12}|SecureString|String|Password|str|bytes|bytearray|from)\("
+    r"(?:new )?(?:\w{1,30}(?:\.|::)){0,3}(?:Secret\w{0,12}|SecureString|String|Password|str|bytes|bytearray|from)\("
+    r"|\w{1,30}\((?:[\w.]{1,30},\s?)?default(?:_value)?="
     rf"|ConvertTo-SecureString[ \t]+(?:-String[ \t]+)?)?{_TO_QUOTE}")
+# print("token:", "...")
+_LOGGED = re.compile(rf"(?:%[sr]|\{{\}})?{_QUOTE}{_SPACE}{{0,20}},{_SPACE}{{0,20}}{_TO_QUOTE}")
 _FALLBACK = re.compile(
     rf"(?:[^\n;,{{}}()]|\([^()\n]{{0,200}}\)){{0,160}}?(?:\|\||\?\?|\bor\b|\belse\b){_SPACE}{{0,40}}{_TO_QUOTE}")
 
 # Behind the name where there is no operator.
-_DEFAULT = re.compile(r":[-=]([^\s}\"'`]{1,400})\}")  # ${DB_PASSWORD:-...}
+# ${DB_PASSWORD:-...}, PASSWORD="${1:-...}"
+_DEFAULT = re.compile(r"(?:\s?[:=]\s?[\"'\\]{0,16}\$\{\w{1,40})?:[-=]([^\s}\"'`]{1,400})\}")
 _CALL = re.compile(rf"\({_SPACE}{{0,40}}{_TO_QUOTE}")
 _PAIR = re.compile(
     rf"\({_SPACE}{{0,40}}(?:[\w.]{{1,60}}|{_QUOTE}[^\n\"'`\\]{{1,100}}{_QUOTE})"
@@ -260,6 +265,8 @@ def _assigned(text: str, name: Name, before: str, operator: re.Match) -> Iterato
         yield _Value(*block.span(1))
     elif follows in ("[", "(", "{"):
         yield from _listed(text, at, name)
+    elif between := _LOGGED.match(text, at):
+        yield from _quoted(text, between.end(), MIXED)
     elif between := _TO_VALUE.match(text, at):
         yield from _quoted(text, between.end(), MIXED if between[1] else ANY, is_item="\n" in between[0])
     elif item := _ITEM.match(text, at):
@@ -310,7 +317,7 @@ def _after_space(text: str, name: Name, before: str, between: re.Match) -> Itera
         least = MIXED
     else:
         is_told = kind_of(name.text) == PASSWORD and name.text.islower() and not set("/:") & set(value[0])
-        least = MIXED if is_told or between["told"] and kind_of(name.text) == KEY else RANDOM
+        least = MIXED if is_told or between["told"] and kind_of(name.text) in (PASSWORD, KEY) else RANDOM
     yield _Value(at, at + len(_without_stop(value[0])), least)
 
 

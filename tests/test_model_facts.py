@@ -143,6 +143,33 @@ def test_a_file_in_a_worktree_is_the_file_itself(home, out):
     assert (new["path"], new["state"], new["added"], len(new["calls"])) == ("/work/garden/new.py", "created", 1, 2)
 
 
+NORTH, SOUTH = ["+dig", "+}", "+"], ["+rake", "+}", "+"]
+
+
+@pytest.mark.parametrize("shell, added, exact", [
+    ({}, 6, True),
+    ({"garden": [NORTH + SOUTH]}, 6, True), ({"garden": [NORTH, SOUTH]}, 6, True),
+    ({"garden": [NORTH], "garden/.claude/worktrees/south": [NORTH]}, 6, True),
+    ({"garden": [["+water"]]}, 7, True),
+    ({"garden": [["+water", "+}"]]}, 7, False),  # its own brace, or that of a merge
+])
+def test_different_changes_with_equal_lines_all_count_and_a_merge_counts_once(home, out, shell, added, exact):
+    session = home.session()
+    main = session.main
+    main.prompt("Go")
+    for name, lines in (("north", NORTH), ("south", SOUTH)):
+        started, = main.reply(call("Agent", prompt=name))
+        agent = session.agent(started)
+        path = f"/work/garden/.claude/worktrees/{name}/bed.py"
+        made, = agent.reply(call("Edit", file_path=path, old_string="", new_string=""))
+        agent.result(made, "ok", structured={"filePath": path, "structuredPatch": [{"lines": lines}]})
+    for place, hunks in shell.items():
+        run(main, "./tend", structured={"bashEditDiff": {"files": [
+            {"filePath": f"/work/{place}/bed.py", "hunks": [{"lines": lines} for lines in hunks]}]}})
+    bed, = facts.compute(derive(home, out))["files"]
+    assert (bed["added"], bed["removed"], bed["exact"]) == (added, 0, exact)
+
+
 @pytest.mark.parametrize("path, directories, shown", [
     ("/work/garden/bed/a.py", ["/work/garden/bed", "/work/garden"], "bed/a.py"),
     ("/work/garden/bed/a.py", ["/work/garden/.claude/worktrees/north"], "bed/a.py"),
@@ -289,6 +316,12 @@ def test_a_folder_without_a_branch_names_none(home, out):
     ("git fetch | tail -1", "   1a2b3c4..2b3c4d5  bed/peas -> origin/bed/peas", []),
     ("git fetch origin main:main; git push shed main",
      "From here\n   1a2b3c4..2b3c4d5  main -> main\nTo shed\n   1a2b3c4..2b3c4d5  main -> peas", ["peas"]),
+    ("git push origin peas:kim/peas", "To shed\n * [new branch]      peas -> kim/peas", ["kim/peas"]),
+    ("git push shed peas:origin/peas :old", "To shed\n - [deleted]         old\n   1a2b3c4..2b3c4d5  peas -> origin/peas", ["origin/peas"]),
+    ("git push origin peas:kim/peas 2>&1 | tail -1", " * [new branch]      peas -> kim/peas", ["kim/peas"]),
+    ("git fetch kim 2>&1 | tail -2", " * [new branch]      peas       -> kim/peas\n * [new tag]         v2         -> v2", []),
+    ("git fetch -p; git push 2>&1 | tail -1", "From shed\n - [deleted]         (none)     -> origin/old\n"
+     " * [new branch]      peas       -> origin/peas\nEverything else\n   1a2b3c4..2b3c4d5  main -> main", ["main"]),
 ])
 def test_pushes_are_those_that_git_reported(home, out, command, output, refs):
     assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs
