@@ -2,6 +2,7 @@
 import gzip
 import re
 import json
+import time
 
 import pytest
 
@@ -53,8 +54,8 @@ def test_sensitive_paths(path, expected):
     ("cat .env", "whole"), ("cd app && cat .env.local | head -5", "whole"), ("sudo cat /etc/app/server.key", "whole"),
     ("grep URL .env", "whole"), ("base64 < id_rsa", "whole"), ("cat .env; ls", "pairs"), ("cat .env README.md", "pairs"),
     ("ls; cat credentials.json", "lines"), ("git diff .env", "pairs"), ("git show HEAD:config/.env", "pairs"),
-    ("diff .env .env.example", "pairs"), ("ls -la .env", ""), ("git add .env", ""), ("ls | grep .env", ""), ("cat .env.example", ""),
-    ("cp .env.example .env", ""), ("source .env && make", ""), ("echo cats", ""), ("git diff src", ""),
+    ("diff .env .env.example", "pairs"), ("ls -la .env", ""), ("git add .env", ""), ("ls | grep .env", "told"), ("cat .env.example", ""),
+    ("cp .env.example .env", ""), ("source .env && make", ""), ("echo cats", ""), ("git diff src", "told"),
     ("python3 - <<'EOF'\nrun('x')\ncat .env\nEOF", ""), ("ssh host bash <<EOF\ncat .env\nEOF", "pairs")])
 def test_commands_that_show_a_sensitive_file(command, expected):
     assert sensitive.shows({"command": command}) == expected
@@ -111,7 +112,7 @@ def test_what_a_call_writes_is_masked_there(main, stored, made, written):
     'echo "API_KEY=$API_KEY" >> .env', "touch .env", "cp a .env", "PORT=80 make > out.log", "echo 'PIN=tulip' > notes.txt",
     "python3 - <<'EOF'\nprint('PIN=tulip')\nEOF\ntouch .env", "node -e 'beds.map(b => b.key)'; A=beds make", "make 2>&1 > out.log",
     "python3 - <<'EOF'\nif len(beds) > one.key:\n    text = 'BED=north'\nEOF", "export PATH=/beds:$PATH; cp a .env",
-    "python3 - <<'EOF'\nprint('echo PIN=tulip > .env')\nEOF",
+    "cat > .env <<EOF\nEOF", "python3 - <<'EOF'\nprint('echo PIN=tulip > .env')\nEOF",
     'A="beds and rows"; echo "PIN=$PIN" >> .env; make BED=north'])
 def test_commands_that_write_no_secret_are_kept(main, stored, command):
     made, = main.reply(call("Bash", command=command))
@@ -129,12 +130,54 @@ def test_beside_other_output_only_the_lines_of_the_file_are_masked(main, stored)
         f"{line.split('=')[0]}={MASK}\n" for line in ENV.splitlines()))
 
 
+@pytest.mark.parametrize("made, shown, kept", [
+    (call("Grep", pattern="PIN", path="."), ".env:2:PIN=tulip\nbeds.py:7:pin = PIN\n./deploy/prod.env-3-SIGNING=q8Zt4Lw9Xv2K",
+     f".env:2:{MASK}\nbeds.py:7:pin = PIN\n./deploy/prod.env-3-{MASK}"),
+    (call("Bash", command="grep -rn PIN . | head"), "./.env:PIN=tulip\nbeds.md:PIN=rose", f"./.env:{MASK}\nbeds.md:PIN=rose"),
+    (call("Bash", command="git show HEAD"), "commit 1\n\ndiff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-PIN=rose\n"
+     "+PIN=tulip\ndiff --git a/beds.md b/beds.md\n+PIN=rose", "commit 1\n\ndiff --git a/.env b/.env\n"
+     f"{MASK}\ndiff --git a/beds.md b/beds.md\n+PIN=rose"),
+    (call("Bash", command="set -a; source .env; env | sort"), "HOME=/home/dana\nPIN=tulip", f"HOME={MASK}\nPIN={MASK}"),
+    (call("Bash", command="find . -name .env | xargs cat"), "PIN=tulip\nplain", f"PIN={MASK}\nplain"),
+    (call("Bash", command="for f in .env prod.env; do echo $f; cat $f; done"), ".env\nPIN=tulip", f".env\nPIN={MASK}"),
+    (call("Bash", command="python3 -c \"print(open('.env').read())\""), "of PIN=tulip\nBED=tulip", f"of PIN=tulip\nBED={MASK}"),
+    (call("Bash", command="diff .env .env.example"), "2c2\n< PIN=tulip\n---\n> PIN=", f"2c2\n< PIN={MASK}\n---\n> PIN="),
+    (call("Bash", command="cat .env* run.sh"), 'PIN=tulip\nBEDS="$(ls beds)"', f'PIN={MASK}\nBEDS="$(ls beds)"'),
+    (call("mcp__files__read", uri="file:///garden/.env"), "PIN=tulip", MASK)])
+def test_what_shows_a_sensitive_file_without_naming_it_is_masked_there(main, stored, made, shown, kept):
+    use, = main.reply(made)
+    main.result(use, shown)
+    main.reply("Read.")
+    result, = of(stored(), "tool_result")
+    assert result["content"] == kept
+
+
 def test_beside_other_output_a_file_of_other_form_is_masked_by_its_lines(main, stored):
     made, = main.reply(call("Bash", command="ls beds; cat secrets.yaml .vault-token"))
     main.result(made, "north\nsouth\npin: tulip\nbeds:\n  - north\nq8Zt4Lw9Xv2K\n")
     main.reply("Read.")
     result, = of(stored("tulip", "q8Zt4Lw9Xv2K"), "tool_result")
     assert result["content"] == f"north\nsouth\npin: {MASK}\nbeds:\n  - north\n{MASK}\n"
+
+
+@pytest.mark.parametrize("text", [
+    "a/" * 200_000, "a:" * 200_000, "a-1-" * 100_000, "diff --git a/b b/b\n" * 20_000, "a=" * 200_000, "a\n" * 200_000,
+    "$(" * 200_000, "+-" * 200_000])
+def test_no_result_is_slow(text):
+    start = time.process_time()
+    for how in (sensitive.WHOLE, sensitive.PAIRS, sensitive.LINES, sensitive.TOLD):
+        sensitive.masked_text(text, how, [])
+    assert time.process_time() - start < 3
+
+
+@pytest.mark.parametrize("command", [
+    "cat <<EOF > .env\n" * 5_000, "sed " * 30_000, "sed -i " * 20_000, "echo > .env '" * 10_000, "open('.env','w')" * 10_000,
+    "echo a > .env;" * 10_000, "for .env " * 20_000, "$(" * 50_000, "'" * 50_001, "\\" * 50_001])
+def test_no_command_is_slow(command):
+    start = time.process_time()
+    sensitive.shows({"command": command})
+    sensitive.Sensitive().mask({"command": "x > .env; " + command}, [])
+    assert time.process_time() - start < 3
 
 
 def test_elsewhere_a_word_from_a_sensitive_file_stays_and_a_secret_is_masked(main, stored):
