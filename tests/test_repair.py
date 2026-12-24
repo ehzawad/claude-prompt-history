@@ -202,11 +202,13 @@ def problems():
 
 @pytest.mark.parametrize("harm", HARM)
 @pytest.mark.parametrize("page_harm", ["none", "cut", "missing"])
-@pytest.mark.parametrize("gone", ["nothing", "main", "digger", "everything"])
+@pytest.mark.parametrize("gone", ["nothing", "main", "digger", "everything", "the folder"])
 def test_doctor_promises_a_repair_exactly_where_one_happens(garden, harm, page_harm, gone):
     if gone == "everything":
         garden.main.path.unlink()
         shutil.rmtree(garden.dir)
+    elif gone == "the folder":
+        shutil.rmtree(paths.claude_root() / "projects")
     elif gone != "nothing":
         getattr(garden, gone).path.unlink()
     library.scan()
@@ -220,7 +222,7 @@ def test_doctor_promises_a_repair_exactly_where_one_happens(garden, harm, page_h
         assert files(directory) != before and problems() == []
         return
     assert files(directory) == before and problems() == [told] and "cannot be recorded again" in told
-    if (page_harm, gone) == ("missing", "everything"):
+    if page_harm == "missing" and gone in ("everything", "the folder"):
         assert told.endswith(f" Nothing brings it back. `chronicle delete {garden.id}` removes what is left of it.")
         assert not library.remove([garden.id]) and problems() == []
         return
