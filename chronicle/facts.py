@@ -6,11 +6,9 @@ because they were not part of the session as it ended or belong to another threa
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from difflib import SequenceMatcher
-from functools import reduce
-from operator import or_
 
 from . import noted, projects
 from .bodies import dig, fields, seconds, string
@@ -155,13 +153,14 @@ def _files(session: Session, calls: list[dict]) -> list[dict]:
     """Files that Claude's tools changed, in the order they were first changed.
 
     `added` and `removed` are lines; `exact` is false when a change was recorded without them. A file in a git worktree
-    is the same file, and `copies` holds the paths it was changed under there. Its lines change once more when they are
-    merged, so of equal lines those of the place with most of them count.
+    is the same file, and `copies` holds the paths it was changed under there. A command that merges changes its lines
+    once more: what it changes in one place as it was changed in another before counts no second time.
     """
     files: dict[str, dict] = {}
-    changed: dict[str, dict[str, Counter]] = {}  # path -> where it was changed -> lines behind their sign
+    changed: dict[str, Counter] = defaultdict(Counter)  # path -> its lines behind their sign
+    here: dict[str, Counter] = defaultdict(Counter)  # the same of each place alone
 
-    def change(place: object, call: dict, lines: list[str] | None, state: str = "changed") -> None:
+    def change(place: object, call: dict, hunks: list[list[str]] | None, state: str = "changed", merges: bool = False) -> None:
         if not string(place):
             return
         path = in_repository(place)
@@ -173,8 +172,15 @@ def _files(session: Session, calls: list[dict]) -> list[dict]:
             entry["calls"].append(call["id"])
         if place not in (path, *entry["copies"]):
             entry["copies"].append(place)
-        entry["exact"] &= lines is not None
-        changed.setdefault(path, {}).setdefault(place, Counter()).update(lines or ())
+        entry["exact"] &= hunks is not None
+        elsewhere = changed[path] - here[place] if merges else Counter()
+        for lines in map(Counter, hunks or ()):
+            known = lines & elsewhere
+            # Different changes also have equal lines, such as "}". So a merge is certain only where it has no other lines.
+            entry["exact"] &= known in (Counter(), lines)
+            changed[path].update(lines - known)
+            here[place].update(lines)
+            elsewhere.subtract(known)
 
     for call in calls:
         details, given = session.details.get(call["id"], {}), call["input"]
@@ -183,22 +189,22 @@ def _files(session: Session, calls: list[dict]) -> list[dict]:
             change(details.get("filePath") or dig(given, "file_path") or dig(given, "notebook_path"), call,
                    _changed_lines(call, details, created), "created" if created else "changed")
         for path, state, hunks in noted.shell_files(details):
-            change(path, call, None if hunks is None else _hunk_lines(hunks), state)
-    for path, places in changed.items():
-        for line, count in reduce(or_, places.values()).items():
+            change(path, call, None if hunks is None else _hunk_lines(hunks), state, merges=True)
+    for path, lines in changed.items():
+        for line, count in lines.items():
             files[path]["added" if line[0] == "+" else "removed"] += count
     return list(files.values())
 
 
-def _changed_lines(call: dict, details: dict, created: bool) -> list[str] | None:
-    """The added and removed lines behind their sign, or None when they are not known."""
+def _changed_lines(call: dict, details: dict, created: bool) -> list[list[str]] | None:
+    """The added and removed lines behind their sign, by hunks, or None when they are not known."""
     given = call["input"]
     if patch := details.get("structuredPatch"):
         return _hunk_lines(patch)
     if call["tool"] == "Write":
         # Claude Code may add lines of its own while it writes a file.
         written = string(details.get("content")) or string(dig(given, "content"))
-        return [f"+{line}" for line in written.splitlines()] if created else None
+        return [[f"+{line}" for line in written.splitlines()]] if created else None
     edits = dig(given, "edits") if call["tool"] == "MultiEdit" else [given]
     if call["tool"] == "NotebookEdit" or dig(given, "replace_all") or not isinstance(edits, list):
         return None
@@ -208,12 +214,12 @@ def _changed_lines(call: dict, details: dict, created: bool) -> list[str] | None
         for kind, a, b, c, d in SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
             if kind != "equal":
                 lines += [f"-{line}" for line in before[a:b]] + [f"+{line}" for line in after[c:d]]
-    return lines
+    return [lines]
 
 
-def _hunk_lines(hunks: object) -> list[str]:
-    return [line for hunk in (hunks if isinstance(hunks, list) else ()) for line in dig(hunk, "lines") or ()
-            if string(line)[:1] in ("+", "-")]
+def _hunk_lines(hunks: object) -> list[list[str]]:
+    return [[line for line in dig(hunk, "lines") or () if string(line)[:1] in ("+", "-")]
+            for hunk in (hunks if isinstance(hunks, list) else ())]
 
 
 # --- Commits, pushes and pull requests, as git or Claude Code reported them ---

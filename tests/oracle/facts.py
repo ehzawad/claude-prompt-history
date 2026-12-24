@@ -127,11 +127,16 @@ class Facts(Reported):
         return Counter(source.worked.bad[call] for source, call in self.live_calls if call in source.worked.bad)
 
     def changed_files(self) -> dict[str, list[tuple[str, Change]]]:
+        """Every change of each file with its call, in the order of time."""
         found: dict[str, list[tuple[str, Change]]] = defaultdict(list)
-        for source, call in self.live_calls:
-            for change in source.worked.changes.get(call, ()):
+        for source, call in sorted((one for one in self.live_calls if one[1] in one[0].worked.changes), key=self.answered_at):
+            for change in source.worked.changes[call]:
                 found[in_repository(change.path)].append((call, change))
         return found
+
+    def answered_at(self, place: tuple[Source, str]) -> str:
+        source, call = place
+        return source.rows[self.results[source.name, call]].when or ""
 
     # The figures
 
@@ -313,16 +318,10 @@ class Facts(Reported):
             if len(beside) != len(places) or any(
                     all(hidden(line, place) is None for place in places) for line in beside):
                 self.fault("wrong-table", "Files changed", why="other worktrees")
-            total = in_all(changes)
+            *total, sure = in_all(changes)
             stated = [shown.get("+", 0), shown.get("\u2212", 0)]
-            if not {"+", "\u2212"} <= shown.keys():
-                right = False
-            elif any(change.lines is None for change in changes):
-                self.unknown("changed_lines_not_known", "Files changed")
-                right = stated == total and lines.endswith(" or more")
-            else:
-                right = stated == total and "more" not in lines
-            if not right:
+            self.unknown("changed_lines_not_known", "Files changed", not sure)
+            if not {"+", "\u2212"} <= shown.keys() or stated != total or lines.endswith(" or more") == sure:
                 self.fault("wrong-table", "Files changed", why="changed", source=str(total), page=lines[:30])
         if left:
             self.fault("wrong-table", "Files changed", why="missing", files=len(left))
