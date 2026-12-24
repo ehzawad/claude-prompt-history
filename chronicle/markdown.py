@@ -18,6 +18,11 @@ _WRITTEN = re.compile(rf"{_CODE_SPAN}|<(?P<address>(?i:https?|ftp)://[^\s<>]*)>|
 _LIST_NUMBER = re.compile(r"\A(\d+)(?=[.)](?:\s|$))")
 _BLOCK_START = re.compile(r"\A(?=[#>+=|-])")
 _ENDS = re.compile(r"FULL STOP|QUESTION MARK|EXCLAMATION|INTERROBANG|ELLIPSIS|DANDA|\bSHAD\b|SIGN (?:KHAN|SECTION)|MUCAAD|CHEIKHEI")
+_FULL_STOPS = {  # of scripts that have their own, by the first word of the names of their letters; Thai and Lao have none
+    **dict.fromkeys(("CJK", "HIRAGANA", "KATAKANA", "IDEOGRAPHIC", "BOPOMOFO"), "。"), "THAI": "", "LAO": "",
+    **dict.fromkeys(("DEVANAGARI", "BENGALI", "GURMUKHI", "ORIYA"), "।"), "ARMENIAN": "։", "ETHIOPIC": "።", "KHMER": "។",
+    "MYANMAR": "။", "TIBETAN": "།",
+}
 
 
 def one_line(text: str) -> str:
@@ -25,9 +30,12 @@ def one_line(text: str) -> str:
 
 
 def sentence(text: str) -> str:
-    """The text with a full stop, unless it has an end of its own, in whatever script and perhaps before a bracket or quotation mark."""
+    """The text with the full stop of its script, unless it has an end of its own, perhaps before a bracket or quotation mark."""
     last = next((sign for sign in reversed(text) if sign not in " \"'*_" and unicodedata.category(sign) not in ("Pe", "Pf", "Pi")), "")
-    return text if last and _ENDS.search(unicodedata.name(last, "")) else f"{text}."
+    if last and _ENDS.search(unicodedata.name(last, "")):
+        return text
+    letter = next(filter(str.isalpha, reversed(re.sub(_CODE_SPAN, "", text))), ".")
+    return text + _FULL_STOPS.get(re.split("[ -]", unicodedata.name(letter, "other"))[0], ".")
 
 
 def prose(text: str) -> str:
