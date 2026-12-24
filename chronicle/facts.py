@@ -132,7 +132,8 @@ def _said(body: object) -> str:
 
 
 def failed(call: dict) -> bool:
-    return bool(dig(call, "result", "error"))
+    """Whether a call did not do what it was for, also because it was denied."""
+    return bool(dig(call, "result", "error") or dig(call, "permission", "denial"))
 
 
 def _tools(calls: list[dict]) -> list[dict]:

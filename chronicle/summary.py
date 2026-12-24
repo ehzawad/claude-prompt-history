@@ -416,7 +416,8 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
     yield "Branch of", ", ".join(code(name) for name, how in facts["origins"].items() if how == "branch")
     yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])
-    failed, denied = facts["failed_calls"], facts["denied_calls"]
+    denied = facts["denied_calls"]
+    failed = facts["failed_calls"] - denied
     yield "Work", ", ".join(filter(None, (
         many(facts["prompts"], "prompt"), many(facts["steps"], "step"), many(facts["calls"], "tool call"),
         f"{failed:,} of them failed" if failed else "", f"{denied:,} denied" if denied else "")))

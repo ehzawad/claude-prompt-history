@@ -106,7 +106,7 @@ def test_the_numbers_come_from_code(home, capture):
     summary.write(directory)
     text = page(directory)
     for line in ("| When | 2031-03-15 09:00 UTC to 2031-03-15 09:", "| Folder | `/work/garden` |", "| Git branches | `main` |",
-                 "| Work | 6 prompts, 37 steps, 32 tool calls, 3 of them failed, 1 denied |",
+                 "| Work | 6 prompts, 37 steps, 32 tool calls, 2 of them failed, 1 denied |",
                  "| Agents | 10: 8 completed, 1 killed, 1 running |", "| Workflows | 3: 1 completed, 1 killed, 1 running |",
                  "| Files changed | 1, lines +2 −0 |", "| Commits | 1: `1a2b3c4` Plan the beds \\| pots |",
                  "| Models | claude-test-1 (37 steps) |",
@@ -345,6 +345,18 @@ def test_nothing_to_summarize(home, capture, fake):
     assert (outcome.state, outcome.calls, outcome.stops_all) == ("empty", 0, False) and not fake.calls
     assert "There is no summary yet. Nothing was asked or done in this session." in page(directory)
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
+
+
+@pytest.mark.parametrize("failed, says", [(0, "1 tool call, 1 denied"), (1, "2 tool calls, 1 of them failed, 1 denied")])
+def test_a_call_that_was_denied_is_not_told_as_failed_too(home, capture, failed, says):
+    main = home.session().main
+    main.prompt("Clear the shed")
+    refused, *others = main.reply(*[call("Bash", command="rm -r shed")] * (1 + failed))
+    main.result(refused, "The user doesn't want to proceed with this tool use.", error=True, toolDenialKind="user")
+    for other in others:
+        main.result(other, "Exit code 1", error=True)
+    main.reply("Stopped.")
+    assert f", {says} |" in page(capture())
 
 
 def test_work_that_was_taken_back_is_something_to_summarize(home, capture, fake):
