@@ -40,7 +40,7 @@ class Reported(Nodes):
                 continue
             row = self.session.row(source, answered)
             details = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
-            *_, side = self.file_beside(plain(result_blocks(row)[call].get("content")), details)
+            *_, side = self.file_beside(plain(result_blocks(row)[call].get("content")), details, source.worked.names[call])
             if side:
                 found[call] = said(source.worked.commands[call], self.source_text(side), {})
         return found
