@@ -302,8 +302,8 @@ def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> list[str]:
     keep = keep | {"current"}
     if keep_oldest_layout:  # 0.12.x lies directly in runtime/
         keep |= {"chronicle", "chronicle-hook", "_internal"}
-    problems = belongings.delete(paths.home(), belongings.LEFTOVERS)
-    for item, kind in belongings.ours(paths.runtime_dir(), belongings.RUNTIME):
-        if item.name not in keep and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS:
-            problems += belongings.delete_item(item, kind)
-    return problems
+    paths.remove_stale_temps(paths.runtime_dir())
+    unused = belongings.ours(paths.home(), belongings.LEFTOVERS)
+    unused += [(item, kind) for item, kind in belongings.ours(paths.runtime_dir(), belongings.RUNTIME)
+               if item.name not in keep and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS]
+    return [problem for item, kind in unused for problem in belongings.delete_item(item, kind)]

@@ -660,6 +660,7 @@ def _erase(session_id: str) -> None:
         shutil.rmtree(directory)
         with contextlib.suppress(OSError):
             directory.parent.rmdir()  # only if it was the last one of its project
+            paths.sessions_dir().rmdir()  # and of all
     index(db.forget_session, session_id)
 
 

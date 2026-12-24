@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 
+from chronicle import paths
 from tests.support.computer import Computer, wait_for
 
 NEW_DATA = ["sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz", "stories/x/story.md",
@@ -29,7 +30,7 @@ def install(pc: Computer, old: bool = True) -> None:
     for name in NEW_DATA:
         file = pc.chronicle / name
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text("data")
+        file.write_text(f"data\n{paths.WRITTEN_AGAIN}\n")
 
 
 def uninstall(pc: Computer, *args, answers: str = "") -> subprocess.CompletedProcess:

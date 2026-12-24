@@ -215,7 +215,7 @@ def test_an_empty_project_goes_with_its_last_session(home):
     library.remove([one.id])
     assert stored(two.id).parent.is_dir()
     library.remove([two.id])
-    assert list(paths.sessions_dir().iterdir()) == []
+    assert not paths.sessions_dir().exists(), "an empty one could be the user's own, so uninstall would leave it"
 
 
 def test_a_removal_that_was_cut_short_is_finished(home):

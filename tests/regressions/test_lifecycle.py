@@ -48,7 +48,7 @@ if sys.argv[1:] == ["daemon"]:
         code = _work()
         time.sleep(1.5)
         paths.make_dir(paths.insight_page().parent)
-        paths.insight_page().write_text("written while stopping")
+        paths.insight_page().write_text('<meta name="chronicle-sessions" content="">written while stopping')
         return code
     daemon.run = _run
 """
@@ -865,17 +865,25 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     person = account()
     home = person.computer.home / "work"
     mine = [home / name for name in ("config.json", "thesis.md", "taxes/2025.txt", "projects/boat/plan.md", "stories/novel.md",
-                                     "sessions/of the choir.txt", "deleted/scenes.md", "runtime/of the film.txt")]
+                                     "sessions/of the choir.txt", "deleted/scenes.md", "runtime/of the film.txt", "events.jsonl",
+                                     "stories/novel/story.md", "projects/shop/insight.html")]
     for file in mine:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text('{"port": 80}')
+    empty = [home / name for name in ("sessions/of the band", "stories/thriller", "projects/raft")]
+    for folder in empty:
+        folder.mkdir()
     person.release()
     ok(person.runs_installer("--no-service", CHRONICLE_HOME=str(home)))
     person.works("Plant beans")
     ok(person("process", "--no-summaries"))
+    person.claude_observes("Beans came first.")
+    ok(person("insight"))
     done = person("uninstall", "--purge", input="yes\nyes\n")
     assert done.code == 0 and {file for file in home.rglob("*") if file.is_file()} == set(mine), done.out
-    assert {file.read_text() for file in mine} == {'{"port": 80}'}
+    assert {file.read_text() for file in mine} == {'{"port": 80}'} and all(map(os.path.isdir, empty))
+    told = done.out.split("Still in")[0].split()
+    assert "Written by Chronicle 0.12" not in done.out and not {str(path) for path in (*mine, *empty, home / "sessions", home / "stories")} & set(told)
 
 
 def test_purge_names_the_records_before_it_asks(account):

@@ -32,9 +32,16 @@ def session(directory):
         "pending/tmp/-work-garden/x/tasks/b1.output", ".detail.html.4711.0a1b2c3d.tmp")))
 
 
+STORY = f"# Garden\n\n{paths.WRITTEN_AGAIN}\n\nMy notes.\n"
+INSIGHT = '<!doctype html><meta name="chronicle-sessions" content="x">'
+OLD_SESSION = "# Dig the bed\n\n**Session**: 0a0a0a0a | **Date**: unknown\n"
+
+
 def test_whole_directories_are_named_and_others_item_by_item(home):
     session(home / "sessions/-work-garden")
-    write(home / "stories/insight.html", home / "stories/-work-garden/story.md", home / "stories/novel.md", home / "chronicle.db")
+    write(home / "stories/insight.html", home / "stories/-work-garden/insight.html", text=INSIGHT)
+    write(home / "stories/-work-garden/story.md", text=STORY)
+    write(home / "stories/novel.md", home / "chronicle.db")
     write(home / "deleted" / ID, home / f"deleted/{ID}.restored")
     write(home / "sessions/-work-garden/.DS_Store")
     assert belongings.found(RECORDED) == [home / name for name in (
@@ -47,21 +54,67 @@ def test_nothing_goes_for_the_folder_it_is_in(home):
         f"sessions/-work-garden/{ID}/my notes.md", f"sessions/{ID}/record.jsonl.gz", "sessions/-work-garden/notes.md", "deleted/letter",
         f"sessions/-work-garden/{ID}/files/photo.png", "projects/boat/plan.md", "projects/boat/sessions/friday.md", ".failed/exams.txt",
         "runtime/chronicle", "runtime/bin/build", "runtime.old/_internal/tool", "runtime/1.2.3/chronicle",
-        ".notes.tmp", "record.jsonl.gz")))
+        ".notes.tmp", ".notes.2026.copy.tmp", "record.jsonl.gz")))
     (home / "runtime/current").symlink_to("bin")
     (home / "sessions/again").symlink_to(home)
-    before = files(home)
+    assert everything_stays(home) == len(mine) and (home / "runtime/current").is_symlink()
+
+
+def everything_stays(home):
+    before = set(home.rglob("*"))
     for layout in (RECORDED, OLD, PROGRAM):
         assert belongings.found(layout) == [] == belongings.delete(home, layout)
-    assert files(home) == before and len(before) == len(mine) and (home / "runtime/current").is_symlink()
+    assert set(home.rglob("*")) == before
+    return len(files(home))
+
+
+def test_nothing_goes_for_a_name_that_others_use_too(home):
+    """All of these lie where Chronicle has files of the same name."""
+    mine = write(*(home / name for name in (
+        "stories/novel/story.md", "stories/novel/insight.html", "stories/insight.html", f"sessions/of the choir/{ID}/summary.md",
+        f"sessions/of the choir/{ID}/summary.json", f"sessions/of the choir/{ID}/detail.html", f"sessions/of the choir/{ID}/pending/letter",
+        "projects/shop/insight.html", "projects/shop/story.md", "projects/shop/chronicle.md", "projects/shop/sessions/2026-01-01_1000_yoga.md",
+        ".processed/2026-01-01", ".failed/2026-01.json", "events.jsonl", "events.tmp", "config.tmp")), text="# Mine")
+    assert everything_stays(home) == len(mine)
+
+
+@pytest.mark.parametrize("name", ["sessions/novel", "stories/novel", "projects/novel/sessions", "deleted", "runtime"])
+def test_an_empty_folder_of_the_user_stays(home, name):
+    (home / name).mkdir(parents=True)
+    write(home / "stories/-work-garden/story.md", text=STORY)
+    session(home / "sessions/-work-garden")
+    assert not [path for layout in (RECORDED, OLD, PROGRAM) for path in belongings.found(layout) if (home / name).is_relative_to(path)]
+    for layout in (RECORDED, OLD, PROGRAM):
+        assert belongings.delete(home, layout) == []
+    assert (home / name).is_dir() and files(home) == set()
+
+
+def test_pages_are_known_by_what_is_in_them(home):
+    """Also those that lost what lay beside them."""
+    place = home / "sessions/-work-garden" / ID
+    write(place / "summary.md", text=STORY)
+    write(place / "summary.json", text=json.dumps({"schema": 1, "record_sha256": "0"}))
+    write(place / "detail.html", text='<meta name="chronicle-record" content="0">')
+    assert belongings.found(RECORDED) == [home / "sessions"]
+
+
+def test_temporary_files_are_left_over_only_when_nobody_else_uses_the_home(home):
+    """Before that somebody may still write them."""
+    name = f".chronicle.db.{os.getpid()}.0a1b2c3d.tmp"
+    write(home / name, home / f"{name}-wal", home / "stories/-work-garden/.story.md.4711.0a1b2c3d.tmp")
+    assert belongings.ours(home, RECORDED) == []
+    assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []
 
 
 def test_what_old_versions_wrote(home):
     write(*(home / name for name in (
         "projects/work-garden/chronicle.md", "projects/work-garden/story.md", "projects/work-garden/insight.html", "projects/work-garden/chronicle.md.tmp",
-        "projects/work-garden/sessions/2026-01-01_1000_0a0a0a0a_dig-the-bed.md", "projects/-old/sessions/unknown_0a0a0a0a.md",
-        ".processed/0123456789abcdef", ".processed/0123456789abcdef.attempts", ".failed/0123456789abcdef.json", "events.jsonl",
-        "events.offset", "events.tmp", "processing.lock", "hook-errors.log", "install-errors.log")))
+        ".processed/0123456789abcdef", ".processed/0123456789abcdef.attempts", ".failed/0123456789abcdef.json", "processing.lock",
+        "hook-errors.log", "install-errors.log")))
+    write(home / "projects/work-garden/sessions/2026-01-01_1000_0a0a0a0a_dig-the-bed.md", home / "projects/-old/sessions/unknown_0a0a0a0a.md",
+          text=OLD_SESSION)
+    write(home / "events.jsonl", text='{"hook_event_name": "Stop", "chronicle_timestamp": "2026-01-01T10:00:00Z"}\n')
+    write(home / "events.offset", home / "events.tmp", text="84")
     assert belongings.found(RECORDED) == [] and len(belongings.found(OLD)) == 9
     assert belongings.delete(home, OLD) == [] and list(home.iterdir()) == []
 
@@ -97,6 +150,7 @@ def test_what_was_moved_away_is_deleted_there(home, tmp_path):
     assert files(disk) == {"sessions/mine", "settings.json"}, "these settings are in a folder of the user's own"
     assert os.listdir(home) == ["sessions"] and os.listdir(disk / "sessions") == ["mine"]
     (disk / "sessions/mine").unlink()
+    session(disk / "sessions/-work-garden")
     assert belongings.delete(home, RECORDED) == [] and os.listdir(home) == [] and (disk / "sessions").is_dir()
 
 

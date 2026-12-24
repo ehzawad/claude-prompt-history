@@ -328,9 +328,9 @@ class Computer:
         self.hook.symlink_to("chronicle")
         data = {
             "projects/tmp-demo/chronicle.md": "# demo\n\n## Uploader retries\n",
-            "projects/tmp-demo/sessions/2026-01-01_1000_0a0a0a0a.md": "# Uploader retries\n\nThree attempts.\n",
-            ".processed/0a0a0a0a-0000-4000-8000-000000000001": "",
-            ".failed/0a0a0a0a-0000-4000-8000-000000000002.json": '{"attempts": 2, "terminal": false}\n',
+            "projects/tmp-demo/sessions/2026-01-01_1000_0a0a0a0a.md": "# Uploader retries\n\n**Session**: 0a0a0a0a\n\nThree attempts.\n",
+            ".processed/0a0a0a0a00000001": "",
+            ".failed/0a0a0a0a00000002.json": '{"attempts": 2, "terminal": false}\n',
             "events.jsonl": '{"hook_event_name":"Stop","session_id":"0a0a0a0a-0000-4000-8000-000000000001"}\n',
             "events.offset": "84",
             "processing.lock": "",
