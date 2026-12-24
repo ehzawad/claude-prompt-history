@@ -241,6 +241,28 @@ def test_a_prompt_without_a_reply(home, build):
     assert told.text.endswith("| Anybody there?\nTHE RECORD ENDS HERE.\nThe last prompt got no final reply.")
 
 
+@pytest.mark.parametrize("ending, said", [
+    ("none", ["Claude's last words came with another call, and nothing after them says that the work was done."]),
+    ("silent", []), ("words", [])])
+def test_an_answer_that_came_with_a_call_is_an_answer(home, build, ending, said):
+    main = home.session().main
+    main.prompt("Why do the beans wilt?")
+    made, = main.reply("The tank leaks. " * 700 + "So they get no water.", call("Write", file_path="/work/garden/log.md", content="leak"))
+    main.result(made, "File created successfully")
+    if ending != "none":
+        main.reply("Noted." if ending == "words" else main.thinking("All is said."), stop="end_turn")
+    told = build().text
+    assert told.partition("THE RECORD ENDS HERE.")[2].split("\n")[1:] == said
+
+
+def test_the_last_words_are_whole_also_when_a_call_came_with_them(home, build):
+    main = long_session(home, prompts=50, words=1_400)
+    main.prompt("Why do the beans wilt?")
+    main.reply("The tank leaks. " * 500 + "So they get no water.", call("Write", file_path="/work/garden/log.md", content="leak"))
+    last = build().text.rpartition("CLAUDE:\n")[2]
+    assert "left out here" not in last and "So they get no water." in last
+
+
 def test_only_failures(home, build):
     main = home.session().main
     main.prompt("Water the beds")

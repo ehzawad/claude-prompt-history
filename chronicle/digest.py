@@ -164,7 +164,7 @@ class _Told:
                 if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
-        self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node) and node["branch"] == "live"), None)
+        self._last_words = next((node["id"] for node in reversed(main) if _speaks(node) and node["branch"] == "live"), None)
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
         self._run()
@@ -232,7 +232,7 @@ class _Told:
             elif block["t"] == "note" and text and not undone:
                 self._say(name, "Claude's note", text, self.level.note)
             elif block["t"] == "text" and text:
-                limit = LEVELS[0].reply if name == self._last_reply else self.level.reply
+                limit = LEVELS[0].reply if name == self._last_words else self.level.reply
                 self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), text, limit)
 
     # --- Calls ---
@@ -413,8 +413,11 @@ class _Told:
         live = [node for node in main if node["branch"] == "live"]
         asked = [place for place, node in enumerate(live) if node.get("origin") in REQUESTS]
         said = []
-        if asked and not any(map(_is_reply, live[asked[-1]:])):
+        after = live[asked[-1]:] if asked else []
+        if asked and not any(map(_speaks, after)):
             said.append("The last prompt got no final reply.")
+        elif asked and not any(map(_ends_turn, after)):
+            said.append("Claude's last words came with another call, and nothing after them says that the work was done.")
         running = [one.id for one in (*self.session.agents, *self.session.workflows)
                    if (one.outcome if isinstance(one, Agent) else one.status) == "running"]
         if running:
@@ -436,9 +439,13 @@ def _tasks(text: str) -> list[tuple[dict[str, str], str]]:
             for block in NOTIFICATION.findall(text)]
 
 
-def _is_reply(node: dict) -> bool:
-    """A step that ends with words to the user, not with another call."""
-    return node["t"] == "step" and node["stop"] != "tool_use" and any(block["t"] == "text" for block in node["blocks"])
+def _speaks(node: dict) -> bool:
+    return node["t"] == "step" and any(block["t"] == "text" and string(block.get("text")).strip() for block in node["blocks"])
+
+
+def _ends_turn(node: dict) -> bool:
+    """Whether Claude stopped by itself: after a call it goes on, unless something keeps it from that."""
+    return node["t"] == "step" and node["stop"] != "tool_use" and bool(node["stop"] or _speaks(node))
 
 
 # --- What code knows ---
