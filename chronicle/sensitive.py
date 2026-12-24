@@ -14,148 +14,16 @@ from dataclasses import dataclass, field
 
 from . import rows, sources
 from .judge import is_credential, is_secret_alone
+from .plain import places
+from .secretfile import MASK, is_sensitive_path
+from .shown import CODE_KEY, COMMAND_KEYS, LINES, PAIRS, TOLD, WHOLE, names_file, shows
+from .written import masked_code, masked_command
 
-MASK = "[redacted:sensitive-file]"
-
-# --- Which files, and which commands show or write them ---
-
-_NAME = re.compile(
-    r"(?i)\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)$)[\w.-]+)?|.+\.env"
-    r"|.+\.(?:pem|key|p12|pfx|jks|keystore|ppk|kdbx)"
-    r"|id_|id_(?:rsa|dsa|ecdsa|ed25519)(?:[_.-](?!pub$)[\w.-]+)?"
-    r"|\.?credentials?(?:[_-][\w-]+)*(?:\.(?:json|ya?ml|toml|ini|csv|txt|xml|cfg|conf|enc))?"
-    r"|\.?secrets?\.(?:json|ya?ml|toml|ini|txt)"
-    r"|cookies?\.txt|cookie[_-]?jar(?:\.txt)?|[._]netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials"
-    r"|\.dockercfg|\.vault-token"
-    r"|kubeconfig|service[_-]?account[\w.-]*\.json")
-_PATH = re.compile(
-    r"/\.ssh/(?!(?:config|known_hosts|authorized_keys)|.*\.pub$)[^/]+$|/\.docker/config\.json$|/\.kube/config$")
-_OF_PAIRS = re.compile(r"(?i)\.env(?:rc|\..+)?|.+\.env|\.npmrc")  # they hold lines of NAME=value
-
-_WORD = re.compile(r"(?:[^\s\"'<>]|\"[^\"]*\"|'[^']*')+|<")
-_READERS = frozenset("cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut sort uniq".split())
-_PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
-_SEARCHERS = frozenset("grep egrep fgrep rg ag diff show log stash".split())  # what tells from which file a line is
-_QUIET = frozenset("cd set export source . true sleep".split())
-_FOR_EACH = re.compile(r"\bxargs\b|\s-exec\s|\bfor\s")  # hands the files that it found to another command
-_READS = re.compile(
-    r"\b(?:open|Path|readFile(?:Sync)?|load_dotenv|dotenv_values|config)\(\s*(?:\{\s*path:\s*)?[\"']([^\"'\n]+)[\"']")
-# One command, up to the ; or && that ends it; what quotes and brackets hold belongs to it.
-_STATEMENT = re.compile(
-    r"(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|\{[^{}]*\}|\([^()]*\)|\\.|\d?>&\d?|&>|[^;&\n\"'\\])+", re.S)
-_WRITES_TO = re.compile(r"(?:(?<![=\-<>])>>?|\btee(?:\s+-a)?)\s*[\"']?([^\s\"'<>|;&()]+)")
-_EDITOR = re.compile(r"\b(?:sed|perl)(?=\s)")
-_IN_PLACE = re.compile(r"\s-\w*i\b")
-_OPENS = re.compile(
-    r"\bopen\(\s*[\"']([^\"'\n]+)[\"']\s*,\s*[\"'][wax]|\bPath\(\s*[\"']([^\"'\n]+)[\"']\s*\)\.write_text")
-_WRITER = re.compile(r">|\btee\b|\b(?:sed|perl)\b|\bopen\(|\bPath\(")  # what every command has that writes one
-_HEREDOC = re.compile(r"^[^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*\n", re.M)
-_SHELL = re.compile(r"\b(?:ba|da|k|z)?sh\b")
-
-# What of a result is masked: all of it, the values in lines of NAME=value, those in lines of any such form, or what is
-# told to come from such a file: ".env:3:PIN=...", or its part in a diff.
-WHOLE, PAIRS, LINES, TOLD = "whole", "pairs", "lines", "told"
-
-
-def is_sensitive_path(path: str) -> bool:
-    return bool(_NAME.fullmatch(_name(path)) or _PATH.search("/" + path))
-
-
-def _name(path: str) -> str:
-    """The name of a file, .env for .env* too."""
-    return path.rsplit("/", 1)[-1].removesuffix("*").removesuffix(".")
-
-
-def shows(tool_input: object) -> str:
-    """What of the result of a call came from a sensitive file, "" when nothing did."""
-    if not isinstance(tool_input, dict):
-        return ""
-    if any(map(_names_file, _dicts(tool_input))):
-        return WHOLE
-    command = tool_input.get("command")
-    if not isinstance(command, str):
-        return TOLD if "pattern" in tool_input else ""
-    command = "".join(part for part, is_document in _parts(command) if not is_document)
-    parts = [([word.strip("\"'") for word in _WORD.findall(part)], end)
-             for part, end in re.findall(r"([^|;&\n]+)([|;&\n]*)", command)]
-    shown = list(filter(is_sensitive_path, _READS.findall(command)))
-    other, piped = bool(shown), False
-    sourced: list[str] = []
-    for words, end in parts:
-        files, only = _files_shown(words)
-        if words[:1] in (["source"], ["."]):
-            sourced += filter(is_sensitive_path, words[1:])
-        elif words[:1] in (["env"], ["printenv"]):
-            files, only = sourced, False
-        shown += files
-        if files:
-            other |= not only
-        elif words and words[0] not in _QUIET and not piped:
-            other = True
-        piped = end == "|" and (piped or bool(files))
-    all_words = [word for words, _ in parts for word in words]
-    if not shown and _FOR_EACH.search(command) and not _READERS.isdisjoint(all_words):
-        shown = list(filter(is_sensitive_path, all_words))
-    if not shown:
-        return "" if _SEARCHERS.isdisjoint(all_words) else TOLD
-    if not other:
-        return WHOLE
-    return PAIRS if all(_OF_PAIRS.fullmatch(_name(file)) for file in shown) else LINES
-
-
-def _parts(command: str) -> Iterator[tuple[str, bool]]:
-    """The commands and, marked with True, what a heredoc gives to one of them, unless that is a shell."""
-    at = look = 0
-    endless: set[str] = set()
-    while start := _HEREDOC.search(command, look):
-        look = start.end()
-        if start[1] in endless:
-            continue
-        end = re.compile(rf"\n[ \t]*{start[1]}\b").search(command, look - 1)
-        if not end:
-            endless.add(start[1])
-        elif not _SHELL.search(start[0]):
-            yield command[at:look], False
-            yield command[look:end.start()], True
-            at = look = max(look, end.start())
-    yield command[at:], False
-
-
-def _files_shown(words: list[str]) -> tuple[list[str], bool]:
-    """The sensitive files that a command prints, and whether it prints nothing else."""
-    for at, word in enumerate(words):
-        name = word.rsplit("/", 1)[-1]
-        if name in _READERS or name in _PATTERN_FIRST or name == "git" and words[at + 1:at + 2] in (["diff"], ["show"]):
-            files = [w for w in words[at + 1:] if not w.startswith("-") and not w.isdigit() and w != "<"]
-            if name not in _READERS:
-                files = [file.split(":", 1)[-1] for file in files[1:]] if name == "git" else files[1:]
-            sensitive = [file for file in files if is_sensitive_path(file)]
-            return sensitive, len(sensitive) == len(files) and name != "git"
-    return [], False
-
-
-def _writes(statement: str) -> bool:
-    editor = _EDITOR.search(statement)
-    option = _IN_PLACE.search(statement, editor.end()) if editor else None
-    edited = [word.strip("\"'") for word in _WORD.findall(statement, option.end())] if option else []
-    return any(map(is_sensitive_path, [*_WRITES_TO.findall(statement), *edited])) or _opens(statement)
-
-
-def _opens(code: str) -> bool:
-    """Whether code in Python writes to a sensitive file."""
-    return any(map(is_sensitive_path, [path for paths in _OPENS.findall(code) for path in paths]))
-
-
-# --- Masking a row ---
-
-_PATH_KEYS = frozenset(
-    "file_path filePath notebook_path filename path file paths file_paths files uri filepath file_name relative_path"
-    " absolute_path target_file".split())
 # Strings under these keys tell about a file or a call, not what is in it.
 _ABOUT = re.compile(
     r"(?i).*(?:path|name|id|type|role|mode|status|pattern|glob|command|description|encoding|language|reason|stamp)s?")
 _SAID = re.compile(
-    r"(?i)[^=]*(?:no such file or directory|does not exist|not found|permission denied|is a directory|successfully"
+    r"(?i)Exit code \d+|[^=]*(?:no such file or directory|does not exist|not found|permission denied|is a directory|successfully"
     r"|has been (?:created|updated|written)|in background with id|<tool_use_error>)[^=]*"
     r"|ok|done|file created|\(.{0,60}\)")
 _SAVED_TO = re.compile(r"\s*<persisted-output>\n[^\n]*\n")
@@ -166,12 +34,6 @@ _LINE = {PAIRS: re.compile(_START + r"=)(?![=\s])(?![^\n]*\$[({])[^\n]+", re.M),
 _TOLD = re.compile(  # a line that grep found, or the changes of a file in a diff
     r"^(?P<place>(?:(?P<path>[^\s:]+?)(?::\d+:|-\d+-)|(?P<file>(?=[^\s:]*[./])[^\s:]++):))[^\n]+"
     r"|^(?P<diff>diff --git a/(?P<changed>\S+) [^\n]*\n).*?(?=\ndiff --git |\Z)", re.M | re.S)
-
-_ASSIGNED = re.compile(r"(?<![\w$\-])([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
-_ARGUMENT = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
-_PRINTED = re.compile(
-    r"(\b(?:echo|printf)\s+(?:-\w+\s+)*)((?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\"'|;&>\n])+?)(?=\s*(?:>|\|))")
-_NOT_LITERAL = re.compile(r"\$\{?\w+\}?|\$\([^()]*\)|%\w|\\[nt]|\b\w+=|\bexport\b")
 
 _BY_USER = re.compile(r"<bash-input>(.*?)</bash-input>|(?<=<bash-stdout>)(.+?)(?=</bash-stdout>)", re.S)
 
@@ -196,11 +58,15 @@ class Sensitive:
         if not isinstance(value, dict):
             return value
         if not how:
-            how = self.shown_by(value) if value.get("type") == "tool_result" else WHOLE if _names_file(value) else ""
+            how = self.shown_by(value) if value.get("type") == "tool_result" else WHOLE if names_file(value) else ""
         clean = {}
         for key, item in value.items():
-            if isinstance(item, str) and key == "command":
-                item = _masked_command(item, removed)
+            if key == CODE_KEY and isinstance(item, str):
+                item = masked_code(item, removed)
+            elif key in COMMAND_KEYS and isinstance(item, str):
+                item = masked_command(item, removed)
+            elif key in COMMAND_KEYS and isinstance(item, list):
+                item = [masked_command(word, removed) if isinstance(word, str) else word for word in item]
             elif isinstance(item, str) and not how and "<bash-" not in item:
                 pass  # as nearly every string
             elif key == "toolUseResult":
@@ -260,69 +126,6 @@ def masked_text(text: str, how: str, removed: list[str]) -> str:
     return (saved[0] if saved else "") + MASK
 
 
-def _masked_command(command: str, removed: list[str]) -> str:
-    """A command without what it writes to sensitive files."""
-    if not _WRITER.search(command):
-        return command
-    out, writer = [], ""
-    for part, is_document in _parts(command):
-        if not is_document:
-            writer = part.rstrip("\n").rsplit("\n", 1)[-1]
-            part = _masked_statements(part, removed)
-        elif part and any(map(_writes, _STATEMENT.findall(writer))):
-            removed.append(part)
-            part = MASK
-        elif _opens(part):
-            part = _ARGUMENT.sub(lambda match: _masked_argument(match, removed), part)
-        out.append(part)
-    return "".join(out)
-
-
-def _masked_statements(command: str, removed: list[str]) -> str:
-    def hide(match: re.Match) -> str:
-        if len(re.sub(r"\W", "", _NOT_LITERAL.sub("", match[2]))) < 3:
-            return match[0]
-        removed.append(match[0])
-        return match[1] + MASK
-
-    def masked(match: re.Match) -> str:
-        if not _writes(match[0]):
-            return match[0]
-        statement = _ASSIGNED.sub(hide, _PRINTED.sub(hide, match[0]))
-        return _ARGUMENT.sub(lambda argument: _masked_argument(argument, removed), statement)
-
-    return _STATEMENT.sub(masked, command)
-
-
-def _masked_argument(quoted: re.Match, removed: list[str]) -> str:
-    """A text in quotes without the values in it: 's/^PIN=.*/PIN=.../', "PIN=..."."""
-    head, equals, _ = quoted[0].partition("=")
-    if not equals or MASK in quoted[0] or not _NOT_LITERAL.sub("", quoted[0]).strip("\"' "):
-        return quoted[0]
-    removed.append(quoted[0][1:-1])
-    return head + equals + MASK + quoted[0][0]
-
-
-def _names_file(value: dict) -> bool:
-    """Whether an object is about a sensitive file: the input of a call, a file that was read, a change."""
-    for key in () if _PATH_KEYS.isdisjoint(value) else _PATH_KEYS & value.keys():
-        named = value[key]
-        if isinstance(named, str) and is_sensitive_path(named):
-            return True
-        if isinstance(named, list) and any(isinstance(name, str) and is_sensitive_path(name) for name in named):
-            return True
-    return False
-
-
-def _dicts(value: object) -> Iterator[dict]:
-    if isinstance(value, dict):
-        yield value
-        value = list(value.values())
-    if isinstance(value, list):
-        for item in value:
-            yield from _dicts(item)
-
-
 def _blocks(row: dict, kind: str) -> list[dict]:
     message = row.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -334,6 +137,7 @@ def _blocks(row: dict, kind: str) -> list[dict]:
 
 _SEARCHED = 4 << 20  # of a saved output, for values to mask elsewhere
 _REMINDER = re.compile(r"</?system-reminder>")
+_PATH_IN_JSON = re.compile(rb'ilePath"\s*:\s*"([^"]+)"')
 _RESULT_OF = re.compile(rb'"tool_use_id"\s*:\s*"([^"]+)"')
 _NAME_VALUE = re.compile(r"^[ \t+\-]*(?:export\s+)?[\"']?([A-Za-z_][\w.-]*)[\"']?\s*[=:]\s*[\"']?([^\s\"',]+)", re.M)
 
@@ -362,7 +166,7 @@ def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], f
                 if isinstance(row, dict):
                     _collect_calls(row, found)
                     found.mask(row, removed)
-                    removed += _outputs(row, line, outputs, found)
+                    removed += _outputs(row, outputs, found)
                     found.values |= _attached(row, found)
             is_torn = isinstance(row, str) and any(found.calls.get(call, TOLD) != TOLD for call in _results_in(line))
             if removed or is_torn:
@@ -378,22 +182,28 @@ def _collect_calls(row: dict, found: Sensitive) -> None:
             found.calls[str(made.get("id"))] = how
 
 
-def _outputs(row: dict, line: bytes, outputs: list[sources.SourceFile], found: Sensitive) -> list[str]:
+def _outputs(row: dict, outputs: list[sources.SourceFile], found: Sensitive) -> list[str]:
     """What is masked in files that hold what a result does not show, because it is long or was not there yet."""
     removed: list[str] = []
-    if not (how := found.shown_in(row)):
-        return removed
-    for output in outputs:
-        if output.rel not in found.files and output.path.stem.encode() in line:
-            found.files[output.rel] = how
-            with sources.open_file(output) as saved:
-                masked_text(saved.read(_SEARCHED).decode("utf-8", "replace"), how, removed)
+    results = _blocks(row, "tool_result")
+    for result in results:
+        if not (how := found.shown_by(result)):
+            continue
+        said = json.dumps([result, row.get("toolUseResult") if len(results) == 1 else None])
+        for output in outputs:
+            if output.rel not in found.files and output.path.stem in said:
+                found.files[output.rel] = how
+                with sources.open_file(output) as saved:
+                    masked_text(saved.read(_SEARCHED).decode("utf-8", "replace"), how, removed)
     return removed
 
 
 def _concerns(line: bytes, found: Sensitive) -> bool:
     if b'"tool_use"' in line or b'"attachment"' in line or b"<bash-" in line:
         return True
+    if any((path := _PATH_IN_JSON.match(line, at)) and is_sensitive_path(path[1].decode("utf-8", "replace"))
+           for at in places(line, b'ilePath"')):
+        return True  # Claude Code tells what a command changed
     return bool(found.calls) and any(call in found.calls for call in _results_in(line))
 
 

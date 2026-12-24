@@ -1,0 +1,27 @@
+"""Which files hold secrets."""
+from __future__ import annotations
+
+import re
+
+MASK = "[redacted:sensitive-file]"
+
+_NAME = re.compile(
+    r"(?i)\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)$)[\w.-]+)?|.+\.env"
+    r"|.+\.(?:pem|key|p12|pfx|jks|keystore|ppk|kdbx)"
+    r"|id_|id_(?:rsa|dsa|ecdsa|ed25519)(?:[_.-](?!pub$)[\w.-]+)?"
+    r"|\.?credentials?(?:[_-][\w-]+)*(?:\.(?:json|ya?ml|toml|ini|csv|txt|xml|cfg|conf|enc))?"
+    r"|\.?secrets?\.(?:json|ya?ml|toml|ini|txt)"
+    r"|cookies?\.txt|cookie[_-]?jar(?:\.txt)?|[._]netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials"
+    r"|\.dockercfg|\.vault-token"
+    r"|kubeconfig|service[_-]?account[\w.-]*\.json")
+_PATH = re.compile(
+    r"/\.ssh/(?!(?:config|known_hosts|authorized_keys)|.*\.pub$)[^/]+$|/\.docker/config\.json$|/\.kube/config$")
+
+
+def is_sensitive_path(path: str) -> bool:
+    return bool(_NAME.fullmatch(file_name(path)) or _PATH.search("/" + path))
+
+
+def file_name(path: str) -> str:
+    """The name of a file, .env for .env* too."""
+    return path.rsplit("/", 1)[-1].removesuffix("*").removesuffix(".")
