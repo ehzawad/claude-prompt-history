@@ -285,8 +285,9 @@ def write_session(project: Path) -> Path:
     secret_read = main.call("Read", {"file_path": "/invented/.env"})
     big = main.call("Bash", {"command": "cat big"})
     swept = main.call("Bash", {"command": "cat swept"})
-    main.reply(secret_read, big, swept, stop="tool_use")
+    main.reply(secret_read, stop="tool_use")
     main.result(secret_read["id"], ENV_FILE)
+    main.reply(big, swept, stop="tool_use")
     saved = ("<persisted-output>\nOutput too large. Full output saved to: /invented/tool-results/{}\n\n"
              "Preview\n</persisted-output>")
     main.result(big["id"], saved.format("big1.txt"))

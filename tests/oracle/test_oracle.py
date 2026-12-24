@@ -482,7 +482,7 @@ def dropped_usage(nodes, out):
 
 @fault("wrong-fact")
 def wrong_total_in_the_facts(nodes, out):
-    static(out, "<dd>930</dd>", "<dd>931</dd>")
+    static(out, "<dd>961</dd>", "<dd>962</dd>")
 
 
 @fault("notice-invented")
@@ -1281,7 +1281,7 @@ def text_that_was_sent_shown_as_not_sent(nodes, out):
 
 @fault("wrong-table")
 def tokens_of_a_model_changed(nodes, out):
-    static(out, "<td>930</td>", "<td>931</td>")
+    static(out, "<td>961</td>", "<td>962</td>")
 
 
 @fault("node-type-unknown")
@@ -1303,10 +1303,10 @@ def test_correct_page_is_accepted(correct):
     assert {key: value for key, value in page.items() if key.startswith(("origin", "turn", "step"))} == {
         "origin:typed": 14, "origin:midturn": 1, "origin:command": 2, "origin:notification": 4, "origin:peer": 1,
         "origin:coordinator": 7, "origin:compaction": 1, "turn:live": 27, "turn:rewound": 1, "turn:inherited": 1,
-        "turn:old": 1, "step:live": 32, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
+        "turn:old": 1, "step:live": 33, "step:rewound": 1, "step:inherited": 1, "step:old": 1}
     assert (page["call"], page["result"], page["result:error"], page["image"]) == (46, 46, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
-    assert report["usage"]["output_tokens"] == 30 * 31
+    assert report["usage"]["output_tokens"] == 31 * 31
     assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
     assert (report["exceptions"]["background_output_not_kept"], report["exceptions"]["beside:file/agent"],
             report["exceptions"]["beside:file/workflow"]) == (2, 6, 1)

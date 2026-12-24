@@ -166,6 +166,24 @@ def with_a_file_of_secrets_beside_other_files(rows):
     rows.reply(text("Both read."))
 
 
+def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
+    def write(rows):
+        rows.typed("Read both")
+        secret, notes = rows.call("Read", {"file_path": "/w/.env"}), rows.call("Bash", {"command": "cat notes"})
+        rows.reply(secret, notes, stop="tool_use")
+        rows.result(secret["id"], SECRET_FILE)
+        rows.result(notes["id"], "<persisted-output>\nOutput too large. Full output saved to: /w/tool-results/notes.txt\n\n"
+                                 "Preview\n</persisted-output>")
+        rows.reply(text("Both read."))
+        rows.write_all()
+        folder = person.transcript.with_suffix("") / "tool-results"
+        folder.mkdir(parents=True)
+        (folder / "notes.txt").write_text("Notes for everybody to read\n" * 40)
+
+    person.writes(write)
+    assert person.report()["faults"] == []
+
+
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
             with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files)
