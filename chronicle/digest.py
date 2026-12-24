@@ -485,7 +485,7 @@ class _Told:
             elif f"a-{name}" not in self._agents:
                 self._run()
                 said = _line(tags.get("summary") or f"Task {name}", self.level.error)
-                event = _line(tags.get("event", ""), self.level.output)
+                event = _line(tags.get("event", ""), self.level.error)
                 report = _gist(result, self.level.report)
                 self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else "")
                           + (" It reported:" if report else ""), _quote(report, self.level.report))

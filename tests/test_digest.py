@@ -248,6 +248,20 @@ def test_calls_say_what_they_did(home, build):
     assert "Bash: sleep 9 → no result recorded" in text
 
 
+def test_what_a_monitor_saw_is_told_in_a_long_session_too(home, build):
+    main = home.session().main
+    for number in range(45):
+        main.prompt(f"Water bed {number}. " + "It must stay moist until the evening. " * 260)
+        main.reply("Watered.")
+    seen = "The north pump stopped: no water since 09:12"
+    main.prompt(f'<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "Watering progress"</summary>\n<event>{seen}</event>\n'
+                "</task-notification>", origin="task-notification", source="system")
+    main.reply("The pump stopped, I look at it.")
+    told = build().text
+    assert "characters left out here" in told  # there was no room for everything
+    assert f'NOTICE: Monitor event: "Watering progress" → {seen}\n' in told
+
+
 def test_every_kind_of_line_break_keeps_words_apart(home, build):
     main = home.session().main
     main.prompt("Please do this:\u2028Dig the north bed\u2028Plant 12 beans\u202820 peas\x0bfor the south bed")
