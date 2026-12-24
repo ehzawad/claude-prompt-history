@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import cli, daemon, db, digest, facts, gate, insight, library, locks, model, paths, record, settings, sources, story, summary
+from chronicle import cli, daemon, db, digest, facts, gate, insight, library, locks, model, paths, record, removing, settings, sources, story, summary
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.library import age, home, rows, stored  # noqa: F401
@@ -775,15 +775,24 @@ def test_the_lock_files_of_an_editor(shell):
     assert not any("summary of a Claude Code session" in one["prompt"] for one in shell.claude.calls[calls:])
 
 
-def test_a_story_that_an_editor_saved_in_another_encoding(home, fake):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("encoding", ["latin-1", "mac-roman", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_a_story_that_an_editor_saved_in_another_encoding(home, fake, encoding, newline):
+    """It stays when Claude cannot write a new one, and deleting a session that it names tells of it."""
     session = told(home)
     library.scan()
     summarize(session)
     path = paths.story_file(GARDEN)
     path.parent.mkdir(parents=True)
-    path.write_bytes(f"# Der Garten im März\n\n{story.BY_CLAUDE}".encode("latin-1"))
+    saved = f"# Der Garten im März\n\n{session.id}\n\n{story.BY_CLAUDE}".replace("\n", newline).encode(encoding)
+    path.write_bytes(saved)
     fake.plan("overloaded")
-    assert story.write(GARDEN).path == path and path.exists()
+    assert story.write(GARDEN).path == path and path.read_bytes() == saved
+    assert [str(path) in line for line in removing._still_told([library.resolve(session.id)], {})] == [True]
+    told(home, "Mow the lawn")
+    library.scan()
+    library.remove([session.id])
+    assert story.write(GARDEN).path == path and session.id not in path.read_text()
 
 
 def test_deleting_names_every_page_that_still_tells_of_it(shell):

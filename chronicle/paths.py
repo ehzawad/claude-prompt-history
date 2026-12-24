@@ -188,6 +188,11 @@ def private(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+def read_edited(path: Path) -> str:
+    """The text of a file that a person may have saved in another encoding. Plain English letters are right in all of them."""
+    return path.read_bytes().replace(b"\0", b"").decode("utf-8", "replace")  # UTF-16 is ASCII with zeros between
+
+
 def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:
     """Replace `path` with `data` in one step that survives a crash or power cut. A link stays one."""
     path = _behind_links(path)
