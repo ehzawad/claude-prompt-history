@@ -521,6 +521,17 @@ def open_request_without_a_reason(nodes, out):
     step(nodes, "All read.")["request"]["status"] = "unresolved"
 
 
+@fault("wrong-label")
+def notice_called_something_else(nodes, out):
+    swap(notice(nodes, "A row type nobody has seen"), notice(nodes, "An attachment type nobody"), "kind")
+
+
+@fault("notice-text")
+def value_of_a_notice_under_another_name(nodes, out):
+    part = notice(nodes, "An attachment type nobody")["body"][0]
+    part["text"] = part["text"].replace('"note"', '"text"')
+
+
 @fault("wrong-order")
 def notice_after_what_came_later(nodes, out):
     at = nodes.index(notice(nodes, "A row type nobody has seen"))

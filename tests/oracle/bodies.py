@@ -8,7 +8,7 @@ import re
 
 from lossless import Lossless
 from rawsession import Source, body_parts, leaves, text_key
-from textmatch import Known, hidden, unwrapped
+from textmatch import Known, hidden, hidden_in, unwrapped
 
 FILE_REFERENCE = re.compile(r"files/([0-9a-f]{64})\.\w+")
 MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF8": "image/gif",
@@ -86,6 +86,10 @@ class Bodies(Lossless):
                 return False
             self.hide(spans, where)
             return True
+        if part["text"].startswith("{") and isinstance(expected[1], dict):
+            value = self.as_value(part["text"])
+            if hidden_in(value, {key: field for key, field in expected[1].items() if key in value}) is None:
+                return False
         return all(leaf in part["text"] or json.dumps(leaf)[1:-1] in part["text"]
                    for leaf in leaves(expected[1], skip=("type",)))
 

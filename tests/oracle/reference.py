@@ -199,7 +199,7 @@ class Builder(Stated):
         name = f"n-{hashlib.sha256(f'{source.name}:{p}'.encode()).hexdigest()[:10]}"
         self.node_of[source.name, p] = name
         self.remember(source, row, name)
-        label = kind or (str(row.get("type")) if isinstance(row, dict) else "unreadable row")
+        label = kind or self.label(row)
         held = row.get("attachment", {}) if isinstance(row, dict) else {}
         longer = [line for line in held.get("contentWithoutServedSkills", "").splitlines()
                   if line not in held["content"].splitlines()]
@@ -208,6 +208,16 @@ class Builder(Stated):
                            "branch": self.branch(source, p) if source.rows else "live",
                            "src": self.src(source, [p]), "body": body,
                            **({"unsent": [{"text": self.redact("\n".join(longer))}]} if longer else {})})
+
+    @staticmethod
+    def label(row) -> str:
+        if not isinstance(row, dict):
+            return "unreadable row"
+        if row["type"] == "user":
+            text = str(row["message"]["content"])
+            return "skill" if row.get("sourceToolUseID") else "command output" if text.startswith("<local-command-stdout>") \
+                else "notification, not sent" if text.startswith("<task-notification>") else "meta"
+        return row.get("subtype") or row.get("attachment", {}).get("type") or row["type"]
 
     def queue(self, source: Source) -> None:
         """Entries whose text never became a turn."""

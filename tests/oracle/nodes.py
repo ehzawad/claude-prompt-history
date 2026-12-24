@@ -11,11 +11,12 @@ from beside import Beside
 from bodies import FILE_REFERENCE
 from placing import instant
 from rawsession import (
-    REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
+    COMMAND_OUTPUT_TAGS, REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
 )
 from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+FOLDERS = {"/tool-results/": "saved output", "/workflows/scripts/": "workflow script"}
 ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "sdk",
            "other"}
 
@@ -499,9 +500,34 @@ class Nodes(Beside):
         for source, position in rows[:1]:
             if source.kind != "side":
                 self.in_order(node, source, position)
+            wanted = self.label_of(source, position)
+            if wanted and node.get("kind") != wanted:
+                self.fault("wrong-label", where, wanted=wanted)
         repeated = [part for index, part in enumerate(texts) if part not in texts[:index]]
         self.check_body(node.get("body"), [part for parts in repeated for part in parts], raw, where, "notice")
         self.check_stored(node, raw, where)
+
+    def label_of(self, source: Source, position: int) -> str | None:
+        """What a reader is told that a notice is: the name Claude Code gives the row, or what the row came to be."""
+        if source.kind == "side":
+            return next((label for folder, label in FOLDERS.items() if folder in source.name), None)
+        row = source.rows[position]
+        if row.want == "step":
+            return "synthetic reply"
+        if row.want == "result":
+            beside = any(block.get("type") != "tool_result" for block in self.blocks_of(self.session.row(source, position)))
+            return "beside a result" if beside else "another result"
+        if row.type != "user":
+            return "unreadable row" if row.type == "unparsed" else row.type.rpartition("/")[2] if row.want != "queue" else None
+        value = self.session.row(source, position)
+        text = plain(value["message"].get("content"))
+        if "notification" in row.origins:
+            return "notification, not sent"
+        if text.startswith(COMMAND_OUTPUT_TAGS):
+            return "command output"
+        if value.get("isMeta"):
+            return "skill" if value.get("sourceToolUseID") else "meta"
+        return "interrupted" if text.strip().startswith("[Request interrupted by user") else None
 
     @staticmethod
     def fields(source: Source) -> dict:
