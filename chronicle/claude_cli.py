@@ -221,7 +221,7 @@ def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: f
 
 
 def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_key_billing: bool) -> Result | None:
-    """Wait for the call and end its process group. Returns why it was cut short, if it was."""
+    """Wait for the call and end its process group. Returns why it was cut short or must not count, if so."""
     cut_short = None
     deadline = time.monotonic() + time_limit
     try:
@@ -230,9 +230,7 @@ def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_k
             if _stopping:
                 cut_short = Result(Outcome.CANCELLED, message="stopped")
             elif events.api_key and not api_key_billing:  # known shortly before the request is sent
-                cut_short = Result(Outcome.CONFIG, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
-                                   hint="Sign in to your plan with `claude auth login`, or allow this with "
-                                        "`chronicle config api_key_billing on`.")
+                break
             elif time.monotonic() > deadline:
                 cut_short = Result(Outcome.TRANSIENT, message=f"no answer within {time_limit:.0f} seconds")
             if cut_short:
@@ -243,6 +241,9 @@ def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_k
     finally:
         _end_group(process)
     events.read(last=True)
+    if events.api_key and not api_key_billing:  # also when the call was over before anybody looked
+        return Result(Outcome.CONFIG, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
+                      hint="Sign in to your plan with `claude auth login`, or allow this with `chronicle config api_key_billing on`.")
     return cut_short
 
 

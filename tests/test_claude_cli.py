@@ -192,10 +192,11 @@ def test_api_key_only_when_allowed(fake, monkeypatch):
     assert fake.calls[0]["env"]["ANTHROPIC_API_KEY"] == "invented"
 
 
-def test_a_key_from_claudes_own_settings_is_noticed(fake):
-    fake.plan("api_key")
+@pytest.mark.parametrize("mode", ["api_key", "api_key_at_once"])
+def test_a_key_that_claude_would_bill_is_noticed(fake, mode):
+    fake.plan(mode)
     result = call()
-    assert result.outcome is Outcome.CONFIG and "api_key_billing" in result.hint
+    assert result.outcome is Outcome.CONFIG and "api_key_billing" in result.hint and result.answer is None
     assert call(api_key_billing=True).outcome is Outcome.OK
 
 

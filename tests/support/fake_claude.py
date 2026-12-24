@@ -11,6 +11,7 @@ Modes are the methods of `_Run` below. Event shapes follow Claude Code 2.1.357.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
@@ -123,8 +124,8 @@ class _Run:
 
     # --- modes: answers ---
 
-    def ok(self) -> None:
-        self.init()
+    def ok(self, key_source: str = "none") -> None:
+        self.init(key_source)
         answer = self.made_up()
         self.say({"type": "assistant", "parent_tool_use_id": None, "message": {
             "id": "msg_invented", "role": "assistant", "model": MODEL,
@@ -235,7 +236,15 @@ class _Run:
     def api_key(self) -> None:
         self.init("apiKeyHelper")
         time.sleep(1)
-        self.ok()
+        self.ok("apiKeyHelper")
+
+    def api_key_at_once(self) -> None:
+        """All is said before anybody can have read it."""
+        sys.stdout = held = io.StringIO()
+        try:
+            self.ok("apiKeyHelper")
+        finally:
+            os.write(1, held.getvalue().encode())
 
     def refusal(self) -> None:
         self.finish(1, is_error=True, stop_reason="refusal",
