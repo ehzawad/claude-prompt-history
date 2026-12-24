@@ -214,18 +214,18 @@ def put_back(before: Before) -> None:
     elif is_ours():
         turn_off()
     if before.by_hand and locks.running_daemon() is None:
-        _start_by_hand()
+        start_by_hand()
 
 
-def _start_by_hand() -> None:
-    """In the background, because the terminal that it had is not known."""
+def start_by_hand() -> int:
+    """Start a daemon without the service manager, in the background, and return its process id."""
     log, oldest = paths.daemon_log(), paths.runtime_dir() / "chronicle"
     begin = log.stat().st_size if log.exists() else 0
     with open(log, "ab", opener=paths.private) as out:
         subprocess.Popen([str(oldest), "daemon"] if oldest.exists() and not (paths.runtime_dir() / "current").exists() else command(),
                          env=os.environ | {"CHRONICLE_HOME": str(paths.home())}, cwd=Path.home(), stdin=subprocess.DEVNULL,
                          stdout=out, stderr=out, start_new_session=True)
-    _wait_until_it_works(log, begin)
+    return _wait_until_it_works(log, begin)
 
 
 def command() -> list[str]:
