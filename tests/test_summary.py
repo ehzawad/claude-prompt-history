@@ -453,9 +453,12 @@ def test_names_from_the_session_cannot_break_the_table(home, capture):
     session.main.result(made, "File created successfully", structured={
         "type": "create", "filePath": "/work/garden/a`b|c\n<i>.md", "content": "x", "structuredPatch": []})
     session.title("A | B\n<b>")
+    commit, = session.main.reply(call("Bash", command="git commit -m '| a | b'"))
+    session.main.result(commit, "[main 1a2b3c4] | a | b\n 1 file changed")
     text = page(capture())
     assert text.startswith("# A | B \\<b>\n") and "- ``a`b|c <i>.md`` +1 −0, created\n" in text
     table = [line for line in text.splitlines() if line.startswith("|")]
+    assert "| Commits | 1: `1a2b3c4` \\| a \\| b |\n" in text
     assert all(len(re.findall(r"(?<!\\)\|", line)) == 3 for line in table)
 
 

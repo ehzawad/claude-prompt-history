@@ -122,6 +122,7 @@ def seen(markdown):
         return f"\0{len(kept) - 1}\0"
 
     text = re.sub(r"(?<![\\`])(`+)(?!`)(.+?)(?<!`)\1(?!`)", lambda code: keep(code[2]), markdown)
+    text = re.sub(r"(?<!\\)<(https?://[^\s<>]*)>", lambda address: keep(address[1]), text)
     text = re.sub(r"\\([!-/:-@\[-`{-~])", lambda escaped: keep(escaped[1]), text)
     text = re.sub(r"!?\[([^]]*)\]\([^)]*\)|</?[A-Za-z][^>]*>|<!--.*?-->", r"\1", text)
     text = re.sub(r"(?<!\w)(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", html.unescape(text))
@@ -576,7 +577,8 @@ def test_a_code_block_at_the_start_of_any_field_leaves_the_rest_of_the_page_alon
 
 
 PROSE = ["Fix __init__.py", "Rename ~~old~~ to new", "Show < as &lt; and & as &amp;", "Delete build/*.o and lib/*.a", "Return Result<Order> from load()",
-         "Replace <pre> with <textarea>", "# A line that begins so", "See ![x](https://example.test/p.png)", "Keep `Vec<Item>` && `a &amp; b`"]
+         "Replace <pre> with <textarea>", "# A line that begins so", "See ![x](https://example.test/p.png)",
+         "* A line that begins so", "Write *`x`* there", "Open https://example.test/~kim/_next/Bean_(plant), please", "Keep `Vec<Item>` && `a &amp; b`"]
 
 
 @pytest.mark.parametrize("text", PROSE)
@@ -722,14 +724,14 @@ def test_a_decision_that_quotes_headings_does_not_change_the_other_decisions(gar
 - Something new
 ```
 
-### Tag from main only
-**Rationale**: It is simple
 The old one ended like this:
 
 ```markdown
 ## Turn-by-turn log
 ```
 
+### Tag from main only
+**Rationale**: It is simple
 
 ### Drop nightly builds
 **Rationale**: Nobody used them

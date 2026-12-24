@@ -432,7 +432,7 @@ def _begin(passage: Passage) -> str:
 
 # --- The file ---
 
-_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
+_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"', "&": "\\&"})
 
 
 def _keep(path: Path) -> bool:

@@ -9,8 +9,23 @@ from chronicle.markdown import code, prose
     ("Fix __init__.py", r"Fix \_\_init\_\_.py"), ("snake_case _x", r"snake_case \_x"),
     ("1. a", r"1\. a"), ("1.5 a", "1.5 a"), ("- a", r"\- a"), ("# a", r"\# a"), ("a\n\n# b", "a # b"), ("| a |", r"\| a |"),
     ("&amp; <b> &#60;", r"\&amp; \<b> \&#60;"), ("~~a~~ ~/b", r"\~\~a\~\~ ~/b"), ("~/b ~~~", r"~/b \~\~\~"), ("~~~", r"\~\~\~"),
+    ("* a", r"\* a"), ("a *", r"a \*"), ("*`a`*_`b`_", r"\*`a`\*\_`b`\_"), ("``a` b", r"\`\`a\` b"), ("C #", r"C \#"), ("C#", "C#"),
     ("``a ` b`` c`", r"``a ` b`` c\`"), ("a \\ b\x1b[31m\u2028c", r"a \\ b \[31m c"), ("", "")])
 def test_prose(given, shown):
+    assert prose(given) == shown
+
+
+# A reader that makes a link of a bare address takes a backslash for a part of it: "\~kim" leads to "%5C~kim".
+@pytest.mark.parametrize(("given", "shown"), [
+    ("https://example.com/a_b?x=1&y=2.", "https://example.com/a_b?x=1&y=2."), ("www.example.com/a_b", "www.example.com/a_b"),
+    ("See https://example.com/~kim/notes.", "See <https://example.com/~kim/notes>."), ("HTTP://a.example/*", r"<HTTP://a.example/>\*"),
+    ("(https://example.com/_next/static)", "(<https://example.com/_next/static>)"),
+    ("https://example.com/wiki/_Bean_(plant), or not", "<https://example.com/wiki/_Bean_(plant)>, or not"),
+    ("**https://example.com/a**: b", r"\*\*<https://example.com/a>\*\*: b"), ("<https://example.com/a>", r"\<<https://example.com/a>>"),
+    ("https://example.com/`a`", "<https://example.com/>`a`"), ("`https://example.com/~kim`", "`https://example.com/~kim`"),
+    ("https://example.com/~kim。待つ", "<https://example.com/~kim>。待つ"),
+    ("www.example.com/~kim", r"www\.example.com/\~kim"), ("ahttps://_a", r"ahttps://\_a"), ("a_b@example.com", "a_b@example.com")])
+def test_an_address_stays_whole(given, shown):
     assert prose(given) == shown
 
 

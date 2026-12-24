@@ -401,7 +401,12 @@ def _table(facts: dict) -> Iterator[str]:
     yield "|---|---|"
     for name, value in _facts_said(facts):
         if value:
-            yield f"| {name} | {value.replace('|', '\\|')} |"
+            yield f"| {name} | {_in_cell(value)} |"
+
+
+def _in_cell(text: str) -> str:
+    """Markdown for a cell of a table, which an upright line that is not escaped yet would end."""
+    return re.sub(r"\\.|\|", lambda sign: "\\|" if sign[0] == "|" else sign[0], text)
 
 
 def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:

@@ -331,7 +331,7 @@ def test_hostile_text_stays_text(garden, fake):
         assert set(re.findall(r"(?<!\\)\[[^]\\]*\](?:\([^)]*\)|\[[^]]*\])?", plain)) == {f"[2031-03-02][{session[:8]}]"}
         assert not re.search(r"(?<!\\)<(?!!-- chronicle)|(?<![\\~])~~|(?<!\\)&lt;|^- (?:\d+\.|[#>-])|^\[[^\]\n]*\]: ", plain, re.M)
         assert len([line for line in text().splitlines() if line.startswith("#")]) == len(re.findall("^#+ (?:The|What|Left|Turning|2031|All|March)", text(), re.M))
-        assert text().count(f"\n[{session[:8]}]: ") == 1
+        assert text().count(f"\n[{session[:8]}]: ") == 1 and r"\&lt;" in text().partition(f"\n[{session[:8]}]: ")[2]
     prompt = fake.calls[0]["prompt"]
     assert prompt.count("</sessions>") == 1 and json.loads(between(prompt, "sessions")[0])["outcome"] == f"{HOSTILE} is done."
 
