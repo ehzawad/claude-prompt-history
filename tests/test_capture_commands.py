@@ -1,4 +1,4 @@
-"""What commands show of files that hold secrets, in the many ways that a shell and code have."""
+"""What commands show of files that hold secrets, and what they write to them, in the many ways that a shell and code have."""
 import time
 
 import pytest
@@ -54,6 +54,45 @@ def test_a_single_value_that_a_command_shows_is_masked(command):
     'show() { cat "$1"; }; show beds.md', "cat beds.$STAGE", "node -e \"require('dotenv').config(); start()\" beds.js && ls"])
 def test_a_command_that_shows_no_secret_keeps_its_output(command):
     assert output(command, SHOWN) == SHOWN
+
+
+@pytest.mark.parametrize("command", [
+    # The value is in a variable.
+    'X=marigold; echo "PIN=$X" > .env', "X=marigold; echo PIN=$X > .env", "X=marigold; Y=$X; echo PIN=${Y} >> app/.env", "declare X=marigold; echo \"PIN=$X\" > .env",
+    "PIN=marigold\ncat > .env <<EOF\nPIN=$PIN\nEOF", "X=marigold; printf 'PIN=%s\\n' \"$X\" | tee -a .env", 'X=marigold; sed -i "s/^PIN=.*/PIN=$X/" .env',
+    "export X=marigold; envsubst < beds.txt > .env", "docker exec web sh -c 'X=marigold; echo \"PIN=$X\" > /app/.env'",
+    "for v in marigold; do echo \"PIN=$v\" > .env; done", 'read -r X <<< marigold; echo "PIN=$X" > .env', 'X=$(echo marigold); echo "PIN=$X" > .env',
+    # The path is in a variable, or in an argument of a function.
+    'ENV_FILE="${ENV_FILE:-.env}"; echo PIN=marigold >> "$ENV_FILE"', 'echo PIN=marigold >> "${ENV_FILE:-.env}"', "echo PIN=marigold >> ${1:-.env}",
+    "echo PIN=marigold >> .env.$STAGE", 'ssh h "F=/srv/.env; echo PIN=marigold >> \\$F"', 'put() { cat > "$1" <<EOF\nPIN=marigold\nEOF\n}\nput .env',
+    # The file gets its name later.
+    "jq '.pin=\"marigold\"' credentials.json > new && mv new credentials.json", "cat > /tmp/x <<EOF\nPIN=marigold\nEOF\nmv /tmp/x .env",
+    # Other programs that write.
+    "yq -i '.pin = \"marigold\"' secrets.yaml", "yq eval --inplace '.pin = \"marigold\"' secrets.enc.yaml", "PIN=marigold yq -i '.pin = strenv(PIN)' secrets.yaml",
+    "export PIN=marigold; yq -i '.pin = env(PIN)' secrets.yaml", "jq -n --arg pin marigold '{pin: $pin}' > credentials.json", "jq -n '{pin: \"marigold\"}' > credentials.json",
+    "awk '{gsub(\"crocus\",\"marigold\")}1' .env.example > .env", "echo PIN=marigold | sponge .env", "dotenv set PIN marigold", "npx dotenv -f .env set PIN 'marigold'",
+    "sops set secrets.yaml '[\"pin\"]' '\"marigold\"'", 'Set-Content -Path .env -Value "PIN=marigold"', '"PIN=marigold" | Out-File .env',
+    # Code that puts the path together, and code with functions of its own.
+    "python3 - <<'EOF'\npath = os.path.join(os.getcwd(), \".env\")\nwith open(path, \"a\") as f: f.write(\"\\nPIN=marigold\\n\")\nEOF",
+    "python3 - <<'EOF'\npath = os.path.join(os.path.dirname(os.path.abspath(__file__)), \".env\")\nwith open(path, \"a\") as f:\n    f.write(\"PIN=marigold\")\nEOF",
+    "python3 - <<'EOF'\npath = Path(os.environ.get('HOME', '/')).joinpath('.env')\npath.write_text('PIN=marigold')\nEOF",
+    "node -e 'const p = path.join(process.cwd(), \".env\"); fs.appendFileSync(p, \"PIN=marigold\\n\")'",
+    "python3 - <<'EOF'\nfd = os.open('.env', os.O_WRONLY)\nos.write(fd, b'PIN=marigold')\nEOF",
+    "python3 - <<'EOF'\nc = ConfigParser()\nc.read('credentials')\nc['a']['pin'] = 'marigold'\nwith open('credentials', 'w') as f:\n    c.write(f)\nEOF",
+    "python3 - <<'EOF'\ndef add(path, line):\n    with open(path, 'a') as f:\n        f.write(line)\nadd('.env', 'PIN=marigold')\nEOF"])
+def test_what_a_command_writes_to_a_file_of_secrets_is_masked(command):
+    removed = []
+    assert "marigold" not in sensitive.Sensitive().mask({"command": command}, removed)["command"] and "marigold" in str(removed)
+
+
+@pytest.mark.parametrize("command", [
+    'D=marigold; echo "PIN=$PIN" > $D/.env', "COLOR=marigold; make $COLOR; echo PIN=$PIN > .env", "yq -i '.color = \"marigold\"' beds.yaml",
+    "yq '.color = \"marigold\"' secrets.yaml", "echo marigold > new; mv new beds.txt", 'COLOR=marigold; echo "$COLOR" > beds.txt; cp a.env .env',
+    "dotenv run -- echo marigold", 'echo "marigold"; X=1; echo "PIN=$X" > .env', "COLOR=marigold; cat > .env <<'EOF'\nPIN=$COLOR\nEOF",
+    "python3 - <<'EOF'\ndef note(path, line):\n    with open(path, 'a') as f:\n        f.write(line)\nnote('beds.md', 'marigold')\nprint(open('.env').read())\nEOF",
+    "cat > test_env.py <<'EOF'\ndef test_it(tmp_path):\n    (tmp_path / '.env').write_text('A=1')\n    assert load(tmp_path) == 'marigold'\nEOF"])
+def test_other_words_of_a_command_that_names_such_a_file_are_kept(command):
+    assert "marigold" in sensitive.Sensitive().mask({"command": command}, [])["command"]
 
 
 @pytest.mark.parametrize("command", [
