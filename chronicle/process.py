@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import os
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 
@@ -48,9 +49,10 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     due = _due(found, config, wanted.force)
     if wanted.project is not None:
         wanted = Wanted(naming.project(wanted.project, [session.project for session in found]), wanted.limit, wanted.force)
-    most = _most_summaries(due, wanted)
+    most, given_up = _foreseen(due, wanted)
     if dry_run:
         _preview(found, due, most, config)
+        _say_skipped(Choice([], given_up=given_up), wanted)
         return OK
     if not found:
         say(wrap(f"Claude Code has no sessions in {paths.claude_root() / 'projects'}."))
@@ -140,10 +142,13 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
 
 # --- Summaries ---
 
-def _choose(wanted: Wanted, busy: list[str]) -> Choice:
+def _choose(wanted: Wanted, busy: Collection[str] = (), changed: Collection[str] = ()) -> Choice:
+    """`changed` holds the ids of sessions to pass over, because they are recorded again first."""
     choice = Choice([])
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
+        if session.id in changed:
+            continue
         if not has_content(session):
             choice.empty += 1
         elif wanted.force:
@@ -291,13 +296,14 @@ def _calls(count: int) -> str:
 
 # --- Before it begins ---
 
-def _most_summaries(due: list[sources.Session], wanted: Wanted) -> int:
-    """How many summaries there can be at most: what is recorded only now may turn out to be empty."""
+def _foreseen(due: list[sources.Session], wanted: Wanted) -> tuple[int, int]:
+    """How many summaries there can be at most, as what is recorded only now may turn out to be empty, and how many
+    sessions are skipped because Claude could not summarize them before."""
     if wanted.limit == 0:
-        return 0
+        return 0, 0
     changed = {session.id for session in due if wanted.project in (None, session.project)}
-    lacking = {session.id for session in _choose(Wanted(wanted.project, None, wanted.force), []).now}
-    return min(len(changed | lacking), wanted.limit or math.inf)
+    choice = _choose(Wanted(wanted.project, None, wanted.force), changed=changed)
+    return min(len(changed) + len(choice.now), wanted.limit or math.inf), choice.given_up
 
 
 def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict) -> None:
