@@ -139,7 +139,7 @@ def _service() -> Iterator[Check]:
     if not found:
         yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(
             "service", NOTE, f"off, but a daemon runs (process {now.pid})" if now.pid else
-            "off: sessions are recorded only by `chronicle process`. `chronicle service on` turns it on.")
+            "off: sessions are recorded only by `chronicle process --no-summaries`. `chronicle service on` turns it on.")
 
 
 def _hooks() -> Iterator[Check]:
@@ -221,17 +221,20 @@ def waiting(pause: gate.Pause) -> str:
 # --- --verify ---
 
 def _records() -> Iterator[Check]:
-    known = {f"{state.project}/{session_id}" for session_id, state in library.index(db.states).items()}
+    known = {f"{state.project}/{session_id}": state.record_sha256 for session_id, state in library.index(db.states).items()}
     stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
               if paths.is_session_id(directory.name)}
     in_claude_code = {session.id: session for session in sources.discover()}
     damaged = 0
     with Progress() as progress:
-        for number, name in enumerate(names := sorted(known | stored), 1):
+        for number, name in enumerate(names := sorted(known.keys() | stored), 1):
             progress.show(f"Checking record {number} of {len(names)}")
             directory = paths.sessions_dir() / name
             harm, whole = record.damage(directory), page.is_whole(directory / paths.DETAIL_NAME)
             problems = [*harm.said, *([] if whole else [f"{paths.DETAIL_NAME} is damaged or missing"])]
+            if not problems and not (page.is_made_from(directory / paths.DETAIL_NAME, digest := record.sha256(directory))
+                                     and known.get(name) == digest):
+                problems = [f"a capture was cut off, so {paths.DETAIL_NAME} or the index lacks what the record has"]
             if problems:
                 damaged += 1
                 yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}. "

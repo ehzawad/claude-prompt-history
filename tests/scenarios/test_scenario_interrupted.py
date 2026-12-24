@@ -141,7 +141,7 @@ def test_what_a_killed_command_had_begun_to_write_does_not_stay(person):
     assert person("process").code == 0
     person.claude_tells(LONG, session.id)
     (person.chronicle / "stories/-work-garden").mkdir(parents=True)
-    assert killed_while_writing(person, "story.md", person.chronicle / "stories/-work-garden", "story", "garden")
+    assert any(killed_while_writing(person, "story.md", person.chronicle / "stories/-work-garden", "story", "garden") for _ in range(40))
     assert person("story", "garden").code == 0
     assert person("process", "--force", "--no-summaries").code == 0
     assert [str(path.relative_to(person.chronicle)) for path in person.chronicle.rglob(".*.tmp")] == []

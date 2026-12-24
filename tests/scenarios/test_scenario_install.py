@@ -14,7 +14,7 @@ from tests.support import sessions
 NEWER, BROKEN = "1.0.8", "1.0.9"
 
 
-CHANGING = {"runtime", "daemon.pid", "daemon.log", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm", "chronicle.lock"}
+CHANGING = {"runtime", "daemon.pid", "daemon.log", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm", "chronicle.lock", "commands.lock"}
 
 
 def hashes(person) -> dict[str, str]:

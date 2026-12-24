@@ -91,6 +91,11 @@ def is_whole(path: Path) -> bool:
     return seal == _seal(digest.hexdigest())
 
 
+def is_made_from(path: Path, record_sha256: str) -> bool:
+    """Whether the page was made from this record, by whatever version of Chronicle."""
+    return f'<meta name="chronicle-record" content="{record_sha256}">'.encode() in _start(path, 2000)
+
+
 def sources(path: Path) -> list[dict] | None:
     """The sources of the record that the page was made from, or None if the page does not say it, being damaged or missing."""
     for _, lines in _blocks(path, _INDEX_BLOCK):
@@ -492,7 +497,7 @@ def _header(session: Session, facts: dict) -> str:
     into, how = counted.input_tokens(facts["usage"])
     tokens = [("Input tokens", f"{into:,} <small>{how}</small>" if into else "0"),
               ("Output tokens", _number(facts["usage"]["output_tokens"])),
-              ("Cost", f"${cost:,.2f} <small>estimated by Claude Code</small>" if isinstance(cost, (int, float)) else "0")]
+              ("Cost", f"${cost:,.2f} <small>Claude Code's own estimate</small>" if isinstance(cost, (int, float)) else "0")]
     shown, spent = ([(name, value) for name, value in row if value != "0"] for row in (figures, tokens))
     start, end = seconds(facts["started"]), seconds(facts["ended"])
     when = [_time(facts["started"], full=True)] if start else []
@@ -567,6 +572,7 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Git branches", _text(", ".join(facts["git_branches"]))),
         ("Permission modes", _text(", ".join(facts["permission_modes"]))),
         ("Source files", ", ".join(f"{count} {state}" for state, count in states.items())),
+        ("Could not be read", "<br>".join(map(_text, session.unread))),
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
         ("Not there", "<br>".join(f"{count:,} {_ONE[what] if count == 1 else what}" for what, count in facts["missing"].items())),
         ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),

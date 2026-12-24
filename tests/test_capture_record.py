@@ -2,6 +2,7 @@ import base64
 import gzip
 import hashlib
 import json
+import re
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_every_row_of_every_file_comes_back(home, out, requests):
         ("bridgeSessionId", label), ("ownerAccountUuid", label), ("ownerOrganizationUuid", label),
         ("credential", label), ("preCompactOrganizations", label), *([("account", label)] if requests else [])}
     assert set(result.proofs) == ({"verified"} if requests else set())
-    assert {proof[0] for proof in stored.proofs.values()} == set(result.proofs)
+    assert {proof.result for proof in stored.proofs.values()} == set(result.proofs)
 
 
 def test_the_header_and_the_result_describe_the_record(home, out):
@@ -262,6 +263,35 @@ def test_secrets_are_masked_in_rows_values_and_files_and_counted(home, out):
     assert set(result.redactions) == {"named-secret", "sensitive-file"}
     assert loaded(out).redactions == result.redactions
     assert result.rows == result.events
+
+
+def test_what_is_left_out_is_nowhere_in_the_record(home, out):
+    main = home.session().main
+    label = "signed in as " + "somebody " * 30
+    signed = main.thinking("Beans first")
+    main.reply(signed, "Beans it is.")
+    main.note("api-request-route", provider="p", credential=label)
+    main.linked("attachment", attachment={"type": "credential_org", "organizationUuid": label})
+    main.linked("system", subtype="compact_boundary", compactMetadata={"preCompactOrganizations": [label], "trigger": "auto"})
+    main.linked("user", message={"role": "user", "content": [{"type": "x", "encrypted_content": label}]})
+    result = capture(home, out)
+    data = gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+    assert label not in data and signed["signature"] not in data
+    assert result.values == len({value for value in re.findall(r'"\$v":"(\w+)"', data)})
+
+
+@pytest.mark.parametrize("long", ["", "a1B2c3D4" * 30], ids=["short", "long"])
+def test_a_secret_is_masked_when_its_name_is_in_a_field_or_an_argument_beside_it(home, out, long):
+    secret = "q8Zt4Lw9Xv2K" + long
+    main = home.session().main
+    given = {"env": [{"name": "API_KEY", "value": secret}, {"value": secret, "key": "DB_PASSWORD"}, {"name": "BED", "value": "north"}],
+             "args": ["deploy", "--token", secret, "--bed", "north"], "password": secret}
+    main.reply(call("mcp__garden__deploy", **given))
+    capture(home, out)
+    assert secret not in gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+    masked = json.dumps(given).replace(secret, "[redacted:named-secret]")
+    stored = next(event.row for event in loaded(out).events if event.row["type"] == "assistant")
+    assert stored["message"]["content"][0]["input"] == json.loads(masked)
 
 
 def test_everything_written_is_private(home, out):

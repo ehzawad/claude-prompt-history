@@ -48,6 +48,30 @@ def test_unknown_version(pc):
     assert unchanged(pc)
 
 
+def test_an_installer_of_another_version_than_the_named_one(pc):
+    for version in ("1.0.1", "1.0.2"):
+        pc.release(version)
+    (pc.releases / "v1.0.1/install.sh").write_bytes((pc.releases / "v1.0.2/install.sh").read_bytes())
+    result = pc.run(pc.command, "update", "1.0.1")
+    assert result.returncode == 1 and "installs 1.0.2, not 1.0.1" in result.stderr and unchanged(pc)
+
+
+def test_only_a_named_version_may_be_older(pc):
+    pc.release("0.9.0")
+    result = pc.run(pc.command, "update")
+    assert result.returncode == 0 and "Chronicle 1.0.0 is newer than the latest release" in result.stdout and unchanged(pc)
+    assert "`chronicle update 0.9.0`" in result.stdout
+    pc.release("1.0.1", latest=False)
+    for version in ("1.0.1", "v1.0.0"):
+        assert pc.run(pc.command, "update", version).returncode == 0
+        assert pc.run(pc.command, "--version").stdout == f"chronicle {version.removeprefix('v')}\n"
+
+
+def test_which_version_is_newer():
+    versions = ["0.12.6", "1.0.0-rc2", "1.0.0-rc10", "1.0.0", "1.0.1", "1.9.0", "1.10.0", "2.0.0b1", "2.0.0"]
+    assert sorted(reversed(versions), key=update._order) == versions
+
+
 def test_failure_of_the_installer_is_passed_on(pc):
     pc.release("1.0.1", daemon="crash")
     result = pc.run(pc.command, "update")

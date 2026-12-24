@@ -122,9 +122,9 @@ The bed was dug by hand. ([2031-01-30][{bed[:8]}], [2031-03-02][{beans[:8]}])
 [{beans[:8]}]: ../../sessions/-home-kim-garden/{beans}/summary.md "Plant beans"
 [{water[:8]}]: ../../sessions/-home-kim-garden/{water}/summary.md "Water"
 
-*`chronicle story` writes this whole file again. Keep your own notes in another one.*
-
-{story.BY_CLAUDE}"""
+{story.BY_CLAUDE}
+{paths.WRITTEN_AGAIN}
+"""
     for link in re.findall(r"^\[\w+\]: (\S+)", written, re.M):
         assert (done.path.parent / link).is_file()
     assert done.path.stat().st_mode & 0o777 == 0o600 and done.path.parent.stat().st_mode & 0o777 == 0o700
@@ -163,7 +163,7 @@ def test_a_useless_answer_is_asked_for_once_more(garden, fake):
     fake.answer = answer("00000000")
     done = story.write(GARDEN)
     assert (done.outcome, len(fake.calls)) == (Outcome.TRANSIENT, 2)
-    assert "did not refer to what it was given" in done.message and not text().endswith(story.BY_CLAUDE)
+    assert "did not refer to what it was given" in done.message and story.BY_CLAUDE not in text()
     story.write(GARDEN)
     assert len(fake.calls) == 3  # the kept answer is as useless, a new one may not be
 
@@ -235,7 +235,7 @@ def test_every_failure_leaves_a_good_story_alone(garden, fake, mode, outcome):
     fake.plan(mode)
     first = story.write(GARDEN)
     assert first.outcome is outcome and first.message
-    assert "Plant beans is done." in text() and not text().endswith(story.BY_CLAUDE)
+    assert "Plant beans is done." in text() and story.BY_CLAUDE not in text()
 
     gate.resume()
     fake.plan("ok")
@@ -380,3 +380,32 @@ def test_very_many_chapters_are_cut_for_the_last_call(garden):
     chapters = [story.Chapter("C", [story.Passage("𒀀" * 4_000, [session] * 50)] * 6)] * 400
     prompt = story._prompt(story._OUTLINE_GIVEN, story._ASK_WHOLE, chapters=story._outline(chapters), open_items=story._left_open([session] * 9_000))
     assert claude_cli.fits(prompt)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "latin-1"])
+def test_what_the_user_wrote_below_the_story_stays(garden, fake, encoding):
+    garden.add(1)
+    path = story.write(GARDEN).path
+    mark = f"\n{paths.WRITTEN_AGAIN}\n"
+    notes = f"\nBohnen für März.\r\n{paths.WRITTEN_AGAIN}\nno newline"
+    path.write_bytes((text().replace("# The story", "# My story") + notes).encode(encoding))
+    garden.add(2, "Mow the lawn")
+    for _ in range(2):
+        story.write(GARDEN)
+        told, _, below = path.read_bytes().partition(mark.encode())
+        assert below == notes.encode("latin-1" if encoding == "latin-1" else "utf-8")
+        assert told.startswith(b"# The story") and b"Mow the lawn" in told
+
+
+def test_a_note_of_the_user_about_a_deleted_session_does_not_cost_the_story(garden, fake):
+    beans = garden.add(1)
+    fake.answer = answer(beans)
+    path = story.write(GARDEN).path
+    gone = "0a0a0a0a-0000-4000-8000-000000000000"
+    paths.make_dir(paths.deleted_dir())
+    (paths.deleted_dir() / gone).touch()
+    path.write_text(f"{text()}\nThe talk about seeds was {gone}.\n")
+    before = text()
+    fake.plan("overloaded")
+    garden.add(2)
+    assert "stays as it was" in story.write(GARDEN).message and text() == before

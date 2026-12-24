@@ -98,7 +98,7 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
         if session.id in removed:
             continue
         unwanted = aside and not aside.tries
-        changed = not state or state.open or state.fingerprint != sources.fingerprint(session)
+        changed = library.is_changed(session, state)
         skipped = library.is_unwanted(aside, config)
         if force or not unwanted and changed:
             skipped = pipeline.is_left_out(session, config)

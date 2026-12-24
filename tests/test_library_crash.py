@@ -4,6 +4,7 @@ Every process here is a real one. A helper process forks a child for each step, 
 """
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -92,7 +93,7 @@ def is_whole(session_id):
     directory = stored(session_id)
     row = library.index(db.get_session, session_id)
     assert record.verify(directory) == []
-    assert row.record_sha256 == library._sha256(directory)
+    assert row.record_sha256 == record.sha256(directory)
     assert page.is_current(directory / paths.DETAIL_NAME, row.record_sha256)
     assert (directory / paths.SUMMARY_NAME).is_file()
     assert not [path for path in directory.rglob("*") if path.name.startswith(".") or path.is_file() and sources.STASH_NAME in path.parts]
@@ -127,7 +128,20 @@ def killed():
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-WORK = {"capture": (lambda ids: library.scan(), check_captured), "wait": (lambda ids: library.scan(wait_for_quiet=True), check_captured),
+def check_vanished(ids):
+    """Claude Code deletes the transcripts before Chronicle runs again. The record may have what page and index lack."""
+    for root in (paths.claude_root() / "projects", paths.task_output_root()):
+        for path in root.rglob(f"*{ids[0]}*"):
+            path.unlink() if path.is_file() else shutil.rmtree(path)
+    library.scan()
+    is_whole(ids[0])
+    kept = any("heirloom" in text for text in texts(ids[0]))
+    assert kept == bool(library.index(db.search, "heirloom")) == ("heirloom" in (stored(ids[0]) / paths.DETAIL_NAME).read_text())
+    assert repr("background words") in texts(ids[0])
+    assert library.scan(force=True).results == [] and library.index(db.asides) == {}
+
+
+WORK = {"capture": (lambda ids: library.scan(), check_captured), "vanished": (lambda ids: library.scan(), check_vanished), "wait": (lambda ids: library.scan(wait_for_quiet=True), check_captured),
         "remove": (lambda ids: library.remove(ids[:1]), check_removed)}
 
 
