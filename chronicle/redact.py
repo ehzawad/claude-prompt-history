@@ -24,7 +24,10 @@ _FORMS = (
     ("anthropic-key", r"sk-ant-[A-Za-z0-9_\-]{20,}"),
     ("api-key", r"sk-(?:proj|svcacct|admin|or-v1|None)-[A-Za-z0-9_\-]{24,}|sk-(?=[A-Za-z]*[0-9])[A-Za-z0-9]{32,}"
                 r"|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{60,}|dop_v1_[0-9a-f]{64}"
-                r"|SG\.[A-Za-z0-9_\-]{20,24}\.[A-Za-z0-9_\-]{39,50}|AGE-SECRET-KEY-1[0-9A-Z]{50,}"),
+                r"|SG\.[A-Za-z0-9_\-]{20,24}\.[A-Za-z0-9_\-]{39,50}|AGE-SECRET-KEY-1[0-9A-Z]{50,}"
+                r"|(?:dckr_pat|lin_api|figd|glsa|sntry[su]|ntn|nvapi|pplx|tvly|PMAK)[_\-][A-Za-z0-9_\-]{24,}"
+                r"|hv[sb]\.[A-Za-z0-9_\-]{24,}|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}|r8_[A-Za-z0-9]{37}|sbp_[0-9a-f]{40}"
+                r"|dapi[0-9a-f]{32}"),
     ("github-token", r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}"),
     ("gitlab-token", r"glpat-[A-Za-z0-9_\-]{20,}"),
     ("slack-token", r"xox[abeoprs]-[A-Za-z0-9\-]{15,}|xapp-[0-9]-[A-Za-z0-9\-]{20,}"),
@@ -86,14 +89,16 @@ _OPTIONS = {option: [(re.compile(commands), re.compile(follows), name) for comma
     "-U": [(r"\b(?:smb\w+|rpcclient|net)\b", rf"{_ARGUMENT}[^\s%\"'`\\]{{1,80}}%{_SECRET}", "password")],
     "-w": [(r"\bldap\w+\b|\bsecurity\s+add-", _AFTER, "password")]}.items()}
 # What reads a secret from its input: echo ... | docker login --password-stdin, sudo -S <<< ...
-_READERS = (b" --password-stdin", b"chpasswd", b"secret put ", b"secret set ", b"sudo -S ")
+_READERS = (b" --password-stdin", b"chpasswd", b"secret put ", b"secret set ", b"env add ", b"sudo -S ")
 _PIPED = re.compile(
     r"(?:\b|(?<=\\n))(?:echo|printf)\s+(?:-n\s+|[\"'\\]*%s[\"'\\]*\s+)?"
     r"[\"'\\]*(?:\w{1,40}:)?([^\s\"'`$|\\]{4,200})[\"'\\]*\s*\|[^\n|;&]*$")
 _HERE = re.compile(r"[^\n|;&<]{0,200}<<<\s*[\"'\\]*(?:\w{1,40}:)?([^\s\"'`$|;&\\]{4,200})")
-# htpasswd -b FILE USER ..., htpasswd -nb USER ...
-_HTPASSWD = re.compile(
-    r"htpasswd\s+(?:-\w+\s+)*?(?:-(?:\w*n\w*b|\w*b\w*n)\w*|-\w*b\w*\s+\S+)\s+\S+\s+[\"']?([^\s\"'`\\;&|]{4,200})")
+# Commands that take a secret as an argument: htpasswd -b FILE USER ..., htpasswd -nb USER ..., sqlplus USER/...
+_TAKERS = tuple((name, re.compile(f"{name.decode()}{given}[\"']?([^\\s\"'`\\\\;&|@]{{4,200}})")) for name, given in {
+    b"htpasswd": r"\s+(?:-\w+\s+)*?(?:-(?:\w*n\w*b|\w*b\w*n)\w*|-\w*b\w*\s+\S+)\s+\S+\s+",
+    b"redis-cli": r"\b[^\n|;&]{0,200}?\s(?:AUTH|auth) +(?:\w+ +)?",
+    b"sqlplus": r"\s+(?:-\w+\s+)*\w+/"}.items())
 # One search finds them all: every letter of an option becomes "u", and what may stand before an option a space.
 _ANY_OPTION = bytes(32 if chr(code) in "\t\"'`,[" else 117 if chr(code) in "uabpPwU" else code for code in range(256))
 
@@ -209,12 +214,13 @@ def _spans(text: str, flat: bytes, lower: bytes) -> Iterator[tuple[int, int, str
     for at in _find(lower, b"basic "):
         if (match := _BASIC.match(text, at)) and named.is_login(match[1]):
             yield *match.span(1), "authorization"
-    if b"passw" in lower or b"secret " in lower or b"sudo -S " in flat:
+    if b"passw" in lower or b"secret " in lower or b"sudo -S " in flat or b"env add " in flat:
         for mark in _READERS:
             for at in _find(flat, mark):
                 yield from _alone(_PIPED.search(text, max(0, at - 400), at) or _HERE.match(text, at))
-        for at in _find(flat, b"htpasswd"):
-            yield from _alone(_HTPASSWD.match(text, at))
+    for name, takes in _TAKERS:
+        for at in _find(flat, name):
+            yield from _alone(takes.match(text, at))
     yield from _in_options(text, flat)
 
 
