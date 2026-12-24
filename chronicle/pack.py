@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import named, paths, rows
 from .headers import SESSION
-from .judge import COOKIE, kind_of
+from .judge import COOKIE, PASSWORD, kind_of
 from .redact import Redactor, secrets_in
 
 LONG = 200
@@ -222,13 +222,13 @@ class Packer:
 def _name(key: str, holder: dict, outer: str) -> str:
     """What the text under a key of `holder` is. A value is named by a field beside it, {"name": "API_KEY", "value": "..."},
     or by the object that holds it, {"password": {"value": "..."}}."""
-    is_cookie = kind_of(outer) == COOKIE or "httpOnly" in holder
+    is_cookie = kind_of(outer) == COOKIE or not holder.keys().isdisjoint(("httpOnly", "sameSite"))
     if is_cookie and SESSION.search(key):
         return "token"  # {"cookies": {"sid": "..."}}
     if not _NAMED.fullmatch(key) and not (key in _NAMED_TEXT and isinstance(holder[key], str)):
         return key
     names = [name for field, name in holder.items() if isinstance(name, str) and field != key
-             and (_NAMING.fullmatch(field) or field == "id" and kind_of(name))]
+             and (_NAMING.fullmatch(field) or field == "id" and kind_of(name) or field == "type" and kind_of(name) == PASSWORD)]
     if is_cookie and names:
         return "token" if any(map(SESSION.search, names)) else "cookie"
     is_other = any(not any(map(str.isspace, name)) for name in names)  # {"name": "port", "value": "..."}, but not "of the shop"

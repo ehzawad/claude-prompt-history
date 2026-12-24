@@ -314,7 +314,7 @@ def test_a_secret_is_masked_when_its_name_is_in_a_field_or_an_argument_beside_it
 
 @pytest.mark.parametrize("given", [
     {"fields": [{"name": "Your password", "type": "textbox", "ref": "e3", "value": "{}"}]}, {"fields": [{"name": "API key", "value": "{}"}]},
-    {"element": "Password textbox", "ref": "e3", "text": "{}"}, {"selector": 'input[type="password"]', "value": "{}"}, {"name": "smtp:Password", "value": "{}"},
+    {"element": "Password textbox", "ref": "e3", "text": "{}"}, {"selector": 'input[type="password"]', "value": "{}"}, {"name": "smtp:Password", "value": "{}"}, {"type": "password", "value": "{}"},
     {"command": ["docker", "login", "-u", "ci", "-p", "{}"]}, {"command": ["curl", "-su", "admin:{}", "https://h.example"]},
     {"command": "sshpass", "args": ["-p", "{}", "ssh", "h"]}, {"args": ["-p{}", "garden"], "command": "mysql"}, {"passwords": {"dana": "{}"}}, {"auth": ["dana", "{}"]}, {"env": ["USER=dana", "PASS={}"]},
     {"Parameters": {"DbPassword": {"Type": "String", "Default": "{}"}}}, {"text": "\tdocker login -p {}"}, {"text": "\x1b[32msshpass\x1b[0m -p {} ssh h"}])

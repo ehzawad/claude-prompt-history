@@ -311,6 +311,8 @@ def test_a_folder_without_a_branch_names_none(home, out):
 
 FETCHED = ("From shed\n * branch            main       -> FETCH_HEAD\n"
            "   1a2b3c4..2b3c4d5  main       -> origin/main\n")
+# In a folder that is set to fetch pull requests too, whose names are the longest.
+PULLED = "From shed\n   1a2b3c4..2b3c4d5  main               -> origin/main\n"
 
 
 @pytest.mark.parametrize("command, output, refs", [
@@ -365,6 +367,35 @@ FETCHED = ("From shed\n * branch            main       -> FETCH_HEAD\n"
      "Everything up-to-date", []),
     ("git fetch 2>&1 | tail -1; git push origin 種 2>&1 | tail -1", "   1a2b3c4..2b3c4d5  種        -> origin/種\n"
      "   1a2b3c4..2b3c4d5  種 -> 種", ["種"]),
+    # Nothing cut a line off, so the heading tells, whatever a fetch was set to get.
+    ("git pull --rebase; git push origin rake-the-beds",
+     f"{PULLED}   1a2b3c4..2b3c4d5  refs/pull/374/head -> origin/pr/374\n * [new ref]         refs/pull/375/head -> origin/pr/375\n"
+     "Successfully rebased and updated refs/heads/rake-the-beds.\n"
+     "To shed\n * [new branch]      rake-the-beds -> rake-the-beds", ["rake-the-beds"]),
+    ("git fetch origin main --tags; git push",
+     "From shed\n * branch            main       -> FETCH_HEAD\n * [new tag]         2026.12.24 -> 2026.12.24\n"
+     "   1a2b3c4..2b3c4d5  main       -> origin/main\nTo shed\n   1a2b3c4..2b3c4d5  main -> main", ["main"]),
+    ("git fetch origin main || exit; git push origin tidy-the-beds:kim/tidy-the-beds",
+     "From shed\n * branch            main       -> FETCH_HEAD\n * [new branch]      tidybranch -> tidybranch\n"
+     "To shed\n * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
+    ("git -c fetch.output=compact fetch; git push",
+     "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/*\n * [new branch]      tidy-the-beds -> origin/*\n"
+     "Everything up-to-date", []),
+    # With a pipe, a push that has its own first line has not lost one.
+    ("git pull --rebase 2>&1 | tail -3; git push 2>&1 | tail -3",
+     "   1a2b3c4..2b3c4d5  refs/pull/374/head -> origin/pr/374\n * [new tag]         v1.2.0-beta -> v1.2.0-beta\n"
+     "Already up to date.\nTo shed\n   1a2b3c4..2b3c4d5  main -> main", ["main"]),
+    ("git fetch --tags 2>&1 | tail -1; git push 2>&1 | tail -1",
+     " * [new tag]         v1.2.0-beta -> v1.2.0-beta\nEverything up-to-date", []),
+    ("git fetch origin main --tags 2>&1; git push origin tidy-the-beds 2>&1 | tail -1",
+     "From shed\n * branch            main       -> FETCH_HEAD\n * [new tag]         2026.12.24 -> 2026.12.24\n"
+     "   1a2b3c4..2b3c4d5  main       -> origin/main\n * [new branch]      tidy-the-beds -> tidy-the-beds", ["tidy-the-beds"]),
+    ("git pull --rebase 2>&1; git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1",
+     f"{PULLED}   1a2b3c4..2b3c4d5  refs/pull/374/head -> origin/pr/374\n"
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
+    ("git fetch kim main 2>&1; git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1",
+     "From kim\n * branch            main       -> FETCH_HEAD\n   1a2b3c4..2b3c4d5  main       -> kim/main\n"
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
 ])
 def test_pushes_are_those_that_git_reported(home, out, command, output, refs):
     assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs
@@ -384,7 +415,7 @@ def test_pushes_in_what_the_git_of_this_computer_prints(home, out, tmp_path):
         "git push origin main main:rake-the-beds; git push kim main; git fetch --all; git switch -c tidy-the-beds;"
         "git clone -o kim ../kim.git ../theirs; cd ../theirs; git remote add origin ../shed.git; git commit --allow-empty -m Rake;"
         "git tag v1.2.0-beta; git commit --allow-empty -m Sow; git push -f kim main:x/HEAD-of-things;"
-        "git push -f origin main main:rake-the-beds v1.2.0-beta")
+        "git push -f origin main main:rake-the-beds v1.2.0-beta main:refs/pull/374/head main:refs/pull/375/head")
     runs = [(command, git(command, "ours"), refs) for command, refs in (
         ("git fetch origin main 2>&1; git push origin HEAD 2>&1 | tail -1", ["tidy-the-beds"]),
         ("git fetch kim 2>&1 | tail -1", []),
@@ -392,8 +423,14 @@ def test_pushes_in_what_the_git_of_this_computer_prints(home, out, tmp_path):
         ("git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1", ["kim/tidy-the-beds"]),
         ("git commit -q --allow-empty --amend -m Hoe; git push -f origin HEAD tidy-the-beds:kim/tidy-the-beds 2>&1",
          ["kim/tidy-the-beds", "tidy-the-beds"]),
-        ("git fetch origin rake-the-beds:rake-the-beds 2>&1 | tail -1", []))]
+        ("git fetch origin rake-the-beds:rake-the-beds 2>&1 | tail -1", []),
+        ("git config --add remote.origin.fetch '+refs/pull/*/head:refs/remotes/origin/pr/*';"
+         "for name in main pr/374 pr/375; do git update-ref refs/remotes/origin/$name main; done;"
+         "git fetch; git push origin HEAD:refs/heads/plant-the-peas", ["plant-the-peas"]),
+        ("git tag 2026.12.24; git push -q origin 2026.12.24; git tag -d 2026.12.24;"
+         "git fetch origin main --tags; git push origin HEAD:plant-the-beans", ["plant-the-beans"]))]
     assert all("->" in printed for _, printed, _ in runs)
+    assert "  refs/pull/374/head -> origin/pr/374\n" in runs[-2][1] and " 2026.12.24 -> 2026.12.24\n" in runs[-1][1]
     found = shell(home, out, *(run[:2] for run in runs))
     ids = [one["id"] for one in calls(derive(home, out / "again"))]
     assert [[one["ref"] for one in found["pushes"] if one["call"] == name] for name in ids] == [refs for *_, refs in runs]

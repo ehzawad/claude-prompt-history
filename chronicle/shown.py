@@ -32,6 +32,7 @@ _PRINTS_WHEN = {name: re.compile(told) for names, told in (
     ("ansible-vault", r"^view "), ("openssl", r"^(?:enc|rsa|dsa|ec|pkey|pkcs8|pkcs12) "), ("ssh-keygen", r"(?:^| )-y(?: |$)"),
     ("unzip", r"(?:^| )-p "), ("tar", r"(?:^| )(?:-\w*O|--to-stdout)"), ("dotenv", r"(?:^| )(?:list|get)(?: |$)"))
     for name in names.split()}
+_DECRYPT = frozenset(("sops", "ansible-vault"))  # what they print is secret whatever the name of the file
 _OPTIONS = 50  # of its words are looked at for that
 _TO_FILE = re.compile(r"(?:^| )(?:-o|-out|-noout|--output\S*)(?: |$)")
 _CHANGERS = _PRINTS_WHEN.keys() | frozenset("awk gawk jq yq cut tr base64 xxd od hexdump paste rev python python3 node perl ruby read done".split())
@@ -199,6 +200,10 @@ def _files_shown(words: list[str], reads: list[str]) -> tuple[list[str], bool]:
                 files = [file.split(":", 1)[-1] for file in files]
             elif name in _PATTERN_FIRST:
                 files = files[1:] or (files if any(map(str.isdigit, words[at + 1:])) else [])  # a number may be the pattern
+            elif is_told and name in _DECRYPT:
+                return files[-1:], True
+            elif name == "dotenv":
+                files = list(filter(is_sensitive_path, files)) or [".env"]
             files += reads
             if name == "sed" and shell.IN_PLACE.search(" ".join(words)):
                 return [], True
