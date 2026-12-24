@@ -247,6 +247,34 @@ def test_folders_whose_long_names_begin_alike_are_not_taken_for_each_other(shell
             assert title in row or "invented" in row, words
 
 
+def test_a_session_that_moved_between_long_folders_is_found_from_each(shell):
+    shop = shell.root / ODD["long"]
+    deep, other = shop / "deep", shop.with_name("other")
+    for folders in ((deep, shop), (shop, deep), (shop, other)):
+        moves(shell, *folders)
+        for place in (*folders, folders[0] / "src"):
+            place.mkdir(exist_ok=True)
+            assert "Wrote 1 summary" in shell("process", "--force", "--project", cwd=place).out
+            assert len(rows(shell("list", "--project", cwd=place))) == 1
+        assert len(rows(shell("list", "--project", folders[-1].name))) == 1
+        shutil.rmtree(shell.chronicle)
+        shutil.rmtree(shell.home.root / "projects")
+
+
+def test_projects_with_long_names_are_told_apart_by_their_other_sessions(shell):
+    shop = shell.root / ODD["long"]
+    beds, trees = shop / "beds", shop / "trees"
+    works_in(shell, shop, "Sweep the shop")
+    moves(shell, shop, beds)
+    moves(shell, shop, trees, project=shop)  # only Claude's commands went there
+    works_in(shell, trees, "Cut the trees")
+    for _ in range(2):  # before and after they are recorded
+        for place, count in ((shop, 2), (beds, 1), (trees, 1)):
+            assert shell("process", "--no-summaries", "--project", cwd=place).code == 0
+            assert len(rows(shell("list", "--project", cwd=place))) == len(rows(shell("list", "--project", place.name))) == count, place.name
+    assert "Cut the trees" in shell("list", "--project", "trees").out
+
+
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
     recorded(shell, "/work/家計簿", "/work/shop")
     assert " 家計簿 " in shell("list").out
@@ -552,8 +580,9 @@ def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_l
 
 @pytest.mark.parametrize("entry", ["path", "word"])
 @pytest.mark.parametrize("way", ["into", "out of"])
-def test_nothing_goes_to_claude_of_a_session_that_moved_into_or_out_of_a_folder_that_is_left_out(shell, monkeypatch, way, entry):
-    shop = shell.root.resolve() / "shop"
+@pytest.mark.parametrize("shop", ["shop", ODD["long"]], ids=["short", "long"])
+def test_nothing_goes_to_claude_of_a_session_that_moved_into_or_out_of_a_folder_that_is_left_out(shell, monkeypatch, shop, way, entry):
+    shop = shell.root.resolve() / shop
     diary = shop / "diary"
     entry = str(diary) if entry == "path" else "diary"
     moves(shell, *((shop, diary) if way == "into" else (diary, shop)))
