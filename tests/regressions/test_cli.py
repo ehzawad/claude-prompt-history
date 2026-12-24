@@ -696,6 +696,47 @@ def test_accents_are_found_however_they_are_composed(shell, place, stored, typed
     assert "\n1 session." in done.out
 
 
+@pytest.mark.parametrize("place", ["index", "full", "old"])
+@pytest.mark.parametrize("stored", ["FAILED  tests/unit.py", "FAILED tests/unit.py", "FAILED\n\ttests/unit.py"], ids=repr)
+def test_words_that_stand_together_are_found_whatever_space_is_between_them(shell, place, stored):
+    recorded(shell, "/work/web")
+    if place == "old":
+        old(shell, f"## Summary\n\nIt said {stored} twice.\n")
+    else:
+        session = shell.home.session(project="-work-shop")
+        session.main.prompt("Run the tests")
+        made, = session.main.reply(call("Bash", command="make   all"))
+        session.main.result(made, stored, error=True)
+        shell.settle(session, "/work/shop")
+        shell("process", "--no-summaries")
+        assert "\n1 session." in shell("search", "make   all").out and "\n1 session." in shell("search", "make all").out
+    for typed in ("FAILED  tests/unit.py", "failed tests/unit.py", "FAILED\ttests/unit.py", '"FAILED   tests/unit.py"'):
+        done = shell("search", *(["--full"] if place == "full" else []), typed)
+        assert "\n1 session." in done.out and "FAILED tests/unit.py" in said(done), typed
+    assert 'Nothing found for "tests/unit.py FAILED".' in shell("search", "tests/unit.py  FAILED").out
+
+
+@pytest.mark.parametrize("place, stored, typed, shown", [(place, *words) for place in ("index", "full", "old") for words in (
+    (unicodedata.normalize("NFD", "café-fm.txt"), "café", "café-fm.txt"), ("café-fm.txt", unicodedata.normalize("NFD", "CAFÉ"), "café-fm.txt"),
+    ("die lange hauptstraße", "HAUPTSTRAßE", "lange hauptstraße"), ("die lange HAUPTSTRASSE", "hauptstrasse", "lange HAUPTSTRASSE"))] + [
+    (place, "die lange hauptstraße", "HAUPTSTRASSE", "lange hauptstraße") for place in ("full", "old")])
+def test_the_excerpt_shows_the_place_that_was_found(shell, place, stored, typed, shown):
+    text = f"{'Straße ' * 40}{stored} {'and more ' * 40}"  # ß counts as two letters where case does not matter
+    recorded(shell, "/work/web")
+    if place == "old":
+        old(shell, f"## Summary\n\n{text}\n")
+    else:
+        session = shell.home.session(project="-work-shop")
+        session.main.prompt("List the files")
+        made, = session.main.reply(call("Bash", command="ls"))
+        session.main.result(made, text, error=place == "index")
+        shell.settle(session, "/work/shop")
+        shell("process", "--no-summaries")
+    done = shell("search", *(["--full"] if place == "full" else []), typed)
+    assert "\n1 session." in done.out
+    assert shown in said(done) and len(done.out) < 500
+
+
 def test_colours_in_what_a_command_printed_do_not_reach_the_terminal(shell):
     session = shell.home.session(project="-work-shop")
     session.main.prompt("Run the tests")
