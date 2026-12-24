@@ -254,6 +254,19 @@ def test_a_day_without_a_network_does_not_use_up_the_daily_cap(fake):
     assert auto().called and auto("Another.").called and pauses()["transient"].until < time.time() + gate.TROUBLE_PAUSE + 1
 
 
+@pytest.mark.parametrize("mode, kind", [("offline", "transient"), ("limit", "limit"), ("bad_model", "config"), ("overloaded", "")])
+def test_what_was_noted_while_the_clock_was_ahead_stops_nothing(fake, mode, kind):
+    fake.plan(mode)
+    auto()
+    assert "".join(pauses()) == kind
+    pass_time(-10 * 24 * HOUR)  # as if it had been ten days fast
+    assert not pauses()
+    fake.plan("ok", "offline")
+    assert auto().outcome is Outcome.OK
+    assert auto("Another.").called and set(pauses()) == {"transient"} and pauses()["transient"].until < time.time() + HOUR
+    assert not auto("A third.").called
+
+
 def test_a_claude_that_did_not_start_made_no_call(fake):
     fake.command.write_text("#!/no/such/interpreter\n")
     reply = auto()

@@ -339,7 +339,7 @@ def is_changed(session: sources.Session, state: db.State | None) -> bool:
 def _when(session: sources.Session, state: db.State | None, aside: db.Aside | None, now: float,
           waiting: bool, thorough: bool) -> float:
     """When to capture a session: 0 for at once, infinite for never as long as it stays as it is."""
-    if aside and aside.until > now and waiting:
+    if aside and now < aside.until <= now + RETRY_DELAYS[-1] and waiting:  # else the clock was ahead when that was noted
         return aside.until
     if is_changed(session, state):
         if state is None or not waiting:

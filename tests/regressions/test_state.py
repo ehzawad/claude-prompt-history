@@ -543,6 +543,20 @@ def test_a_session_written_while_the_clock_was_ahead(home, start):
     until(lambda: states() == {session.id: "ok"}, seconds=8)
 
 
+def test_what_failed_while_the_clock_was_ahead_is_tried_when_it_is_right(home, start, fake):
+    """Both the recording and the summary; the times that were noted then are days ahead."""
+    first, second = told(home), told(home)
+    library.scan()
+    second.main.prompt("And peas?")
+    age(home, 24 * HOUR, second)
+    with db.connect() as conn:
+        conn.execute("UPDATE sessions SET summary_note = 'failed', summary_retry_at = ? WHERE id = ?", (time.time() + 10 * 86400, first.id))
+    library.index(db.set_aside, second.id, db.Aside("Permission denied", 1, time.time() + 10 * 86400))
+    settings.save("summaries", True)
+    start()
+    until(lambda: states() == {first.id: "ok", second.id: "ok"} and library.index(db.asides) == {}, seconds=10)
+
+
 # --- What is paid for is kept ---
 
 def test_when_a_new_summary_cannot_be_written_the_old_one_stays(home, fake, monkeypatch):
