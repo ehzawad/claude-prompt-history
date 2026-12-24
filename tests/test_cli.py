@@ -358,7 +358,7 @@ def test_delete_warns_of_what_cannot_come_back_and_what_still_tells(garden):
     garden.uploader.main.path.unlink()
     said = " ".join(garden("delete", 2, "--yes").out.split())
     assert f"No transcript is left of {garden.uploader.id[:8]}: deleting it cannot be undone." in said
-    assert "stories/-work-api/story.md Delete this file, or write it again with `chronicle story -work-api`." in said
+    assert "stories/-work-api/story.md Delete this file. " in said  # no session is left to write it again from
     assert f"{old} Chronicle 0.12 wrote this file" in said and old.exists()
 
 
