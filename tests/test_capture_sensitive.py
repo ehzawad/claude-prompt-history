@@ -2,13 +2,13 @@
 import gzip
 import json
 import re
-import time
 
 import pytest
 
 from chronicle import paths, record, redact, sensitive, sources
 from tests.support import sessions
 from tests.support.sessions import call, text
+from tests.support.speed import assert_linear
 
 MASK = sensitive.MASK
 ENV = "GARDEN=north\nPIN=tulip\nDB_PASSWORD=spring-Rain7\nPORT=8080\nSIGNING=q8Zt4Lw9Xv2K\n"
@@ -200,10 +200,8 @@ def test_beside_other_output_a_file_of_other_form_is_masked_by_its_lines(main, s
     "a/" * 200_000, "a:" * 200_000, "a-1-" * 100_000, "diff --git a/b b/b\n" * 20_000, "a=" * 200_000, "a\n" * 200_000,
     "$(" * 200_000, "+-" * 200_000])
 def test_no_result_is_slow(text):
-    start = time.process_time()
     for how in (sensitive.WHOLE, sensitive.PAIRS, sensitive.LINES, sensitive.TOLD):
-        sensitive.masked_text(text, how, [])
-    assert time.process_time() - start < 3
+        assert_linear(lambda text: sensitive.masked_text(text, how, []), text)
 
 
 @pytest.mark.parametrize("command", [
@@ -212,10 +210,7 @@ def test_no_result_is_slow(text):
     "a='b" * 50_000, "read f|" * 50_000, "a=" * 100_000, "open(a" * 50_000, "for f in " + "a " * 200 + "; do echo " + "$f\\x" * 5_000 + "; done", "X=$(a);X=$(b $X $X);" * 10_000, "$(" * 50_000, "{a,b}" * 50_000, "{a," * 50_000, "tee " * 50_000, "perl -n " * 30_000,
     "ssh h 'cat' <<E\nx\nE\n" * 5_000, "F=.env; echo a > $F;" * 5_000, "x = open('a', 'w')\nfor a in b:\n" * 3_000, "'" * 50_001, "\\" * 50_001])
 def test_no_command_is_slow(command):
-    start = time.process_time()
-    sensitive.shows({"command": command})
-    sensitive.Sensitive().mask({"command": "x > .env; " + command}, [])
-    assert time.process_time() - start < 3
+    assert_linear(lambda command: (sensitive.shows({"command": command}), sensitive.Sensitive().mask({"command": "x > .env; " + command}, [])), command)
 
 
 def test_elsewhere_a_word_from_a_sensitive_file_stays_and_a_secret_is_masked(main, stored):

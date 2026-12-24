@@ -8,7 +8,7 @@ from itertools import chain
 from .judge import ANY, KEY, MIXED, ODD, PASSWORD, RANDOM, SIGNATURE, kind_of
 from .syntax import CLOSE, QUOTED, inside
 
-_INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}})?\)\s{{0,20}}values(?=\s{{0,20}}\()")
+_INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}}+)?\)\s{{0,20}}values(?=\s{{0,20}}\()")
 _STRING = r"'(?:[^'\\]|\\.)*'"
 _CELL = re.compile(rf"(?:{_STRING}|\((?:{_STRING}|[^()'])*+\)|[^,'()])++")
 _ROW = re.compile(rf",?\s{{0,20}}\(((?:{_CELL.pattern}|,)*+)\)")

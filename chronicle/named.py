@@ -110,8 +110,13 @@ def _may_have_value(text: str, lower: bytes, start: int, end: int) -> bool:
     if _NO_VALUE.match(text, end) or _is_result(text, start, end) or text.endswith("[redacted:", 0, start):
         return False
     return (not _SENTENCE.match(text, end) or b"login" in lower[max(0, start - 100):start] or text[start:end] in _OF_REDIS or bool(
-        _FIELD.search(text[max(0, start - 100):start]) or _WHOSE.match(text, end) or _SLASHED.match(text, end)
+        _is_in_field(text[max(0, start - 100):start]) or _WHOSE.match(text, end) or _SLASHED.match(text, end)
         or columns.is_inserted(text, end)))
+
+
+def _is_in_field(before: str) -> bool:
+    """Whether the name behind this text is itself a value: {"name": "API_KEY"."""
+    return bool(_SIGN_OF_FIELD.search(before) and _FIELD.search(before))
 
 
 def _is_mark_of_cookie(name: str) -> bool:
@@ -213,6 +218,7 @@ _CALL = re.compile(rf"[({{]\s{{0,40}}{TO_QUOTE}")
 _PAIR = re.compile(
     rf"(?:(?:\.|::)\w{{1,20}})?[(\[]\s{{0,40}}(?:[\w.]{{1,60}}|[bu]?{QUOTE}[^\n\"'`\\]{{1,100}}{QUOTE})"
     rf"\s{{0,20}}(?:,|\]\s{{0,4}}=)\s{{0,40}}{TO_QUOTE}")
+_LOOKED_UP = re.compile(r"(?:\.|::)(?i:get|pop|fetch|read)")  # credentials.get("region", "...")
 _PAIR_END = re.compile(r",?\s{0,40}[)\]]")
 _NEXT = re.compile(
     rf"(?P<quote>{QUOTE})?{CLOSE}\s{{0,20}}"
@@ -261,6 +267,7 @@ _FIELD = re.compile(
     rf"|{QUOTE}(?:(?:{_IN_LABEL}[^\"'`\s\\=]{{1,40}} ){{0,4}}(?:[^\"'`\s\\=]{{0,60}}(?:[^\w\"'`\s\\]|\[\w+=(?:{QUOTE})?))?)(?:{QUOTE})?)"
     rf"|>\s{{0,40}})$"
     r"|<t[dh]>\s{0,40}$|<$|>(?:[\w-]{1,40}[./:]){1,6}$")
+_SIGN_OF_FIELD = re.compile("[:=<>]")
 _BULLET = re.compile(r"^[ \t]*(?:[-*#>;]|//|\d\.)")
 _LABEL_CLOSES = re.compile(rf" ?[:*]{{1,2}} ?{QUOTE}(?=\s{{0,20}}[,}}])")  # "name": "Password:", "value": ...
 _LAST_LINE = re.compile(r"[^\n\"'`]*$")
@@ -295,7 +302,7 @@ _OF_ACCOUNT = re.compile(r"(?i)[\w.-]*(?:user(?:name)?|login|host(?:name)?|serve
 _SAID_BEFORE = re.compile(r"[\"'`]([^\s\"'`]{6,100})[\"'`] (?:as|is) (?:the|your|my|our|its|a|an) (?:[\w.-]+ ){0,2}$")
 _VALUE_ELEMENT = re.compile(r"<[Vv]alue>\s{0,40}([^<>\n]{1,400}?)\s{0,40}</[Vv]alue>\s{0,40}<(?:[Nn]ame|[Kk]ey)>\s{0,40}$")
 _VALUE_BEFORE = re.compile(rf"{_VALUE_FIELD}{TO_QUOTE}")
-_ANY_VALUE = re.compile(r"[Vv]al|VALUE|[Dd]efault|text|data|input|\bv\b")
+_ANY_VALUE = tuple(re.compile(word) for word in ("val", "Val", "VALUE", "default", "Default", "text", "data", "input", r"v(?<!\wv)\b"))
 # In YAML, - value: ... in the lines above "name:", and what begins the item they belong to.
 _ITEM_START = re.compile(rf"(?:^|{QUOTE})[ \t]*-(?=[ \t])", re.M)
 _VALUE_ABOVE = re.compile(rf"(?:\n[ \t]*|-[ \t]{{1,4}}){_VALUE_FIELD}(?=\S)")
@@ -353,7 +360,7 @@ def _secrets(name: str, text: str, value: _Value) -> Iterator[tuple[int, int, st
 def _values(text: str, name: Name) -> Iterator[_Value]:
     """Each text that may be the value of a name."""
     before = "\n" * (name.start < 120) + text[max(0, name.start - 120):name.start]
-    is_field = _FIELD.search(before[-100:]) or kind_of(name.text) == PASSWORD and _TYPE_FIELD.search(before[-40:])
+    is_field = _is_in_field(before[-100:]) or kind_of(name.text) == PASSWORD and _TYPE_FIELD.search(before[-40:])
     if is_field and (_LABEL_GOES_ON.match(text, name.end) or _ACTION.match(name.text)):
         is_field = False
     if is_field and _LABEL_CLOSES.match(text, name.end):
@@ -567,7 +574,7 @@ def _beside(text: str, name: Name, before: str, between: re.Match) -> Iterator[_
         yield from _quoted(text, between.end(), ANY if code else MIXED)
     elif between["quote"] and between["quote"][-1] != "`" or before[-1] == ":":  # and set :password, "..." in Ruby
         is_first = _ARGUMENT_START.search(before) and name.text != "PASS"
-        least = ANY if option or _SETTER.search(before) else MIXED if is_first else RANDOM
+        least = ANY if option or "(" in before and _SETTER.search(before) else MIXED if is_first else RANDOM
         for value in _quoted(text, between.end(), least, is_item=True):
             is_pair = least == RANDOM and _LIST_START.search(before) and _LIST_END.match(text, value.end)
             yield value._replace(least=MIXED) if is_pair and not kind_of(text[value.start:value.end]) else value
@@ -722,7 +729,7 @@ def _fields(text: str, at: int, name: Name) -> Iterator[_Value]:
 def _in_object(text: str, name: Name) -> Iterator[_Value]:
     """The value in another field of the object that holds the name: {"name": "API_KEY", "value": "..."}."""
     start = max(0, name.start - 400)
-    if not _ANY_VALUE.search(text, start, name.end + 600):
+    if not any(word.search(text, start, name.end + 600) for word in _ANY_VALUE):  # each by itself is found much faster
         return
     if element := _VALUE_ELEMENT.search(text, start, name.start):
         yield _Value(*element.span(1))
@@ -758,7 +765,7 @@ def _login(text: str, name: Name, at: int) -> _Value | None:
     if both and (login := _USER_AND_PASSWORD.fullmatch(both[both.lastindex])):
         end = inside(both)[1]
         return _Value(end - len(login[1]), end, ODD, "password")  # basicAuth: "dana:..."
-    pair = _PAIR.match(text, at)
+    pair = None if _LOOKED_UP.match(text, at) else _PAIR.match(text, at)
     password = QUOTED.match(text, pair.end(), pair.end() + 200) if pair else None
     if not password or not _PAIR_END.match(text, password.end()):
         alone = _CALL.match(text, name.end)

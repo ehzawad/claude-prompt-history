@@ -1,10 +1,10 @@
 import json
-import time
 
 import pytest
 
 from chronicle.judge import KEY, MAYBE, PASSWORD, WORD, kind_of, looks_random
 from chronicle.redact import Redactor
+from tests.support.speed import assert_linear
 
 # Invented keys: right in form, joined here so that no scanner takes them for real ones.
 LETTERS = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
@@ -265,6 +265,4 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
     # Short, but there are more ways to read them than time to try each
     "insert into a (password) values (" + "f(a)," * 40 + "x", "insert into a (password) values (" + "a" * 60 + ";"])
 def test_no_input_is_slow(text):
-    started = time.process_time()
-    redact(text)
-    assert time.process_time() - started < 3
+    assert_linear(redact, text)

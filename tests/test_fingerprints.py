@@ -1,10 +1,10 @@
 import json
-import time
 
 import pytest
 
 from chronicle.fingerprints import Finder, prints_of
 from chronicle.redact import Redactor
+from tests.support.speed import assert_linear
 
 VALUES = ["q8Zt4Lw9Xv2K", "q8Zt+4Lw9/Xv2K==", "/a-b.q8Zt4Lw9", "b\u00e9d8Zt4Lw9", "line one\nq8Zt4Lw9 " + "beds in rows " * 40]
 
@@ -45,7 +45,4 @@ def test_other_words_and_other_keys_are_no_match():
 def test_no_text_is_slow(text):
     values = [*VALUES, '"q8Zt4Lw9"', r"\q8Zt4Lw9", 'q8Zt"4Lw9"Xv2K']
     finder = Finder(prints_of(values, "garden"), "garden")
-    start = time.process_time()
-    list(finder.values_in(text))
-    Redactor(values).text(text)
-    assert time.process_time() - start < 3
+    assert_linear(lambda text: (list(finder.values_in(text)), Redactor(values).text(text)), text)
