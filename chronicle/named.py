@@ -50,7 +50,7 @@ _PASSED = re.compile(rf"PASS(?!(?:[ \t]{{0,4}}:[ \t]{{1,9}})?{QUOTE}|\s{{0,20}}=
 _ACCOUNT_SETTING = re.compile(
     r"(?:^|[\"'`])[ \t]*(?:- )?(?:\w*(?:USER(?:NAME)?|LOGIN|HOST(?:NAME)?|SERVER|DATABASE|EMAIL|ACCOUNT)|DB\w*|PORT|URL)(?::[ \t]|[ \t]:|:(?=\S+$))")
 # A sentence goes on behind the name. What reads like one in a .netrc file does not.
-_SENTENCE = re.compile(r"[,.;]? (?!(?:or|else|is|was|to|be|string|str|String)\b)[A-Za-z]{2,40}(?=[ .;)]|,(?!\w)|$)")
+_SENTENCE = re.compile(r"[,.;]? (?!(?:or|else|is|was|to|be|string|str|String)\b)[A-Za-z]{2,40}(?= (?!\s*\n)|[.;)]|,(?!\w)|$)")
 # Around the name in a label of a field: "Enter your ...", but not "Reset ..." and other things to do.
 _IN_LABEL = (r"(?!(?i:add|change|check|copy|create|delete|edit|forgot|generate|get|hide|how|invalid|manage|missing|no|of"
              r"|remember|remove|reset|revoke|rotate|save|send|set|show|to|update|use|verify|view|what|which|why|wrong)\b)")
@@ -509,7 +509,7 @@ def _bare(text: str, name: Name, before: str, operator: re.Match) -> Iterator[_V
         yield _Value(at, value.end())
     else:
         in_code = text[value.end():value.end() + 1] == "," or _CODE_BELOW.match(text, value.end())
-        end = at + len(_without_stop(value[0] if in_code or not told else _WORD.match(text, at)[0]))
+        end = value.end() if in_code else at + len(_without_stop(_WORD.match(text, at)[0] if told else value[0]))
         yield _Value(at, end, MIXED if told and not in_code else ODD)
 
 

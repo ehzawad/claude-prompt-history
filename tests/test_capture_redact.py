@@ -117,7 +117,7 @@ def test_a_key_is_masked_by_its_form(rule, around):
     'password="Sign in"', '{"label":"Password rules","text":"Use 8 or more"}', '{"name":"Password","type":"button","value":"Reset2"}',
     '<button name="reset-password" value="Send2">Reset</button>',
     # Values of code, patterns and names of secrets
-    "password = form_data", "password = hash", "password: hashed", "x = 1\npassword = other\ny = 2", "password: /^.{8,}$/",
+    "projects\nsecrets\n/work/garden-501/3f78-6850/beds2:\n__pycache__", "tokens\nindex-q8Zt4Lw9\n", "password = form_data", "password = hash", "password: hashed", "x = 1\npassword = other\ny = 2", "password: /^.{8,}$/",
     "the password is hashed&salted2", "The password is optional2", "password: PasswordField2,", "password: !Ref DbPassword2",
     "+----------+----------+\n| column   | type     |\n+----------+----------+\n| password | varchar2 |\n+----------+----------+",
     'PASSWORD_FIELDS = ["password1", "password2"]', 'secrets = ["db-password", "api-token2"]', 'getSecret("db-password2", "latest")',
