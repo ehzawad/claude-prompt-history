@@ -102,7 +102,7 @@ def test_an_upgrade_keeps_what_this_shell_lacks(pc, monkeypatch):
 
 def test_a_daemon_that_ends_at_once(pc):
     (pc.chronicle / "crash").touch()
-    (pc.chronicle / "daemon.log").write_text(f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\nold line\n")
+    (pc.chronicle / "daemon.log").write_text(service.log_line("old line"))
     with pytest.raises(service.ServiceError, match="did not start.*\n.*something is wrong") as error:
         service.turn_on()
     assert "old line" not in str(error.value)

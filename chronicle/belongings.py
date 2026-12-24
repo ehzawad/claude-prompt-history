@@ -79,8 +79,14 @@ def _is_settings(old: bool) -> Callable[[Path], bool]:
     return is_ours
 
 
-_LOG = _holds(rf"(?m)^\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d ({re.escape(paths.LOG_BEGINS)}|Started, process \d+\.)$")
 _PID = _holds(r"\A\d+\n.*\n")  # and how the daemon is
+
+
+def _is_log(file: Path) -> bool:
+    """An empty one was emptied by the user, when daemon.pid beside it tells that the daemon ran here."""
+    return _holds(rf"(?m)^(\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d )?{paths.LOG_MARK}")(file) or (
+        _holds(r"\A\s*\Z")(file) and _PID(file.with_name("daemon.pid")))
+
 
 RECORDED: Layout = {
     "sessions": {_PROJECT: {_ID: _SESSION}},
@@ -89,7 +95,7 @@ RECORDED: Layout = {
     r"config\.json": If(_is_settings(old=False)),
     r"chronicle\.db(-wal|-shm)?": If(lambda _: not db.is_of_others()),
     r"chronicle\.lock": If(_holds(r"\A\Z")),
-    r"daemon\.log": If(_LOG),
+    r"daemon\.log": If(_is_log),
     r"daemon\.pid": If(_PID),
     r"chronicle\.damaged|chronicle-hooked\.json": FILE}
 
@@ -124,7 +130,7 @@ OLD: Layout = {
     r"config\.(json|tmp)": If(_is_settings(old=True)),
     r"events\.jsonl": If(lambda file: file.with_name("events.offset").exists() or _holds('"chronicle_timestamp"')(file)),
     r"events\.(offset|tmp)": If(_holds(r"\A\d+\s*\Z")),
-    r"daemon\.log": If(lambda file: not _LOG(file) and (_holds(r"(?m)^\[chronicle\] ")(file) or _was_home_of_0_12(file.parent))),
+    r"daemon\.log": If(lambda file: not _is_log(file) and (_holds(r"(?m)^\[chronicle\] ")(file) or _was_home_of_0_12(file.parent))),
     r"daemon\.pid": _by_0_12(r"\A\d+\Z"),
     r"processing\.lock": _by_0_12(r"\A\Z"),
     r"hook-errors\.log": If(_holds(r"(?m)^--- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ---$")),

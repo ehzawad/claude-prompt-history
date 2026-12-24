@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from chronicle import belongings, db, paths
+from chronicle import belongings, db, paths, service
 from chronicle.belongings import OLD, PROGRAM, RECORDED
 
 ID = "11111111-1111-4111-8111-111111111111"
@@ -91,6 +91,24 @@ def test_numbers_locks_and_logs_of_another_daemon_stay(home, name, text):
     assert everything_stays(home) == 3
 
 
+def cut_short(file):
+    with sqlite3.connect(file) as conn:
+        conn.execute("CREATE TABLE beans (kind)")
+    conn.close()
+    file.write_bytes(file.read_bytes()[:4096])
+
+
+@pytest.mark.parametrize("make", [
+    lambda file: file.write_text("beans=3\n" * 1000), lambda file: file.write_bytes(b"\0" * 8192), lambda file: file.touch(),
+    lambda file: file.mkdir(), cut_short, lambda file: (file.write_text("beans"), file.chmod(0))],
+    ids=["text", "zeros", "empty", "folder", "cut short", "closed"])
+def test_a_chronicle_db_that_is_no_database_of_chronicle_stays(home, make):
+    """Such as a file in the format of another program."""
+    home.mkdir()
+    make(home / "chronicle.db")
+    assert everything_stays(home) == (home / "chronicle.db").is_file()
+
+
 @pytest.mark.parametrize("log", ["wal", "delete"])
 def test_a_database_of_another_program_stays(home, log):
     home.mkdir()
@@ -108,7 +126,9 @@ def test_what_the_daemon_wrote_goes(home):
         pass
     write(home / "chronicle.lock", text="")
     write(home / "daemon.pid", text="4711\nworking\n")
-    for text in (f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\nTraceback\n", "[chronicle] daemon stopped\n2026-01-01 10:00:00 Started, process 4711.\n"):
+    said = service.log_line("Working again.")
+    for text in (f"{said}cannot load a library\n", f"[chronicle] daemon stopped\n{said}", f"cut in the middle of a line\n{said}", "", "\n",
+                 "chronicle: a file in the way\n"):
         write(home / "daemon.log", text=text)
         assert belongings.found(OLD) == [] and home / "daemon.log" in belongings.found(RECORDED)
     assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []

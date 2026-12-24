@@ -522,6 +522,39 @@ def test_an_update_leaves_a_service_that_was_turned_off_alone(account):
     assert "service  off" in ok(person.runs_installer()) and person.computer.service_pid() is None
 
 
+@pytest.mark.parametrize("cut", ["emptied", "the last line kept", "emptied while the service was off"])
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_log_that_the_user_cut_is_still_that_of_chronicle(account, platform, cut):
+    """In place, as `: > daemon.log` and logrotate do it."""
+    person = account(platform)
+    person.release()
+    ok(person.runs_installer())
+    log = person.chronicle / "daemon.log"
+
+    def shorten() -> None:
+        log.write_text("" if "emptied" in cut else log.read_text().splitlines(keepends=True)[-1])
+
+    if "off" not in cut:
+        shorten()
+        config = person.chronicle / "config.json"
+        config.write_text("{")
+        person.wait_for(lambda: "Nothing is captured until this is repaired" in person.log(), 30)
+        config.unlink()
+    person.release(NEWER)
+    ok(person("update"))
+    assert person.daemon_runs() and person("--version").out == f"chronicle {NEWER}\n"
+    shorten()
+    ok(person("service", "off"))
+    if "off" in cut:
+        shorten()
+    ok(person("service", "on"))
+    assert person.daemon_runs()
+    ok(person("service", "off"))
+    shorten()
+    done = person("uninstall", "--purge", input="yes\n")
+    assert str(log) in ok(done) and not person.chronicle.exists(), done.out
+
+
 def test_a_service_that_records_nothing_is_not_called_on(account):
     """It lives, so that it goes on by itself once the file is repaired."""
     person = account()
@@ -931,6 +964,29 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     assert {file.read_text() for file in mine} == {'{"port": 80}'} and all(map(os.path.isdir, empty))
     told = done.out.split("Still in")[0].split()
     assert "Written by Chronicle 0.12" not in done.out and not {str(path) for path in (*mine, *empty, home / "sessions", home / "stories")} & set(told)
+
+
+@pytest.mark.parametrize("other", ["beans=3\n" * 1000, ""], ids=["in another format", "empty"])
+def test_a_chronicle_db_of_another_program_is_neither_moved_nor_deleted(account, other):
+    person = account()
+    person.release()
+    file = person.chronicle / "chronicle.db"
+    file.parent.mkdir()
+    file.write_text(other)
+    refused = person.runs_installer()
+    assert refused.code == 1 and f"{file} is not a database of Chronicle. Move it away" in refused.err and "Nothing was changed." in refused.err
+    file.unlink()
+    ok(person.runs_installer())
+    ok(person("service", "off"))
+    for made in person.chronicle.glob("chronicle.db*"):
+        made.unlink()
+    file.write_text(other)
+    person.works("Plant beans")
+    for words in (["process", "--no-summaries"], ["list"]):
+        done = person(*words)
+        assert done.code == 3 and f"{file} is not a database of Chronicle" in " ".join(done.err.split()), done
+    done = person("uninstall", "--purge", input="yes\n")
+    assert str(file) not in ok(done) and os.listdir(person.chronicle) == ["chronicle.db"] and file.read_text() == other
 
 
 def test_purge_names_the_records_before_it_asks(account):

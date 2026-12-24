@@ -226,15 +226,39 @@ def test_a_deleted_database_is_rebuilt_from_disk(home):
         assert kind == "rebuilt" and 0 < until - time.time() <= 25 * 3600
 
 
-@pytest.mark.parametrize("content", [b"", b"this is not a database " * 500])
-def test_a_file_that_is_no_database_is_set_aside(home, content):
-    home.mkdir(mode=0o700)
+NO_DATABASE = pytest.mark.parametrize("content", [b"", b"this is not a database " * 500])
+
+
+@NO_DATABASE
+def test_a_file_that_is_no_database_any_more_is_set_aside(home, content):
+    """Where sessions are recorded it was the index of them."""
+    store_on_disk(ONE)
     (home / "chronicle.db").write_bytes(content)
     with db.connect() as conn:
         assert db.needs_rebuild(conn)
         db.save_session(conn, session(), [])
         assert db.problems(conn) == []
     assert (home / "chronicle.damaged").read_bytes() == content
+
+
+@NO_DATABASE
+def test_a_file_that_another_program_made_is_left_alone(home, content):
+    """In a home that was in use before, with sessions that are not Chronicle's either."""
+    (home / "sessions/of the choir/friday").mkdir(parents=True)
+    (home / "chronicle.db").write_bytes(content)
+    for _ in range(2):
+        with pytest.raises(db.NotUsable, match="chronicle.db is not a database of Chronicle. Move it away"), db.connect():
+            pass
+    assert (home / "chronicle.db").read_bytes() == content and sorted(os.listdir(home)) == ["chronicle.db", "sessions"]
+
+
+def test_the_own_database_is_known_when_only_its_head_is_left(home):
+    with db.connect() as conn:
+        db.save_session(conn, session(), [])
+    file = home / "chronicle.db"
+    file.write_bytes(file.read_bytes()[:4096])
+    with db.connect() as conn:
+        assert db.list_sessions(conn) == [] and db.needs_rebuild(conn) and (home / "chronicle.damaged").exists()
 
 
 def test_damage_found_while_working_is_repaired_at_the_next_connection(home):

@@ -296,12 +296,13 @@ def test_settings_that_cannot_be_edited(computers, spoil):
 
 @pytest.mark.parametrize("spoil, says", [
     (lambda home: (home / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1")), "Repair the file or delete it"),
-    (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle"),
+    (lambda home: sqlite3.connect(index(home)).execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle"),
     (lambda home: (home / "sessions").write_text("mine"), "/sessions: Not a directory"),
     (lambda home: (home / "chronicle.lock").symlink_to("/"), "Is a directory: "),
     (lambda home: index(home).chmod(0o400), "attempt to write a readonly database"),
     (lambda home: index(home).with_name("chronicle.db-wal").mkdir(), "chronicle.db cannot be used now: "),
-    (lambda home: sqlite3.connect(home / "chronicle.db").execute("CREATE TABLE beans (kind)").connection.close(), "database of another program")])
+    (lambda home: sqlite3.connect(home / "chronicle.db").execute("CREATE TABLE beans (kind)").connection.close(), "not a database of Chronicle"),
+    (lambda home: (home / "chronicle.db").write_text("beans=3\n" * 1000), "not a database of Chronicle")])
 @pytest.mark.parametrize("options", [[], ["--no-service"]])
 def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says, options):
     pc = computers()

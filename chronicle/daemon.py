@@ -263,7 +263,8 @@ def _be_child(work: Callable[[], dict], lock: locks.DaemonLock, writer: int) -> 
             answer = {"trouble": f"The daemon cannot work now: {library.said(error)}"}
         os.write(writer, json.dumps(answer).encode())
     except BaseException:
-        traceback.print_exc()
+        for line in traceback.format_exc().splitlines():
+            _say(line)
     finally:
         with contextlib.suppress(Exception):
             sys.stdout.flush()
@@ -291,7 +292,7 @@ def _alarm() -> Iterator[int]:
 
 def _say(text: str) -> None:
     with contextlib.suppress(OSError):  # a full disk
-        print(time.strftime("%Y-%m-%d %H:%M:%S"), one_line(text), file=sys.stderr, flush=True)
+        print(service.log_line(one_line(text)), end="", file=sys.stderr, flush=True)
 
 
 def _is_logged() -> bool:
@@ -315,7 +316,7 @@ def _trim_log() -> None:
         return
     with contextlib.suppress(OSError), open(paths.daemon_log(), "r+b") as log:
         log.seek(-LOG_KEPT, os.SEEK_END)
-        kept = service.first_line_of_log() + log.read().partition(b"\n")[2]
+        kept = log.read().partition(b"\n")[2]
         log.seek(0)
         log.write(kept)
         log.truncate()
