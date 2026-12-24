@@ -126,3 +126,14 @@ def test_a_full_search_still_looks_at_the_title_of_a_session_whose_record_is_dam
     next(shell.chronicle.glob(f"sessions/*/{session.id}/detail.html")).unlink()
     done = shell("search", "--full", "paint")
     assert "one session cannot be searched" in done.err and "\n1 session" in done.out
+
+
+def test_failed_means_what_the_list_calls_failed(shell):
+    three(shell, "beds", "shed")
+    shell.claude.plan("offline")
+    assert shell("process").code == 1
+    assert [row.split()[5] for row in rows(shell("list"))] == ["failed"] * 2
+    shell.claude.plan("ok")
+    shell.session("/work/roof", "Work on the roof")
+    assert "Wrote 2 summaries with 2 Claude calls." in shell("process", "--failed").out
+    assert sorted(row.split()[5] for row in rows(shell("list"))) == ["no", "yes", "yes"]

@@ -63,7 +63,7 @@ def _row(session: Any, stands_in: bool = False) -> _Row:
         state = legacy.KIND
     elif not has_content(session):
         state = "-"
-    elif session.summary.note and session.summary.retry_at and state != "yes":  # 0: Claude could not be used, whatever the session
+    elif session.summary.failed and state != "yes":
         state = "failed"
     return _Row(session.id, session.ended_at, folder(session), state, session.called)
 

@@ -172,9 +172,14 @@ class Summary:
     retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
 
     @property
+    def failed(self) -> bool:
+        """Whether Claude could not write it, and not only because no call could work then."""
+        return bool(self.note and self.retry_at)
+
+    @property
     def given_up(self) -> bool:
-        """Whether Claude could not write it and is asked again only when somebody says so."""
-        return bool(self.note) and self.retry_at == math.inf
+        """Whether Claude is asked again only when somebody says so."""
+        return self.failed and self.retry_at == math.inf
 
 
 @dataclass

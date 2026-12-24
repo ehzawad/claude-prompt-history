@@ -181,7 +181,7 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
     choice = Choice([])
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
-        if session.id in changed or wanted.session not in (None, session.id) or wanted.failed and not session.summary.given_up:
+        if session.id in changed or wanted.session not in (None, session.id) or wanted.failed and not session.summary.failed:
             continue
         if not has_content(session):
             choice.empty += 1
