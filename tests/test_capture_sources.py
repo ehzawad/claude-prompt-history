@@ -144,6 +144,39 @@ def test_symlinks_are_not_followed(home, tmp_path):
     assert sorted(file.kind for file in session.files) == ["main", "task-output"]
 
 
+@pytest.mark.parametrize("linked", [0, 1, 2])
+def test_no_folder_on_the_way_to_a_file_may_be_a_link(home, tmp_path, linked):
+    made = sessions.small(home)
+    made.write("tool-results/a.txt", "real result")
+    files = [made.task_output("shell", "real output"), made.dir / "tool-results/a.txt"]
+    session, = found(home)
+    before = [file for file in session.files if file.kind != "main"]
+    assert len(before) == 2
+    for number, file in enumerate(files):
+        if linked == 2 and number:
+            continue  # a folder of a project, which has the transcript too
+        folder = file.parents[linked]
+        folder.rename(tmp_path / f"elsewhere{number}")
+        folder.symlink_to(tmp_path / f"elsewhere{number}")
+        inventoried, = (one for one in before if one.path == file)
+        with pytest.raises(OSError, match="symbolic link"):
+            sources.open_file(inventoried)
+    session, = found(home)
+    assert [file.kind for file in session.files] == (["main", "tool-result"] if linked == 2 else ["main"])
+
+
+def test_a_whole_directory_of_claude_code_may_be_on_another_disk(home, tmp_path):
+    made = sessions.small(home)
+    made.task_output("shell", "real output")
+    for folder in (home.projects, home.tasks):
+        folder.rename(tmp_path / f"disk-{folder.name}")
+        folder.symlink_to(tmp_path / f"disk-{folder.name}")
+    session, = found(home)
+    assert [file.kind for file in session.files] == ["main", "task-output"]
+    for file in session.files:
+        sources.open_file(file).close()
+
+
 def test_a_file_swapped_after_the_inventory_is_refused(home, tmp_path):
     made = sessions.small(home)
     session, = found(home)

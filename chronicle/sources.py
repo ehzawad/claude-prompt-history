@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -140,7 +141,10 @@ def _folders(session: Session) -> Iterator[str]:
 
 
 def open_file(file: SourceFile):
-    """Open an inventoried file for reading, refusing anything that took its place."""
+    """Open an inventoried file for reading, refusing anything that took its place or that of a folder it is in."""
+    inside = file.rel.removeprefix("tmp/").count("/")
+    if any(folder.is_symlink() for folder in file.path.parents[:inside]):
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(file.path))
     fd = os.open(file.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
@@ -261,9 +265,10 @@ def _walk(directory: Path, rel: str, task_output: bool = False) -> Iterator[Sour
 
 
 def _task_outputs(session: os.DirEntry, project: str) -> Iterator[SourceFile]:
-    for entry in _entries(Path(session.path, "tasks")):
-        if entry.name.endswith(".output"):
-            yield from _stat(Path(entry.path), f"tmp/{project}/{session.name}/tasks/{entry.name}", "task-output")
+    for tasks in _entries(session.path) if session.is_dir(follow_symlinks=False) else ():
+        for entry in _entries(tasks.path) if tasks.name == "tasks" and tasks.is_dir(follow_symlinks=False) else ():
+            if entry.name.endswith(".output"):
+                yield from _stat(Path(entry.path), f"tmp/{project}/{session.name}/tasks/{entry.name}", "task-output")
 
 
 def _kind(inside: str) -> str:
