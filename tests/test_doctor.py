@@ -228,6 +228,11 @@ def test_verify_promises_no_repair_that_will_not_happen(shell):
     assert "Paint the door" in (directory / "detail.html").read_text()
     done = shell("process", "--force", "--no-summaries")
     assert done.code == 1 and "cannot be made again" in done.out and "Paint the door" in (directory / "detail.html").read_text()
+    detail = directory / "detail.html"
+    detail.write_bytes(detail.read_bytes().partition(b'id="index"')[0])
+    (directory / "record.jsonl.gz").unlink()
+    assert verified(problems=("records", "index")) == (
+        f"Nothing says any more what it held. {repair} records what Claude Code's files hold and keeps what is left beside it.")
     shell("config", "skip_projects", "shed")
     assert verified(problems=("records", "index")) == "The setting skip_projects leaves this session out, so it is not repaired."
 
