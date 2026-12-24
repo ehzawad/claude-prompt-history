@@ -73,10 +73,14 @@ def pad(text: str, room: int) -> str:
     return text + " " * (room - columns(text))
 
 
+# A path goes on after a space if one of the next words has a slash inside it.
+_PATH_OR_CHARACTER = re.compile(r"""(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|.""")
+
+
 def wrap(text: str, first: str = "", rest: str | None = None) -> str:
     """The text in lines that fit: `first` stands before the first one, `rest`, by default as much space, before the others.
 
-    A word that is longer than a line stays whole, because it is often a path that somebody wants to copy.
+    A path stays whole, also one with spaces or longer than a line, because somebody may want to copy it.
     """
     rest = " " * columns(first) if rest is None else rest
     room = min(width(), WIDEST)
@@ -91,16 +95,16 @@ def wrap(text: str, first: str = "", rest: str | None = None) -> str:
 
 
 def _words(text: str) -> list[str]:
-    """Spaces as one, words, and wide characters one by one, because a line can end after any of them."""
+    """Spaces as one, words with paths, and wide characters one by one, because a line can end after any of them."""
     words: list[str] = []
     joins = False
-    for character in " ".join(text.split()):
-        wide = _columns(character) == 2
-        if joins and character != " " and not wide or words and _columns(character) == 0:
-            words[-1] += character
+    for piece in _PATH_OR_CHARACTER.findall(" ".join(text.split())):
+        wide = len(piece) == 1 and _columns(piece) == 2
+        if joins and piece != " " and not wide or words and columns(piece) == 0:
+            words[-1] += piece
         else:
-            words.append(character)
-        joins = character != " " and not wide
+            words.append(piece)
+        joins = piece != " " and not wide
     return words
 
 

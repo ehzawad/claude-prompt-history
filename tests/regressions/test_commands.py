@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from chronicle import paths
+from chronicle import paths, terminal
 from chronicle.cli import COMMANDS
 from tests.support.sessions import call, everything, image
 from tests.support.shell import PROGRAM, Done, Shell, from_source
@@ -406,6 +406,14 @@ def test_what_commands_say_fits_a_narrow_terminal(shell):
                   ["config", "summaries", "on"], ["service"], ["open", "shed"], ["story", "shed"], ["doctor"],
                   ["delete", "beds", "--yes"], ["restore", "beef"]):
         assert fits(done := shell.terminal(*words, columns=40), 40), (words, done.lines)
+
+
+@pytest.mark.parametrize("path", ["/Volumes/Backup Disk/chronicle/config.json", "/Volumes/Disk of Kim's/My notes/config.json", "/家/控えのディスク/記録.json",
+                                  "~/a b/c"])
+def test_a_path_is_never_broken(monkeypatch, path):
+    monkeypatch.setattr(terminal, "width", lambda: 30)
+    lines = terminal.wrap(f"One command changes one. They are kept in {path}, and in /tmp or ~/x. Nothing else and no other file.").split("\n")
+    assert sum(path in line for line in lines) == 1 and all(len(line) <= 30 or line.startswith(path) for line in lines), lines
 
 
 @from_source
