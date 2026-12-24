@@ -73,7 +73,9 @@ def _size(session: db.Stored) -> str:
 def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
     """What was written from several sessions, or by 0.12, and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
-        if path.suffix in (".md", ".html") and any(one.id in path.read_text("utf-8", "replace") for one in gone):
+        # An editor's lock is a link with such a name that leads nowhere.
+        if path.suffix in (".md", ".html") and path.is_file() and any(
+                one.id in path.read_text("utf-8", "replace") for one in gone):
             command = "story" if path.suffix == ".md" else "insight"
             project = "" if path == paths.insight_page() else f" {path.parent.name}"
             yield f"{path} Delete this file, or write it again with `chronicle {command}{project}`."
