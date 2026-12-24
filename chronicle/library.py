@@ -249,13 +249,14 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
         _finish_removals(known, thorough, only)
         found = sources.discover(only=only)
         now = time.time()
+        whole = thorough and only is None
         # Without the folder every session is out of reach rather than deleted.
-        whole = thorough and only is None and (paths.claude_root() / "projects").is_dir()
+        in_reach = (paths.claude_root() / "projects").is_dir()
         if whole:
-            found += _left_behind({session.id for session in found}, known, force)
+            found += _left_behind({session.id for session in found}, known, force, in_reach)
         found = [session for session in found if not paths.deleted_marker(session.id).exists()]
         done.found = sum(bool(session.files) for session in found)
-        if whole:
+        if whole and in_reach:
             for session_id in index(db.asides).keys() - {session.id for session in found}:
                 index(db.set_aside, session_id, None)  # nothing can be tried again
         due = []
@@ -281,7 +282,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
     except Stopped:
         done.stopped = True
     else:
-        if thorough and only is None:
+        if whole:
             index(db.set_meta, _CHECKED, _today())
     return done
 
@@ -361,15 +362,18 @@ def _believed(at: float, now: float) -> float:
     return at if at <= now + QUIET_SECONDS else 0
 
 
-def _left_behind(found: set[str], known: dict[str, db.State], force: bool) -> list[sources.Session]:
-    """Stored sessions that Claude Code no longer has and whose record, page or row still needs work."""
+def _left_behind(found: set[str], known: dict[str, db.State], force: bool, in_reach: bool) -> list[sources.Session]:
+    """Stored sessions that Claude Code no longer has and whose record, page or row still needs work.
+
+    What was saved of their background output is recorded only if Claude Code's other files are `in_reach`.
+    """
     root, tasks = paths.claude_root(), paths.task_output_root()
     left = []
     for directory in paths.sessions_dir().glob("*/*"):
         if directory.name in found or not paths.is_session_id(directory.name):
             continue
         session = sources.Session(directory.name, directory.parent.name, (), root, tasks)
-        if sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and not _is_finished(
+        if in_reach and sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and not _is_finished(
                 directory, known.get(session.id), every_byte=force):
             left.append(session)
     return left

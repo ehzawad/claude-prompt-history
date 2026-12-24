@@ -293,6 +293,7 @@ openssl enc -aes-256-cbc -pass pass:{} -in x
 gpg --batch --passphrase {} -c x
 zip -P {} a.zip b
 Authorization: AWS4-HMAC-SHA256 Credential=X/20310101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature={H}
+"Authorization": "AWS4-HMAC-SHA256 Credential=" + key + "/20310101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature={H}",
 identified by "{}"
 password="{}"
 passwort: "{}"
