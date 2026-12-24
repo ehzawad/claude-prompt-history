@@ -77,16 +77,16 @@ def out_of_reach() -> Path | None:
     return None if folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) else folder
 
 
-def discover(root: Path | None = None, tasks: Path | None = None, only: str | None = None) -> list[Session]:
+def discover(root: Path | None = None, tasks: Path | None = None, only: str | None = None, within: str | None = None) -> list[Session]:
     """Every session under a Claude Code directory, with all files that belong to it.
 
-    `tasks` is where background commands write; `only` limits the result to one session id.
+    `tasks` is where background commands write; `only` limits the result to one session id, `within` to one project.
     """
     root, tasks = Path(root or paths.claude_root()), Path(tasks or paths.task_output_root())
     found: dict[str, list[SourceFile]] = defaultdict(list)
     beside: dict[str, list[SourceFile]] = defaultdict(list)
     for project in _entries(root / "projects"):
-        if not project.is_dir(follow_symlinks=False) or paths.CALL_PROJECT.fullmatch(project.name):
+        if within not in (None, project.name) or not project.is_dir(follow_symlinks=False) or paths.CALL_PROJECT.fullmatch(project.name):
             continue
         for entry in _entries(project.path):
             if only is None or entry.name.lower().startswith(only.lower()):
@@ -125,6 +125,11 @@ def been_in(session: Session) -> Iterator[tuple[str, bool]]:
 def folder(session: Session) -> str:
     """The folder that the session's project is named after, or else the first that it ran in."""
     return projects.folder_or_first(session.project, folders(session))
+
+
+def folder_of_project(project: str) -> str:
+    """What `folder` says of the sessions of a project, for one of them that ran nowhere. "" when none of them tells."""
+    return projects.folder_or_first(project, filter(None, map(folder, discover(within=project))))
 
 
 def folders(session: Session) -> Iterator[str]:

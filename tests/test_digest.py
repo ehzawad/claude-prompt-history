@@ -287,6 +287,30 @@ def test_nothing_is_left_of_what_only_a_terminal_reads(home, build):
     assert "CLAUDE:\n| Three failed.\n" in told.text and "22" not in told.numbers
 
 
+@pytest.mark.parametrize("error", [True, False])
+def test_an_output_is_not_cut_inside_what_only_a_terminal_reads(home, build, error):
+    """Whatever stands at the place where it is cut."""
+    main = home.session().main
+    main.prompt("Run the tests")
+    codes = ("\x1b[32m.\x1b[0m", "\x1b[38;2;248;248;242m.\x1b[m", "\x1b]8;;https://example.com/1/2/3\x1b\\.\x1b]8;;\x07")
+    for code in codes:
+        for more in range(len(code)):
+            made, search = main.reply(call("Bash", command="test"), call("WebSearch", query="codes"))
+            main.result(made, code * 400 + "\x1b[1m" + "!" * more, error=error)
+            main.result(search, "!" * more + code * 400, error=error)
+    came = re.findall(r" → (?:FAILED: )?(.*)", build().text)
+    assert len(came) == 2 * sum(map(len, codes)) and all(re.fullmatch(r"…\.+!*|!*\.+…", one) for one in came)
+
+
+def test_a_code_that_was_cut_is_not_told(home, build):
+    """Claude Code shows only the start of a long output, which may end anywhere."""
+    main = home.session().main
+    main.prompt("Run the tests")
+    made, = main.reply(call("Bash", command="test"))
+    main.result(made, "Preview:\nall \x1b[38;2;24\n...")
+    assert "→ Preview: all ...\n" in build().text
+
+
 @pytest.mark.parametrize("folder, command", [
     ("/work/garden", "rsync -a /work/garden/ /mnt/disk/"), ("/work/garden", "rm -rf /work/garden/"),
     ("/work/garden", "find /srv/work/garden/ -name '*.txt'"), ("/work/garden", "cd /tmp && rm -r /work/garden/* host:/work/garden/x"),
@@ -631,7 +655,7 @@ def test_a_run_of_calls_keeps_its_first_and_last_failure_and_its_result(home, bu
         main.result(made, output, error=number < 3)
     main.reply("They pass.")
     single, = main.reply(call("Bash", command="make sure"))
-    main.result(single, "All is sure.\n")
+    main.result(single, " ".join(f"\x1b[1m\x1b[38;2;10;200;30m{word}\x1b[0m" for word in ("All", "is", "sure.")) + "\n\x1b[0m\n")
     seen, = main.reply("One more look.", call("Read", file_path="/work/garden/log.md"))
     main.result(seen, "Nothing new")
     told = build().text

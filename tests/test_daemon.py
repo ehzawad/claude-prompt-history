@@ -295,6 +295,14 @@ def test_a_folder_that_nothing_can_be_stored_in_is_told(home, start, name):
     until(lambda: locks.daemon_state() == locks.WORKING)
 
 
+def test_a_full_disk_is_named_by_a_daemon_that_cannot_start(home, start):
+    running = start("from chronicle import locks\ndef full():\n    raise OSError(28, 'No space left on device', '/disk/chronicle/daemon.pid')\n"
+                    "locks.DaemonLock.acquire = full")
+    assert running.process.wait(20) == 1
+    assert running.said().endswith("Cannot start: the disk is full, so nothing can be stored in /disk/chronicle (No space left on device). "
+                                   "Make room, then try again.\n")
+
+
 def test_the_first_look_makes_the_database(home, start):
     """Whoever waits for it knows then that there can be one."""
     sessions.small(home)

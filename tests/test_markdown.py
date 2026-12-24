@@ -45,8 +45,19 @@ def test_a_text_without_an_end_gets_one(text):
 @pytest.mark.parametrize(("text", "end"), [
     ("短い畝にする", "。"), ("柵が短い", "。"), ("待つ", "。"), ("サーバー", "。"), ("等待", "。"), ("短い畝 (3)", "。"), ("`make` を使う `x`", "。"),
     ("छोटी कतारें", "।"), ("সোজা সারি", "।"), ("ปลูกแถวสั้น", ""), ("Սպասիր", "։"), ("ጠብቅ", "።"), ("រង់ចាំ", "។"), ("စောင့်ပါ", "။"),
-    ("སྒུག", "།")])
+    ("སྒུག", "།"), ("「待つ」", "。")])
 def test_the_end_is_that_of_the_script(text, end):
+    assert sentence(text) == text + end
+
+
+@pytest.mark.parametrize(("text", "end"), [
+    ("数据库改用 SQLite", "。"), ("改用SQLite", "。"), ("改用 pytest", "。"), ("运行 npm run build", "。"), ("数据库 (SQLite)", "。"), ("フレームワークは React", "。"),
+    ("SQLite から PostgreSQL 16", "。"), ("Jest から vitest", "。"), ("React と redis", "。"), ("git push を禁止", "。"), ("ボタンは \"Wait\"", "。"),
+    ("डेटाबेस SQLite", "।"), ("SQLite और PostgreSQL", "।"), ("npm install चलाएं", "।"), ("ডেটাবেস PostgreSQL", "।"),
+    ("เปลี่ยนไปใช้ PostgreSQL", ""), ("SQLite ແທນ PostgreSQL", ""),
+    ("Rename the button to 待つ", "."), ("Rename 待つ to wait", "."), ("the label 待つ was too long", "."), ("Name it “短い畝にする”", "."),
+    ("Переименовать эту кнопку в 待つ", ".")])
+def test_a_name_from_another_script_does_not_change_the_end(text, end):
     assert sentence(text) == text + end
 
 

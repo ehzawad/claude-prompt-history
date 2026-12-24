@@ -231,7 +231,8 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
             return _run(command, prompt, schema, environment(api_key_billing), time_limit, api_key_billing)
         except OSError as error:
             broken = error.errno not in _PASSING
-            return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",
+            told = paths.told(error, Path(tempfile.gettempdir()))
+            return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {told}",
                           hint="Check that `claude --version` works." if broken else "", called=False, spent=False)
 
 

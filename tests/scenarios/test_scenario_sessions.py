@@ -146,10 +146,14 @@ def test_agents_that_hand_their_reports_back(person):
         session.hand_back(deeper, session.agent(deeper, parent=child, background=False), "The shed is locked.", parent=child)
         session.hand_back(made, child, "All is dug.\nThe gate is stuck.", background=background)
         main.reply("Dug.")
+    again = session.resume(child, "And the other bed")
+    session.hand_back(again, child, "That one too.", background=True)
+    main.reply("Both are dug.")
     assert person("process", "--no-summaries").code == 0
     is_whole(person, session)
     page = person.page(session)
-    assert page.count("<h3>Message from an agent of this session") == 2 and "Message from another session" not in page.partition("<script>")[0]
+    assert page.count("<h3>Message from an agent of this session") == 3 and "Message from another session" not in page.partition("<script>")[0]
+    assert "4 completed" in person("show", session.id).out
 
 
 def test_moved_to_another_project(person):

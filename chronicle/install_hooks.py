@@ -254,7 +254,7 @@ def _write(file: Path, data: bytes, expected: bytes | None) -> None:
                 raise HooksError(f"{target} was changed by something else just now. Try again.")
             paths.commit(out, temp, target)
     except OSError as error:
-        raise HooksError(f"cannot write {target}: {error}") from error
+        raise HooksError(f"cannot write {target}: {paths.told(error, target.parent)}") from error
     finally:
         with contextlib.suppress(OSError):
             temp.unlink(missing_ok=True)

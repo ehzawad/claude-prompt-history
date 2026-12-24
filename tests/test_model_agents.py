@@ -128,6 +128,77 @@ def test_a_late_notification_still_belongs_to_its_run(home, out):
     assert [said(run.report) for run in agent.runs] == ["Twelve.", "Three."]
 
 
+def test_an_agent_that_ends_the_same_way_each_time(home, out):
+    """The notification of a hand-back never holds the report, so it reads the same after each run."""
+    session = home.session()
+    session.main.prompt("Go")
+    handing, saying, weeding = [], [], []
+    made = launch(session)
+    child = session.agent(made)
+    session.hand_back(made, child, "12 pots", background=True)
+    handing.append("12 pots")
+    for report in ("14 pots", "15 pots"):
+        session.hand_back(session.resume(child, "Count again"), child, report, background=True)
+        handing.append(report)
+    for told, status, result in ((saying, "completed", "Done."), (weeding, "killed", None)):
+        made = launch(session, "Water the beds")
+        child = session.agent(made)
+        for _ in range(2):
+            child.reply("Done.")
+            for midturn in (True, False):  # each one is told twice
+                session.main.notification(child.agent_id, status, result, tool_use_id=made.id, midturn=midturn)
+            if not told:
+                session.resume(child, "Once more")
+            told.append("Done.")
+    agents = derive(home, out).agents
+    assert [[(run.outcome, said(run.report)) for run in agent.runs] for agent in agents] == [
+        [("completed", report) for report in handing], [("completed", "Done.")] * 2, [("killed", "Done.")] * 2]
+    assert len({run.notice for agent in agents for run in agent.runs}) == 7
+
+
+def test_equal_notifications_that_both_came_late(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Done.")
+    woken = session.resume(child, "Once more")
+    child.reply("Done.")
+    for call_id in (made.id, woken.id):
+        session.main.notification(child.agent_id, result="Done.", tool_use_id=call_id)
+    agent, = derive(home, out).agents
+    assert [run.outcome for run in agent.runs] == ["completed", "completed"]
+
+
+def test_a_late_notification_names_the_call_of_its_run(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Twelve.")
+    session.resume(child, "And the trays?")
+    session.main.notification(child.agent_id, result="Twelve.", tool_use_id=made.id)
+    child.reply("I look.")
+    first, second = derive(home, out).agents[0].runs
+    assert (first.outcome, first.reported, second.outcome, said(second.report)) == ("completed", "notification", "running", "I look.")
+
+
+def test_a_run_of_which_nothing_was_told_takes_no_later_notification(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    child.reply("Twelve.")
+    session.main.notification(child.agent_id, result="Twelve.")
+    session.resume(child, "And the trays?")
+    child.reply("I look.")
+    woken = session.resume(child, "Well?")
+    child.reply("Three.")
+    for midturn in (True, False):
+        session.main.notification(child.agent_id, result="Three.", tool_use_id=woken.id, midturn=midturn)
+    runs = derive(home, out).agents[0].runs
+    assert [(run.outcome, said(run.report)) for run in runs] == [("completed", "Twelve."), ("running", "I look."), ("completed", "Three.")]
+
+
 def test_a_handback_is_the_report_before_the_last_text(home, out):
     session = home.session()
     session.main.prompt("Go")
@@ -188,6 +259,27 @@ def test_an_agent_that_was_stopped(home, out):
     stop, = session.main.reply(call("TaskStop", task_id=child.agent_id))
     session.main.result(stop, "Stopped")
     assert derive(home, out).agents[0].outcome == "killed"
+
+
+@pytest.mark.parametrize("notified", ["at once", "late", "never"])
+@pytest.mark.parametrize("minutes, outcome", [(0, "running"), (31, "interrupted")])
+def test_an_agent_that_was_stopped_and_sent_on(home, out, notified, minutes, outcome):
+    session = home.session()
+    session.clock = sessions.datetime.now(sessions.UTC) - sessions.timedelta(minutes=minutes, seconds=60)
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Counting.")
+    stop, = session.main.reply(call("TaskStop", task_id=child.agent_id))
+    session.main.result(stop, "Stopped")
+    if notified == "at once":
+        session.main.notification(child.agent_id, "killed", tool_use_id=made.id)
+    session.resume(child, "Count the shed only")
+    if notified == "late":
+        session.main.notification(child.agent_id, "killed", tool_use_id=made.id)
+    child.reply("Looking into the shed.")
+    agent, = derive(home, out).agents
+    assert [run.outcome for run in agent.runs] == ["killed", outcome]
 
 
 def test_an_agent_without_a_transcript_is_still_listed(home, out):

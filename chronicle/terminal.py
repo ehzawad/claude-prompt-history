@@ -22,7 +22,7 @@ OK, SOME_FAILED, USAGE, NEEDS_USER, INTERRUPTED = 0, 1, 2, 3, 130
 
 WIDEST = 100  # prose in longer lines is hard to read
 
-ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")
+ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|[\]PX^_][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")
 # Everything a terminal would obey, also the marks that turn the direction of a text around.
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 

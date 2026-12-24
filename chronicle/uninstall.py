@@ -115,7 +115,7 @@ def _uninstall(purge: bool, ask: Callable[[str], bool | None]) -> tuple[int, boo
                 service.turn_off()
             install_hooks.remove()
         except (install_hooks.HooksError, service.ServiceError, OSError) as error:
-            return _put_back(before, error), False
+            return _put_back(before, paths.told(error)), False
         except KeyboardInterrupt:
             _put_back(before, "Interrupted.")
             raise
@@ -152,15 +152,15 @@ def _some(problems: list[str]) -> str:
     return "\n".join(problems[:_SHOWN] + more)
 
 
-def _put_back(before: service.Before, why: object) -> int:
+def _put_back(before: service.Before, why: str) -> int:
     try:
         service.put_back(before)
     except (service.ServiceError, OSError) as error:
-        why = f"{why}\nThe background service does not run any more: {error}\n`chronicle service on` starts it."
+        why = f"{why}\nThe background service does not run any more: {paths.told(error)}\n`chronicle service on` starts it."
     return _stopped(why)
 
 
-def _stopped(why: object) -> int:
+def _stopped(why: str) -> int:
     terminal.say(f"ERROR: {why}\nThe program and its records are still here.", sys.stderr)
     return 1
 

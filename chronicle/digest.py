@@ -355,7 +355,8 @@ class _Told:
         saved = dig(last, "result", "saved")
         if last is None or dig(last, "result", "error") or saved and saved["file"] not in self._saved:
             return ""
-        line = self._output(last).rstrip().rpartition("\n")[2]
+        output = self._output(last)
+        line = _clean(output[_past_code(output, max(len(output) - 2000, 0)):]).rstrip().rpartition("\n")[2]
         return f". Last output: {_line(line, 200)}" if len(line) <= self.level.call and re.search(r"[^\W\d_]{2}", line) else ""
 
     def _run(self) -> None:
@@ -613,6 +614,12 @@ def _clean(text: str) -> str:
     return _INVISIBLE.sub("", _BREAK.sub("\n", ESCAPES.sub("", text)))
 
 
+def _past_code(text: str, place: int) -> int:
+    """The place, or the end of the code for a terminal in which it stands."""
+    code = ESCAPES.match(text, max(text.rfind("\x1b", 0, place), 0))
+    return max(place, code.end()) if code else place
+
+
 def _cut(text: str, limit: int) -> str:
     """Two thirds from the start and one from the end, with a line that says what is missing."""
     if len(text) <= limit:
@@ -623,8 +630,10 @@ def _cut(text: str, limit: int) -> str:
 
 def _line(text: object, limit: int, tail: bool = False) -> str:
     """The start, or the tail, of a text as one line."""
-    text = string(text)
-    cut = text[-limit * 4:] if tail else text[:limit * 4]
+    text = cut = string(text)
+    if len(text) > limit * 4:
+        place = _past_code(text, len(text) - limit * 4 if tail else limit * 4)
+        cut = text[place:] if tail else text[:place]
     line = " ".join(_clean(cut).split())
     if len(line) <= limit and len(cut) == len(text):
         return line

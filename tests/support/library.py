@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from chronicle import claude_cli, db, library, paths
+from chronicle import claude_cli, db, library, paths, record
 from tests.support.sessions import Home, Session
 
 
@@ -34,6 +35,19 @@ def age(home: Home, seconds: float, session: Session | None = None) -> None:
         for path in root.rglob("*") if root.exists() else ():
             if session is None or session.id in str(path):
                 os.utime(path, (at, at))
+
+
+def set_clock(monkeypatch, at: datetime) -> None:
+    """Let Chronicle in this process believe that it is this time now. The clock goes on from there."""
+    passed = at - datetime.now(UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, zone=None):
+            return datetime.now(zone) + passed
+
+    monkeypatch.setattr(time, "time", lambda: Clock.now(UTC).timestamp())
+    monkeypatch.setattr(record, "datetime", Clock)
 
 
 def rows() -> list[db.Stored]:

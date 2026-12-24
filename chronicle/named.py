@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from itertools import islice
+from functools import lru_cache
+from itertools import islice, pairwise
 from typing import NamedTuple
 
 from . import columns, headers
@@ -239,10 +240,22 @@ _NEXT_ELEMENT = re.compile(
     rf"\s{{0,40}}(?:<[\w:.]{{1,40}}(?:\s[^<>]{{0,200}})?>\s{{0,40}}){{0,2}}"
     rf"{_CDATA}([^<>\n]{{1,4000}}?)\s{{0,40}}(?:\]\]>)?</")
 _HTML = re.compile(r"<(?:a|b|code|d[dt]|div|h\d|label|li|p|span|strong|t[dh])\b")  # these hold words of a page
-_STATEMENT_END = r"\)(?=;[ \t]*\n|[ \t]*\n[ \t]*(?:await )?[\w.]{1,80}\()"  # what follows in code is about something else
-_BETWEEN_STATEMENTS = re.compile(_STATEMENT_END)
 # In the object that holds the name: the field of the value, an object inside, and what ends it.
-_IN_OBJECT = re.compile(rf"(?P<value>{_VALUE_FIELD})|(?P<open>\{{)|(?P<close>\}})|[<>]|\n[ \t]*(?:-[ \t]|\[)|{_STATEMENT_END}")
+_IN_OBJECT = re.compile(rf"(?P<value>{_VALUE_FIELD})|(?P<open>\{{)|(?P<close>\}})|[<>]|\n[ \t]*(?:-[ \t]|\[)")
+# In code: the end of a call that is a statement, of any statement, also where code stands in a text of many lines, and the
+# name under which one keeps what it finds.
+_CALL_ENDS = re.compile(r"\)(?:;[ \t]*\n|[ \t]*\n(?=[ \t]*(?:await )?\w[\w.]{0,80}\())")
+_STATEMENT_ENDS = re.compile(rf"{_CALL_ENDS.pattern}|;[ \t]*\n|{_THRICE.pattern}\1")
+_KEPT = re.compile(
+    r"(?:^|[\"'`](?=[^\n=]{1,80} =))[^\n=(\"'`]{0,80}?(?<![\w$])((?!(?:this|self)\.)[\w$][\w$.]*|[\[{][^\n=]{1,80}[\]}])"
+    r"[ \t]?(?::[^\n=]{1,80})?=(?![=>])", re.M)
+_WORDS = re.compile(r"(?<![\w$])[A-Za-z_$][\w$]*(?![\w$]|\s?[(:])")
+_LOOKS_FOR = re.compile(rf"\(\s{{0,40}}{QUOTE}")  # querySelector("..., in which the name stands
+# A statement that finds a field by itself, and what one is about: change(bed, ...), bed.value = ..., bed.simulate(...)
+_FINDS = re.compile(rf"(?:find|get|query|locator)\w*\(\s{{0,40}}{QUOTE}(?!(?:input|textbox)\\*[\"'`])|\bname(?:{QUOTE})?\s?[:=]\s?{QUOTE}|{QUOTE}#")
+_GIVEN = re.compile(
+    r"\(\s{0,40}\(?(?=[A-Za-z_$])([\w$]+)(?![\w$]|\s{0,4}[(=]|\s{1,4}function)|(?<![\w$.])([\w$]+)(?:\.[\w$]+){0,9}\.(?=\w{0,20}[Vv]alue\b)")
+_OWNER = re.compile(r"\A\s{0,80}(?:await )?([\w$]+)\s{0,40}[.\[]")
 _OPTION = re.compile(
     rf"(?:{QUOTE})?[ \t]{{1,4}}(?:--?[\w-]{{1,40}}[ \t]{{1,4}}[^\s-]\S{{0,200}}[ \t]{{1,4}}){{0,3}}"
     r"--(?:value|body)(?:=|[ \t]{1,4})")
@@ -736,9 +749,10 @@ def _in_object(text: str, name: Name) -> Iterator[_Value]:
     if element := _VALUE_ELEMENT.search(text, start, name.start):
         yield _Value(*element.span(1))
     start = max(start, text.rfind("{", start, name.start), text.rfind("<", start, name.start))
-    start = max([start, *(end.end() for end in _BETWEEN_STATEMENTS.finditer(text, start, name.start))])
+    elsewhere = _elsewhere(text, name)
     for field in _VALUE_BEFORE.finditer(text, start, name.start):
-        yield from _quoted(text, field.end())
+        if field.start() not in elsewhere:
+            yield from _quoted(text, field.end())
     for item in list(_ITEM_START.finditer(text, start, name.start))[-1:]:
         for field in _VALUE_ABOVE.finditer(text, item.start(), name.start):
             yield from _one(text, field.end())
@@ -747,15 +761,58 @@ def _in_object(text: str, name: Name) -> Iterator[_Value]:
         return
     for mark in _IN_OBJECT.finditer(text, name.end, name.end + 600):
         if mark["value"]:
-            if depth and not _SURE_VALUE.search(mark[0]):
-                continue
-            yield from _one(text, mark.end(), ODD if " = " in mark[0] else ANY)
+            if (not depth or _SURE_VALUE.search(mark[0])) and mark.start() not in elsewhere:
+                yield from _one(text, mark.end(), ODD if " = " in mark[0] else ANY)
         elif mark["open"]:
             depth += 1
         elif mark["close"] and depth:
             depth -= 1
         else:
             return
+
+
+def _elsewhere(text: str, name: Name) -> set[int]:
+    """The places around a name in statements of code about another field, beyond a call that ends between them and the name.
+
+    What the statement with the name keeps is the same field, and so is what is kept of that: field = find("password").
+    """
+    first, last = max(0, name.start - 400), name.end + 600
+    calls = [end.end() for end in _CALL_ENDS.finditer(text, first, last)]
+    places: set[int] = set()
+    if not calls:
+        return places
+    before, after = max((end for end in calls if end <= name.start), default=first), min((end for end in calls if end > name.start), default=last)
+    statements = list(pairwise([first, *(end.end() for end in _STATEMENT_ENDS.finditer(text, first, last)), last]))
+    own = text[next(start for start, end in statements if name.start < end):name.start]
+    same = {word for kept in list(_KEPT.finditer(own))[-1:] for word in _WORDS.findall(kept[1])}
+    *_, end = None, *(looks.start() for looks in _LOOKS_FOR.finditer(own))
+    known = same or set(_WORDS.findall(own[:end]))
+    for start, end in statements:
+        if before < end <= after:
+            continue
+        statement = _statement(text[start:end])
+        if not same.isdisjoint(statement.words):
+            same.update(statement.keeps)
+        elif statement.finds or not known.issuperset(statement.about):
+            places.update(range(start, end))
+    return places
+
+
+class _Statement(NamedTuple):
+    words: list[str]
+    keeps: list[str]  # the names under which it keeps something
+    about: list[str]  # what it does something with
+    finds: bool       # a field by itself
+
+
+@lru_cache(1000)  # the same ones stand around many names
+def _statement(text: str) -> _Statement:
+    code = QUOTED.sub("", text)
+    if "activeElement" in code:  # what has the focus may be any field
+        return _Statement([], [], [], False)
+    keeps = [word for kept in _KEPT.finditer(text) for word in _WORDS.findall(kept[1])]
+    given = [word for words in _GIVEN.findall(code) for word in words if word]
+    return _Statement(_WORDS.findall(code), keeps, given or _OWNER.findall(code) or keeps, bool(_FINDS.search(text)))
 
 
 def _login(text: str, name: Name, at: int) -> _Value | None:

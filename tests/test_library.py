@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from chronicle import db, library, page, paths, record, redact, settings, sources
+from chronicle import db, library, model, page, paths, record, redact, settings, sources
 from tests.support import sessions
-from tests.support.library import age, home, rows, stored  # noqa: F401
+from tests.support.library import age, home, rows, set_clock, stored  # noqa: F401
 from tests.support.sessions import call
 
 HOUR = 3600
@@ -263,22 +263,77 @@ def test_saved_output_stands_in_for_one_that_can_no_longer_be_read(home):
 
 
 def test_an_unfinished_workflow_is_looked_at_again_when_it_must_have_ended(home, monkeypatch):
-    session = home.session()
-    session.main.prompt("Go")
-    session.workflow("sow", ["carrot"], status=None)
+    session = working(home)
     age(home, 600)
-    scan = library.scan(wait_for_quiet=True)
-    detail = stored(session.id) / paths.DETAIL_NAME
-    if not page.shows_running(detail):
-        pytest.skip("the invented times are over")
-    ends = library.scan(wait_for_quiet=True).look_again
-    assert statuses(scan) == ["new"] and ends == pytest.approx(time.time() + library.IDLE_SECONDS - 600, abs=5)
-    clock = time.time
-    monkeypatch.setattr(time, "time", lambda: clock() + library.IDLE_SECONDS)
-    assert statuses(library.scan(wait_for_quiet=True)) == ["updated"]
-    assert record.load(detail.with_name(paths.RECORD_NAME)).header["capture"] == 2
+    assert statuses(library.scan(wait_for_quiet=True)) == ["new"] and states(session) == RUNNING
+    assert library.scan(wait_for_quiet=True).look_again == (session.clock + HALF_AN_HOUR).timestamp()
+    set_clock(monkeypatch, session.clock + HALF_AN_HOUR - MINUTE)
+    assert library.scan(wait_for_quiet=True).results == []
+    set_clock(monkeypatch, session.clock + HALF_AN_HOUR)
+    assert statuses(library.scan(wait_for_quiet=True)) == ["updated"] and states(session) == INTERRUPTED
+    assert record.load(stored(session.id) / paths.RECORD_NAME).header["capture"] == 2
     again = library.scan(wait_for_quiet=True)
     assert again.results == [] and again.look_again == math.inf
+
+
+MINUTE = sessions.timedelta(minutes=1)
+HALF_AN_HOUR = 30 * MINUTE
+RUNNING, INTERRUPTED = ["completed", "running", "running"], ["completed", "interrupted", "interrupted"]
+
+
+def working(home):
+    """A session with an agent that is done, one at work and such a workflow. Its last row is some minutes old and has the time `clock`."""
+    session = home.session()
+    session.clock = sessions.datetime.now(sessions.UTC).replace(microsecond=0) - 6 * MINUTE
+    session.main.prompt("Go")
+    done, at_work = session.main.reply(call("Agent", prompt="Count the pots"), call("Agent", prompt="Weed the beds"))
+    counting = session.agent(done)
+    counting.reply("Twelve.")
+    session.main.notification(counting.agent_id, result="Twelve.", tool_use_id=done.id)
+    session.agent(at_work, finished=False).reply("Weeding.")
+    session.workflow("sow", ["carrot", "leek"], status=None)
+    return session
+
+
+def states(session):
+    """How the page says that the agents that Claude called and the workflows ended."""
+    derived = model.derive(record.load(stored(session.id) / paths.RECORD_NAME))
+    return [agent.outcome for agent in derived.agents if not agent.workflow] + [flow.status for flow in derived.workflows]
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+@pytest.mark.parametrize("lost", ["the project", "its folder", "all projects", "the project and the index", "one after the other"])
+def test_what_ran_in_a_session_that_was_deleted_is_interrupted_in_time(home, monkeypatch, waiting, lost):
+    session = working(home)
+    library.scan()
+    assert states(session) == RUNNING
+    if lost == "one after the other":
+        shutil.rmtree(session.dir)
+        library.scan()
+    if lost == "its folder":
+        shutil.rmtree(session.dir)
+    else:
+        shutil.rmtree(home.projects if lost == "all projects" else session.main.path.parent)
+    library.scan()
+    if lost == "the project and the index":
+        paths.database().unlink()
+    set_clock(monkeypatch, session.clock + HALF_AN_HOUR - MINUTE)
+    library.scan(wait_for_quiet=waiting)
+    assert states(session) == RUNNING
+    set_clock(monkeypatch, session.clock + HALF_AN_HOUR)
+    assert statuses(library.scan(wait_for_quiet=waiting)) == ["updated"] and states(session) == INTERRUPTED
+    assert not page.running_until(stored(session.id) / paths.DETAIL_NAME)
+    assert library.scan(wait_for_quiet=waiting).results == library.scan().results == []
+
+
+def test_a_lost_page_does_not_bring_back_what_ran(home, monkeypatch):
+    session = working(home)
+    library.scan()
+    shutil.rmtree(session.main.path.parent)
+    (stored(session.id) / paths.DETAIL_NAME).unlink()
+    set_clock(monkeypatch, session.clock + 4 * HALF_AN_HOUR)
+    assert statuses(library.scan()) == ["updated"] and states(session) == INTERRUPTED
+    assert not page.running_until(stored(session.id) / paths.DETAIL_NAME)
 
 
 # --- Trouble with one session ---
