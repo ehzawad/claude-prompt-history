@@ -341,7 +341,7 @@ BROUGHT = ("From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n"
     ("git fetch origin main 2>&1; git push origin tidy-the-beds 2>&1 | tail -1",
      f"{FETCHED} * [new branch]      tidy-the-beds -> tidy-the-beds", ["tidy-the-beds"]),
     ("git fetch origin main 2>&1; git push origin v1.2.0-beta 2>&1 | tail -1",
-     f"{FETCHED} * [new tag]         v1.2.0-beta -> v1.2.0-beta", ["v1.2.0-beta"]),
+     f"{FETCHED} * [new tag]         v1.2.0-beta -> v1.2.0-beta", []),
     ("git fetch kim 2>&1 | tail -1", " * [new branch]      x/HEAD-of-things -> kim/x/HEAD-of-things", []),
     ("git fetch kim 2>&1 | tail -1; git push origin HEAD 2>&1 | tail -1",
      " * [new branch]      x/HEAD-of-things -> kim/x/HEAD-of-things\n * [new branch]      HEAD -> tidy-the-beds", ["tidy-the-beds"]),
@@ -397,10 +397,10 @@ BROUGHT = ("From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n"
      "   1a2b3c4..2b3c4d5  main       -> origin/main\n * [new branch]      tidy-the-beds -> tidy-the-beds", ["tidy-the-beds"]),
     ("git fetch 2>&1; git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1",
      f"{PULLED}   1a2b3c4..2b3c4d5  refs/pull/374/head -> origin/pr/374\n"
-     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", []),
     ("git fetch kim main 2>&1; git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1",
      "From kim\n * branch            main       -> FETCH_HEAD\n   1a2b3c4..2b3c4d5  main       -> kim/main\n"
-     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", []),
     # A fetch brings tags that nobody named, and does not make its column wide enough for them.
     ("git pull --rebase && git push 2>&1 | tail -1",
      f"{BROUGHT}Successfully rebased and updated refs/heads/main.\n   2b3c4d5..3c4d5e6  main -> main", ["main"]),
@@ -412,43 +412,50 @@ BROUGHT = ("From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n"
     ("git push origin HEAD; git fetch 2>&1 | tail -1",
      "To shed\n * [new branch]      HEAD -> tidy-the-beds\n * [new tag]         v1.2.0-beta -> v1.2.0-beta", ["tidy-the-beds"]),
     ("git pull --rebase && git push --follow-tags 2>&1 | tail -1",
-     f"{BROUGHT}Successfully rebased and updated refs/heads/main.\n * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["v1.3.0-beta"]),
+     f"{BROUGHT}Successfully rebased and updated refs/heads/main.\n * [new tag]         v1.3.0-beta -> v1.3.0-beta", []),
     ("git fetch && git rebase origin/main && git push --follow-tags 2>&1 | tail -1",
-     f"{BROUGHT}Successfully rebased and updated refs/heads/main.\n * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["v1.3.0-beta"]),
-    # One that was sent is named, or the push was told to send all.
+     f"{BROUGHT}Successfully rebased and updated refs/heads/main.\n * [new tag]         v1.3.0-beta -> v1.3.0-beta", []),
     ("git fetch 2>&1; git push origin main refs/tags/v1.3.0-beta 2>&1 | tail -1",
-     f"{BROUGHT} * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["v1.3.0-beta"]),
+     f"{BROUGHT} * [new tag]         v1.3.0-beta -> v1.3.0-beta", []),
     ("git fetch --tags 2>&1; T=v1.3.0-beta; git tag $T; git push origin $T 2>&1 | tail -1",
      "From shed\n   1a2b3c4..2b3c4d5  main        -> origin/main\n * [new tag]         v1.2.0-beta -> v1.2.0-beta\n"
-     " * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["v1.3.0-beta"]),
+     " * [new tag]         v1.3.0-beta -> v1.3.0-beta", []),
     ("git fetch --tags 2>&1; git push --tags 2>&1 | tail -1",
      "From shed\n   1a2b3c4..2b3c4d5  main        -> origin/main\n * [new tag]         v1.2.0-beta -> v1.2.0-beta\n"
-     " * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["v1.3.0-beta"]),
+     " * [new tag]         v1.3.0-beta -> v1.3.0-beta", []),
     ("git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1; git fetch 2>&1 | tail -1",
-     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds\n   1a2b3c4..2b3c4d5  main       -> origin/main", ["kim/tidy-the-beds"]),
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds\n   1a2b3c4..2b3c4d5  main       -> origin/main", []),
     ("git push origin peas; git fetch origin rake-the-beds:rake-the-beds main:beans 2>&1 | tail -2",
      "To shed\n * [new branch]      peas -> peas\n * [new branch]      rake-the-beds -> rake-the-beds\n"
      " * [new branch]      main          -> beans", ["peas"]),
     ("git fetch origin pull/12/head 2>&1; git push origin rake-the-beds 2>&1 | tail -1",
      "From shed\n * branch            refs/pull/12/head -> FETCH_HEAD\n * [new branch]      rake-the-beds -> rake-the-beds",
      ["rake-the-beds"]),
-    # Where names say nothing, the lines beside it do: a call prints what it did one after the other.
+    # What a fetch may have printed as well is left out.
     ("git fetch 2>&1 | tail -1; git push origin main $TAG 2>&1 | tail -2",
-     "   1a2b3c4..2b3c4d5  main -> main\n * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["main", "v1.3.0-beta"]),
+     "   1a2b3c4..2b3c4d5  main -> main\n * [new tag]         v1.3.0-beta -> v1.3.0-beta", ["main"]),
     ("git push --tags 2>&1 | tail -1; git fetch 2>&1 | tail -2",
      " * [new tag]         v3 -> v3\n   1a2b3c4..2b3c4d5  main       -> origin/main\n"
      " * [new tag]         v1.2.0-beta -> v1.2.0-beta", ["v3"]),
     ("git fetch origin main tag v1.2.0-beta 2>&1 | tail -1; git push 2>&1 | tail -1",
      " * [new tag]         v1.2.0-beta -> v1.2.0-beta", []),
-    ("git status -s; ./release 2>&1 | tail -1", " * [new tag]         v1.2.0-beta -> v1.2.0-beta", ["v1.2.0-beta"]),
+    ("git status -s; ./release 2>&1 | tail -1", " * [new tag]         v1.2.0-beta -> v1.2.0-beta", []),
     ("git fetch origin main:main 2>&1; git push 2>&1 | tail -1",
-     "From shed\n   1a2b3c4..2b3c4d5  main       -> main\n * [new branch]      tidy-the-beds -> tidy-the-beds", ["tidy-the-beds"]),
+     "From shed\n   1a2b3c4..2b3c4d5  main       -> main\n * [new branch]      tidy-the-beds -> tidy-the-beds", []),
     ("git fetch 2>&1 | tail -1; git switch $B; git push origin $B:kim/$B 2>&1 | tail -1",
      "   1a2b3c4..2b3c4d5  main       -> origin/main\nAlready on 'tidy-the-beds'\n"
-     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", []),
     ("git fetch 2>&1; git push 2>&1 | tail -1",
      f"{FETCHED} * [new branch]      water-the-long-row-of-beans -> origin/water-the-long-row-of-beans\n"
      "   1a2b3c4..2b3c4d5  main -> main", ["main"]),
+    ("T=$(cat VERSION); git tag $T && git push origin main $T 2>&1; git fetch -q 2>&1 | tail -1",
+     "To shed\n   1a2b3c4..2b3c4d5  main -> main\n * [new tag]         v1.1.0-beta -> v1.1.0-beta", ["main", "v1.1.0-beta"]),
+    ("git fetch -q; git tag $T; git push origin $T 2>&1 | tail -1", " * [new tag]         v1.2.0-beta -> v1.2.0-beta", ["v1.2.0-beta"]),
+    ("git fetch && git push --follow-tags 2>&1 | tail -2",
+     "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n * [new tag]         2026.12.21 -> 2026.12.21\n"
+     " * [new tag]         2026.12.23 -> 2026.12.23\nTo shed\n ! [rejected]        main -> main (non-fast-forward)", []),
+    ("gh pr checkout 12 2>&1 | tail -2; git push 2>&1 | tail -1",
+     " * [new branch]      tidy-the-beds -> origin/tidy-the-beds\nEverything up-to-date", []),
 ])
 def test_pushes_are_those_that_git_reported(home, out, command, output, refs):
     assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs
@@ -472,7 +479,7 @@ def test_pushes_in_what_the_git_of_this_computer_prints(home, out, tmp_path):
     runs = [(command, git(command, "ours"), refs) for command, refs in (
         ("git fetch origin main 2>&1; git push origin HEAD 2>&1 | tail -1", ["tidy-the-beds"]),
         ("git fetch kim 2>&1 | tail -1", []),
-        ("git fetch 2>&1; git push origin tidy-the-beds:kim/peas 2>&1 | tail -1", ["kim/peas"]),
+        ("git fetch 2>&1; git push origin tidy-the-beds:kim/peas 2>&1 | tail -1", []),
         ("git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1", ["kim/tidy-the-beds"]),
         ("git commit -q --allow-empty --amend -m Hoe; git push -f origin HEAD tidy-the-beds:kim/tidy-the-beds 2>&1",
          ["kim/tidy-the-beds", "tidy-the-beds"]),

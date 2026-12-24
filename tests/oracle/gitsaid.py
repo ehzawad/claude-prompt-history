@@ -39,21 +39,18 @@ def said(command: str, printed: str, details: dict) -> Said:
     if "git" in words:
         found.commits = [(line[1], one_line(line[2])) for line in map(COMMITTED.match, lines) if line]
     speaks = (bool(SENDS.search(command)), bool(BRINGS.search(command)))
-    head, column = "", 0  # what stands above the lines, and how wide the fetch among them writes its names
+    head = ""  # what stands above the lines
     for text in lines:
         if line := REF.fullmatch(text):
             sign, what, name, gap, target, before_remark = line.groups()
             size = len(name.encode()) + len(gap or " ") - 1
             writer = written_by(head, what, size, gap or " ", before_remark or "", target or "", speaks)
-            if not writer and what != "[new tag]" and size != column > 0 and len(text) < 80:
-                writer = "push"  # because the fetch would have made its column fit
             count_ref(found, sign, what, name, target, writer)
-            column = size if len(gap or "") > 1 else column
             head = head if "|" not in command else ""  # a pipe may have cut off the next one
         elif above := ABOVE.match(text):
-            head, column = above[1], 0
+            head = above[1]
         elif not text.startswith((" ", "\t")):
-            head, column = "", 0
+            head = ""
     commit, push, pull = noted(details, "commit"), noted(details, "push"), noted(details, "pr")
     if commit.get("sha") and not any(name.startswith(commit["sha"]) for name, _ in found.commits):
         found.commits.append((str(commit["sha"]), None))

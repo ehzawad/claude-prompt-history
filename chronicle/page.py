@@ -577,7 +577,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
             "A quiet commit reports nothing, so it is only in the calls.")
     yield "Pushes", len(facts["pushes"]), _table(("To", "When"), [
         (_text(one["ref"]), _links([one["call"]], times)) for one in facts["pushes"]]) + _quiet(
-            "A quiet push reports nothing, so it is only in the calls.")
+            "A push is only in the calls when it was quiet, or when its report was cut short and may be that of a fetch.")
     yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "When"), [
         (_link(one["url"]) + (f" ({_text(one['action'])})" if one["action"] else ""), _text(one["repository"]),
          _links(one["calls"], times) or _time(one["at"])) for one in facts["pull_requests"]])
