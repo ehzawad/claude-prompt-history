@@ -484,7 +484,8 @@ def _fact_lists(facts: dict) -> Iterator[tuple[str, int, str]]:
     """(name, how many, a table) for facts that are lists."""
     files, unknown = facts["files"], facts["missing"].get("commands whose changes to files are not known")
     yield "Files changed", len(files), _table(("File", "Lines", "Calls"), [(
-        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else ""),
+        f'<code>{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
+        + "".join(f'<br><small>in a worktree: <code>{_text(place)}</code></small>' for place in one["copies"]),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
         _links(one["calls"])) for one in files]) + (
             _quiet(f"Files may be missing here: Claude Code could not tell what {_many(unknown, 'command')} changed.")
