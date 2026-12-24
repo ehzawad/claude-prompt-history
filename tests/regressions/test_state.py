@@ -789,14 +789,16 @@ def test_a_summary_that_is_a_link_stays_one_and_deleting_names_the_file_behind_i
     assert f"Still tells of what you deleted: {vault.resolve()} Chronicle only had a link to it. Delete it yourself." in said
 
 
+@pytest.mark.parametrize("formatted", [False, True], ids=["as_written", "formatted_by_the_editor"])
 @pytest.mark.parametrize("name", ["story.md", "summary.md"])
-def test_words_a_user_added_to_a_page_stay(shell, name):
+def test_words_a_user_added_to_a_page_stay(shell, name, formatted):
     session = shell.session("/work/garden")
     shell("process")
     shell("story", "/work/garden")
     page, = shell.chronicle.rglob(name)
     before = page.read_text()
-    page.write_text(before + "\nMy own note: buy more string.\n")
+    page.write_text((re.sub(r"^\*(Chronicle .*)\*$", r"_\1_", before, flags=re.M) if formatted else before)
+                    + "\nMy own note: buy more string.\n")
     session.main.prompt("And onions?")
     session.main.reply("Onions too.")
     shell.settle(session)
