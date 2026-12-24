@@ -6,16 +6,18 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import BinaryIO
 
 from . import paths, rows
 
 STASH_NAME = "pending"
+KEPT_BYTES = 64 << 20  # of a file that is no transcript
+_COMPARED = 1 << 16
 
 _UUID = paths.SESSION_ID.pattern
 _MAIN = re.compile(rf"({_UUID})\.jsonl", re.I)
@@ -149,8 +151,8 @@ def open_file(file: SourceFile):
 def stash(session: Session, out_dir: Path) -> int:
     """Copy background command output into the session's directory; returns files copied.
 
-    Cheap enough for every scan of an active session. The next capture takes the
-    copies into the record and `clear_stash` removes them.
+    Cheap enough for every scan of an active session: of output that only grew the rest is copied. The next
+    capture takes the copies into the record and `clear_stash` removes them.
     """
     copied = 0
     for file in session.files:
@@ -164,19 +166,32 @@ def stash(session: Session, out_dir: Path) -> int:
         except FileNotFoundError:
             pass
         paths.make_dir(target.parent)
-        temp = paths.temp_name(target)
-        try:
-            with open_file(file) as source, open(temp, "xb", opener=paths.private) as copy:
-                shutil.copyfileobj(source, copy)
-                copy.flush()
-                os.utime(temp, ns=(file.mtime_ns, file.mtime_ns))
-                paths.commit(copy, temp, target)
+        with contextlib.suppress(FileNotFoundError), open_file(file) as output, open(target, "a+b", opener=paths.private) as copy:
+            _bring_up_to_date(copy, output, file.size)
+            copy.flush()
+            os.utime(target, ns=(file.mtime_ns, file.mtime_ns))
+            os.fsync(copy.fileno())
+            paths.sync_dir(target.parent)
             copied += 1
-        except FileNotFoundError:
-            pass
-        finally:
-            temp.unlink(missing_ok=True)
     return copied
+
+
+def _bring_up_to_date(copy: BinaryIO, output: BinaryIO, size: int) -> None:
+    """Make `copy` hold the first `size` bytes of `output`, as far as a record keeps them. The rest becomes a hole."""
+    done = min(copy.seek(0, os.SEEK_END), KEPT_BYTES)
+    for place in (0, max(0, done - _COMPARED)):  # the output of a command only grows, so its two ends tell enough
+        output.seek(place)
+        copy.seek(place)
+        if output.read(min(_COMPARED, done - place)) != copy.read(min(_COMPARED, done - place)):
+            done = 0
+            break
+    copy.truncate(done)
+    output.seek(done)
+    while done < min(size, KEPT_BYTES) and (chunk := output.read(min(1 << 20, size - done, KEPT_BYTES - done))):
+        copy.write(chunk)
+        done += len(chunk)
+    if size > KEPT_BYTES:
+        copy.truncate(size)
 
 
 def with_stash(session: Session, out_dir: Path) -> Session:

@@ -25,7 +25,6 @@ from .prompts import Prover
 SCHEMA = 1
 TRIES = 3
 SLOW_SECONDS = 2.0
-TEXT_LIMIT = 64 << 20
 _COMPRESSION = 5
 _CONTROLS = bytes({*range(32), 127} - set(b"\t\n\r\b\f\x1b"))  # characters that text rarely has
 _PROVEN_KINDS = ("main", "agent", "workflow-agent", "orphaned", "superseded")
@@ -520,8 +519,7 @@ class _Capture:
         while size < file.size and (chunk := handle.read(min(1 << 20, file.size - size))):
             digest.update(chunk)
             size += len(chunk)
-            if len(content) < TEXT_LIMIT:
-                content += chunk
+            content += chunk[:sources.KEPT_BYTES - len(content)]
         content = bytes(content)
         reason = f"only the first {len(content)} of {size} bytes are kept" if len(content) < size else None
         if file.kind in sources.JSON_KINDS:
@@ -534,7 +532,7 @@ class _Capture:
             if "\ufffd" in text and not _is_utf8(content):
                 reason = reason or "invalid UTF-8"
             data = self.packer.row(text)
-        yield 1, size, digest.hexdigest()[:32], data, reason
+        yield 1, size, _short_hash(content), data, reason
 
     def _pack(self, row: dict | str, line: bytes, reason: str | None) -> tuple[bytes, str | None]:
         try:
@@ -629,7 +627,7 @@ def _hashes(file: sources.SourceFile) -> list[str]:
     with sources.open_file(file) as handle:
         if file.kind in sources.ROW_KINDS:
             return [_short_hash(line) for _, _, line in rows.lines(handle, file.size)]
-        return [hashlib.file_digest(handle, "sha256").hexdigest()[:32]]
+        return [_short_hash(handle.read(min(file.size, sources.KEPT_BYTES)))]
 
 
 def _kept(stored: list[dict], hashes: list[str], grown: bool) -> list[tuple[int, dict]]:
