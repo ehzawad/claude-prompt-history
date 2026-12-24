@@ -101,7 +101,16 @@ def test_a_secret_beside_a_tab_is_masked_in_short_texts_too(leaks, form):
     assert leaks(form) == []
 
 
-@forms(names='PASSWORD="Violet harbor {}"', words_of_a_sentence='PASSWORD="walk to the {} barn"')
+@pytest.mark.parametrize("form, secret", [
+    pytest.param("curl -H Authorization:{} https://api.example/x", LETTERS, id="address"),
+    pytest.param("authorization={} status=200", SECRET, id="field"), pytest.param("Authorization: {}\nHost: h.example", NAMELIKE, id="header"),
+    pytest.param('{"Authorization": "{}"}', NAMELIKE, id="quoted")])
+def test_a_token_without_a_scheme_is_masked_whatever_follows_it(leaks, form, secret):
+    assert leaks(form, secret) == []
+
+
+@forms(names='PASSWORD="Violet harbor {}"', words_of_a_sentence='PASSWORD="walk to the {} barn"', another_name='JWT_SECRET="walk to the {} barn"',
+       everyday_words='export DB_PASSWORD="my {} is at home"', full_stop='PASSWORD="correct horse {}."')
 def test_a_passphrase_with_spaces_is_masked_to_its_end(leaks, form):
     assert leaks(form, "Lanternfish") == []
 
@@ -130,13 +139,16 @@ def test_a_private_key_is_masked_also_when_it_is_cut_off(main, tell, form):
 
 
 @forms(go='token := "{}"', ruby=':password => "{}"', python='API_KEY: str = "{}"', typescript='const password: string = "{}"',
-       yaml="password: |\n  {}\nuser: dana")
+       yaml="password: |\n  {}\nuser: dana", go_bytes='password := []byte("{}")', rust='let password = String::from("{}");',
+       node='password: Buffer.from("{}"),', python_type='password = SecretStr("{}")')
 def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
 
 @forms(password="docker login -u ci --password {} registry.example", token="deploy --token {}", user="curl -u admin:{} https://api.example",
-       mysql="mysql -u root -p{} garden")
+       mysql="mysql -u root -p{} garden", user_in_the_next_line="curl -s \\\n  -u admin:{} \\\n  https://api.example",
+       mysql_in_the_next_line="mysql -h db.example \\\n  -p{} \\\n  garden", docker_in_the_next_line="docker login \\\n  -u ci \\\n  -p {}",
+       powershell="curl -s `\n  -u admin:{} `\n  https://api.example")
 def test_a_secret_given_as_an_option_is_masked(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
@@ -162,37 +174,49 @@ def test_a_secret_under_another_common_name_is_masked(leaks, form):
 
 
 @forms(maven="<server><password>{}</password></server>", element="<apiKey>{}</apiKey>", attribute='<add key="ApiKey" value="{}"/>',
-       netrc="machine git.example login dana password {}")
+       netrc="machine git.example login dana password {}",
+       net='<setting name="ApiKey" serializeAs="String"><value>{}</value></setting>', spring='<property name="password"><value>{}</value></property>',
+       over_lines='<property name="password">\n  <value><![CDATA[{}]]></value>\n</property>', plist="<key>ApiKey</key>\n<string>{}</string>")
 def test_a_secret_in_xml_or_netrc_is_masked(leaks, form):
     assert leaks(form) == []
 
 
 @forms(aws="https://b.s3.example/beds.csv?X-Amz-Expires=600&X-Amz-Signature={}", google="https://s.example/beds.csv?X-Goog-Signature={}",
-       azure="https://b.blob.example/beds.csv?sv=2031-01-01&sig={}")
+       azure="https://b.blob.example/beds.csv?sv=2031-01-01&sig={}",
+       json=r'{"url":"https://b.s3.example/x?X-Amz-Expires=600\u0026X-Amz-Signature={}"}', html="https://b.s3.example/x?X-Amz-Expires=600&amp;X-Amz-Signature={}")
 def test_the_signature_of_an_address_is_masked(leaks, form):
     assert leaks(form, HEX) == []
 
 
-@forms(kubernetes="env:\n- name: DB_PASSWORD\n  value: {}\n", ecs='{"name": "API_KEY", "value": "{}"}')
+@forms(kubernetes="env:\n- name: DB_PASSWORD\n  value: {}\n", ecs='{"name": "API_KEY", "value": "{}"}',
+       cloudformation='{"OutputKey":"DbPassword","OutputValue":"{}"}', a_list_of_values='{"key":"API_KEY","scopes":["builds"],"values":[{"id":"1","value":"{}"}]}',
+       words_about_it='{"name":"API_KEY","description":"Stripe key for payments","value":"{}"}', inside='{"secret":{"value":"{}"}}')
 def test_a_secret_whose_name_stands_in_a_field_of_its_own_is_masked(leaks, form):
     assert leaks(form) == []
 
 
 @forms(sql="CREATE ROLE app PASSWORD '{}'", mysql="CREATE USER app IDENTIFIED BY '{}'", python='os.environ["DB_PASSWORD"] = "{}"',
        pytest='monkeypatch.setenv("API_KEY", "{}")', docker="ENV API_KEY {}", aws="aws configure set aws_secret_access_key {}",
-       table="Key         Value\npassword    {}\nusername    dana", psql="password | {}")
+       table="Key         Value\npassword    {}\nusername    dana", psql="password | {}",
+       set_password="SET PASSWORD FOR 'app'@'%' = '{}';", login="CREATE LOGIN app WITH PASSWORD = N'{}';",
+       one_column=" password \n--------------\n {}\n(1 row)\n", narrow_column="password\n----------\n{}",
+       columns=" name | password \n------+--------------\n dana | {}\n(1 row)\n")
 def test_a_secret_is_masked_without_an_equals_sign_after_its_name(leaks, form):
     assert leaks(form) == []
 
 
 @forms(python='SECRET_KEY = os.environ.get("SECRET_KEY", "{}")', javascript='const token = process.env.API_TOKEN || "{}"',
-       list='API_KEYS = ["first", "{}"]', pair='requests.get(url, auth=("dana", "{}"))')
+       list='API_KEYS = ["first", "{}"]', pair='requests.get(url, auth=("dana", "{}"))',
+       default_of_django='SECRET_KEY = env("SECRET_KEY", default="{}")', default_of_python='os.getenv("API_KEY", default="{}")',
+       default_after_a_type='config("SECRET_KEY", cast=str, default="{}")', keys_of_a_container="docker run -e API_KEYS=first,{} img",
+       keys_of_an_option="serve --api-keys first,{}")
 def test_a_secret_is_masked_where_it_is_not_the_first_word(leaks, form):
     assert leaks(form) == []
 
 
 @pytest.mark.parametrize("form, secret", [
     pytest.param("https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{}", LETTERS[:24], id="slack"),
+    pytest.param(r'{"url":"https:\/\/hooks.slack.com\/services\/T0AAAAAAA\/B0AAAAAAA\/{}"}', LETTERS[:24], id="slack_in_json"),
     pytest.param("https://discord.com/api/webhooks/123456789012345678/{}", LETTERS + LETTERS[:28], id="discord"),
     pytest.param("https://api.telegram.org/bot123456789:{}/sendMessage", LETTERS[:35], id="telegram")])
 def test_an_address_that_is_a_secret_itself_is_masked(leaks, form, secret):
@@ -256,6 +280,20 @@ def test_ordinary_text_is_kept_word_for_word(main, tell, form):
     is_kept(main, tell, form)
 
 
+@forms(added="password += character", python_type="password: bool", typescript_type="const auth: Auth2Options | null = null",
+       negated="accessToken: !!options.accessToken,", argument="connect(user, password=password2)",
+       tests_of_go="--- PASS: TestBeds/case_1 (0.00s)", tests_of_python="PASS: test_beds2", tests_of_git="PASS: t0012-help.sh",
+       other_parts_of_an_address="https://h.example/x?idempotency_key=3f786850-e387-550f-dab8-36ed7e6dc881&cache_key=3f786850e387550fdab836ed7e6dc881",
+       signing="sig=computeSignature2(x)", commit=f"https://github.com/acme/react-hooks/blob/{HEX[:40]}/src/use.ts",
+       other_commits=f"https://github.com/acme/webhook-relay/commit/{HEX[:40]} https://github.com/acme/git-hooks/commit/{HEX[:40]}",
+       split_cookies='const cookies = cookieString.split(";").map(trim);', type_of_cookies="cookies: Optional[CookieTypes]",
+       cookie_class="cookie = http.cookiejar.Cookie(\n    version=0)", harmless_cookie="Cookie: sidebar=collapsed2",
+       search_for_keys='grep -rn "-----BEGIN PRIVATE KEY-----" tests/fixtures/certificates/invented/broken',
+       authorization="authorization = auth2.header(user)")
+def test_code_and_addresses_that_look_like_a_secret_are_kept(main, tell, form):
+    is_kept(main, tell, form)
+
+
 @forms(bytes_of_a_header='authorization = base64.b64encode(f"{user}:{word}".encode())', decoded="authorization = base64.decodebytes(value)")
 def test_code_that_makes_a_header_is_kept(main, tell, form):
     is_kept(main, tell, form)
@@ -266,8 +304,9 @@ CODE = "\n".join(f"def step_{number}(row):\n    return row[{number}]\n" for numb
 
 @forms(nothing_long="", divider="# " + "=" * 60, checksum=f'SHA = "{HEX}"', long_path='BROKEN = "tests/fixtures/certificates/invented/broken"',
        long_name="class PrivateKeyInformationSyntaxDecoderFactory: pass")
-def test_code_between_the_marks_of_a_private_key_is_kept(main, tell, form):
-    source = f'BEGIN = "-----BEGIN PRIVATE KEY-----"\n{CODE}{form}\n{CODE}END = "-----END PRIVATE KEY-----"\n'
+@pytest.mark.parametrize("code", ["", CODE], ids=["short", "long"])
+def test_code_between_the_marks_of_a_private_key_is_kept(main, tell, form, code):
+    source = f'BEGIN = "-----BEGIN PRIVATE KEY-----"\n{code}{form}\n{code}END = "-----END PRIVATE KEY-----"\n'
     main.prompt("Read the parser")
     read, = main.reply(call("Bash", command="cat pem.py"))
     main.result(read, source)

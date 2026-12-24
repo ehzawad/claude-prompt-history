@@ -1,8 +1,8 @@
 """Mask secrets in text.
 
 A rule only sees strings, never serialized rows, so a replacement cannot break JSON. A secret is found by its own form
-(FORMS), by its place in an address, a header or a command (here), or by the name it stands under (named.py). Plain
-substring checks come first; a pattern runs only where one hits.
+(FORMS), by its place in an address (here), a header (headers.py) or a command (options.py), or by the name it stands
+under (named.py). Plain substring checks come first; a pattern runs only where one hits.
 """
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 
-from . import named
-from .judge import MIXED, is_credential, is_placeholder
+from . import headers, named, options
+from .judge import is_credential, is_placeholder, kind_of
+from .plain import flat, places, plain
 
 VERSION = 1
 
@@ -47,7 +48,7 @@ _IN_RUN = bytes(97 if code < 128 and (chr(code).isalnum() or chr(code) in "_-.")
 
 _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _PEM_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-_PEM_LINE = re.compile(r"[A-Za-z0-9+/=]{32,}")
+_PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]{32,}")
 # Line breaks (maybe escaped), line numbers and quotes may stand between the lines of a key.
 _PEM_BETWEEN = r"(?:\\{1,16}[nrt]|[\s\d\u2192|\"'+>,:-]){0,24}"
 _PEM_BODY = re.compile(
@@ -55,52 +56,22 @@ _PEM_BODY = re.compile(
     rf"(?:{_PEM_BETWEEN}[A-Za-z0-9+/=]{{16,}})*"
     r"(?:(?:\\{1,16}n|\s)+[A-Za-z0-9+/=]+$)?")
 
-# --- Addresses, headers and commands ---
+# --- Addresses ---
 
-_ADDRESS_STARTS = (b"://", b"hooks.")
 _LOGIN = re.compile(r"://([^\s:/@\"'<>`\\]*)(?::([^\s/\"'<>`\\]+))?@(?=[\w\[.\-$\{])")
 _ADDRESS = re.compile(r"[^\s\"'<>`\\]{1,4000}")
 _BOT = re.compile(r"/bot\d+:([A-Za-z0-9_\-]{20,})")
-_HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?=[/?#.,;:!)]|$)")
-_SIGNATURE = re.compile(r"(?i)[?&;](?:[\w\-]*[_\-])?(?:signature|key)=([^&;#]{12,})")
-_SIG = re.compile(r"(?i)(?<![a-z])sig=([^\s&;#\"'<>`\\]{12,1000})")
-_BEARER = re.compile(r"(?i)bearer(?:\\{0,16}[\"'])?(?:\s+|\s?[:=]\s?)(?:\\{0,16}[\"'])?([A-Za-z0-9._~+/=\-]{8,})")
-_BASIC = re.compile(r"(?i)basic\s+([A-Za-z0-9+/]{8,}={0,2})(?!\w)")
+# https://hooks.example/..., /api/webhooks/...: who knows the rest may post there. Below blob/ or commit/ it is code.
+_HOOK = re.compile(
+    r"(?i)(?:(?:://(?:[\w-]+\.)*|(?<![\w./-]))(?:web)?hooks?\.[\w.:-]+/"
+    r"|/(?:hooks?|(?:\w*|incoming[_-])webhooks?(?:b2|-test)?|with/key)/)"
+    r"(?!(?:[^/\s]+/){0,3}(?:blob|commits?|tree|raw|compare|pull|issues|releases)/)")
+_HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?=[/?#,;:!)]|\.?$)")
+_PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature))=([^\s&;#\"'<>`\\()]{12,1000}+)(?![(\\])")
+_SIG = re.compile(r"(?i)(?<![\w.$-])sig=([^\s&;#\"'<>`\\()]{12,1000}+)(?![(\\])")
 _SHORTEST = 6
 
-_ARGUMENT = r"[=\s,\"'`\\]{0,12}"
-_SECRET = r"([^\s\"'`\\]{4,200})"
-_WEB = r"\b(?:curl|wget|https?|xh)\b"
-_KEY_ALONE = rf"{_ARGUMENT}([^\s:\"'`\\]{{8,200}}):(?=[\"'\s\\]|$)"
-_USER = rf"{_ARGUMENT}[^\s:\"'`\\]{{1,80}}:{_SECRET}"
-_AFTER = rf"{_ARGUMENT}{_SECRET}"
-# Options that hold a secret and do not say so: the commands, what follows the option, what it is.
-_OPTIONS = {option: [(re.compile(commands), re.compile(follows), name) for commands, follows, name in rows]
-            for option, rows in {
-    "-u": [(_WEB, _USER, "password"), (_WEB, _KEY_ALONE, "auth")],
-    "--user": [(_WEB, _USER, "password"), (_WEB, _KEY_ALONE, "auth")],
-    "-a": [(_WEB, _USER, "password"), (r"\bredis-cli\b", _AFTER, "password")],
-    "-b": [(_WEB, rf"{_ARGUMENT}([^\s=\"'`\\]+=[^\n\"'`\\]+)", "cookie")],
-    "-p": [(r"\b(?:mysql\w*|mariadb[\w-]*|mycli|sshpass|7za?|unrar)\b", rf"\\{{0,16}}[\"']?{_SECRET}", "password"),
-           (r"\bopenssl\b", rf"ass{_ARGUMENT}pass:{_SECRET}", "password"),
-           (r"\bsshpass\b|\b(?:docker|podman|nerdctl|helm|crane|skopeo|oras|az)\s(?:[\w-]+\s)?login\b"
-            r"|(?<![\w-])(?:mongo(?:sh|dump|restore|export|import|\s+-)|user(?:add|mod)\b)", _AFTER, "password")],
-    "-P": [(r"\b(?:(?:un)?zip|sqlcmd|bcp)\b", _AFTER, "password")],
-    "-U": [(r"\b(?:smb\w+|rpcclient|net)\b", rf"{_ARGUMENT}[^\s%\"'`\\]{{1,80}}%{_SECRET}", "password")],
-    "-w": [(r"\bldap\w+\b|\bsecurity\s+add-", _AFTER, "password")]}.items()}
-# What reads a secret from its input: echo ... | docker login --password-stdin, sudo -S <<< ...
-_READERS = (b" --password-stdin", b"chpasswd", b"secret put ", b"secret set ", b"env add ", b"sudo -S ")
-_PIPED = re.compile(
-    r"(?:\b|(?<=\\n))(?:echo|printf)\s+(?:-n\s+|[\"'\\]*%s[\"'\\]*\s+)?"
-    r"[\"'\\]*(?:\w{1,40}:)?([^\s\"'`$|\\]{4,200})[\"'\\]*\s*\|[^\n|;&]*$")
-_HERE = re.compile(r"[^\n|;&<]{0,200}<<<\s*[\"'\\]*(?:\w{1,40}:)?([^\s\"'`$|;&\\]{4,200})")
-# Commands that take a secret as an argument: htpasswd -b FILE USER ..., htpasswd -nb USER ..., sqlplus USER/...
-_TAKERS = tuple((name, re.compile(f"{name.decode()}{given}[\"']?([^\\s\"'`\\\\;&|@]{{4,200}})")) for name, given in {
-    b"htpasswd": r"\s+(?:-\w+\s+)*?(?:-(?:\w*n\w*b|\w*b\w*n)\w*|-\w*b\w*\s+\S+)\s+\S+\s+",
-    b"redis-cli": r"\b[^\n|;&]{0,200}?\s(?:AUTH|auth) +(?:\w+ +)?",
-    b"sqlplus": r"\s+(?:-\w+\s+)*\w+/"}.items())
-# One search finds them all: every letter of an option becomes "u", and what may stand before an option a space.
-_ANY_OPTION = bytes(32 if chr(code) in "\t\"'`,[" else 117 if chr(code) in "uabpPwU" else code for code in range(256))
+Span = tuple[int, int, str]
 
 
 class Redactor:
@@ -116,10 +87,12 @@ class Redactor:
 
     def suspicious(self, text: str) -> bool:
         """Whether JSON text may hold a secret; wrong only by saying yes."""
-        flat = _flat(text)
-        lower = flat.lower()
-        return ("PRIVATE KEY" in text or next(_spans(text, flat, lower), None) is not None
-                or next(named.names(text, lower), None) is not None or any(part in text for part in self._texts))
+        if "PRIVATE KEY" in text or any(part in text for part in self._texts):
+            return True
+        text, _ = plain(text)
+        flat_text = flat(text)
+        lower = flat_text.lower()
+        return next(_spans(text, flat_text, lower), None) is not None or next(named.names(text, lower), None) is not None
 
     def text(self, text: str, name: str = "", is_id: bool = False) -> str:
         """The text with its secrets masked; `name` is the key it is stored under.
@@ -134,11 +107,13 @@ class Redactor:
                 text = text.replace(part, "[redacted:sensitive-file]")
         if "PRIVATE KEY" in text:
             text = self._pem(text)
-        flat = _flat(text)
-        lower = flat.lower()
-        return self._cut(text, [*named.spans_of(name, text), *_spans(text, flat, lower), *named.spans(text, lower)])
+        meant, place = plain(text)
+        flat_text = flat(meant)
+        lower = flat_text.lower()
+        spans = (*named.spans_of(name, meant), *_spans(meant, flat_text, lower), *named.spans(meant, lower))
+        return self._cut(text, [(place(start), place(end), rule) for start, end, rule in spans])
 
-    def _cut(self, text: str, spans: list[tuple[int, int, str]]) -> str:
+    def _cut(self, text: str, spans: list[Span]) -> str:
         if not spans:
             return text
         out, at = [], 0
@@ -164,22 +139,20 @@ class Redactor:
 def _pem_stop(text: str, at: int) -> int:
     """Where the key that begins before `at` ends, 0 when only the mark of a key stands there."""
     end = _PEM_END.search(text, at, at + 40_000)
-    if end and sum(map(len, _PEM_LINE.findall(text, at, end.start()))) * 2 > end.start() - at:
+    if end and _size_of_key(text[at:end.start()]) * 2 > end.start() - at:
         return end.end()
     body = _PEM_BODY.match(text, at)
-    return body.end() if _PEM_LINE.search(body[0]) else 0
+    return body.end() if _size_of_key(body[0]) else 0
 
 
-def _find(data: bytes, mark: bytes) -> Iterator[int]:
-    at = data.find(mark)
-    while at >= 0:
-        yield at
-        at = data.find(mark, at + len(mark))
+def _size_of_key(text: str) -> int:
+    """How many characters stand in lines of a key. A long name, a path or a checksum is none."""
+    return sum(len(line) for line in _PEM_LINE.findall(text) if not line.islower() and not line.isupper() and is_credential(line))
 
 
-def _runs(flat: bytes) -> Iterator[tuple[int, int]]:
+def _runs(flat_text: bytes) -> Iterator[tuple[int, int]]:
     """(start, end) of every run of characters that is long enough for a key."""
-    marked = flat.translate(_IN_RUN) + b" "
+    marked = flat_text.translate(_IN_RUN) + b" "
     at = marked.find(b"a" * _RUN)
     while at >= 0:
         end = marked.index(b" ", at)
@@ -187,68 +160,46 @@ def _runs(flat: bytes) -> Iterator[tuple[int, int]]:
         at = marked.find(b"a" * _RUN, end)
 
 
-def _spans(text: str, flat: bytes, lower: bytes) -> Iterator[tuple[int, int, str]]:
+def _spans(text: str, flat_text: bytes, lower: bytes) -> Iterator[Span]:
     """(start, end, rule) of every secret that its form or its place gives away."""
-    for start, end in _runs(flat):
+    for start, end in _runs(flat_text):
         for match in _FORM.finditer(text, start, end):
             if _START.match(text, match.start()):
                 yield *match.span(), match.lastgroup.replace("_", "-")
-    for mark in _ADDRESS_STARTS:
-        end = 0
-        for at in _find(flat, mark):
-            if match := _LOGIN.match(text, at):
-                if match[2] and not is_placeholder(match[2]):
-                    yield *match.span(2), "url-password"
-                if len(match[2] or "") < 4 or match[2] == "x-oauth-basic":  # a token stands where the user does
-                    if is_credential(match[1]):
-                        yield *match.span(1), "url-password"
-            if at >= end:
-                end = _ADDRESS.match(text, at).end()
-                yield from ((*span, "address") for span in _in_address(text, at, end))
-    for at in _find(lower, b"sig="):
+    yield from _in_addresses(text, flat_text, lower)
+    yield from ((*span, "authorization") for span in headers.signs_in(text, lower))
+    yield from ((*span, "named-secret") for span in options.as_arguments(text, flat_text))
+    for start, end, name in options.in_options(text, flat_text):
+        yield from ((start + first, start + last, rule) for first, last, rule in named.spans_of(name, text[start:end]))
+
+
+def _in_addresses(text: str, flat_text: bytes, lower: bytes) -> Iterator[Span]:
+    """What lets in everybody who knows the address."""
+    stop = 0
+    for at in sorted((*places(flat_text, b"://"), *places(flat_text, b"hooks."))):
+        if match := _LOGIN.match(text, at):
+            if match[2] and not is_placeholder(match[2]):
+                yield *match.span(2), "url-password"
+            if len(match[2] or "") < 4 or match[2] == "x-oauth-basic":  # a token stands where the user does
+                if is_credential(match[1]):
+                    yield *match.span(1), "url-password"
+        if at < stop:
+            continue
+        stop = _ADDRESS.match(text, at).end()
+        for match in _BOT.finditer(text, at, stop):
+            yield *match.span(1), "address"
+        for match in _PARAMETER.finditer(text, at, stop):
+            if _is_open(match[1]) and is_credential(match[2]):
+                yield *match.span(2), "address"
+        if lower.find(b"hook", at, stop) >= 0 and (hook := _HOOK.search(text, at, stop)):
+            for match in _HOOK_PART.finditer(text, hook.end() - 1, stop):
+                if is_credential(match[0]):
+                    yield *match.span(), "address"
+    for at in places(lower, b"sig="):
         if (match := _SIG.match(text, at)) and is_credential(match[1]):
             yield *match.span(1), "address"
-    for at in _find(lower, b"bearer"):
-        if (match := _BEARER.match(text, at)) and is_credential(match[1], MIXED):
-            yield *match.span(1), "authorization"
-    for at in _find(lower, b"basic "):
-        if (match := _BASIC.match(text, at)) and named.is_login(match[1]):
-            yield *match.span(1), "authorization"
-    if b"passw" in lower or b"secret " in lower or b"sudo -S " in flat or b"env add " in flat:
-        for mark in _READERS:
-            for at in _find(flat, mark):
-                yield from _alone(_PIPED.search(text, max(0, at - 400), at) or _HERE.match(text, at))
-    for name, takes in _TAKERS:
-        for at in _find(flat, name):
-            yield from _alone(takes.match(text, at))
-    yield from _in_options(text, flat)
 
 
-def _alone(match: re.Match | None) -> Iterator[tuple[int, int, str]]:
-    if match and not is_placeholder(match[1]):
-        yield *match.span(1), "named-secret"
-
-
-def _in_options(text: str, flat: bytes) -> Iterator[tuple[int, int, str]]:
-    marked = flat.translate(_ANY_OPTION)
-    for mark, size in ((b" -u", 2), (b" --user", 6)):
-        for at in _find(marked, mark):
-            for commands, follows, name in _OPTIONS.get(text[at + 1:at + 1 + size], ()):
-                match = follows.match(text, at + 1 + size)
-                if match and commands.search(re.split(r"[\n|;&]|\\+[nr]", text[max(0, at - 300):at])[-1]):
-                    yield from ((match.start(1) + start, match.start(1) + end, rule)
-                                for start, end, rule in named.spans_of(name, match[1]))
-
-
-def _in_address(text: str, at: int, end: int) -> Iterator[tuple[int, int]]:
-    """The secrets of an address that lets in everybody who knows it."""
-    yield from (match.span(1) for match in _BOT.finditer(text, at, end))
-    hook = text.find("hook", at, end)
-    if hook >= 0:
-        yield from (match.span() for match in _HOOK_PART.finditer(text, hook, end) if is_credential(match[0]))
-    yield from (match.span(1) for match in _SIGNATURE.finditer(text, at, end) if is_credential(match[1]))
-
-
-def _flat(text: str) -> bytes:
-    """One byte for each character: bytes are much faster to search than text."""
-    return text.encode("latin-1", "replace")
+def _is_open(name: str) -> bool:
+    """Whether a parameter of an address holds what signs in: key, api-key and X-Amz-Signature do, cache_key does not."""
+    return name.lower() == "key" or not name.lower().endswith("key") or bool(kind_of(name))

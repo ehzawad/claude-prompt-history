@@ -80,7 +80,26 @@ def test_a_key_is_masked_by_its_form(rule, around):
     "docker run -e PASSWORD=pw garden/garden-server:25.8 -d", "echo $KEY | gh secret set API_KEY", "gh secret set API_KEY < key.txt",
     'password=${1:-}', "password: Optional[str] = Field(default=None)", 'log.info("token=%s", "missing")',
     "The password on the box is required.", "sqlplus dana@garden", "redis-cli AUTH $PW", "echo $KEY | vercel env add API_KEY",
-    "https://h/x?sig=<signature>", "Bearer eyJhbGciOiJIUzI1NiIs...", "htpasswd -b users dana $PW"])
+    "https://h/x?sig=<signature>", "Bearer eyJhbGciOiJIUzI1NiIs...", "htpasswd -b users dana $PW",
+    # Types, calls and other values of code
+    "password: string = ''", "token += current_char", "token: Token2 | null", "password: z.string().min(8)", "password=password2)",
+    "password = getpass.getpass()", "tokens = {'root': [(r'[01]+', Number), (r'(END|IF2)', Name)]}", "'secrets': 'list[V1Object]',",
+    "SMART_PASS = 0x4f", '"oauth-token": "1.0.0-beta.3"', 'IETFToken = "ietf-token"', "Token string `json:\"token2,omitempty\"`",
+    "PASSWORD=$1", "export PYTHONPATH=$PWD:/work/garden2", "api_key=api_key2,", "secret1=secret1", 'password.encode("latin1")',
+    'assert t.startswith("secret:") or t.startswith("beds2:")', "a type identified by full_name2", "--password is needed here",
+    'read("client_secret", default=None)', "--set-secrets=A=a2:latest,B=b2:latest", "secretKeyRef:\n  name: beds-2031\n  key: password",
+    "UPDATE users SET password = $2 WHERE id = $1", "SET PASSWORD FOR 'app' = :password", "Password\n--------\nHow to choose one2.",
+    # Tests that passed, cookies and headers in code
+    "PASS    | TestBeds2", "Status: PASS: beds-2031", "PASS\ttests/beds2.py", "cookies = {c.name: c.value for c in jar}",
+    'document.cookie = "x=" + y2', "cookie: Cookie2;", "Authorization: required2 for all", "authorization: str | None = Header(default=None)",
+    # Addresses
+    "https://github.com/acme/webhooks/pull/12/files#diff-3f786850e387550fdab836ed7e6dc881de23001b",
+    "https://gitlab.example/acme/hooks/-/commit/3f786850e387550fdab836ed7e6dc881de23001b",
+    # Fields and elements around a name
+    '{"name":"password","type":"string","description":"The password of db2"}', '[{"key":"password"},{"key":"color","value":"green2x"}]',
+    "<th>Token</th><td>Meaning2</td>", '<setting name="Password"><description>The password of db2</description></setting>',
+    # Words of a page about a password, also in other languages
+    '"password": "At least 8 characters"', '"password": "Mot de passe"', '"token": "Jeton d\'acc\u00e8s"', '"newPassword": "Neues Passwort"'])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})
     assert redact(json.dumps({"x": text})) == (json.dumps({"x": text}), {})
@@ -110,6 +129,34 @@ def test_a_value_is_masked_when_a_whole_secret_word_names_it(text, secret):
     (PEM[:200], PEM[:200], "private-key")])
 def test_a_secret_is_masked_by_its_place(text, secret, rule):
     assert redact(text) == (text.replace(secret, f"[redacted:{rule}]"), {rule: 1})
+
+
+@pytest.mark.parametrize("form", [
+    # Between a name and its value
+    'password += "{}"', 'var password []byte = []byte("{}")', 'password = new String("{}")', 'password = Some("{}".to_string())',
+    'password: str = Field(default="{}")', 'password ??= "{}"', "password: {}\nuser: dana", "password={} # of the garden", "  password: {}",
+    "[db]\nuser = dana\npassword = {}", "X-API-Key: {}", "DB_PASSWORD ?= {}", "$env:API_KEY = \"{}\"", "${db.password:{}}", "${DB_PASSWORD:-{}}",
+    'getenv("API_KEY") ?: "{}"', 'ENV.fetch("API_KEY") { "{}" }', 'std::env::var("API_KEY").unwrap_or("{}".into())', "API_KEYS={},second make",
+    'page.fill("#password", "{}")', 'password = ("{}")', 'viper.SetDefault("api_key", "{}")', 'os.environ["API_KEY"] = "{}"',
+    # A name in a field of its own
+    '{"ParameterKey":"DbPassword","ParameterValue":"{}"}', '{"value":"{}","name":"API_KEY"}', '{"name":"API_KEY","meta":{"by":"dana"},"value":"{}"}',
+    "- name: API_KEY\n  description: of the shop\n  value: {}", 'name = "API_KEY"\nvalue = "{}"', '{"password": {"default": "{}"}}',
+    'variable "db_password" {\n  type = string\n  default = "{}"\n}', "password:\n  value: {}",
+    # Elements
+    '<entry key="password">{}</entry>', "<param><name>password</name><value>{}</value></param>", '<Setting Name="ApiKey" Value="{}"/>',
+    # SQL and tables
+    "SET PASSWORD = PASSWORD('{}')", "UPDATE users SET password='{}' WHERE id=1", "alter user app identified by '{}'", "name|password\ndana|{}",
+    "ALTER ROLE app WITH ENCRYPTED PASSWORD '{}'", "+----------+\n| password |\n+----------+\n| {} |\n+----------+",
+    # Commands over several lines
+    "curl -s \\\r\n  -u admin:{} \\\r\n  https://h", "curl -s ^\n  -u admin:{} ^\n  https://h", "sshpass \\\n  -p {} ssh h",
+    # What people write
+    "**Password:** `{}`", "The password is {}.", "password for dana: {}", "credentials: dana / {}"])
+@pytest.mark.parametrize("secret", ["q8Zt4Lw9Xv2K", "Zebra-Quartz-77"])
+def test_a_value_is_found_wherever_it_stands(form, secret):
+    text = form.replace("{}", secret)
+    for text in (text, json.dumps({"x": text}), json.dumps(json.dumps({"x": text})), f"see\n{text}\nabove"):
+        assert redact(text) == (text.replace(secret, "[redacted:named-secret]"), {"named-secret": 1})
+        assert Redactor().suspicious(json.dumps({"x": text}))
 
 
 def test_a_cut_off_key_with_line_numbers_is_masked_and_the_text_after_it_stays():
