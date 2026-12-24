@@ -1,6 +1,7 @@
 """Every command as a user types it, in its own process: what it prints, where, and how it ends."""
 import json
 import re
+import time
 import webbrowser
 from pathlib import Path
 
@@ -89,6 +90,9 @@ def test_h_only_prints_help(shell, name):
     (["delete", "abcd", "--prune", "--empty"], "name the sessions to delete"),
     (["search", ""], "there is nothing to look for"),
     (["list", "--project", ""], "no project has an empty name"),
+    (["list", "--limit", "10", "--all"], "argument --all: not allowed with argument --limit"),
+    (["process", "--limit", "10", "--all"], "argument --all: not allowed with argument --limit"),
+    (["search", "--no-verify"], "there is no option --no-verify. To look for it, type `chronicle search -- --no-verify`"),
     (["config", "colour"], "unknown setting 'colour'; known: summaries, "),
     (["config", "effort", "huge"], "effort cannot be 'huge'"),
     (["config", "daily_cap", "-1"], "daily_cap"),
@@ -114,7 +118,7 @@ def test_first_run_says_what_to_do(shell):
 
 def test_list_numbers_the_newest_first(garden):
     done = garden("list")
-    header, *rows, _ = done.lines
+    header, *rows = done.lines[:5]
     assert header.split() == ["No.", "Last", "active", "Project", "Summary", "Title"]
     assert [row.split()[0] for row in rows] == ["1", "2", "3", "4"]
     assert ["empty" in rows[0], "api" in rows[1], "tea-house" in rows[2], "garden" in rows[3]] == [True] * 4
@@ -126,6 +130,21 @@ def test_list_says_when_there_are_more(garden):
     done = garden("list", "--limit", 2)
     assert "2 of 4 sessions. `chronicle list --all` shows all of them." in done.out
     assert "of 4" not in garden("list", "--all").out
+
+
+def test_list_names_the_command_that_writes_missing_summaries(garden):
+    hint = "summarizes the newest 10 without one, a Claude call each."
+    assert garden("list").out.endswith(f"\n\n`chronicle process` {hint}\n")
+    assert f"`chronicle process --project=-work-api` {hint}" in " ".join(garden("list", "--project", "api").out.split())
+    assert hint not in garden("list", "--limit", 1).out  # of these every one is as it can be
+    garden("config", "skip_projects", "api")
+    assert "process" not in garden("list", "--project", "api").out and hint in garden("list").out
+    garden("config", "summaries", "on")
+    assert hint not in garden("list").out
+    garden("config", "summaries", "off")
+    garden("config", "skip_projects", "")
+    garden("process")
+    assert " no " not in garden("list").out and hint not in garden("list").out
 
 
 def test_projects_are_named_by_folder_name_or_part(garden):
@@ -390,6 +409,21 @@ def test_unusable_settings(garden):
 
 
 @from_source
+def test_the_service_records_a_first_session_soon_although_it_goes_on(shell):
+    """Only what is recorded already waits until the session is quiet."""
+    shell("service", "on")
+    shell.session("/work/garden", hours=0)
+    said = " ".join(shell("list").out.split())
+    assert "Claude Code has 1 session here. The background service records them within a minute, or `chronicle process --no-summaries`" in said
+    shell("service", "off")
+    shell("service", "on")  # which looks at once, not only after some seconds
+    end = time.monotonic() + 60
+    while "Which seeds" not in shell("list").out:
+        assert time.monotonic() < end
+        time.sleep(0.2)
+
+
+@from_source
 def test_service(shell):
     assert shell("service", "off").out == "The background service was not on.\n"
     assert "The background service is off. `chronicle service on` turns it on." in shell("service").out
@@ -430,8 +464,8 @@ def test_update_and_uninstall_from_source(garden):
 def test_sessions_of_0_12_can_be_read_and_nothing_else(garden):
     first, second = old_session(garden), old_session(garden, day=2, letter="0b", title="Paint the shed", text="Green \x1b[31mit is.")
     before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in (first, second)}
-    rows = garden("list").lines
-    assert [row.split()[0] for row in rows[-3:-1]] == ["5", "6"] and all(" 0.12 " in row for row in rows[-3:-1])
+    rows = garden("list").lines[5:7]
+    assert [row.split()[0] for row in rows] == ["5", "6"] and all(" 0.12 " in row for row in rows)
     shown = garden("show", 6)
     assert f"Written by Chronicle 0.12: {first}" in shown.out and "Three attempts, then a pause." in shown.out
     assert garden("show", "0a0a").out == garden("show", "0a0a0a0a").out == shown.out
@@ -478,9 +512,9 @@ def test_what_0_12_wrote_stands_in_until_there_is_a_new_summary(shell):
 @pytest.mark.parametrize("old, new", [
     ("query projects", "list"), ("query timeline --limit 2", "list --limit 2"), ("query sessions garden", "list --project garden"),
     ("query show garden", "list --project garden"), ("query garden", "list --project garden"), ("query search beans", "search beans"),
-    ("rewind", "list --project"), ("rewind --project garden", "list --project garden"), ("rewind --since 7", "list --project"),
+    ("rewind", "list --project"), ("rewind --project garden", "list --project garden"), ("rewind --since 3", "list --project"),
     ("rewind 2", "show 2"), ("rewind --diff 2", "show 2 --diff"), ("rewind --delete 2", "delete 2"),
-    ("rewind --prune", "delete --prune --empty"), ("rewind --summary 5", "story"),
+    ("rewind --prune", "delete --prune --empty"), ("rewind --summary 3", "story"),
     ("uninstall-daemon", "service off"), ("daemon --stop", "service off"), ("daemon --status", "service status"),
     ("install-hooks", "config session_titles on"),
 ])

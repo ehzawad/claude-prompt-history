@@ -17,13 +17,33 @@ from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress,
 
 def list_sessions(given: Namespace) -> int:
     project = naming.project(given.project) if given.project is not None else None
-    limit = None if given.all else given.limit
-    count = listing.sessions(project, limit)
+    limit = None if given.all else given.limit or listing.LISTED
+    count, without = listing.sessions(project, limit)
     if count == 0:
         say(_nothing_yet())
-    elif limit is not None and count > limit:
-        say(f"\n{limit} of {count:,} sessions. `chronicle list --all` shows all of them.")
+        return OK
+    more = [f"{limit} of {count:,} sessions. `chronicle list{_for(project)} --all` shows all of them."] if limit and count > limit else []
+    if without and (hint := _how_to_summarize(project, without)):
+        more.append(hint)
+    if more:
+        say("\n" + "\n".join(map(wrap, more)))
     return OK
+
+
+def _for(project: str | None) -> str:
+    """The option that keeps a command to the same project."""
+    return f" --project={project}" if project else ""
+
+
+def _how_to_summarize(project: str | None, without: set[str]) -> str:
+    """The command for sessions without a summary, "" when the service writes them, or nobody may."""
+    try:
+        config = settings.load()
+    except settings.SettingsError:
+        return ""  # `chronicle doctor` tells of those
+    if config["summaries"] or all(library.is_left_out(one, config) for one in library.index(db.list_sessions, project) if one.id in without):
+        return ""
+    return f"`chronicle process{_for(project)}` summarizes the newest {process.NEWEST} without one, a Claude call each."
 
 
 def _nothing_yet() -> str:
@@ -36,8 +56,8 @@ def _nothing_yet() -> str:
         return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {story.many(len(found), 'session')} here"
                     + (f"; the setting skip_projects leaves out {left_out:,}." if left_out else "."))
     if service.status().pid:
-        return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here, and the background service is "
-                    "recording them. Look again in a minute.")
+        return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here. The background service "
+                    "records them within a minute, or `chronicle process --no-summaries` does so now.")
     return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here:") + (
         "\n  chronicle process                  records them and summarizes the newest"
         "\n  chronicle process --no-summaries   only records them, without using Claude")
@@ -81,7 +101,7 @@ def _browse(page: Path) -> int:
 def search(given: Namespace) -> int:
     # What the shell gives as one word was typed in quotes: these words stay together.
     text = " ".join(f'"{word}"' if " " in word and '"' not in word else word for word in given.text)
-    if not text.strip():
+    if not db.terms(text):
         raise library.NotFound("there is nothing to look for")
     project = naming.project(given.project) if given.project is not None else None
     if found := listing.hits(text, project, given.full):
@@ -101,7 +121,7 @@ def search(given: Namespace) -> int:
 # --- Working ---
 
 def record_and_summarize(given: Namespace) -> int:
-    limit = 0 if given.no_summaries else None if given.all else given.limit
+    limit = 0 if given.no_summaries else None if given.all else given.limit or process.NEWEST
     return process.run(process.Wanted(given.project, limit, given.force, given.failed), given.dry_run)
 
 

@@ -1,4 +1,6 @@
 """Damage to what is stored: it is made good from Claude Code's files, and never at the cost of what only Chronicle still has."""
+import gzip
+import json
 import zlib
 
 import pytest
@@ -111,6 +113,27 @@ def test_what_a_session_goes_on_with_is_recorded_beside_the_page_from_before(gar
                                                 for part in node.get("body") or node.get("blocks") or ()}
         assert older.name in (directory / paths.DETAIL_NAME).read_text()
         paths.database().unlink()
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_proof_that_names_no_row_is_no_damage(garden, home, gone):  # noqa: F811
+    """The first builds of this version wrote them so."""
+    file = stored(garden.id) / paths.RECORD_NAME
+    lines = [json.loads(line) for line in gzip.decompress(file.read_bytes()).splitlines()]
+    for line in lines:
+        if line["k"] == "proof":
+            del line["s"], line["h"]
+    file.write_bytes(gzip.compress(b"".join(json.dumps(line).encode() + b"\n" for line in lines)))
+    before = record.load(file)
+    assert before.events and not before.proofs and record.verify(file.parent) == []
+    if gone:
+        garden.main.path.unlink()
+        garden.write("tool-results/new.txt", "new")
+    else:
+        garden.main.prompt("More")
+    assert [result.status for result in library.scan().results] == ["updated"]
+    assert record.verify(file.parent) == [] and not list(file.parent.glob("damaged-*"))
+    assert {event.h for event in before.events} <= {event.h for event in record.load(file).events}
 
 
 def test_an_image_that_no_transcript_holds_any_more_is_no_reason_to_write_the_record_again(garden, home):  # noqa: F811

@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from . import db, deletions, paths, projects
+from .terminal import warn
 
 KIND = "0.12"  # the label of all that comes from these files
 
@@ -60,7 +63,10 @@ def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
         name = _FILE.fullmatch(path.name)
         known = whole.get(name[2], name[2]) if name else ""
         if name and known not in hidden:
-            found.append(_old(path, name, known))
+            try:
+                found.append(_old(path, name, known))
+            except OSError as error:
+                _say_unreadable(str(error))
     return sorted((old for old in found if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
 
 
@@ -82,15 +88,13 @@ def find(text: str) -> list[Old]:
 
 def search(wanted: str, project: str | None = None) -> list[db.Hit]:
     """Sessions whose file holds every word of `wanted`, newest first, also those that 1.0 holds. "Quoted words" stay together."""
-    terms = [quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', wanted)]
-    patterns = [re.compile(re.escape(term), re.I) for term in terms]
+    terms = db.terms(wanted)
     hits = []
-    for old in sessions(project, covered=True) if patterns else ():
-        content = text(old)
-        places = [pattern.search(content) for pattern in patterns]
-        if all(places):
-            count = sum(1 for _ in patterns[0].finditer(content))
-            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, _around(content, places[0]), count))
+    for old in sessions(project, covered=True) if terms else ():
+        content = " ".join(unicodedata.normalize("NFC", text(old)).split())
+        counts = [len(re.findall(re.escape(term), content, re.I)) for term in terms]
+        if all(counts):
+            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, db.snippet(content, terms[0]), counts[0]))
     return hits
 
 
@@ -120,6 +124,12 @@ def digest(old: Old) -> dict:
 
 
 # --- One file ---
+
+@cache
+def _say_unreadable(why: str) -> None:
+    """Once, however often a command looks."""
+    warn(f"one file of Chronicle 0.12 cannot be read: {why}")
+
 
 def _old(path: Path, name: re.Match, known_id: str) -> Old:
     with open(path, encoding="utf-8", errors="replace") as file:
@@ -154,17 +164,16 @@ def _whole_ids() -> dict[str, str]:
 
 
 def _read(path: Path) -> str:
-    return path.read_text("utf-8", errors="replace")
+    try:
+        return path.read_text("utf-8", errors="replace")
+    except OSError as error:
+        _say_unreadable(str(error))
+        return ""
 
 
 def _plain(text: str) -> str:
     """What Claude wrote, in which 0.12 made entities of some tags."""
     return _TAG.sub(lambda tag: tag[0].replace("&lt;", "<").replace("&gt;", ">"), text)
-
-
-def _around(content: str, found: re.Match, width: int = 60) -> str:
-    start, end = max(0, found.start() - width), found.end() + width
-    return ("…" if start else "") + " ".join(content[start:end].split()) + ("…" if end < len(content) else "")
 
 
 # --- What Claude wrote ---

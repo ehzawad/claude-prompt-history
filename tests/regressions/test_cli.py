@@ -348,7 +348,7 @@ def test_a_deleted_current_folder_is_explained(shell):
         done = subprocess.run(["bash", "-c", f"mkdir gone; cd gone; rmdir ../gone; {shlex.join(PROGRAM)} {command}"], cwd=shell.root, env=shell.env,
                               capture_output=True, text=True, timeout=60)
         assert done.returncode in (1, 2) and "Traceback" not in done.stderr and "No such file or directory" not in done.stderr, command
-        assert "folder" in done.stderr
+        assert "the current folder was deleted, so nothing tells which project is meant. Name it, or go to another folder" in done.stderr
     assert not shell.claude.calls
 
 
@@ -536,7 +536,7 @@ def test_sessions_of_the_same_minute_stand_in_order(shell):
 
 @pytest.mark.parametrize("words", [["show", "0"], ["show", "99"], ["show", "-1"], ["open", "0"], ["delete", "0", "--yes"], ["delete", "-1", "--yes"],
                                    ["show", "1", "--diff", "0"], ["rewind", "0"], ["rewind", "--diff", "0"], ["rewind", "--delete", "0"],
-                                   ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"]], ids=" ".join)
+                                   ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"], ["rewind", "--summary", "2"], ["rewind", "--since", "2"]], ids=" ".join)
 def test_a_number_that_no_session_has_is_refused(shell, words):
     here = shell.root / "here"
     here.mkdir()
@@ -571,8 +571,9 @@ def test_actions_that_exclude_each_other_are_refused(shell, words):
 
 def test_a_limit_together_with_all_does_not_pay_for_all(shell):
     recorded(shell, "/work/a", "/work/b", "/work/c")
-    shell("process", "--limit", 1, "--all")
-    assert len(shell.claude.calls) <= 1
+    for limit in (1, 10):  # 10 is what it is without the option
+        done = shell("process", "--limit", limit, "--all")
+        assert done.code == 2 and "not allowed with" in done.err and not shell.claude.calls
 
 
 @pytest.mark.parametrize("line, code, says", [
@@ -601,7 +602,7 @@ def test_a_flag_can_be_looked_for(shell, term):
     assert "\n1 session." in done.out or f"-- {term}" in done.err
 
 
-@pytest.mark.parametrize("words", [[""], [" "], ["--full", " "]], ids=repr)
+@pytest.mark.parametrize("words", [[""], [" "], ["--full", " "], ['" "'], ["--full", " ", '"  "']], ids=repr)
 def test_a_search_for_nothing_is_refused(shell, words):
     recorded(shell, "/work/shop")
     old(shell, notes.WRITTEN)
@@ -804,7 +805,10 @@ def test_an_old_file_that_cannot_be_read_hides_no_other(shell):
     (shell.chronicle / "projects/work-shed/sessions/2031-01-01_1000_0b0b0b0b_dig.md").symlink_to(shell.root / "moved.md")
     listed = shell("list")
     assert "Work in /work/shop" in listed.out and "Dig a bed" in listed.out, listed.err
-    assert "\n1 session." in shell("search", "work").out
+    searched = shell("search", "work")  # a word of the prompt in the new session, and of the folder in the old one
+    assert "\n2 sessions." in searched.out and searched.err.count("one file of Chronicle 0.12 cannot be read: ") == 1
+    shell("story", "shed")
+    assert "Dig a bed" in (shell.chronicle / "stories/-work-shed/story.md").read_text()
 
 
 # --- Settings and places ---

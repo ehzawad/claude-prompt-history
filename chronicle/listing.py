@@ -17,6 +17,7 @@ from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn,
 
 type Any = db.Stored | legacy.Old
 
+LISTED = 25  # sessions, when the user names no number
 _FILES_SHOWN = 12
 
 
@@ -66,8 +67,8 @@ def _row(session: Any, stands_in: bool = False) -> _Row:
     return _Row(session.id, session.ended_at, folder(session), state, session.title or f"Session {session.id[:8]}")
 
 
-def sessions(project: str | None, limit: int | None) -> int:
-    """Print the newest sessions and number them. Returns how many there are in all."""
+def sessions(project: str | None, limit: int | None) -> tuple[int, set[str]]:
+    """Print the newest sessions and number them. Returns how many there are in all, and which of the printed have no summary."""
     old = legacy.by_id()
     rows = [_row(one, one.id in old) for one in (*library.index(db.list_sessions, project), *legacy.sessions(project))]
     rows.sort(key=lambda row: seconds(row.at) or 0, reverse=True)
@@ -76,7 +77,7 @@ def sessions(project: str | None, limit: int | None) -> int:
     if shown:
         _table([("No.", "Last active", "Project", "Summary", "Title"),
                 *((str(number), when(row.at), row.folder, row.summary, row.title) for number, row in enumerate(shown, 1))])
-    return len(rows)
+    return len(rows), {row.id for row in shown if row.summary == "no"}
 
 
 def candidates(found: Iterable[Any]) -> str:
@@ -134,7 +135,7 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
 
 def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
     """Like db.search, but in everything that a record holds, which has to be read for this."""
-    terms = [_folded(" ".join(quoted.split()) or word) for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text)]
+    terms = [_folded(term) for term in db.terms(text)]
     stored = library.index(db.list_sessions, project)
     with Progress() as progress:
         for number, session in enumerate(stored, 1):
@@ -146,18 +147,12 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
                 continue
             texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in nodes for kind, said in _texts(node))
             found = [text for text in texts if all(term in _folded(text[-1]) for term in terms)]
-            yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, _around(said, terms[0]), len(found))
+            yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
 
 
 def _folded(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
-
-
-def _around(text: str, term: str, letters: int = 60) -> str:
-    place = _folded(text).find(term)
-    start, end = max(0, place - letters), place + len(term) + letters
-    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
 def _texts(node: dict) -> Iterator[tuple[str, str]]:
