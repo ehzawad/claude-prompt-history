@@ -21,7 +21,7 @@ _PATH_KEYS = frozenset(
 
 _OF_PAIRS = re.compile(r"(?i)\.env(?:rc|\..+)?|.+\.env|\.npmrc")  # they hold lines of NAME=value
 # Commands that print what files hold; some get a pattern before the files, and some print less than whole lines.
-_READERS = frozenset("cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut paste rev sort uniq".split())
+_READERS = frozenset("cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut paste rev sort uniq tr xargs".split())
 _PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
 _CHANGERS = frozenset("awk gawk jq yq cut tr base64 xxd od hexdump paste rev python python3 node perl ruby read done".split())
 _SEARCHERS = frozenset("grep egrep fgrep rg ag diff show log stash".split())  # what tells from which file a line is
@@ -31,6 +31,8 @@ _QUIET = frozenset(
     " read trap wait exit return".split())
 _READS = re.compile(
     r"\b(?:open|Path|readFile(?:Sync)?|load_dotenv|dotenv_values|config)\(\s*(?:\{\s*path:\s*)?[\"']([^\"'\n]+)[\"']")
+_BOUND = re.compile(r"\b(\w+)\s*=[^\"'\n;=]{0,200}[\"']([^\s\"'\n]+)[\"']")  # a variable of code, and the path in it
+_READS_BOUND = re.compile(r"\b(?:open|readFile(?:Sync)?|load_dotenv|dotenv_values)\(\s*(\w+)|\b(\w+)\.(?:read_|open\()")
 _VARIABLE = re.compile(r"\$\{?[A-Za-z_]")
 _ONLY_NAMES = re.compile(  # of the settings in a file
     r"\bcut (?:-s )?-d ?= -f ?1(?![\d,-])|\bawk -F ?=(?: [^{]*)? ?\{ ?print \$1 ?;? ?\}|\bsed (?:-\w+ )*s/=\.\*/[^/]*/")
@@ -52,7 +54,7 @@ def shows(tool_input: object) -> str:
             code = [text for text, is_document in parts if not is_document]
     shown = _Shown()
     shown.add(shell.commands("".join(text for text, is_document in parts if not is_document)))
-    if opened := [path for text in code for path in _READS.findall(text) if is_sensitive_path(path)]:
+    if opened := [path for text in code for path in _opened(text) if is_sensitive_path(path)]:
         shown.files += opened
         shown.other = True
     if not shown.files:
@@ -60,6 +62,13 @@ def shows(tool_input: object) -> str:
     if not shown.is_names and (not shown.other or shown.is_changed):
         return WHOLE
     return PAIRS if not shown.is_names and all(_OF_PAIRS.fullmatch(file_name(file)) for file in shown.files) else LINES
+
+
+def _opened(code: str) -> Iterator[str]:
+    """The files that code reads."""
+    yield from _READS.findall(code)
+    read = {name for names in _READS_BOUND.findall(code) for name in names}
+    yield from (path for name, path in _BOUND.findall(code) if name in read)
 
 
 def _scripts(tool_input: dict) -> Iterator[str]:
@@ -121,7 +130,7 @@ class _Shown:
         elif name in ("env", "printenv", "set") and len(words) == 1:
             found.files += self.sourced
             found.other = True
-        elif name == "done":
+        elif name in ("done", ""):  # the input of a loop, or the whole file in $(< .env)
             found.files += filter(is_sensitive_path, command.reads)
         elif not _SHELLS.isdisjoint(words) and (scripts := list(filter(_SCRIPT.search, words))):
             for script in scripts:
@@ -130,6 +139,8 @@ class _Shown:
             found.files, is_all = _files_shown(words, command.reads)
             if not found.files and ("xargs" in words or "-exec" in words) and not (_READERS | _PATTERN_FIRST).isdisjoint(words):
                 found.files += filter(is_sensitive_path, [*in_pipe, *words])
+            if not found.files and not (_READERS | _PATTERN_FIRST).isdisjoint(words):  # cat $(find . -name .env)
+                found.files += (word for one in command.inner for word in one.words if is_sensitive_path(word))
             found.other = not is_all and bool(words) and name not in _QUIET
         return found
 
@@ -153,7 +164,7 @@ def _files_shown(words: list[str], reads: list[str]) -> tuple[list[str], bool]:
             if is_git:
                 files = [file.split(":", 1)[-1] for file in files]
             elif name in _PATTERN_FIRST:
-                files = files[1:]
+                files = files[1:] or (files if any(map(str.isdigit, words[at + 1:])) else [])  # a number may be the pattern
             files += reads
             if name == "sed" and shell.IN_PLACE.search(" ".join(words)):
                 return [], True

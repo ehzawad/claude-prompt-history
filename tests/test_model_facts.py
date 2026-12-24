@@ -1,4 +1,7 @@
 """Facts that code counts from a derived session."""
+import os
+import subprocess
+
 import pytest
 
 from chronicle import facts, sources
@@ -306,6 +309,10 @@ def test_a_folder_without_a_branch_names_none(home, out):
     assert facts.compute(derive(home, out / "without"))["git_branches"] == []
 
 
+FETCHED = ("From shed\n * branch            main       -> FETCH_HEAD\n"
+           "   1a2b3c4..2b3c4d5  main       -> origin/main\n")
+
+
 @pytest.mark.parametrize("command, output, refs", [
     ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main\n * [new branch]      peas -> beans", ["main", "beans"]),
     ("git push --force --tags 2>&1 | tail -2", " + 1a2b3c4...2b3c4d5 peas -> peas (forced update)\n * [new tag]  v2 -> v2", ["peas", "v2"]),
@@ -314,19 +321,82 @@ def test_a_folder_without_a_branch_names_none(home, out):
     ("git push 2>&1 | cat", "Everything up-to-date", []),
     ("git push", "To shed\n ! [rejected]        main -> main (fetch first)\n - [deleted]         peas", []),
     ("./send", "To shed\n   1a2b3c4..2b3c4d5  main -> main", []),
-    ("git pull", "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n * [new tag]         v2 -> v2\nUpdating 1..2", []),
-    ("git fetch | tail -1", "   1a2b3c4..2b3c4d5  bed/peas -> origin/bed/peas", []),
+    ("git pull", "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n * [new tag]         v2         -> v2\nUpdating 1..2", []),
+    ("git fetch | tail -1", "   1a2b3c4..2b3c4d5  bed/peas   -> origin/bed/peas", []),
     ("git fetch origin main:main; git push shed main",
-     "From here\n   1a2b3c4..2b3c4d5  main -> main\nTo shed\n   1a2b3c4..2b3c4d5  main -> peas", ["peas"]),
+     "From here\n   1a2b3c4..2b3c4d5  main       -> main\nTo shed\n   1a2b3c4..2b3c4d5  main -> peas", ["peas"]),
     ("git push origin peas:kim/peas", "To shed\n * [new branch]      peas -> kim/peas", ["kim/peas"]),
     ("git push shed peas:origin/peas :old", "To shed\n - [deleted]         old\n   1a2b3c4..2b3c4d5  peas -> origin/peas", ["origin/peas"]),
     ("git push origin peas:kim/peas 2>&1 | tail -1", " * [new branch]      peas -> kim/peas", ["kim/peas"]),
     ("git fetch kim 2>&1 | tail -2", " * [new branch]      peas       -> kim/peas\n * [new tag]         v2         -> v2", []),
     ("git fetch -p; git push 2>&1 | tail -1", "From shed\n - [deleted]         (none)     -> origin/old\n"
      " * [new branch]      peas       -> origin/peas\nEverything else\n   1a2b3c4..2b3c4d5  main -> main", ["main"]),
+    # A long name fills the column of a fetch, so its line looks like that of a push.
+    ("git fetch origin main 2>&1; git push origin HEAD 2>&1 | tail -1",
+     f"{FETCHED} * [new branch]      HEAD -> tidy-the-beds", ["tidy-the-beds"]),
+    ("git fetch origin main 2>&1; git push origin tidy-the-beds 2>&1 | tail -1",
+     f"{FETCHED} * [new branch]      tidy-the-beds -> tidy-the-beds", ["tidy-the-beds"]),
+    ("git fetch origin main 2>&1; git push origin v1.2.0-beta 2>&1 | tail -1",
+     f"{FETCHED} * [new tag]         v1.2.0-beta -> v1.2.0-beta", ["v1.2.0-beta"]),
+    ("git fetch kim 2>&1 | tail -1", " * [new branch]      x/HEAD-of-things -> kim/x/HEAD-of-things", []),
+    ("git fetch kim 2>&1 | tail -1; git push origin HEAD 2>&1 | tail -1",
+     " * [new branch]      x/HEAD-of-things -> kim/x/HEAD-of-things\n * [new branch]      HEAD -> tidy-the-beds", ["tidy-the-beds"]),
+    ("git push origin HEAD 2>&1; git fetch kim 2>&1 | tail -1", "To shed\n * [new branch]      HEAD -> tidy-the-beds\n"
+     " * [new branch]      x/HEAD-of-things -> kim/x/HEAD-of-things", ["tidy-the-beds"]),
+    ("git commit -qm 'update'; git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1",
+     " * [new branch]      tidy-the-beds -> kim/tidy-the-beds", ["kim/tidy-the-beds"]),
+    ("git push origin tidy-the-beds rake-the-beds:x/rake-the-beds 2>&1",
+     "To shed\n * [new branch]      tidy-the-beds -> tidy-the-beds\n * [new branch]      rake-the-beds -> x/rake-the-beds",
+     ["tidy-the-beds", "x/rake-the-beds"]),
+    ("git push -f origin peas:origin/peas 2>&1 | tail -1", " + 1a2b3c4...2b3c4d5 peas -> origin/peas (forced update)", ["origin/peas"]),
+    ("git fetch --tags 2>&1 | tail -1", " * [new tag]         v1.2.0-beta -> v1.2.0-beta", []),
+    ("git fetch 2>&1; git push 2>&1", "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n"
+     " * [new tag]         v1.2.0-beta -> v1.2.0-beta\nEverything up-to-date", []),
+    ("git fetch origin pull/12/head:beans 2>&1 | tail -1; git push 2>&1", " * [new ref]         refs/pull/12/head -> beans\n"
+     "Everything up-to-date", []),
+    ("git fetch origin main:main tidy-the-beds:tidy-the-beds 2>&1; git push 2>&1", "From shed\n"
+     "   1a2b3c4..2b3c4d5  main          -> main\n * [new branch]      tidy-the-beds -> tidy-the-beds\nEverything up-to-date", []),
+    ("git fetch origin main --tags 2>&1; git push 2>&1", "From shed\n * branch            main        -> FETCH_HEAD\n"
+     " * [new tag]         v1.2.0-beta -> v1.2.0-beta\n * [new tag]         v1.3.0-beta -> v1.3.0-beta\n"
+     "   1a2b3c4..2b3c4d5  main        -> origin/main\nEverything up-to-date", []),
+    ("git fetch origin main 2>&1; git push origin tidybranch 2>&1 | tail -1",
+     f"{FETCHED} * [new branch]      tidybranch -> tidybranch", ["tidybranch"]),
+    ("git fetch 2>&1 | tail -1; git push 2>&1", " + 1a2b3c4...2b3c4d5 tidy-the-beds -> tidy-the-beds  (forced update)\n"
+     "Everything up-to-date", []),
+    ("git fetch 2>&1 | tail -1; git push origin 種 2>&1 | tail -1", "   1a2b3c4..2b3c4d5  種        -> origin/種\n"
+     "   1a2b3c4..2b3c4d5  種 -> 種", ["種"]),
 ])
 def test_pushes_are_those_that_git_reported(home, out, command, output, refs):
     assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs
+
+
+def test_pushes_in_what_the_git_of_this_computer_prints(home, out, tmp_path):
+    """The rule rests on how git sets its lines, so this fails when a new version of git sets them otherwise."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1"}
+    env |= {f"GIT_{who}_{what}": "kim@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+
+    def git(command, folder="."):
+        return subprocess.run(["sh", "-c", command], cwd=tmp_path / folder, env=env, check=True, text=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+    git("git init --bare -b main shed.git; git init --bare -b main kim.git; git init -b main ours; cd ours;"
+        "git remote add origin ../shed.git; git remote add kim ../kim.git; git commit --allow-empty -m Dig;"
+        "git push origin main main:rake-the-beds; git push kim main; git fetch --all; git switch -c tidy-the-beds;"
+        "git clone -o kim ../kim.git ../theirs; cd ../theirs; git remote add origin ../shed.git; git commit --allow-empty -m Rake;"
+        "git tag v1.2.0-beta; git commit --allow-empty -m Sow; git push -f kim main:x/HEAD-of-things;"
+        "git push -f origin main main:rake-the-beds v1.2.0-beta")
+    runs = [(command, git(command, "ours"), refs) for command, refs in (
+        ("git fetch origin main 2>&1; git push origin HEAD 2>&1 | tail -1", ["tidy-the-beds"]),
+        ("git fetch kim 2>&1 | tail -1", []),
+        ("git fetch 2>&1; git push origin tidy-the-beds:kim/peas 2>&1 | tail -1", ["kim/peas"]),
+        ("git push origin tidy-the-beds:kim/tidy-the-beds 2>&1 | tail -1", ["kim/tidy-the-beds"]),
+        ("git commit -q --allow-empty --amend -m Hoe; git push -f origin HEAD tidy-the-beds:kim/tidy-the-beds 2>&1",
+         ["kim/tidy-the-beds", "tidy-the-beds"]),
+        ("git fetch origin rake-the-beds:rake-the-beds 2>&1 | tail -1", []))]
+    assert all("->" in printed for _, printed, _ in runs)
+    found = shell(home, out, *(run[:2] for run in runs))
+    ids = [one["id"] for one in calls(derive(home, out / "again"))]
+    assert [[one["ref"] for one in found["pushes"] if one["call"] == name] for name in ids] == [refs for *_, refs in runs]
 
 
 def test_a_push_that_only_claude_code_noted(home, out):

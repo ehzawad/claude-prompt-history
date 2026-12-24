@@ -17,10 +17,11 @@ _ASSIGNMENT = re.compile(r"(\w+)=(.*)", re.S)
 _KEYWORDS = frozenset("do then else elif if while until ! { } time".split())
 _DECLARES = frozenset("export declare local readonly typeset".split())
 _HEREDOC = re.compile(r"^[^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*\n", re.M)
-_SHELL = re.compile(r"\b(?:ba|da|k|z)?sh\b")
+_SHELL = re.compile(r"\b(?:ba|da|k|z|s)?sh\b")
 INTERPRETER = re.compile(r"\b(?:python[\d.]*|node|ruby|perl|php|deno|bun)\b")
 IN_PLACE = re.compile(r"\s-\w*i\b")  # sed and perl change a file
 _MOST_VALUES = 100  # of a word with variables
+_LONGEST_PIPE = 20
 _LONGEST_VALUE = 1000  # a file has no longer name
 _DEEPEST = 50
 
@@ -62,7 +63,7 @@ class _Reader:
         def end_command() -> None:
             end_word()
             if now.words or now.reads:
-                self._remember(now)
+                self._remember(now, found)
                 found.append(now)
 
         while piece := _PIECE.match(self._script, self._at):
@@ -114,7 +115,7 @@ class _Reader:
         most = _MOST_VALUES if len(word[0]) < _LONGEST_VALUE else 1
         return [start + end for start in word for end in more][:most]
 
-    def _remember(self, command: Command) -> None:
+    def _remember(self, command: Command, before: list[Command]) -> None:
         """Take note of the variables that a command sets, and leave out what stands before its name."""
         words = command.words
         while words and words[0] in _KEYWORDS:
@@ -125,6 +126,9 @@ class _Reader:
         given = [match.groups() for match in takewhile(bool, map(_ASSIGNMENT.fullmatch, words[is_declared:]))]
         if not is_declared:
             del words[:len(given)]
+        if words[:1] == ["read"] and command.is_piped:  # a line of what stands before it in the pipe
+            pipe = [*takewhile(lambda one: one.is_piped, reversed(before[-_LONGEST_PIPE:]))]
+            self._values[words[-1]] = [word for one in before[-len(pipe) - 1:] for word in one.words][:_MOST_VALUES]
         for name, value in given if is_declared or not words else ():
             self._outputs[name] = command.inner
             if len(value) < _LONGEST_VALUE:
