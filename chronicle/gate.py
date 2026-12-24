@@ -261,12 +261,13 @@ def _try_the_login(config: dict) -> bool:
     now = time.time()
     with db.connect() as conn:
         failed = conn.execute(
-            "SELECT settings, (SELECT max(ended_at) FROM calls WHERE outcome = 'auth' OR purpose = 'login' AND spent) AS tried "
-            "FROM pauses WHERE kind = 'auth' AND until NOT BETWEEN ? AND ?", (now, now + LOGIN_LOOK)).fetchone()
+            "SELECT settings, (SELECT max(ended_at) FROM calls WHERE (outcome = 'auth' OR purpose = 'login' AND spent) "
+            "AND ended_at <= ?) AS tried "  # a later time was noted while the clock was ahead
+            "FROM pauses WHERE kind = 'auth' AND until NOT BETWEEN ? AND ?", (now, now, now + LOGIN_LOOK)).fetchone()
     if failed is None:
         return False
     login = _login(config)
-    if login and login == failed["settings"] and not now - SETUP_PAUSE < (failed["tried"] or 0) <= now:
+    if login and login == failed["settings"] and (failed["tried"] or 0) <= now - SETUP_PAUSE:
         return True
     with db.connect() as conn:
         if login and login != failed["settings"]:
@@ -347,7 +348,7 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
             for pause in _pauses_after(conn, result, depends_on, now):
                 conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
                              "until = excluded.until, settings = excluded.settings, message = excluded.message, "
-                             "hint = excluded.hint WHERE excluded.until >= until", pause)
+                             "hint = excluded.hint WHERE kind = 'auth' OR excluded.until >= until", pause)
     except (sqlite3.Error, OSError):  # the answer is worth more than its bookkeeping
         _unwritten[row["id"]] = (row, result, depends_on, gone, trial)
     else:

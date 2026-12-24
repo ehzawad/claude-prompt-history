@@ -458,6 +458,27 @@ def test_nothing_of_a_session_is_sent_until_the_user_has_signed_in_again(fake, a
     assert gate.blocked(automatic=True) is None and auto().outcome is Outcome.OK and not pauses()
 
 
+@pytest.mark.parametrize("ahead", [HOUR, 72 * HOUR])
+def test_a_login_that_failed_while_the_clock_was_ahead_is_not_tried_more_often(fake, ahead):
+    fake.plan("login_expired")
+    auto()
+    pass_time(-ahead)  # the clock was set right
+    days_pass(2)
+    assert [call["prompt"] for call in fake.calls[1:]] == [gate._TRY] * 8 and list(pauses()) == ["auth"]
+    fake.plan("ok")
+    pass_time(gate.SETUP_PAUSE + 1)
+    assert auto().outcome is Outcome.OK and not pauses()
+
+
+def test_after_another_login_that_failed_nothing_is_sent_also_when_the_clock_was_ahead_before(fake):
+    fake.plan("login_expired")
+    auto()
+    pass_time(-72 * HOUR)
+    fake.signed_in(loginExpiresAt="2031-01-01T00:00:00Z")
+    assert ask().called
+    assert auto("Another.").outcome is Outcome.AUTH and len(fake.calls) == 2
+
+
 @pytest.mark.parametrize("name, method", [("CLAUDE_CODE_OAUTH_TOKEN", "oauth_token"), ("ANTHROPIC_API_KEY", "api_key")])
 def test_a_new_token_in_the_environment_is_noticed(fake, monkeypatch, name, method):
     """`claude auth status` tells nothing about it."""

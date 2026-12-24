@@ -21,7 +21,7 @@ from functools import cached_property
 from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
-from .facts import PROMPTS, output, short_path
+from .facts import PROMPTS, folders, output, short_path
 from .model import MAIN, Session, every_call
 from .speaker import as_typed
 
@@ -488,7 +488,7 @@ def _ends_turn(node: dict) -> bool:
 # --- What code knows ---
 
 def _about(session: Session, facts: dict) -> str:
-    lines = [f"Folder: {_line(', '.join(facts['directories'][:5]), 600) or 'not recorded'}"]
+    lines = [f"Folder: {_line(', '.join(folders(facts)[:5]), 600) or 'not recorded'}"]
     if facts["git_branches"]:
         lines.append(f"Git branches: {_line(', '.join(facts['git_branches']), 300)}")
     if facts["title"]:

@@ -57,7 +57,8 @@ def numbered(text: str) -> str | None:
 class Project:
     """What is known of a project that Claude Code or Chronicle has sessions of."""
     name: str  # Claude Code's, as under `sessions/`
-    folders: list[str] = field(default_factory=list)  # one for each session: the project's own where the session tells it
+    folders: list[str] = field(default_factory=list)  # of each session projects.homes, or else the first it ran in
+    homes: set[str] = field(default_factory=set)  # of a long name, which does not tell it, those that may be the project's own
     recorded: bool = False
     waiting: int = 0  # sessions that are not recorded
 
@@ -69,7 +70,7 @@ class Project:
         """Whether skip_projects means it, for each of the folders that share its name, such as shop/web and shop-web."""
         ran_in: dict[str, list[str]] = {}
         for folder in self.folders or [""]:
-            ran_in.setdefault(projects.folder_of(self.name, [folder]), []).append(folder)
+            ran_in.setdefault("" if self.homes else projects.folder_of(self.name, [folder]), []).append(folder)
         return {projects.called(self.name, [own, *folders]): projects.leaves_out(entries, projects.places([self.name], filter(None, folders)))
                 for own, folders in ran_in.items()}
 
@@ -78,20 +79,32 @@ def every_project() -> dict[str, Project]:
     """All of them by their names, first those with the newest recorded sessions."""
     known: dict[str, Project] = {}
 
-    def of(name: str, folder: str) -> Project:
-        project = known.setdefault(name, Project(name))
-        project.folders += [folder] if folder else []
+    def of(name: str, folders: Iterable[str]) -> Project:
+        project, found = known.setdefault(name, Project(name)), projects.homes_or_first(name, folders)
+        project.folders += filter(None, found)
+        if len(name) > paths.PROJECT_LENGTH and (own := set(projects.homes(name, found))):
+            project.homes = project.homes & own or project.homes | own  # every session was in it
         return project
 
     for stored in library.index(db.list_sessions):
-        of(stored.project, stored.cwd).recorded = True
+        of(stored.project, stored.facts["directories"]).recorded = True
     for old in legacy.sessions():
-        of(old.project, old.directory).recorded = True
+        of(old.project, [old.directory]).recorded = True
     settled = library.index(db.states).keys() | set(library.removed())
     for session in sources.discover():
         if session.id not in settled:
-            of(session.project, sources.folder(session)).waiting += 1
+            of(session.project, sources.folders(session)).waiting += 1
+    _tell_apart(known.values())
     return known
+
+
+def _tell_apart(known: Iterable[Project]) -> None:
+    """Of the folders that may be the own of a project with a long name, leave out those that are certainly another's."""
+    certain = {home for one in known if len(one.homes) == 1 for home in one.homes}
+    for one in known:
+        if one.homes:
+            one.homes = one.homes - certain or one.homes
+            one.folders = [folder for folder in one.folders if folder in one.homes]
 
 
 def project(text: str, to_record: bool = False) -> str:
@@ -135,7 +148,7 @@ def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Proj
         if place in (Path.home(), Path("/")) and place != folder:
             break
         spellings, every = projects.spelled(str(place)), [one for _, one in sorted(known.items())]
-        if found := ([one for one in every if any(projects.is_named_after(spelling, one.name, one.folders) for spelling in spellings)]
+        if found := ([one for one in every if one.name in map(paths.project_of, spellings) or spellings & one.homes]
                      or [one for one in every if spellings.intersection(one.folders)]):
             return found
     return []

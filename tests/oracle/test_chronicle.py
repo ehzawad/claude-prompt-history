@@ -212,6 +212,13 @@ def with_a_file_of_secrets_beside_other_files(rows):
     rows.reply(text("Both read."))
 
 
+def with_a_short_document(rows):
+    data = base64.b64encode(b"%PDF-1.4\nshort").decode()
+    rows.typed([text("Read this"), {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                                   "data": data}}])
+    rows.reply(text("Read."))
+
+
 def with_a_search_for_a_word_that_is_no_file(rows):
     rows.typed("Where is it used?")
     search = rows.call("Bash", {"command": "for name in Credential Token; do grep -n $name count.py | cut -c1-80; done"})
@@ -241,7 +248,7 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
             with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
-            with_a_search_for_a_word_that_is_no_file)
+            with_a_search_for_a_word_that_is_no_file, with_a_short_document)
 
 
 @pytest.mark.parametrize("write", SESSIONS, ids=lambda write: write.__name__)

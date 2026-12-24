@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-from gitsaid import Said, one_line, said
+from gitsaid import Said, said
 from nodes import Nodes
 from rawsession import Source, plain, result_blocks
 from textmatch import hidden

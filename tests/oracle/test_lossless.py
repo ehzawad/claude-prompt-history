@@ -102,6 +102,10 @@ def with_a_line_twice(items):
     items.insert(1, next(item for item in items if item["k"] == "source"))
 
 
+def with_a_proof_twice(items):
+    items.insert(-1, next(item for item in items if item["k"] == "proof"))
+
+
 def with_the_name_of_another_session(items):
     items[0]["session"] = "somebody"
 
@@ -126,6 +130,7 @@ DAMAGES = {without_a_row: "record-row-missing", with_other_words: "record-row-ch
            with_rows_exchanged: "record-row-number", with_a_sentence_masked: "over-redaction",
            with_fewer_rows_than_the_end_says: "record-count", with_another_size_of_a_file: "record-source",
            without_the_rows_that_cannot_be_read: "record-source", with_a_line_twice: "record-value",
+           with_a_proof_twice: "record-value",
            with_the_name_of_another_session: "record-header", with_a_picture_of_another_type: "record-value",
            with_a_doubt_about_a_proof: "record-proof", with_a_row_that_has_no_number: "record-row-number"}
 
