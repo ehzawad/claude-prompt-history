@@ -230,7 +230,7 @@ def _calls() -> Iterator[Check]:
 def waiting(pause: gate.Pause) -> str:
     """How long calls wait, why, and what to do."""
     end = "Claude accepts your login again (`chronicle process` tries at once)" if pause.kind == Outcome.AUTH else when(pause.until).strip()
-    return f"wait until {end}: {pause.message.rstrip('.')}. {pause.hint}"
+    return f"wait until {end}: {pause.message.rstrip('.')}. {process.NO_END if pause.guessed else pause.hint}"
 
 
 # --- --verify ---

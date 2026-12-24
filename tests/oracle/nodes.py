@@ -17,7 +17,7 @@ from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 FOLDERS = {"/tool-results/": "saved output", "/workflows/scripts/": "workflow script"}
-ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "sdk",
+ORIGINS = {"typed", "midturn", "command", "notification", "peer", "agent", "coordinator", "schedule", "compaction", "sdk",
            "other"}
 
 

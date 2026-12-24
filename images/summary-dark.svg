@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1107" width="920" height="1107" role="img" aria-label="A summary: outcome, facts, what happened, decisions and what is still open" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<title>A summary: outcome, facts, what happened, decisions and what is still open</title>
+<style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<clipPath id="c"><rect width="920" height="1107" rx="10"/></clipPath>
+<g clip-path="url(#c)"><rect width="920" height="1107" fill="rgb(21, 24, 27)"/>
+<text x="44" y="62" textLength="637.3" lengthAdjust="spacingAndGlyphs" font-size="26" font-weight="700" fill="rgb(226, 230, 233)">Keep “½” and other fractions when importing recipes</text>
+<text x="44" y="99.8" textLength="818.8" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">The user wanted imported recipes to keep amounts such as “½ cup”. The importer now reads fraction characters,</text>
+<text x="44" y="125.4" textLength="816.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">and the change is committed. A new test showed the fault before the change, and the whole suite passes after it.</text>
+<path d="M44 185L194 185" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="174" textLength="41.3" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">When</text>
+<path d="M194 185L876 185" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="174" textLength="333.4" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">2026-11-12 09:14 UTC to 2026-11-12 09:18 UTC</text>
+<path d="M44 220L194 220" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="209" textLength="45.5" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Folder</text>
+<path d="M194 220L876 220" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="209" textLength="158" lengthAdjust="spacingAndGlyphs" font-size="13.1" class="m" fill="rgb(226, 230, 233)">/home/sam/recipe-box</text>
+<path d="M44 255L194 255" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="244" textLength="91.3" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Git branches</text>
+<path d="M194 255L876 255" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="244" textLength="31.6" lengthAdjust="spacingAndGlyphs" font-size="13.1" class="m" fill="rgb(226, 230, 233)">main</text>
+<path d="M44 290L194 290" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="279" textLength="37.3" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Work</text>
+<path d="M194 290L876 290" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="279" textLength="331.4" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">3 prompts, 9 steps, 10 tool calls, 1 of them failed</text>
+<path d="M44 325L194 325" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="314" textLength="50.5" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Agents</text>
+<path d="M194 325L876 325" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="314" textLength="98.5" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">1: 1 completed</text>
+<path d="M44 360L194 360" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="349" textLength="99" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Files changed</text>
+<path d="M194 360L876 360" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="349" textLength="90.8" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">2, lines +6 −1</text>
+<path d="M44 395L194 395" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="384" textLength="64.1" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Commits</text>
+<path d="M194 395L876 395" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="384" textLength="11" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">1:</text>
+<text x="208.9" y="384" textLength="55.3" lengthAdjust="spacingAndGlyphs" font-size="13.1" class="m" fill="rgb(226, 230, 233)">4e1c09a</text>
+<text x="268.2" y="384" textLength="319.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">Read vulgar fractions when importing amounts</text>
+<path d="M44 430L194 430" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="419" textLength="52.1" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Models</text>
+<path d="M194 430L876 430" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="419" textLength="184" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">claude-opus-5-6 (9 steps)</text>
+<path d="M44 465L194 465" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="454" textLength="89.2" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Input tokens</text>
+<path d="M194 465L876 465" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="454" textLength="532.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">204,468: 194,075 from the cache, 10,345 written to the cache, 48 not cached</text>
+<path d="M44 500L194 500" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="489" textLength="102.1" lengthAdjust="spacingAndGlyphs" font-size="15" font-weight="600" fill="rgb(157, 167, 175)">Output tokens</text>
+<path d="M194 500L876 500" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="194" y="489" textLength="37.5" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">1,892</text>
+<text x="44" y="549" textLength="143.2" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(226, 230, 233)">What happened</text>
+<text x="44" y="583.4" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="583.4" textLength="663.7" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">A test with “½ cup butter” failed, because the pattern for numbers only knew the digits 0–9.</text>
+<text x="44" y="614" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="614" textLength="721.1" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">An agent looked through 40 saved pages: 33 use fraction characters, 11 write ranges such as “2–3”.</text>
+<text x="44" y="644.6" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="644.6" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">parse_amount</text>
+<text x="169.3" y="644.6" textLength="396.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">now reads fractions, also after a thin space, as in “1 ½”.</text>
+<text x="44" y="700.2" textLength="88.1" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(226, 230, 233)">Decisions</text>
+<text x="44" y="734.5" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="734.5" textLength="495.1" lengthAdjust="spacingAndGlyphs" font-size="16" font-weight="700" fill="rgb(226, 230, 233)">The text of a recipe stays as the site wrote it (the user’s choice).</text>
+<text x="563.3" y="734.5" textLength="295.9" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Only the number to calculate with should</text>
+<text x="64" y="760.1" textLength="68" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">change. (</text>
+<text x="132" y="760.1" textLength="83.9" lengthAdjust="spacingAndGlyphs" font-size="16" text-decoration="underline" fill="rgb(131, 195, 230)">t-02cc1007</text>
+<text x="215.8" y="760.1" font-size="16" fill="rgb(226, 230, 233)">)</text>
+<text x="44" y="815.7" textLength="124.9" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(226, 230, 233)">Files changed</text>
+<text x="44" y="850.1" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="850.1" textLength="177" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">tests/test_amounts.py</text>
+<text x="245.2" y="850.1" textLength="43.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">+4 −0</text>
+<text x="44" y="880.7" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="880.7" textLength="151.7" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">recipes/amounts.py</text>
+<text x="219.9" y="880.7" textLength="40.2" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">+2 −1</text>
+<text x="44" y="936.3" textLength="84.3" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(226, 230, 233)">Still open</text>
+<text x="44" y="970.7" font-size="16" fill="rgb(157, 167, 175)">•</text>
+<text x="64" y="970.7" textLength="619.4" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Ranges such as “2–3 eggs” still count as the first number. The user left them for later.</text>
+<path d="M44 1004.8L876 1004.8" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="44" y="1035.3" textLength="826.7" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">Written by claude-sonnet-5-6, effort medium, on 2026-11-12 09:31 UTC. The table and the list of files are counted by Chronicle;</text>
+<text x="44" y="1057.7" textLength="374" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">files that commands changed may be missing. Every step:</text>
+<text x="421.8" y="1057.7" textLength="68" lengthAdjust="spacingAndGlyphs" font-size="14" text-decoration="underline" fill="rgb(131, 195, 230)">detail.html</text>
+</g>
+<rect x=".5" y=".5" width="919" height="1106" rx="9.5" fill="none" stroke="#30373c"/>
+</svg>

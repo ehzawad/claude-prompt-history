@@ -26,7 +26,8 @@ from . import charts, db, gate, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .facts import INPUT, lines_changed, short_path
+from .facts import INPUT, lines, short_path
+from .listing import has_content
 from .story import ToClaude, Written, ask, data_line, written_of_what_is_there
 from .wording import many
 
@@ -54,7 +55,7 @@ def write(project: str | None = None, before_call: Callable[[], None] = lambda: 
             return Written(None, message=f"there is no session{f' of {project}' if project else ''} with anything in it to write about")
         used = Use(sessions, project)
         if seen:
-            kept, why = {"on": long_date(date.today()), "model": reply.model, "observations": seen}, ""
+            kept, why = {"on": long_date(date.fromtimestamp(reply.at)), "model": reply.model, "observations": seen}, ""
         else:
             kept = _kept(path, _figures(used))
             why = f"Claude did not write {'new observations' if kept else 'observations'}: {reply.message}"
@@ -105,7 +106,7 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
     config = library.with_named(settings.load(), project)
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and not library.is_left_out(stored, config) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and has_content(stored) and not library.is_left_out(stored, config):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
@@ -121,9 +122,15 @@ class File:
     path: str
     name: str      # as short as it can be told
     project: str
-    changes: int = 0
-    sessions: int = 0
-    facts: list[dict] = field(default_factory=list)  # what the facts of each session say of it
+    changed: list[dict] = field(default_factory=list)  # what the facts of each session say of it
+
+    @property
+    def sessions(self) -> int:
+        return len(self.changed)
+
+    @property
+    def changes(self) -> int:
+        return sum(len(one["calls"]) for one in self.changed)
 
 
 class Use:
@@ -144,7 +151,7 @@ class Use:
         self.tools = self._tools()
         self.models = self._models()
         self.files = self._files()
-        self.changed = [one for file in self.files for one in file.facts]
+        self.changed = [one for file in self.files for one in file.changed]
 
     def total(self, *names: str) -> int:
         """The sum of one fact over all sessions; for a list, of its length."""
@@ -181,15 +188,10 @@ class Use:
         """The files that changed, most often first."""
         files: dict[str, File] = {}
         for session in self.sessions:
-            touched = set()
             for one in session.facts["files"]:
                 path = one["path"]
-                file = files.setdefault(path, File(path, _short_path(path, session.facts["directories"]), session.project))
-                file.changes += len(one["calls"])
-                file.facts.append(one)
-                touched.add(path)
-            for path in touched:
-                files[path].sessions += 1
+                file = File(path, _short_path(path, session.facts["directories"]), session.project)
+                files.setdefault(path, file).changed.append(one)
         return sorted(files.values(), key=lambda file: (-file.changes, file.path))
 
 
@@ -266,8 +268,8 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
         yield name, f"{used.total(*fact):,}"
     yield "Time Claude worked, without agents in the background", duration(used.total("worked_ms"))
     yield "Files changed", f"{len(used.files):,}"
-    if lines := lines_changed(used.changed):
-        yield "Lines added and removed", lines
+    if changed := lines(used.changed):
+        yield "Lines added and removed", changed
     yield "Share of the input read from the cache", _cached(used)
     if cost := _cost(used):
         yield "Estimated cost", cost
@@ -377,12 +379,12 @@ def _hash(text: str) -> str:
 
 
 def _numbers_shown(used: Use) -> str:
-    lines = lines_changed(used.changed, compact)
+    changed = lines(used.changed, compact)
     rows = [
         ("Sessions", f"{len(used.sessions):,}", ""), ("Prompts", f"{used.total('prompts'):,}", ""),
         ("Claude worked", duration(used.total("worked_ms")), ""), ("Tool calls", compact(used.total("calls")), ""),
         ("Agents", f"{used.total('agents', 'count'):,}", ""),
-        ("Files changed", f"{len(used.files):,}", lines and f"lines {lines}"),
+        ("Files changed", f"{len(used.files):,}", changed and f"lines {changed}"),
         ("Commits", f"{used.total('commits'):,}", ""), ("Tokens written", compact(used.total("usage", "output_tokens")), "")]
     return '<dl class="figures">' + "".join(
         f"<div><dt>{name}</dt><dd>{value}{f' <small>{note}</small>' if note else ''}</dd></div>"
@@ -492,10 +494,10 @@ def _projects(used: Use, base: Path) -> str:
 def _changed(used: Use) -> str:
     rows = []
     for file in used.files:
-        where = [] if used.project else [used.names[file.project]]
-        lines = lines_changed(file.facts)
+        where = "" if used.project else f"{used.names[file.project]}, "
+        changed = lines(file.changed)
         rows.append(Row(f"<code>{escape(file.name).replace('/', '/<wbr>')}</code>", file.changes, many(file.changes, "change"),
-                        ", ".join((*where, many(file.sessions, "session"), *([f"lines {lines}"] if lines else [])))))
+                        f"{where}{many(file.sessions, 'session')}" + (f", lines {changed}" if changed else "")))
     return charts.ranking(rows, _SHOWN, _MOST) if rows else ""
 
 

@@ -17,18 +17,18 @@ MEGABYTE = 1_000_000
 
 @pytest.fixture
 def small_disk(tmp_path):
-    """A disk of its own with 100 MB. Anybody can make one on a Mac; on Linux it takes root, which the build servers give."""
+    """A disk of its own with 200 MB. Anybody can make one on a Mac; on Linux it takes root, which the build servers give."""
     image, place = tmp_path / "disk.sparseimage", tmp_path / "disk"
     place.mkdir()
     if sys.platform != "darwin":
         if not os.environ.get("CI"):
             pytest.skip("only root can make a small disk here")
-        subprocess.run(["sudo", "-n", "mount", "-t", "tmpfs", "-o", f"size=100m,mode=700,uid={os.getuid()},gid={os.getgid()}", "tmpfs", place],
+        subprocess.run(["sudo", "-n", "mount", "-t", "tmpfs", "-o", f"size=200m,mode=700,uid={os.getuid()},gid={os.getgid()}", "tmpfs", place],
                        check=True)
         yield place
         subprocess.run(["sudo", "-n", "umount", "--lazy", place], check=True)
         return
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "100m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
+    subprocess.run(["hdiutil", "create", "-quiet", "-size", "200m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
                    check=True)
     subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", place, image], check=True)
     yield place

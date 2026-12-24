@@ -469,6 +469,24 @@ class Session:
                 child.row({**row, "agentId": child.agent_id, "isSidechain": True})
         child.parent, child.context = parent.parent, copy.deepcopy(parent.context)
 
+    def hand_back(self, made: Call, child: Transcript, report: str, parent: Transcript | None = None, background: bool = False) -> None:
+        """The report of an agent that has the tool SubagentHandback: a message brings it, result and notification only say so."""
+        parent = parent or self.main
+        handed, = child.reply(call("SubagentHandback", message=report))
+        child.result(handed, "Report delivered")
+        note = (f'This agent\'s report was delivered to you as a message from "{child.agent_id}" (its SubagentHandback call). '
+                "Read it there; it is not repeated here.")
+        if not background:
+            parent.result(made, [text(note)], structured={
+                "status": "completed", "agentId": child.agent_id, "handback": "send", "content": [text(note)],
+                "handbackReport": {"text": report, "toolUseId": handed.id}})
+        body = "[Subagent hand-back]\n" + "\n".join(f"  {line}" for line in report.split("\n"))
+        parent.reminder(f'<agent-message from="{child.agent_id}">\n{body}\n</agent-message>', "queued_command",
+                        prompt=f'<agent-message from="{child.agent_id}">\n{body}\n</agent-message>', commandMode="prompt", origin={
+                            "kind": "peer", "from": child.agent_id, "senderTaskId": child.agent_id, "handback": True, "body": body})
+        if background:
+            parent.notification(child.agent_id, result=note, tool_use_id=made.id, midturn=True)
+
     def finish_agent(self, made: Call, child: Transcript, result: str) -> None:
         """The result of an agent that ran in the foreground."""
         self.main.result(made, [text(result)], structured={

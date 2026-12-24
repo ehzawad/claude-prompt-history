@@ -5,6 +5,7 @@ stops all of them, and an answer already paid for is not bought twice.
 """
 from __future__ import annotations
 
+import calendar
 import datetime
 import hashlib
 import itertools
@@ -12,10 +13,11 @@ import json
 import math
 import os
 import sqlite3
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import db, locks, settings
 from .claude_cli import (
@@ -32,9 +34,10 @@ LONGEST_TROUBLE_PAUSE = 60 * 60     # short, and so long that a day without a ne
 RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
 GENERAL = 4                         # so many questions that fail one after the other are not to blame themselves
 POLL = 0.3                          # while somebody else asks the same thing
+CLOCKS_DIFFER = 60                  # by no more, as long as they are right
 
-# A pause that ends later than any can was noted while the clock was ahead.
-_BELIEVED = f"until <= ? + iif(kind IN ('auth', 'config', 'transient'), {SETUP_PAUSE}, {LONGEST_LIMIT_PAUSE})"
+# What was noted at a time that is still to come was noted while the clock was ahead.
+_BELIEVED = f"noted <= ? + {CLOCKS_DIFFER}"
 
 _GONE = "a session that this tells of was deleted meanwhile"
 
@@ -52,6 +55,7 @@ class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
     not_before: float | None = None  # when to try again, if that can be known
     calls: int = 0                   # how many were started for it
+    at: float = field(default_factory=time.time)  # when the answer was given: a stored one is older
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,7 @@ class _Elsewhere:
 class Pause:
     kind: str
     until: float                     # for auth only the next look: it lasts until the user has signed in
+    guessed: bool                    # nobody knows when the limit ends, and `until` is only when automatic calls try again
     automatic_only: bool
     message: str
     hint: str
@@ -162,7 +167,7 @@ def status() -> Status:
     config = settings.load()
     with db.connect() as conn:
         return Status(_automatic_today(conn), config["daily_cap"],
-                      [Pause(row["kind"], row["until"], bool(row["automatic_only"]), row["message"], row["hint"])
+                      [Pause(row["kind"], row["until"], bool(row["guessed"]), bool(row["automatic_only"]), row["message"], row["hint"])
                        for row in _pauses(conn, time.time(), True, config)])
 
 
@@ -206,7 +211,7 @@ def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awa
         history = conn.execute("SELECT * FROM calls WHERE key = ? ORDER BY id DESC", (question["key"],)).fetchall()
         for row in history:
             if row["id"] >= oldest and row["outcome"] == "ok" and row["answer"]:
-                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False)
+                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False, at=row["ended_at"])
             if row["id"] == awaited and row["outcome"] == "ok":
                 return _no_call(Outcome.CANCELLED, _GONE)
         for row in history:
@@ -230,11 +235,21 @@ def _write(conn: sqlite3.Connection, row: dict) -> None:
 
 
 def _settle_lost(conn: sqlite3.Connection, now: float) -> None:
-    """Close the calls whose process died before it could write a result."""
-    for row in conn.execute("SELECT id, pid, deadline FROM calls WHERE outcome IS NULL").fetchall():
-        if now > row["deadline"] or not locks.is_alive(row["pid"]):
+    """Close the calls whose process died before it could write a result. After a sleep a call may go on beyond its deadline."""
+    for row in conn.execute("SELECT id, pid, reserved_at, deadline FROM calls WHERE outcome IS NULL").fetchall():
+        if not locks.is_alive(row["pid"]) or now > row["deadline"] and not _was_there(row["pid"], row["reserved_at"]):
             conn.execute("UPDATE calls SET outcome = 'lost', ended_at = ?, message = 'Chronicle stopped during this call' "
                          "WHERE id = ?", (now, row["id"]))
+
+
+def _was_there(pid: int, at: float) -> bool:
+    """Whether the running process with this number began before that time, and is not a later one that got the same number."""
+    try:
+        begun = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], env=os.environ | {"LC_ALL": "C", "TZ": "UTC"},
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+        return calendar.timegm(time.strptime(begun.strip(), "%a %b %d %H:%M:%S %Y")) <= at
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
 
 
 def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict, trial: Outcome | None) -> Reply | None:
@@ -342,14 +357,16 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
                 conn.execute("DELETE FROM calls WHERE id = ?", (row["id"],))
             if result.outcome is Outcome.OK:
                 conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
+            if result.in_plan:  # and the call began later than the one that was billed
+                conn.execute("DELETE FROM pauses WHERE kind = 'extra' AND noted <= ?", (row["reserved_at"],))
             if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
                 # Claude answered, or named another time: what was known of the limit is out of date, and the login works.
                 conn.execute("DELETE FROM pauses WHERE kind = ?", (trial,))
-            conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND NOT {_BELIEVED}", (now,))
+            conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND (until <= ? OR NOT {_BELIEVED})", (now, now))
             for pause in _pauses_after(conn, result, depends_on, now):
-                conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
-                             "until = excluded.until, settings = excluded.settings, message = excluded.message, "
-                             "hint = excluded.hint WHERE kind = 'auth' OR excluded.until >= until", pause)
+                conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET noted = excluded.noted, "
+                             "until = excluded.until, guessed = excluded.guessed, settings = excluded.settings, message = excluded.message, "
+                             "hint = excluded.hint WHERE kind = 'auth' OR excluded.until >= until AND excluded.guessed <= guessed", pause)
     except (sqlite3.Error, OSError):  # the answer is worth more than its bookkeeping
         _unwritten[row["id"]] = (row, result, depends_on, gone, trial)
     else:
@@ -357,19 +374,22 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
 
 
 def _pauses_after(conn: sqlite3.Connection, result: Result, depends_on: str, now: float) -> Iterator[tuple]:
+    """As rows of the table."""
     if result.limit_reached:
-        until = min(max(result.resets_at or now + DEFAULT_LIMIT_PAUSE, now + 60), now + LONGEST_LIMIT_PAUSE)
+        # A limit that is reached and yet ended long ago tells that the clock is ahead, and nothing else.
+        guessed = (result.resets_at or 0) < now - CLOCKS_DIFFER
+        until = now + DEFAULT_LIMIT_PAUSE if guessed else min(max(result.resets_at, now + 60), now + LONGEST_LIMIT_PAUSE)
         if result.outcome is Outcome.LIMIT:
-            yield "limit", False, until, "", result.message, ""
+            yield "limit", False, now, until, guessed, "", result.message, ""
         else:
-            yield "extra", True, until, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
+            yield "extra", True, now, until, guessed, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
     if result.outcome in (Outcome.AUTH, Outcome.CONFIG):
         until = now + (LOGIN_LOOK if result.outcome is Outcome.AUTH else SETUP_PAUSE)
-        yield result.outcome, True, until, depends_on, result.message, result.hint
+        yield result.outcome, True, now, until, False, depends_on, result.message, result.hint
     elif result.outcome is Outcome.TRANSIENT and not result.spent:
-        yield "transient", True, now + _trouble_pause(conn), "", result.message, ""
+        yield "transient", True, now, now + _trouble_pause(conn), False, "", result.message, ""
     elif result.outcome is Outcome.TRANSIENT and _all_fail(conn):
-        yield ("transient", True, now + SETUP_PAUSE, "",
+        yield ("transient", True, now, now + SETUP_PAUSE, False, "",
                f"the last {GENERAL} questions to Claude failed, the latest with: {result.message}", CHANGE_SETUP)
 
 

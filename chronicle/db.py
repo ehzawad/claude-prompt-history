@@ -95,7 +95,9 @@ CREATE INDEX calls_by_day ON calls (day);
 CREATE TABLE pauses (
   kind TEXT PRIMARY KEY,
   automatic_only INTEGER NOT NULL,
+  noted REAL NOT NULL,            -- when, by a clock that may have been wrong
   until REAL NOT NULL,
+  guessed INTEGER NOT NULL,       -- nobody knows when the limit ends
   settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all; for auth the login that failed
   message TEXT NOT NULL,
   hint TEXT NOT NULL
@@ -165,6 +167,11 @@ class Summary:
     at: str = ""
     note: str = ""  # why the last attempt failed, if it did
     retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
+
+    @property
+    def failed(self) -> bool:
+        """Whether the last attempt failed. After a limit or without a login, which stop every session, there is no time to wait for."""
+        return bool(self.note and self.retry_at)
 
     @property
     def given_up(self) -> bool:
@@ -294,7 +301,7 @@ def is_of_others() -> bool:
     A file that tells nothing, because it is empty, no database or cannot be opened, is Chronicle's only where sessions are
     recorded, which nothing does without the database.
     """
-    uri = f"{paths.database().as_uri()}?mode=ro&immutable=1"
+    uri = paths.database_uri("mode=ro&immutable=1")
     with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.execute("PRAGMA writable_schema = ON")  # or SQLite does not look at the head when pages are missing, as also while the file grows
         if conn.execute("PRAGMA page_count").fetchone()[0]:
@@ -335,8 +342,8 @@ def _create(replacing: int | None = None) -> None:
 
 def _expect_rebuild(conn: sqlite3.Connection) -> None:
     set_meta(conn, "rebuild", "1")
-    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, '', ?, '')",
-                 (tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
+    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, ?, 0, '', ?, '')",
+                 (time.time(), tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
 
 
 def tomorrow() -> float:

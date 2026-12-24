@@ -131,6 +131,8 @@ def _origin(origin: object, turn_origin: object) -> str | None:
         return special.get(string(dig(origin, "subkind")), "notification")
     if _SCHEDULED.search(string(turn_origin)):
         return "schedule"
+    if kind == "peer" and dig(origin, "senderTaskId"):
+        return "agent"  # which a message of another session never has
     if kind in ("peer", "coordinator"):
         return kind
     return "other" if kind else None

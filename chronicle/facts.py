@@ -132,7 +132,8 @@ def _said(body: object) -> str:
 
 
 def failed(call: dict) -> bool:
-    return bool(dig(call, "result", "error"))
+    """Whether a call did not do what it was for, also because it was denied."""
+    return bool(dig(call, "result", "error") or dig(call, "permission", "denial"))
 
 
 def trouble(call: dict) -> str:
@@ -164,12 +165,11 @@ def short_path(path: str, directories: Iterable[str]) -> str:
     return path[len(min((place for place in places if path.startswith(place)), key=len, default="")):]
 
 
-def lines_changed(files: Iterable[dict], number: Callable[[int], str] = "{:,}".format) -> str:
-    """The lines that were added to these files and removed, at least as far as that is known, "" if it is not at all."""
-    files = list(files)
-    added, removed = (sum(one[what] for one in files) for what in ("added", "removed"))
-    exact = all(one["exact"] for one in files)
-    return f"+{number(added)} −{number(removed)}" + ("" if exact else " or more") if added or removed or exact else ""
+def lines(files: list[dict], number: Callable[[int], str] = "{:,}".format) -> str:
+    """How many lines were added to files and removed from them, or "" when that is not known of any."""
+    added, removed = (sum(file[name] for file in files) for name in ("added", "removed"))
+    is_exact = all(file["exact"] for file in files)
+    return f"+{number(added)} −{number(removed)}{'' if is_exact else ' or more'}" if added or removed or is_exact else ""
 
 
 def _files(session: Session, calls: list[dict]) -> list[dict]:

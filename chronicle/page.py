@@ -45,7 +45,8 @@ _FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
 _SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
 _SPEAKERS = {
     "typed": "You", "midturn": "You, while Claude was working", "command": "You",
-    "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
+    "notification": "Task notification", "peer": "Message from another session",
+    "agent": "Message from an agent of this session", "coordinator": "Coordinator",
     "schedule": "Scheduled prompt", "sdk": "Prompt from a program", "compaction": "Conversation compacted",
     "other": "Message",
 }
@@ -530,7 +531,7 @@ def _header(session: Session, facts: dict) -> str:
     places, cost = counted.folders(facts), facts["recorded_cost_usd"]
     troubles = "".join(f' <span class="bad">{count:,} {state}</span>' for state in ("failed", "denied")
                        if (count := facts[f"{state}_calls"]))
-    lines = counted.lines_changed(facts["files"])
+    lines = counted.lines(facts["files"])
     figures = [
         ("Prompts", _number(facts["prompts"])), ("Steps", _number(facts["steps"])),
         ("Tool calls", _number(facts["calls"]) + troubles),
@@ -574,7 +575,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
     yield "Files changed", len(files), _table(("File", "Lines", "When"), [(
         f'<code class="path">{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
         + "".join(f'<br><small>in a worktree: <code class="path">{_text(place)}</code></small>' for place in one["copies"]),
-        counted.lines_changed([one]) or "not recorded",
+        counted.lines([one]) or "not recorded",
         _links(one["calls"], times)) for one in files]) + (
             _quiet(f"Files may be missing here: Claude Code could not tell what {many(unknown, 'command')} changed.")
             if unknown else "")
