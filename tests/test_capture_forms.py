@@ -1031,6 +1031,22 @@ The password is "{P}".
 password: {P}
 DB_PASSWORD={P}
 passphrase: {P}\nuser: dana
+keytool -genkey -storepass "{P}" -alias x
+keytool -genkey -keypass '{P}' -alias x
+security unlock-keychain -p "{P}" login.keychain
+security unlock-keychain -p {} login.keychain
+security create-keychain -p "{P}" build.keychain
+security import x.p12 -P "{P}"
+openssl enc -aes-256-cbc -k "{P}" -in x
+openssl enc -aes-256-cbc -in x -k {}
+openssl passwd -6 {}
+echo -n "{P}" | gpg --batch --passphrase-fd 0 -d x.gpg
+echo '{P}' | cryptsetup luksOpen /dev/x y
+echo {} | passwd --stdin dana
+echo {} | gh auth login --with-token
+gh auth login --with-token <<< {}
+nmcli dev wifi connect Garden password "{P}"
+ansible-vault encrypt_string "{P}" --name db
 password: Annotated[str, Field(min_length=8)] = "{}"
 api_key: Annotated[str, Field(min_length=8)] = "{}"
 password = """\n  {}\n  """
@@ -1043,6 +1059,20 @@ password: !!str "{}"
 password ← {}
 password.equals("{}")
 expect(password).toBe("{}")
+docker --context shed login -u ci -p {}
+oc login https://h.example -u dana -p {}
+buildah login -u ci -p {} h.example
+poetry publish -u dana -p {}
+poetry config http-basic.shop dana {}
+poetry config pypi-token.pypi {}
+skopeo copy --dest-creds dana:{} a b
+xfreerdp /u:dana /p:{} /v:h
+net use \\\\h\\s {} /user:dana
+vault login {}
+cargo login {}
+snyk auth {}
+ngrok authtoken {}
+doctl auth init -t {}
 session.cookies.update({"sid": "{L}"})
 session.cookies.set("sid", "{L}")
 cookies = dict(sessionid='{L}')

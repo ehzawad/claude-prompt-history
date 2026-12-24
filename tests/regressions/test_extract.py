@@ -119,7 +119,8 @@ def test_a_passphrase_with_spaces_is_masked_to_its_end(leaks, form):
 
 
 @forms(sql="create user dana identified by '{}';", sshpass='sshpass -p "{}" ssh h', mysql='mysql -p"{}"', curl='curl -u "dana:{}" https://h.example',
-       input_of_a_command='echo "{}" | docker login -u ci --password-stdin')
+       input_of_a_command='echo "{}" | docker login -u ci --password-stdin', keytool='keytool -genkey -alias shop -storepass "{}"',
+       keychain='security unlock-keychain -p "{}" login.keychain', openssl='openssl enc -aes-256-cbc -k "{}" -in beds.csv')
 def test_a_passphrase_given_to_a_command_is_masked_to_its_end(leaks, form):
     assert leaks(form.replace("{}", "walk to the {} barn"), "Lanternfish") == []
 
@@ -182,7 +183,8 @@ def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form)
        mysql_in_the_next_line="mysql -h db.example \\\n  -p{} \\\n  garden", docker_in_the_next_line="docker login \\\n  -u ci \\\n  -p {}",
        powershell="curl -s `\n  -u admin:{} `\n  https://api.example", tabs="curl \\\n\t-u admin:{} \\\n\thttps://api.example",
        option_behind_a_tab="docker login \\\n\t-p {}", joined_options="curl -su admin:{} https://api.example",
-       in_a_step_of_a_build='sh """\n  curl \\\\\n    -u admin:{} \\\\\n    https://h.example\n"""',)
+       in_a_step_of_a_build='sh """\n  curl \\\\\n    -u admin:{} \\\\\n    https://h.example\n"""', option_before_the_word="docker --context shed login -u ci -p {}",
+       openshift="oc login https://h.example -u dana -p {}", poetry="poetry publish -u dana -p {}")
 def test_a_secret_given_as_an_option_is_masked(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
