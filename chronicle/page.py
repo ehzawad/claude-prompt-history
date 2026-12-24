@@ -572,6 +572,7 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Git branches", _text(", ".join(facts["git_branches"]))),
         ("Permission modes", _text(", ".join(facts["permission_modes"]))),
         ("Source files", ", ".join(f"{count} {state}" for state, count in states.items())),
+        ("Could not be read", "<br>".join(map(_text, session.unread))),
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
         ("Not there", "<br>".join(f"{count:,} {_ONE[what] if count == 1 else what}" for what, count in facts["missing"].items())),
         ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),

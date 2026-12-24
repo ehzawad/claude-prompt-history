@@ -495,6 +495,25 @@ def test_a_transcript_that_cannot_be_read_takes_nothing_away(home):
     assert _counts()[0] == 4 and library.index(db.search, "Dug")
 
 
+def test_a_file_that_stays_unreadable_is_reported_every_time_but_recorded_once(home):
+    session = home.session()
+    session.main.prompt("Plant beans")
+    helper = session.agent(session.main.reply(call("Agent", prompt="Dig"))[0])
+    helper.reply("Dug.")
+    helper.path.chmod(0)
+    for lost in (False, False, True):
+        if lost:
+            paths.database().unlink()
+            assert "Permission denied" in library.index(db.asides)[session.id].why  # doctor lists these
+        result, = library.scan().results
+        assert result.status == "incomplete" and result.error.endswith(f"{helper.path.name}: Permission denied")
+        assert record.load(stored(session.id) / paths.RECORD_NAME).header["capture"] == 1
+    assert f"{helper.path.name}: Permission denied" in (stored(session.id) / paths.DETAIL_NAME).read_text()
+    helper.path.chmod(0o600)
+    assert statuses(library.scan()) == ["updated"] and library.index(db.search, "Dug")
+    assert "Permission denied" not in (stored(session.id) / paths.DETAIL_NAME).read_text() and library.scan().results == []
+
+
 def test_a_session_that_vanished_before_its_first_capture_is_not_lost_with_its_output(home):
     session = sessions.small(home)
     session.task_output("b1", "drip drip")

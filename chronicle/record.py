@@ -278,10 +278,10 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False, sho
         try:
             if not force and work.unchanged():
                 sources.clear_stash(out_dir, session.files)
-                return Result("unchanged", capture=previous.header["capture"])
+                return Result("unchanged", capture=previous.header["capture"], problems=tuple(previous.header.get("unread", ())))
             work.plan()
             if previous.problems and not work.has_news() and (work.lost() and (out_dir / paths.DETAIL_NAME).exists() or not work.parts):
-                return Result("damaged", problems=(*previous.problems, *work.problems, work.said_lost()))
+                return Result("damaged", problems=(*previous.problems, *work.unread, work.said_lost()))
             work.read_all()
             now = sources.with_stash(sources.refresh(session), out_dir)
             changed = sources.fingerprint(now) != sources.fingerprint(session)
@@ -443,6 +443,7 @@ class _Capture:
         self.previous = previous
         self.parts = _pair(session.files, previous.sources)
         self.from_record: list[_Part] = []  # those that have, or may have, rows only in the last record
+        self.unread: list[str] = []  # files that are there but cannot be read, each with the reason
         self.problems: list[str] = []
         self.body = paths.temp_name(self.target)
         self.out: _Writer | None = None
@@ -452,13 +453,16 @@ class _Capture:
             return False
         if self.previous.header.get("schema") != SCHEMA or self.previous.problems:
             return False
+        unread = set()
         for part in self.parts:
-            if part.file is None:
-                if part.before["state"] != "gone":
+            if part.file and (error := _refused(part.file)):
+                unread.add(_said(part.file, error))
+            if not part.file or error:
+                if part.before and part.before["state"] != "gone":
                     return False
             elif not _is_as_before(part) or part.before["path"] != part.file.rel:
                 return False
-        return True
+        return unread == set(self.previous.header.get("unread", ()))
 
     def has_news(self) -> bool:
         """Whether a file holds anything that was not in the last record."""
@@ -510,7 +514,7 @@ class _Capture:
             "k": "header", "schema": SCHEMA, "session": self.session.id, "project": self.session.project,
             "capture": capture_number, "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "open": still_open,
             "redaction": redact.VERSION, "fingerprint": sources.fingerprint(self.session),
-            **({"earlier": earlier} if earlier else {}),
+            **({"earlier": earlier} if earlier else {}), **({"unread": self.unread} if self.unread else {}),
         }
         counts = dict(sorted(self.redactor.counts.items()))
         self.out.write(rows.encode({"k": "end", "events": self.events, "values": len(self.packer.values),
@@ -526,7 +530,8 @@ class _Capture:
             "written", digest.hexdigest(), capture_number, still_open, sum(line["rows"] for line in self.lines
                                                                           if line["state"] != "gone"),
             self.events, self.old, len(self.packer.values), counts,
-            dict(Counter(proof["result"] for proof in self.proofs.values())), tuple(self.lines), tuple(self.problems))
+            dict(Counter(proof["result"] for proof in self.proofs.values())), tuple(self.lines),
+            (*self.problems, *self.unread))
 
     def close(self) -> None:
         if self.out:
@@ -559,7 +564,7 @@ class _Capture:
             part.kept = _kept(stored[index], hashes.get(index, []), index in grown)
 
     def _give_up(self, part: _Part, error: OSError) -> None:
-        self.problems.append(f"{part.file.rel}: {error.strerror or error}")
+        self.unread.append(_said(part.file, error))
         part.file = None
 
     def _move_values(self) -> dict[str, dict | str]:
@@ -735,6 +740,17 @@ def _place(rel: str) -> str:
     if rel.startswith("tmp/"):
         rel = rel[4:]
     return rel.split("/", 1)[-1]
+
+
+def _refused(file: sources.SourceFile) -> OSError | None:
+    try:
+        sources.open_file(file).close()
+    except OSError as error:
+        return error
+
+
+def _said(file: sources.SourceFile, error: OSError) -> str:
+    return f"{file.rel}: {error.strerror or error}"
 
 
 def _is_as_before(part: _Part) -> bool:

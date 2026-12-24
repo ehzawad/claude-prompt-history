@@ -91,6 +91,7 @@ class Session:
     redactions: dict[str, int]
     sources: list[dict]
     earlier: list[str]  # names of pages of records that were damaged
+    unread: list[str]  # files that were there but could not be read, each with the reason
 
     @property
     def nodes(self) -> Iterator[dict]:
@@ -145,7 +146,7 @@ def derive(record: Record) -> Session:
         bool(header.get("open")), threads, agents, workflows,
         list(shared.shapes.values()), _state(record, events, kinds), {}, dict(sorted(shared.rows.items())),
         dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources,
-        [string(name) for name in header.get("earlier", ())])
+        [string(name) for name in header.get("earlier", ())], [string(file) for file in header.get("unread", ())])
     everything = [one for group in (*transcripts.values(), own) for one in group] + shared.mains
     session.state.worked_ms = sum(one.worked_ms for one in shared.mains)
     session.state.model_calls = [call for one in everything for call in one.model_calls]

@@ -85,15 +85,21 @@ def _on_index[Answer](work: Callable[..., Answer], *args, **options) -> Answer:
 
 def rebuild() -> None:
     """Fill a new database from the stored sessions, and set aside those that cannot be read."""
+    problems = {}
+
     def next_one(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
         if claude_cli.stopping():
             raise Stopped
-        return describe(directory)
+        row, told, entries = describe(directory)
+        if row.facts["unread"]:
+            problems[row.id] = "; ".join(row.facts["unread"])
+        return row, told, entries
 
     with _working(), db.connect() as conn:
         if db.needs_rebuild(conn):
-            for directory, error in db.rebuild(conn, next_one):
-                db.set_aside(conn, directory.name, db.Aside(said(error), tries=1, until=0))
+            problems |= {directory.name: said(error) for directory, error in db.rebuild(conn, next_one)}
+            for session_id, why in problems.items():
+                db.set_aside(conn, session_id, db.Aside(why, tries=1, until=0))
 
 
 def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
@@ -101,7 +107,7 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     stored = record.load(directory / paths.RECORD_NAME)
     session = model.derive(stored)
     row, told, entries = _described(directory, session, counted.compute(session), record.sha256(directory))
-    row.fingerprint = string(stored.header.get("fingerprint"))
+    row.fingerprint = "" if session.unread else string(stored.header.get("fingerprint"))
     if page.shows_running(directory / paths.DETAIL_NAME):
         row.look_at = (seconds(session.captured_at) or 0) + IDLE_SECONDS
     return row, told, entries
