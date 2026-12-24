@@ -347,3 +347,19 @@ def test_a_question_that_nobody_can_read_or_answer_is_a_no(shell, closing):
 def test_an_unknown_command_is_not_answered_with_another_one_that_does_the_opposite(shell, typed, meant):
     done = shell(typed)
     assert done.code == 2 and re.findall("Did you mean `chronicle ([^`]+)`", done.err) == ([meant] if meant else [])
+
+
+def test_a_title_of_several_words_needs_quotes_and_the_help_says_so(shell):
+    session = shell.home.session()
+    session.title("Garden work")
+    session.main.prompt("Dig")
+    shell.settle(session)
+    shell("process", "--no-summaries")
+    for words in (["show"], ["open"], ["process", "--session"], ["show", session.id, "--diff"]):
+        done = shell(*words, "Garden", "work")
+        assert done.code == 2 and "unrecognized arguments: work. Put a title of several words in quotes." in said(done), words
+    assert "Garden work" in shell("show", "Garden work").out
+    for words in (["-h"], ["show", "-h"], ["open", "-h"], ["delete", "-h"]):
+        assert "in quotes" in said(shell(*words)), words
+    for words in (["show", session.id, "--fast"], ["restore", "Garden", "work"], ["list", "work"]):
+        assert "quotes" not in said(shell(*words)), words
