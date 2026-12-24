@@ -99,11 +99,7 @@ def project(text: str, to_record: bool = False) -> str:
     recorded = [one for one in known.values() if one.recorded]
     if not text:
         raise library.NotFound("no project has an empty name" + _names(recorded))
-    try:
-        folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
-    except FileNotFoundError:
-        raise library.NotFound("the current folder was deleted, so nothing tells which project is meant. Name it, or go to another "
-                               "folder") from None
+    folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
     if text in known and not folder:
         found = [known[text]]
     elif folder:

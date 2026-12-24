@@ -377,12 +377,12 @@ def test_a_folder_named_like_those_of_chronicles_own_calls_is_recorded(shell):
 
 def test_a_deleted_current_folder_is_explained(shell):
     recorded(shell, "/work/shop")
-    for command in ("list --project", "story", "process --project"):
+    for command in ("list --project", "story", "process --project", "config skip_projects .", "config skip_projects web,./x"):
         done = subprocess.run(["bash", "-c", f"mkdir gone; cd gone; rmdir ../gone; {shlex.join(PROGRAM)} {command}"], cwd=shell.root, env=shell.env,
                               capture_output=True, text=True, timeout=60)
-        assert done.returncode in (1, 2) and "Traceback" not in done.stderr and "No such file or directory" not in done.stderr, command
-        assert "the current folder was deleted, so nothing tells which project is meant. Name it, or go to another folder" in done.stderr
-    assert not shell.claude.calls
+        assert (done.returncode, done.stdout) == (2, ""), command
+        assert done.stderr == "chronicle: the current folder was deleted, so nothing tells which project or folder is meant. Name it, or go to another folder\n"
+    assert not shell.claude.calls and shell("config", "skip_projects").out == "\n"
 
 
 # --- Projects that wait, are left out or cannot be summarized ---
