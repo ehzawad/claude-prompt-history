@@ -8,8 +8,9 @@ import pytest
 from chronicle import facts, page, sources
 from chronicle.model import every_call
 from tests.browser.chrome import drive, needs_chrome
+from tests.browser.steps import OPEN_ALL, STATUS, search, shown, write_page
 from tests.support import sessions
-from tests.support.models import calls, derive, of
+from tests.support.models import calls, of
 from tests.support.sessions import call, image, png, text
 
 OVERLAPS = Path(__file__).with_name("browser").joinpath("overlaps.js").read_text()
@@ -17,36 +18,6 @@ OVERLAPS = Path(__file__).with_name("browser").joinpath("overlaps.js").read_text
 pytestmark = needs_chrome
 
 HOSTILE = '</script></title><img src=x onerror="alert(1)">\'"><svg/onload=alert(2)><a href=javascript:alert(3)>'
-
-# Opens everything that can be opened, until nothing closed is left.
-OPEN_ALL = """(async () => {
-  for (;;) {
-    document.querySelectorAll("details").forEach(one => { one.open = true; });
-    document.querySelectorAll("button.more").forEach(one => one.click());
-    const closed = [...document.querySelectorAll("main button[aria-expanded=false]")];
-    closed.forEach(one => one.click());
-    do await new Promise(later => setTimeout(later, 10)); while (document.querySelector("[aria-busy]"));
-    if (!closed.length) return document.querySelectorAll("*").length;
-  }
-})()"""
-STATUS = 'document.querySelector("[role=status]").textContent'
-
-
-def search(query, kind=""):
-    """Steps that search and wait for the answer, which the last step gives."""
-    chip = f"""[...document.querySelectorAll(".kinds button")].find(one => one.textContent === {json.dumps(kind)}).click()"""
-    return [
-        {"run": f"""(() => {{ document.querySelector("input[type=search]").value = {json.dumps(query)};
-          {chip if kind else 'document.querySelector("form").requestSubmit()'} }})()"""},
-        {"until": f"/result|Nothing/.test({STATUS})"}, {"run": STATUS}]
-
-
-def shown(name, inside=""):
-    """An expression that tells whether the place with this id is on the screen, marked, and holds a text."""
-    return f"""(() => {{ const here = document.querySelector(".here"); if (!here) return false;
-      const box = here.getBoundingClientRect(), bar = document.getElementById("tools").offsetHeight;
-      return (here.id || here.dataset.id) === {json.dumps(name)} && box.bottom > bar && box.top < innerHeight
-        && here.textContent.includes({json.dumps(inside)}) && !document.querySelector("[aria-busy]"); }})()"""
 
 
 @pytest.fixture
@@ -56,12 +27,7 @@ def home(tmp_path):
 
 @pytest.fixture
 def made(home, tmp_path):
-    """(session, address of its page) for the session written so far."""
-    def make():
-        session = derive(home, tmp_path / "out")
-        page.write(session, facts.compute(session), "ab" * 32, tmp_path / "out" / "detail.html")
-        return session, (tmp_path / "out" / "detail.html").as_uri()
-    return make
+    return lambda: write_page(home, tmp_path / "out")
 
 
 def test_everything_opens_without_a_complaint(home, made):
