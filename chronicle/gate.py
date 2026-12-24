@@ -158,11 +158,11 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
 
 def status() -> Status:
     """For `service status` and `doctor`."""
-    now = time.time()
+    config = settings.load()
     with db.connect() as conn:
-        return Status(_automatic_today(conn), settings.load()["daily_cap"],
+        return Status(_automatic_today(conn), config["daily_cap"],
                       [Pause(row["kind"], row["until"], bool(row["automatic_only"]), row["message"], row["hint"])
-                       for row in _pauses(conn, now, automatic=True)])
+                       for row in _pauses(conn, time.time(), True, config)])
 
 
 def blocked(automatic: bool = False) -> Reply | None:
@@ -237,7 +237,7 @@ def _settle_lost(conn: sqlite3.Connection, now: float) -> None:
 
 
 def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict, trial: Outcome | None) -> Reply | None:
-    for row in _pauses(conn, now, automatic, _settings(config)):
+    for row in _pauses(conn, now, automatic, config):
         if row["kind"] == trial:
             continue
         outcome = Outcome(row["kind"]) if row["kind"] in ("auth", "config", "transient") else Outcome.LIMIT
@@ -248,12 +248,11 @@ def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: d
     return None
 
 
-def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now: str | None = None) -> list[sqlite3.Row]:
-    """The pauses that apply, the longest first. Without `settings_now`, also those for other settings."""
+def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, config: dict) -> list[sqlite3.Row]:
+    """The pauses that apply with these settings, the longest first."""
     return conn.execute(
         f"SELECT * FROM pauses WHERE (? OR NOT automatic_only) AND (kind = 'auth' OR until > ? AND {_BELIEVED} "
-        "AND (settings = '' OR ? IS NULL OR settings = ?)) ORDER BY until DESC",
-        (automatic, now, now, settings_now, settings_now)).fetchall()
+        "AND settings IN ('', ?)) ORDER BY until DESC", (automatic, now, now, _settings(config))).fetchall()
 
 
 def _try_the_login(config: dict) -> bool:
