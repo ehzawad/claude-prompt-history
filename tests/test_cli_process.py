@@ -75,6 +75,7 @@ def test_without_claude_it_records_and_says_what_is_missing(shell):
     ("signed_out", 3, "Claude Code's sign-in does not work (Not logged in · Please run /login). Sign in with `claude auth login`"),
     ("limit", 3, "The usage limit of your Claude plan is reached (You've hit your session limit · resets 3:45pm). Try again after "),
     ("bad_model", 3, "Claude cannot be used now: There's an issue with the selected model"),
+    ("old_version", 3, "Claude cannot be used now: error: unknown option '--safe-mode'. Update Claude Code with `claude update`."),
     ("offline", 1, "3 summaries could not be written: API Error: Unable to connect to API (ENOTFOUND)"),
     ("refusal", 1, "3 summaries could not be written: API Error: Example 5 can't help with this."),
     ("invalid", 1, "3 summaries could not be written: unusable answer"),

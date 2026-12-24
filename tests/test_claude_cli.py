@@ -184,6 +184,27 @@ def test_why_claude_code_did_not_start(startup, message, outcome):
     assert (result.outcome, result.spent, result.message) == (outcome, False, message)
 
 
+@pytest.mark.parametrize("message, says", [
+    ("error: unknown option '--safe-mode'", "`claude update`"),
+    ("API Error: 400 Claude Code 2.1.219 does not support this model; version 2.1.255 or newer is required.", "`claude update`"),
+    ("Claude Code 2.1.200 is older than the minimum version required by your organization's policy", "`claude update`"),
+    ("There's an issue with the selected model (nope). It may not exist or you may not have access to it.", "`chronicle config`"),
+    ("API Error: 400 Invalid effort level", "`chronicle config`"),
+    ("API Error: Usage credits required for 1M context", "`chronicle config`"),
+    ("Claude Opus is not available with the Claude Pro plan.", "`chronicle config`"),
+    ("Credit balance is too low", "Add credits"),
+    ("Unable to connect to API: SSL certificate verification failed (UNABLE_TO_GET_ISSUER_CERT_LOCALLY).", "NODE_EXTRA_CA_CERTS"),
+    ("Configuration error in ~/.claude.json: Unexpected end of JSON input", "`claude -p hello`"),
+])
+def test_a_wrong_setup_comes_with_what_helps_against_it(message, says):
+    events = claude_cli._Events(-1)
+    events.take(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [message],
+                            "startup_failure_reason": "config_file_invalid" if "JSON" in message else None}).encode())
+    result = claude_cli.classify(events, 1, "", SCHEMA)
+    assert result.outcome is Outcome.CONFIG and says in result.hint
+    assert ("model" in result.hint) == (says == "`chronicle config`")
+
+
 def test_model_usage_does_not_mean_too_long(fake):
     """`contextWindow` in the usage of a failed call once made every failure "too long"."""
     fake.plan("overloaded")

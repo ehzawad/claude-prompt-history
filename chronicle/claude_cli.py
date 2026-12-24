@@ -375,6 +375,15 @@ _BY_STATUS = {401: Outcome.AUTH, 402: Outcome.CONFIG, 404: Outcome.CONFIG, 413: 
 
 SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
 CHANGE_SETUP = "Check the model and effort with `chronicle config`, and that `claude -p hello` works."
+_REPAIRS = [  # what the user can do about a wrong setup, by the words of its message; the first that fits
+    (re.compile(r"unknown option|claude update|(later|newer) is required|minimum version|not supported in this version", re.I),
+     "Update Claude Code with `claude update`."),
+    (re.compile(r"certificate", re.I),
+     "Name the file with the certificates of your network in NODE_EXTRA_CA_CERTS; `chronicle service on` hands that to the service."),
+    (re.compile(r"\bmodel|effort|1m context|is not available with", re.I),
+     "Choose another model or effort with `chronicle config`."),
+    (re.compile(r"credit", re.I), "Add credits to your Claude account, or sign in to your plan with `claude auth login`."),
+]
 
 
 def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Result:
@@ -417,10 +426,14 @@ def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
         # Perhaps it is about this question, such as a rule of the user's organization. So it counts as one that was read:
         # the gate gives up on it after a few times, and goes on with the others.
         outcome, told["spent"] = Outcome.TRANSIENT, True
-    hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
+    hint = SIGN_IN if outcome is Outcome.AUTH else _repair(reason) if outcome is Outcome.CONFIG else ""
     limited = outcome is Outcome.LIMIT or bool(events.limit)
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
                   resets_at=_resets_at(events) if limited else None, **told)
+
+
+def _repair(reason: str) -> str:
+    return next((hint for words, hint in _REPAIRS if words.search(reason)), "`claude -p hello` shows when Claude Code works again.")
 
 
 def _without_words(events: _Events) -> str:
