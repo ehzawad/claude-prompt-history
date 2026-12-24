@@ -377,10 +377,13 @@ def test_a_result_in_a_message_that_is_folded_opens_it(home, made):
     main.compact("The north bed has peas now.\n" + "All is well. " * 30 + "Mind the hedgehog.")
     main.notification("b1", result="The kettle boils.")
     main.reply("Going on.")
+    main.linked("attachment", attachment={"type": "queued_command", "prompt": "Hurry", "origin": {"kind": "peer"}},
+                rendered=[{"content": "Your neighbour in the garden wrote: Hurry"}])
+    main.reply("Hurrying.")
     _, address = made()
     results, log = drive({"view": {"width": 1400}}, {"open": address}, *search("mind the hedgehog"), {"click": "#found a"}, marked("Mind the hedgehog"),
-                         *search("kettle"), {"click": "#found a"}, marked("kettle"))
-    assert results[4] == results[9] == "1 result"
+                         *search("kettle"), {"click": "#found a"}, marked("kettle"), *search("your neighbour"), {"click": "#found a"}, marked("Your neighbour"))
+    assert results[4] == results[9] == results[14] == "1 result"
     assert log == []
 
 

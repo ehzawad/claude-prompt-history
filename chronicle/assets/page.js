@@ -783,21 +783,18 @@ async function highlight(element, {pattern, raw}) {
 
 // Where the words are, first in what is open and then in one closed part after the other. The right one stays open.
 async function lookFor(element, pattern) {
-  const marked = area => [false, true].map(hasMarks => matches(area, pattern, hasMarks)).find(ranges => ranges.length);
-  const whole = area => {
-    for (const more of area.querySelectorAll(".more")) more.click();
-    return marked(area);
-  };
-  let ranges = marked(element);
+  const marked = () => [false, true].map(hasMarks => matches(element, pattern, hasMarks)).find(ranges => ranges.length);
+  let ranges = marked();
   if (ranges) return ranges;
   for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
-  ranges = whole(element);
+  for (const more of element.querySelectorAll(".more")) more.click();
+  ranges = marked();
   // What nobody typed, such as the summary of a conversation, is under its first line.
   for (const part of ranges ? [] : element.querySelectorAll(".plain, :scope.aside > .work")) {
     const state = folds.get(part);
     if (state.isOpen) continue;
     await state.open();
-    if ((ranges = whole(part))) break;
+    if ((ranges = await lookFor(part, pattern))) break;
     state.close();
   }
   return ranges;
