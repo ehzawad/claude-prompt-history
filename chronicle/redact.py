@@ -49,12 +49,14 @@ _IN_RUN = bytes(97 if code < 128 and (chr(code).isalnum() or chr(code) in "_-.")
 
 _PEM_BEGIN = re.compile(r"----[- ]BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?[- ]----|Private-Lines: \d+(?=\s)")  # the last one of PuTTY
 _PEM_END = re.compile(r"----[- ]END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?[- ]----")
+_PEM_RUN = re.compile(r"[A-Za-z0-9+/=]{32,}")
 # Before a line of a key may stand what a tool puts there: its number, or the name of the file.
 _PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,})[^\w+/=]*$")
-# Or its lines stand in one, as a shell prints them that takes the breaks away.
-_PEM_JOINED = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,}+)(?:[ \t]++[A-Za-z0-9+/=]{32,}+)++")
-_PEM_REST = re.compile(r"[^\w+/=]*(?:\d+\W+|\S{1,150}[-:])?([A-Za-z0-9+/=]{1,31})[^\w+/=]*")
-_PEM_REST_JOINED = re.compile(r"[ \t]+([A-Za-z0-9+/=]{1,31})(?![\w+/=])")
+_PEM_REST = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{1,31})[^\w+/=]*$")
+_NUMBER = re.compile(r"[ \t]*\d+")
+# Or its lines stand in one, as a shell prints them that takes the breaks away, and a page of HTML.
+_PEM_JOINED = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]{32,}+(?:(?:[ \t]++|<br ?/?>)[A-Za-z0-9+/=]{32,}+)++")
+_PEM_REST_JOINED = re.compile(r"(?:[ \t]+|<br ?/?>)([A-Za-z0-9+/=]{1,31})(?![\w+/=])")
 _NO_WORD = re.compile(r"[\d+/=]|[a-z][A-Z]|[A-Z]{2}.*[a-z]")
 _PEM_HEADER = re.compile(r"\b[A-Z][A-Za-z]+(?:-[A-Z][A-Za-z]+)*: ")
 _LETTER = re.compile(r"[A-Za-z]")
@@ -184,7 +186,7 @@ def _start_of_key(text: str, end: int) -> int:
         line = text[before + 1:line_end] if before >= 0 or line_end <= _LONGEST_LINE else ""
         if (found := _PEM_LINE.search(line)) and _is_key(found[1]):
             start = before + 1
-        elif not is_last or not _PEM_REST.fullmatch(line):
+        elif not is_last or not _PEM_REST.search(line):
             break
         line_end, is_last = before, False
     return start
@@ -194,25 +196,43 @@ def _end_of_key(text: str, at: int) -> int:
     """Where the key that begins before `at` ends, 0 when only the mark of a key stands there."""
     next_begin = text.find("-----BEGIN ", at)
     most = min(len(text), at + _LONGEST_KEY, next_begin if next_begin >= 0 else len(text))
+    mark = _PEM_END.search(text, at, most)
+    if mark and _is_mostly_key(text[at:mark.start()]):
+        return mark.end()
     stop = others = 0
+    before, is_ended = "", False  # what stands before the lines of the key; whether the short one at its end was there
     while at < most and others < 3:
         end = text.find("\n", at, most)
         end = most if end < 0 else end
-        mark = _PEM_END.search(text, at, end)
-        line = text[max(at, end - 200):end] if not mark else text[max(at, mark.start() - 200):mark.start()]
-        found, joined = _PEM_LINE.search(line), _PEM_JOINED.search(text, at, mark.start() if mark else end)
-        rest = _PEM_REST.fullmatch(line) if stop else None
-        if joined and _is_key(joined[1]):
-            rest = _PEM_REST_JOINED.match(text, joined.end(), end)
-            stop, others = rest.end() if rest and _NO_WORD.search(rest[1]) else joined.end(), 0
-        elif found and _is_key(found[1]) or rest and (end == len(text) or stop == at - 1 and _NO_WORD.search(rest[1])):
-            stop, others = end, 0
+        has_mark = mark and mark.start() <= end
+        last = mark.start() if has_mark else end
+        line = text[max(at, last - _LONGEST_LINE // 2):last]
+        found, joined = _PEM_LINE.search(line), _PEM_JOINED.search(text, at, last)
+        rest = _PEM_REST.search(line) if stop else None
+        if joined and any(map(_is_key, _PEM_RUN.findall(joined[0]))):
+            stop, others = joined.end(), 0
+            while (rest := _PEM_REST_JOINED.match(text, stop, last)) and _NO_WORD.search(rest[1]):
+                stop = rest.end()
+        elif found and _is_key(found[1]):
+            stop, others, before, is_ended = last, 0, _shape(line[:found.start(1)]), False
+        elif rest and _shape(line[:rest.start(1)]) == before and (  # behind it comes only the checksum of PGP, =ab1C
+                rest[1][0] == "=" if is_ended else end == len(text) or _NO_WORD.search(rest[1])):
+            stop, is_ended = last, True
         elif _LETTER.search(line) and not _PEM_HEADER.search(line):
             others += 1
-        if mark:
+        if has_mark:
             return mark.end() if stop else 0
         at = end + 1
     return stop
+
+
+def _is_mostly_key(text: str) -> bool:
+    return 2 * sum(len(run) for run in _PEM_RUN.findall(text) if _is_key(run)) > len("".join(text.split()))
+
+
+def _shape(before: str) -> str:
+    """What a tool puts before each line, whatever number is in it."""
+    return _NUMBER.sub("0", before)[-40:]
 
 
 def _is_key(line: str) -> bool:

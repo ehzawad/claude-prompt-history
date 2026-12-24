@@ -189,7 +189,7 @@ def test_a_cut_off_key_with_line_numbers_is_masked_and_the_text_after_it_stays()
 
 
 @pytest.mark.parametrize("last", ["Qz7Rt5vW2xYk", "Qz7Rt5=="])
-@pytest.mark.parametrize("breaks", ["\n", " ", "\\\n"], ids=["lines", "spaces", "backslashes"])
+@pytest.mark.parametrize("breaks", ["\n", " ", "\\\n", "<br>"], ids=["lines", "spaces", "backslashes", "html"])
 @pytest.mark.parametrize("around", ["{}", 'PRIVATE_KEY="{}"', "The beds were dug.\n{}"])
 def test_a_key_is_masked_to_its_last_line_whatever_parts_its_lines(around, breaks, last):
     begin, *lines, end = PEM.splitlines()
@@ -199,6 +199,18 @@ def test_a_key_is_masked_to_its_last_line_whatever_parts_its_lines(around, break
             masked, _ = redact(text)
             assert LETTERS not in masked and last not in masked and ("beds follow." in masked) == ("beds follow." in text)
             assert Redactor().suspicious(json.dumps({"x": text}))
+
+
+@pytest.mark.parametrize("header", [[], ["Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF", ""]], ids=["key", "encrypted_key"])
+@pytest.mark.parametrize("dress", ["{}", "web-1  | {}", "2031-03-14T09:00:00Z {}", "[pod/web-7f/app] {}", "deploy.txt-12-{}", "some/long/folder/" * 12 + "deploy.txt-{}", '    "{}\\n"',
+                                   "'{}',", "+{}", "\t{}", "{} ", "{}\\n", "{}\n"])
+def test_a_key_is_masked_to_its_last_line_whatever_stands_before_each(dress, header):
+    begin, *lines, end = PEM.splitlines()
+    for shown in ([begin, *header, *lines, "Qz7Rt5vW2xYk", end], [begin, *header, *lines, "Qz7Rt5vW2xYk"]):
+        text = "\n".join(dress.replace("{}", line) for line in shown) + "\nThe beds follow.\nSo do rows2."
+        for text in (text, json.dumps({"x": text})):
+            masked, _ = redact(text)
+            assert LETTERS not in masked and "Qz7Rt5" not in masked and "beds follow." in masked and "rows2" in masked
 
 
 def test_json_stays_json_and_masking_twice_changes_nothing():
