@@ -98,7 +98,7 @@ A garden with beans.
 
 ## Turning points
 
-- **No digger** It would crush the roots. ([2031-01-30][{bed[:8]}])
+- **No digger.** It would crush the roots. ([2031-01-30][{bed[:8]}])
 
 ## 2031-01-30 to 2031-03-02: The beds
 
@@ -128,6 +128,16 @@ The bed was dug by hand. ([2031-01-30][{bed[:8]}], [2031-03-02][{beans[:8]}])
     for link in re.findall(r"^\[\w+\]: (\S+)", written, re.M):
         assert (done.path.parent / link).is_file()
     assert done.path.stat().st_mode & 0o777 == 0o600 and done.path.parent.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize(("what", "why", "shown"), [
+    ("Dig by hand", "The ground is soft", "**Dig by hand.** The ground is soft. ("), ("Why wait?", None, "**Why wait?** ("),
+    ("Dig by hand.", " ", "**Dig by hand.** (")])
+def test_a_turning_point_and_its_reason_are_two_sentences(garden, fake, what, why, shown):
+    beans = garden.add(1)
+    fake.answer = answer(beans, turning_points=[{"what": what, "why": why, "sessions": [beans[:8]]}])
+    story.write(GARDEN)
+    assert f"- {shown}[2031-03-02]" in text()
 
 
 def test_the_period_is_that_of_the_sessions_with_notes(garden, fake):

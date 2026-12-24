@@ -22,7 +22,7 @@ from . import db, deletions, gate, legacy, library, locks, paths, projects, sett
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .listing import has_content
-from .markdown import one_line, prose
+from .markdown import one_line, prose, sentence
 from .redact import Redactor
 from .wording import many
 
@@ -413,7 +413,7 @@ def _read_chapters(answer: dict, sessions: list[Session]) -> list[Chapter]:
 
 def _passages(items: list[dict], name: str, known: dict[str, Session]) -> list[Passage]:
     """What rests on at least one session of this project; nobody could check the rest."""
-    found = [Passage(item[name], [known[label] for label in dict.fromkeys(item["sessions"]) if label in known], item.get("why") or "")
+    found = [Passage(item[name], [known[label] for label in dict.fromkeys(item["sessions"]) if label in known], (item.get("why") or "").strip())
              for item in items if item[name].strip()]
     return [passage for passage in found if passage.sessions]
 
@@ -466,7 +466,8 @@ def _chapter(chapter: Chapter) -> list[str]:
 
 
 def _turn(passage: Passage) -> str:
-    return " ".join(filter(None, (f"- **{prose(passage.text)}**", prose(passage.why), _links(passage))))
+    why = f" {prose(sentence(passage.why))}" if passage.why else ""
+    return f"- **{prose(sentence(passage.text))}**{why} {_links(passage)}"
 
 
 def _point(passage: Passage) -> str:
