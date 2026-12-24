@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import plistlib
 import re
-import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -212,7 +212,7 @@ def _refuse_foreign() -> None:
     owner = installed_for()
     if owner:
         raise ServiceError(f"The background service of this account works for the Chronicle in {owner}. "
-                           f"Turn that one off first (CHRONICLE_HOME={owner} chronicle service off).")
+                           f"Turn that one off first (CHRONICLE_HOME={shlex.quote(str(owner))} chronicle service off).")
     raise ServiceError(f"{file} was not written by Chronicle. Move it away and try again.")
 
 

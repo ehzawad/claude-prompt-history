@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from chronicle import install_hooks, paths, settings
+from chronicle import install_hooks, links, paths, settings
 from chronicle.install_hooks import HooksError
 
 
@@ -189,8 +189,8 @@ def test_titles_on_and_off(home, file):
     assert install_hooks.sync() == 0 and file.stat().st_ino == inode
     assert "is missing" in install_hooks.problems()[0]
     paths.make_dir(home / ".local/bin")
-    install_hooks.command_path().write_text("#!/bin/sh\n")
-    install_hooks.command_path().chmod(0o755)
+    links.hook().write_text("#!/bin/sh\n")
+    links.hook().chmod(0o755)
     assert install_hooks.problems() == []
     settings.save("session_titles", False)
     assert "outdated" in install_hooks.problems()[0]

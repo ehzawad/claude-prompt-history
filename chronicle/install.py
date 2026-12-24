@@ -17,7 +17,7 @@ import fcntl
 import importlib
 import os
 import pkgutil
-import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import install_hooks, paths, service, settings
+from . import install_hooks, links, paths, service, settings
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -67,7 +67,7 @@ def install(new: Path, with_service: bool = True) -> None:
     if new.parent != paths.runtime_dir().resolve():
         raise InstallError(f"{new} is not in {paths.runtime_dir()}")
     check_links()
-    old = _link_target(paths.runtime_dir() / "current")
+    old = links.target(paths.runtime_dir() / "current")
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
     foreign_service = service.status().installed and not had_service
@@ -81,15 +81,15 @@ def install(new: Path, with_service: bool = True) -> None:
             undo.append(lambda: _restore_service(saved, was_running))
         service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
-        _switch(command_link(), str(paths.runtime_dir() / "current/chronicle"), undo)
-        _switch(hook_link(), "chronicle", undo)
+        _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
+        _switch(links.hook(), "chronicle", undo)
         _check_command()
         service_note = _set_up_service(wanted, had_service, foreign_service)
         _ignore_signals()
 
     # The new version is in use now, so nothing below may fail the installation.
     say(f"\nChronicle {chronicle.__version__} is installed.")
-    say(f"  command  {command_link()}")
+    say(f"  command  {links.command()}")
     say(f"  data     {home}")
     say(f"  service  {service_note}")
     try:
@@ -119,35 +119,15 @@ def check_modules() -> None:
             importlib.import_module(f"chronicle.{module.name}")
 
 
-def command_link() -> Path:
-    return Path.home() / ".local/bin/chronicle"
-
-
-def hook_link() -> Path:
-    return install_hooks.command_path()
-
-
-def link_owner(link: Path) -> Path | None:
-    """The Chronicle home that a command link of Chronicle's belongs to."""
-    target = _link_target(link)
-    if target in ("chronicle", str(command_link())) and link == hook_link():
-        target = _link_target(command_link())
-    found = re.fullmatch(r"(/.+)/runtime/(?:current/)?chronicle", target or "")
-    return Path(found[1]) if found else None
-
-
 def check_links() -> None:
     """Refuse to replace a command that is not this Chronicle's."""
-    for link in (command_link(), hook_link()):
-        if not os.path.lexists(link):
-            continue
-        owner = link_owner(link)
-        if owner is None and not (link == hook_link() and _link_target(link) == "chronicle"):
+    for link in filter(links.is_of_others, (links.command(), links.hook())):
+        owner = links.owner(link)
+        if owner is None:
             raise InstallError(f"{link} is not Chronicle's. Move it away, then run the installer again.")
-        if owner and owner.is_dir() and os.path.realpath(owner) != os.path.realpath(paths.home()):
-            raise InstallError(
-                f"{link} belongs to the Chronicle in {owner}. To update that one, run the installer with "
-                f"CHRONICLE_HOME={owner}. To replace it, run `chronicle uninstall` first; that keeps its data.")
+        raise InstallError(
+            f"{link} belongs to the Chronicle in {owner}. To update that one, run the installer with "
+            f"CHRONICLE_HOME={shlex.quote(str(owner))}. To replace it, run `chronicle uninstall` first; that keeps its data.")
 
 
 @contextlib.contextmanager
@@ -192,16 +172,9 @@ def _ignore_signals() -> None:
         signal.signal(number, signal.SIG_IGN)
 
 
-def _link_target(link: Path) -> str | None:
-    try:
-        return os.readlink(link)
-    except OSError:
-        return None
-
-
 def _switch(link: Path, target: str, undo: list[Callable[[], None]]) -> None:
     """Point `link` at `target` in one step."""
-    before = _link_target(link)
+    before = links.target(link)
     if before == target:
         return
     undo.append(lambda: _point(link, before))
@@ -219,10 +192,10 @@ def _point(link: Path, target: str | None) -> None:
 
 
 def _check_command() -> None:
-    result = subprocess.run([command_link(), "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    result = subprocess.run([links.command(), "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             errors="replace", timeout=60)
     if chronicle.__version__ not in result.stdout.split():
-        raise InstallError(f"{command_link()} does not work: {(result.stderr or result.stdout).strip()}")
+        raise InstallError(f"{links.command()} does not work: {(result.stderr or result.stdout).strip()}")
 
 
 def _set_up_service(wanted: bool, had_service: bool, foreign: bool) -> str:
@@ -288,11 +261,11 @@ def _hints(upgrade_from_old: bool) -> list[str]:
     path = os.environ.get("PATH", "")
     found = shutil.which("chronicle", path=path)
     if found is None:
-        hints.append(f"{command_link().parent} is not on your PATH. {_path_advice()}\n"
-                     f"Until then, use {command_link()}")
-    elif not os.path.samefile(found, command_link()):
+        hints.append(f"{links.command().parent} is not on your PATH. {_path_advice()}\n"
+                     f"Until then, use {shlex.quote(str(links.command()))}")
+    elif not os.path.samefile(found, links.command()):
         hints.append(f"Your shell finds another `chronicle` first: {found}")
-    if shutil.which("claude", path=path) is None and not (command_link().parent / "claude").exists():
+    if shutil.which("claude", path=path) is None and not (links.command().parent / "claude").exists():
         hints.append("Claude Code's `claude` command was not found. Summaries need it; recording does not.")
     return hints
 

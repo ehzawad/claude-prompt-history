@@ -13,7 +13,7 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from . import paths, settings
+from . import links, paths, settings
 
 EVENT = "SessionStart"
 MATCHER = "startup|clear|compact"  # a resumed or forked session already holds the titles
@@ -21,10 +21,6 @@ MATCHER = "startup|clear|compact"  # a resumed or forked session already holds t
 
 class HooksError(RuntimeError):
     """settings.json was left as it is; the message says why."""
-
-
-def command_path() -> Path:
-    return Path.home() / ".local/bin/chronicle-hook"
 
 
 def settings_files() -> list[Path]:
@@ -75,14 +71,14 @@ def problems() -> list[str]:
         if ours != ([(EVENT, _entry())] if here else []):
             found.append(f"{file} has outdated Chronicle hooks. Run `chronicle config session_titles "
                          f"{'on' if wanted else 'off'}`.")
-        elif here and not os.access(command_path(), os.X_OK):
-            found.append(f"{command_path()} is missing, so session titles are not shown. Run the installer again.")
+        elif here and not os.access(links.hook(), os.X_OK):
+            found.append(f"{links.hook()} is missing, so session titles are not shown. Run the installer again.")
     return found
 
 
 def _entry() -> dict:
     # `args` makes Claude Code start the program directly, without a shell or its PATH.
-    return {"type": "command", "command": str(command_path()), "args": [], "timeout": 5}
+    return {"type": "command", "command": str(links.hook()), "args": [], "timeout": 5}
 
 
 def _entry_group() -> dict:
@@ -95,7 +91,7 @@ def _is_ours(entry: object) -> bool:
     command = entry.get("command")
     if command == "chronicle-hook":  # how 0.12.3 and older wrote it, for a shell
         return "args" not in entry
-    return command in (str(command_path()), str(paths.runtime_dir() / "chronicle-hook"))
+    return command in (str(links.hook()), str(paths.runtime_dir() / "chronicle-hook"))
 
 
 def _ours(hooks: dict) -> list[tuple[str, dict]]:

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import install, install_hooks, locks, paths, service
+from . import install_hooks, links, locks, paths, service
 
 DATA = ["sessions", "stories", "deleted", "config.json", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm",
         "chronicle.damaged", "daemon.log", "daemon.pid", "chronicle.lock"]
@@ -48,9 +48,8 @@ def plan() -> Plan:
     elif service.status().installed:
         found.notes.append(f"{service.service_file()} is not this Chronicle's; it stays.")
     found.hooks = install_hooks.count()
-    for link in (install.command_link(), install.hook_link()):
-        owner = install.link_owner(link)
-        if owner and os.path.realpath(owner) == os.path.realpath(home):
+    for link in (links.command(), links.hook()):
+        if links.is_ours(link):
             found.links.append(link)
         elif os.path.lexists(link):
             found.notes.append(f"{link} is not this Chronicle's; it stays.")
