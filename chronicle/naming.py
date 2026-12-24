@@ -149,16 +149,19 @@ def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Proj
     above = takewhile(lambda place: place not in (Path.home(), Path("/")), folder.parents)
     around = [projects.spelled(str(place)) for place in (folder, *above)]
     for spellings in around:
-        if found := ([known[name] for name in sorted(known.keys() & map(paths.project_of, spellings))]
+        names = set(map(paths.project_of, spellings))
+        if found := ([one for one in every if one.name in names or spellings.intersection(one.homes)]
                      or [one for one in every if spellings.intersection(one.homes or one.folders)]):
             return found
     return next(filter(None, ([one for one in every if spellings.intersection(chain(*one.ways))] for spellings in around)), [])
 
 
 def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
+    folders = [max(one.folders, key=one.folders.count, default="") for one in found]
     longest = max(len(one.name) for one in found)
-    choices = "".join(f"\n  {one.name:{longest}}  {max(one.folders, key=one.folders.count, default='')}".rstrip() for one in found)
-    return AmbiguousProject(f"{text!r} fits {len(found)} projects. Give the whole name or the folder of one:{choices}")
+    choices = "".join(f"\n  {one.name:{longest}}  {folder}".rstrip() for one, folder in zip(found, folders))
+    how = "the whole name or the folder" if len(set(folders)) == len(found) else "the whole name"
+    return AmbiguousProject(f"{text!r} fits {len(found)} projects. Give {how} of one:{choices}")
 
 
 def _why_not(found: list[Project]) -> str:

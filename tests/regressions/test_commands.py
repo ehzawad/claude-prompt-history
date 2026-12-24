@@ -159,3 +159,32 @@ def test_one_summary_is_not_announced_as_several(shell):
     assert "Skipped 1 session without an up-to-date summary, to stay within the limit of 1. " \
            "`chronicle process --project=-work-shed --all` writes it too, with one Claude call." in done
     assert "each" not in foreseen + done
+
+
+def in_two_projects(shell):
+    """A folder with a long path, and its two projects: as Claude Code names it now, and with the hash of an older version."""
+    folder = shell.root.resolve() / ("b" * 130) / ("c" * 90) / "diary"
+    folder.mkdir(parents=True)
+    now = paths.project_of(str(folder))
+    names = [now, f"{now[:200]}-1x2y3z4a5b6c"]
+    for hours, (name, prompt) in enumerate(zip(names, ("Write a page", "Read an old page")), 20):
+        session = shell.home.session(project=name)
+        session.main.prompt(prompt)
+        session.main.reply("Done.")
+        shell.settle(session, str(folder), hours)
+    return folder, names
+
+
+@pytest.mark.parametrize("deeper", ["", "drafts"])
+def test_a_folder_that_has_two_projects_is_not_taken_for_one_of_them(shell, deeper):
+    folder, names = in_two_projects(shell)
+    (folder / "drafts").mkdir()
+    shell("process", "--no-summaries")
+    for words in (["list", "--project"], ["search", "page", "--project"], ["story"], ["insight", "."], ["process", "--project", "--dry-run"]):
+        done = shell(*words, cwd=folder / deeper)
+        assert (done.code, done.out) == (2, "") and "fits 2 projects. Give the whole name of one:" in done.err, words
+        assert all(f"\n  {name}" in done.err for name in names), words
+    for name, title in zip(names, ("Write a page", "Read an old page")):
+        row, = rows(shell("list", f"--project={name}"))
+        assert title in row
+    assert "Give the whole name of one:" in shell("list", "--project", "diary").err
