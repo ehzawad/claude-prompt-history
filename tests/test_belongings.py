@@ -1,0 +1,113 @@
+import json
+import os
+
+import pytest
+
+from chronicle import belongings, paths
+from chronicle.belongings import OLD, PROGRAM, RECORDED
+
+ID = "11111111-1111-4111-8111-111111111111"
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "home"))
+    return tmp_path / "home"
+
+
+def write(*files, text="{}"):
+    for file in files:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+    return list(files)
+
+
+def files(directory):
+    return {str(path.relative_to(directory)) for path in directory.rglob("*") if path.is_file()}
+
+
+def session(directory):
+    return write(*(directory / ID / name for name in (
+        "record.jsonl.gz", "damaged-0a1b2c3d-record.jsonl.gz", "detail.html", "summary.md", "summary.json", f"files/{'a' * 64}.png",
+        "pending/tmp/-work-garden/x/tasks/b1.output", ".detail.html.4711.0a1b2c3d.tmp")))
+
+
+def test_whole_directories_are_named_and_others_item_by_item(home):
+    session(home / "sessions/-work-garden")
+    write(home / "stories/insight.html", home / "stories/-work-garden/story.md", home / "stories/novel.md", home / "chronicle.db")
+    write(home / "sessions/-work-garden/.DS_Store")
+    assert belongings.found(RECORDED) == [home / name for name in (
+        "chronicle.db", "sessions", "stories/-work-garden", "stories/insight.html")]
+    assert belongings.delete(home, RECORDED) == [] and files(home) == {"stories/novel.md"} and not (home / "sessions").exists()
+
+
+def test_nothing_goes_for_the_folder_it_is_in(home):
+    mine = write(*(home / name for name in (
+        f"sessions/-work-garden/{ID}/my notes.md", f"sessions/{ID}/record.jsonl.gz", "sessions/-work-garden/notes.md", "deleted/letter",
+        f"sessions/-work-garden/{ID}/files/photo.png", "projects/boat/plan.md", "projects/boat/sessions/friday.md", ".failed/exams.txt",
+        "runtime/chronicle", "runtime/bin/build", "runtime.old/_internal/tool", "runtime/1.2.3/chronicle",
+        ".notes.tmp", "record.jsonl.gz")))
+    (home / "runtime/current").symlink_to("bin")
+    (home / "sessions/again").symlink_to(home)
+    before = files(home)
+    for layout in (RECORDED, OLD, PROGRAM):
+        assert belongings.found(layout) == [] == belongings.delete(home, layout)
+    assert files(home) == before and len(before) == len(mine) and (home / "runtime/current").is_symlink()
+
+
+def test_what_old_versions_wrote(home):
+    write(*(home / name for name in (
+        "projects/work-garden/chronicle.md", "projects/work-garden/story.md", "projects/work-garden/insight.html", "projects/work-garden/chronicle.md.tmp",
+        "projects/work-garden/sessions/2026-01-01_1000_0a0a0a0a_dig-the-bed.md", "projects/-old/sessions/unknown_0a0a0a0a.md",
+        ".processed/0123456789abcdef", ".processed/0123456789abcdef.attempts", ".failed/0123456789abcdef.json", "events.jsonl",
+        "events.offset", "events.tmp", "processing.lock", "hook-errors.log", "install-errors.log")))
+    assert belongings.found(RECORDED) == [] and len(belongings.found(OLD)) == 9
+    assert belongings.delete(home, OLD) == [] and list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize("content, whose", [
+    ("{}", RECORDED), (json.dumps({"summaries": True}), RECORDED), (json.dumps({"summaries": True, "processing_mode": "foreground"}), OLD),
+    (json.dumps({"summaries": True, "port": 80}), None), ("[1]", None), ("{", None)])
+def test_settings_belong_to_whom_they_were_written_by(home, content, whose):
+    write(home / "config.json", text=content)
+    assert [layout for layout in (RECORDED, OLD) if belongings.found(layout)] == ([whose] if whose else [])
+
+
+def test_programs_of_every_age(home):
+    for place in ("runtime/1.0.0-aB3xYz", "runtime/1.0.1rc1-aB3xYz", "runtime", "runtime.new", "runtime.old"):
+        write(home / place / "chronicle", home / place / "_internal/lib/library")
+    (home / "runtime/current").symlink_to("1.0.0-aB3xYz")
+    assert belongings.found(PROGRAM) == [home / "runtime", home / "runtime.new", home / "runtime.old"]
+    write(home / "runtime/mine")
+    assert belongings.delete(home, PROGRAM) == [] and files(home) == {"runtime/mine"}
+
+
+def test_what_was_moved_away_is_deleted_there(home, tmp_path):
+    disk = tmp_path / "disk"
+    session(disk / "sessions/-work-garden")
+    session(disk / "one project")
+    write(disk / "sessions/mine", disk / "database", disk / "settings.json")
+    home.mkdir()
+    (home / "sessions").symlink_to(disk / "sessions")
+    (disk / "sessions/-work-shed").symlink_to(disk / "one project")
+    (home / "chronicle.db").symlink_to(disk / "database")
+    (home / "config.json").symlink_to(disk / "settings.json")
+    assert belongings.delete(home, RECORDED) == []
+    assert files(disk) == {"sessions/mine", "settings.json"}, "these settings are in a folder of the user's own"
+    assert os.listdir(home) == ["sessions"] and os.listdir(disk / "sessions") == ["mine"]
+    (disk / "sessions/mine").unlink()
+    assert belongings.delete(home, RECORDED) == [] and os.listdir(home) == [] and (disk / "sessions").is_dir()
+
+
+def test_a_directory_that_cannot_be_read_is_reported(home):
+    closed = home / "sessions/-work-garden"
+    session(closed)
+    closed.chmod(0)
+    try:
+        if os.access(closed, os.R_OK):
+            pytest.skip("this user can read anything")
+        assert belongings.found(RECORDED) == [home / "sessions"]
+        problem, = belongings.delete(home, RECORDED)
+        assert str(closed) in problem and paths.home().is_dir()
+    finally:
+        closed.chmod(0o700)

@@ -4,12 +4,13 @@ Every function reads the environment when called, so nothing is fixed at import.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import secrets
 import sys
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -26,6 +27,7 @@ CALL_DIR_PREFIX, CALL_DIR_SUFFIX = "chronicle-call-", ".tmp"
 CALL_PROJECT = re.compile(rf".*-{CALL_DIR_PREFIX}[a-z0-9-]{{8}}-tmp")
 
 PROJECT_LENGTH = 200  # Claude Code cuts longer names of projects and appends a hash
+_CHOSEN = re.compile(r"(?!(?:con|prn|aux|nul|(?:com|lpt)[0-9])$)[a-z0-9_-]{1,64}", re.I | re.A)  # it ignores other names
 
 
 def is_session_id(text: str) -> bool:
@@ -34,13 +36,28 @@ def is_session_id(text: str) -> bool:
 
 # --- Chronicle's own files ---
 
+class NoPlace(ValueError):
+    """CHRONICLE_HOME does not name one place; the message says what to do."""
+
+
 def home() -> Path:
     value = os.environ.get("CHRONICLE_HOME")
-    return Path(value).expanduser().absolute() if value else Path.home() / ".chronicle"
+    if not value:
+        return Path.home() / ".chronicle"
+    place = os.path.expanduser(value)
+    if not os.path.isabs(place):
+        raise NoPlace(f"CHRONICLE_HOME is {value!r}, which is another place in every folder. Give it the whole path, "
+                      "which begins with / or ~/.")
+    return Path(place)
 
 
 def config_file() -> Path:
     return home() / "config.json"
+
+
+def hooked_file() -> Path:
+    """Holds the settings files of Claude Code that have Chronicle's hook."""
+    return home() / "hooked.json"
 
 
 def database() -> Path:
@@ -133,6 +150,12 @@ def project_of(folder: str) -> str:
     return dashes[:PROJECT_LENGTH]
 
 
+def chosen_project() -> str:
+    """The name that Claude Code, started from here, gives every project instead of one from its folder; "" as a rule."""
+    name = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    return name if _CHOSEN.fullmatch(name) else ""
+
+
 def task_output_root() -> Path:
     """Holds <project>/<session>/tasks/*.output while background commands run."""
     base = os.environ.get("CLAUDE_CODE_TMPDIR") or ("/private/tmp" if sys.platform == "darwin" else "/tmp")
@@ -140,6 +163,27 @@ def task_output_root() -> Path:
 
 
 # --- Writing ---
+
+_users_umask: int | None = None
+
+
+def keep_to_ourselves() -> None:
+    """From now on nobody but the user can read what this process writes, even where no mode is given."""
+    global _users_umask
+    before = os.umask(0o077)
+    if _users_umask is None:
+        _users_umask = before
+
+
+@contextlib.contextmanager
+def as_the_user_would() -> Iterator[None]:
+    """For starting a program that goes on by itself, such as a browser: what it saves gets the usual mode."""
+    before = os.umask(0o077 if _users_umask is None else _users_umask)
+    try:
+        yield
+    finally:
+        os.umask(before)
+
 
 def make_dir(path: Path) -> Path:
     """Create a directory and its missing parents, each readable by the owner only."""
@@ -164,6 +208,11 @@ def temp_name(path: Path) -> Path:
 def private(path: str, flags: int) -> int:
     """An `open` opener whose new files only the owner can read."""
     return os.open(path, flags, 0o600)
+
+
+def read_edited(path: Path) -> str:
+    """The text of a file that a person may have saved in another encoding. Plain English letters are right in all of them."""
+    return path.read_bytes().replace(b"\0", b"").decode("utf-8", "replace")  # UTF-16 is ASCII with zeros between
 
 
 def write_atomic(path: Path, data: bytes | str | Iterable[bytes]) -> None:

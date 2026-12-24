@@ -99,7 +99,7 @@ def test_the_numbers_are_those_of_the_sessions(garden):
     assert "+15 −6 lines" in shown.text and "1 March 2031 to 4 March 2031, active on 3 days" in shown.text
     assert "1 of 1,010 tool calls failed (0.1%)." in shown.text
     assert "95% of what Claude read came from the cache" in shown.text and "stimated cost" not in shown.text
-    assert re.search(r"claude-test-2 100 1,000 20K 50K 900K claude-test-1 41 410 8,200 20.5K 369K", shown.text)
+    assert re.search(r"claude-test-2 100 900K 50K 1,000 20K claude-test-1 41 369K 20.5K 410 8,200", shown.text)
     assert re.search(r"garden 8 prompts 2 sessions, last on 2 March 2031, Claude worked 1 h 30 min shed 1 prompt 1 session", shown.text)
     assert re.search(r"bed0.py 2 changes garden, 2 sessions, \+10 −4 lines bed1.py 1 change garden, 1 session", shown.text)
 
@@ -110,6 +110,14 @@ def test_a_page_of_one_project(garden):
     shown = page(GARDEN)
     assert "garden: how it was worked on" in shown.lines and shown.figure("Prompts") == "3"
     assert "Paint" not in shown.text and "Projects" not in shown.lines and not re.search(r"\bshed\b", shown.text)
+
+
+def test_the_page_names_every_session_that_it_was_made_from(garden):
+    """`chronicle delete` finds by this what still tells of a session, also of one too short to be listed."""
+    ids = [garden.add(0), garden.add(1, hours=0), Project(SHED).add(3)]
+    for project, sessions in ((None, ids), (GARDEN, ids[:2])):
+        name, = (attrs["content"] for _, attrs in page(project).tags if attrs.get("name") == "chronicle-sessions")
+        assert name.split() == sessions
 
 
 @pytest.mark.parametrize("project", [None, GARDEN])
@@ -147,20 +155,20 @@ def test_days_and_hours_are_those_of_the_reader(garden, monkeypatch):
     assert {"Sunday, 2 March 2031: 1 prompt", "Sunday, 00:00 to 01:00: 1 prompt"} <= set(page().tips())
 
 
-def test_a_worktree_counts_as_the_project_and_a_server_as_one_tool(garden, tmp_path):
+def test_files_are_named_from_the_project_and_a_server_counts_as_one_tool(garden, tmp_path):
     def file(path):
-        return {"path": path, "state": "changed", "added": 1, "removed": 0, "exact": True, "calls": ["c-1"]}
-    garden.add(0, calls=5, failed=0, directories=["/home/kim/garden/lower", "/home/kim/garden"], commits=[], tools=[
+        return {"path": path, "state": "changed", "added": 1, "removed": 0, "exact": True, "calls": ["c-1"], "copies": []}
+    garden.add(0, calls=5, failed=0, commits=[], directories=[
+        "/home/kim/garden/.claude/worktrees/w1/lower", "/home/kim/garden/.claude/worktrees/w1"], tools=[
         {"tool": "mcp__plugin_weather__rain", "calls": 2, "failed": 0}, {"tool": "mcp__plugin_weather__wind", "calls": 3, "failed": 0}],
-        pushes=[], tests=[], missing={}, **{"files": 0})
+        pushes=[], missing={}, **{"files": 0})
     with db.connect() as conn:
         facts = json.loads(conn.execute("SELECT facts FROM sessions").fetchone()[0])
-        facts["files"] = [file("/home/kim/garden/lower/a.py"), file("/home/kim/garden/.claude/worktrees/w1/lower/a.py"),
-                          file(f"{tmp_path}/home/notes.md"), file("/etc/hosts")]
+        facts["files"] = [file("/home/kim/garden/lower/a.py"), file(f"{tmp_path}/home/notes.md"), file("/etc/hosts")]
         conn.execute("UPDATE sessions SET facts = ?", (json.dumps(facts),))
     shown = page()
     assert re.search(r"weather \(MCP\) 5 ", shown.text)
-    assert re.search(r"lower/ a.py 2 changes .* / etc/ hosts 1 change .* ~/ notes.md 1 change ", shown.text)
+    assert re.search(r"/ etc/ hosts 1 change .* lower/ a.py 1 change .* ~/ notes.md 1 change ", shown.text)
 
 
 def test_what_0_12_kept_is_only_mentioned(garden):

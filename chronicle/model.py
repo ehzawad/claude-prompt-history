@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 from . import agents as links
 from .agents import Agent, Workflow
-from .bodies import blocks, body, dig, dump, fields, iso, plain, seconds, string
+from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record
 from .speaker import as_typed
 from .transcript import Shared, Transcript
@@ -44,7 +44,6 @@ MAIN, FILES, MODEL_CALLS = "main", "files", "model-calls"
 _AGENT_FILE = re.compile(r"/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$")
 _RUN_FOLDER = re.compile(r"/(wf_[^/]+?)(?:/|\.json$)")
 _SAVED_NAME = re.compile(r"/((?:tool-results|tasks)/.+)$")
-_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 _FILE_KINDS = {"tool-result": "saved output", "task-output": "background output",
                "workflow-script": "workflow script", "precompact": "prepared summary"}
 
@@ -89,6 +88,7 @@ class Session:
     proofs: dict[str, int]
     redactions: dict[str, int]
     sources: list[dict]
+    earlier: list[str]  # names of pages of records that were damaged
 
     @property
     def nodes(self) -> Iterator[dict]:
@@ -137,7 +137,8 @@ def derive(record: Record) -> Session:
         string(header.get("session")), string(header.get("project")), header.get("capture", 0), header.get("at"),
         bool(header.get("open")), threads, agents, workflows,
         list(shared.shapes.values()), _state(record, events, kinds), {}, dict(sorted(shared.rows.items())),
-        dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources)
+        dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources,
+        [string(name) for name in header.get("earlier", ())])
     everything = [one for group in (*transcripts.values(), own) for one in group] + shared.mains
     session.state.worked_ms = sum(one.worked_ms for one in shared.mains)
     session.state.model_calls = [call for one in everything for call in one.model_calls]
@@ -150,24 +151,29 @@ def derive(record: Record) -> Session:
 
 # --- Reading the sources ---
 
+def _named(pattern: re.Pattern, path: str) -> str:
+    """The id of an agent or a workflow in the path of its file, or nothing."""
+    return plain_id(match[1]) if (match := pattern.search(path)) else ""
+
+
 def _files(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]], rows: Counter) -> links.Files:
     files = links.Files(seconds(record.header.get("at")))
     for kind in ("agent", "workflow-agent", "agent-meta", "workflow-run", "journal"):
         for index in kinds[kind]:
             path = record.sources[index]["path"]
-            agent, run = _AGENT_FILE.search(path), _RUN_FOLDER.search(path)
+            agent, run = _named(_AGENT_FILE, path), _named(_RUN_FOLDER, path)
             if agent and run:
-                files.run_of[agent[1]] = run[1]
+                files.run_of[agent] = run
             if kind in ("agent-meta", "workflow-run", "journal"):
                 rows[kind] += len(events[index])
             if kind == "agent-meta" and agent and events[index]:
-                files.metas[agent[1]] = fields(events[index][-1].row)
+                files.metas[agent] = fields(events[index][-1].row)
             elif kind == "workflow-run" and run and events[index]:
-                files.runs[run[1]] = fields(events[index][-1].row)
+                files.runs[run] = fields(events[index][-1].row)
             elif kind == "journal" and run:
                 for row in (event.row for event in events[index] if isinstance(event.row, dict)):
-                    if name := string(row.get("agentId")):
-                        files.run_of.setdefault(name, run[1])
+                    if name := plain_id(row.get("agentId")):
+                        files.run_of.setdefault(name, run)
                         files.journals.setdefault(name, {})[string(row.get("type"))] = row
     return files
 
@@ -180,11 +186,11 @@ def _transcripts(record: Record, events: dict[int, list[Event]], kinds: dict[str
         made[MAIN].append(Transcript(shared, index, MAIN))
 
     def depth(index: int) -> int:
-        deep = files.metas.get(_AGENT_FILE.search(record.sources[index]["path"])[1], {}).get("spawnDepth")
+        deep = files.metas.get(_named(_AGENT_FILE, record.sources[index]["path"]), {}).get("spawnDepth")
         return deep if isinstance(deep, int) else 1
 
     for index in sorted((*kinds["agent"], *kinds["workflow-agent"]), key=depth):
-        thread = f"a-{_AGENT_FILE.search(record.sources[index]['path'])[1]}"
+        thread = f"a-{_named(_AGENT_FILE, record.sources[index]['path'])}"
         made.setdefault(thread, []).append(Transcript(shared, index, thread))
     for index in kinds["model-calls"]:
         made.setdefault(MODEL_CALLS, []).append(Transcript(shared, index, MODEL_CALLS))
@@ -279,8 +285,8 @@ def _find_scripts(workflows: list[Workflow], record: Record, events: dict[int, l
     for node in nodes:
         if node["kind"] == _FILE_KINDS["workflow-script"]:
             versions[node["src"][0][0].rsplit("/", 1)[-1]].append(node)
-    runs = {f"w-{match[1]}": index for index in kinds["workflow-run"]
-            if events[index] and (match := _RUN_FOLDER.search(record.sources[index]["path"]))}
+    runs = {f"w-{run}": index for index in kinds["workflow-run"]
+            if events[index] and (run := _named(_RUN_FOLDER, record.sources[index]["path"]))}
     for flow in workflows:
         known = versions[string(flow.script_path).rsplit("/", 1)[-1]]
         flow.script = known[-1] if known else None
@@ -353,7 +359,7 @@ def _name_nodes(session: Session) -> None:
     entries.sort(key=lambda one: (rank.get(one[1]["branch"], 0), one[1]["at"] or "~"))
     taken: dict[str, str] = {}
     for item, node in entries + [(shape, {}) for shape in session.shapes]:
-        full, kind = _UNSAFE.sub("", string(item["id"])) or "x", item["t"]
+        full, kind = plain_id(item["id"]) or "x", item["t"]
         prefix = {"turn": "t-", "step": "s-", "call": "c-", "notice": "n-", "shape": "p-"}[kind]
         for length in range(8, max(len(full), 8) + 4, 4):
             name = prefix + (full[-length:] if kind in ("step", "call") else full[:length])

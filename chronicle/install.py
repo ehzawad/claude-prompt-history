@@ -17,7 +17,7 @@ import fcntl
 import importlib
 import os
 import pkgutil
-import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import install_hooks, paths, service, settings
+from . import belongings, install_hooks, links, paths, service, settings, terminal
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -46,6 +46,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="chronicle finish-install")
     parser.add_argument("--no-service", action="store_true")
     options = parser.parse_args(argv)
+    terminal.replace_what_the_locale_lacks()
     new = Path(sys.executable).resolve().parent
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, _interrupt)
@@ -67,7 +68,7 @@ def install(new: Path, with_service: bool = True) -> None:
     if new.parent != paths.runtime_dir().resolve():
         raise InstallError(f"{new} is not in {paths.runtime_dir()}")
     check_links()
-    old = _link_target(paths.runtime_dir() / "current")
+    old = links.target(paths.runtime_dir() / "current")
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
     foreign_service = service.status().installed and not had_service
@@ -81,24 +82,26 @@ def install(new: Path, with_service: bool = True) -> None:
             undo.append(lambda: _restore_service(saved, was_running))
         service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
-        _switch(command_link(), str(paths.runtime_dir() / "current/chronicle"), undo)
-        _switch(hook_link(), "chronicle", undo)
+        _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
+        _switch(links.hook(), "chronicle", undo)
         _check_command()
         service_note = _set_up_service(wanted, had_service, foreign_service)
         _ignore_signals()
 
     # The new version is in use now, so nothing below may fail the installation.
     say(f"\nChronicle {chronicle.__version__} is installed.")
-    say(f"  command  {command_link()}")
+    say(f"  command  {links.command()}")
     say(f"  data     {home}")
     say(f"  service  {service_note}")
     try:
         for note in [_clean_hooks(), *_hints(upgrade_from_old)]:
             if note:
                 say(f"\n{note}")
-        _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
+        problems = _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
     except OSError as error:
-        say(f"\nNot everything could be tidied up: {error}")
+        problems = [str(error)]
+    if problems:
+        say(f"\nNot everything could be tidied up: {problems[0]}")
 
 
 def say(text: str, file=None) -> None:
@@ -119,35 +122,17 @@ def check_modules() -> None:
             importlib.import_module(f"chronicle.{module.name}")
 
 
-def command_link() -> Path:
-    return Path.home() / ".local/bin/chronicle"
-
-
-def hook_link() -> Path:
-    return install_hooks.command_path()
-
-
-def link_owner(link: Path) -> Path | None:
-    """The Chronicle home that a command link of Chronicle's belongs to."""
-    target = _link_target(link)
-    if target in ("chronicle", str(command_link())) and link == hook_link():
-        target = _link_target(command_link())
-    found = re.fullmatch(r"(/.+)/runtime/(?:current/)?chronicle", target or "")
-    return Path(found[1]) if found else None
-
-
 def check_links() -> None:
-    """Refuse to replace a command that is not this Chronicle's."""
-    for link in (command_link(), hook_link()):
-        if not os.path.lexists(link):
-            continue
-        owner = link_owner(link)
-        if owner is None and not (link == hook_link() and _link_target(link) == "chronicle"):
-            raise InstallError(f"{link} is not Chronicle's. Move it away, then run the installer again.")
-        if owner and owner.is_dir() and os.path.realpath(owner) != os.path.realpath(paths.home()):
-            raise InstallError(
-                f"{link} belongs to the Chronicle in {owner}. To update that one, run the installer with "
-                f"CHRONICLE_HOME={owner}. To replace it, run `chronicle uninstall` first; that keeps its data.")
+    """Refuse to replace a link that is not this Chronicle's."""
+    current = paths.runtime_dir() / "current"
+    if os.path.lexists(current) and not belongings.is_version(links.target(current) or ""):
+        raise InstallError(f"{current} is not Chronicle's. Move it away, then run the installer again.")
+    for link in filter(links.is_of_others, (links.command(), links.hook())):
+        owner = links.owner(link)
+        raise InstallError(f"{links.whose(link)}. " + (
+            f"To update that one, run the installer with CHRONICLE_HOME={shlex.quote(str(owner))}. "
+            "To replace it, run `chronicle uninstall` first; that keeps its data." if owner else
+            "Move it away, then run the installer again."))
 
 
 @contextlib.contextmanager
@@ -192,16 +177,9 @@ def _ignore_signals() -> None:
         signal.signal(number, signal.SIG_IGN)
 
 
-def _link_target(link: Path) -> str | None:
-    try:
-        return os.readlink(link)
-    except OSError:
-        return None
-
-
 def _switch(link: Path, target: str, undo: list[Callable[[], None]]) -> None:
     """Point `link` at `target` in one step."""
-    before = _link_target(link)
+    before = links.target(link)
     if before == target:
         return
     undo.append(lambda: _point(link, before))
@@ -219,10 +197,10 @@ def _point(link: Path, target: str | None) -> None:
 
 
 def _check_command() -> None:
-    result = subprocess.run([command_link(), "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    result = subprocess.run([links.command(), "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             errors="replace", timeout=60)
     if chronicle.__version__ not in result.stdout.split():
-        raise InstallError(f"{command_link()} does not work: {(result.stderr or result.stdout).strip()}")
+        raise InstallError(f"{links.command()} does not work: {(result.stderr or result.stdout).strip()}")
 
 
 def _set_up_service(wanted: bool, had_service: bool, foreign: bool) -> str:
@@ -288,11 +266,11 @@ def _hints(upgrade_from_old: bool) -> list[str]:
     path = os.environ.get("PATH", "")
     found = shutil.which("chronicle", path=path)
     if found is None:
-        hints.append(f"{command_link().parent} is not on your PATH. {_path_advice()}\n"
-                     f"Until then, use {command_link()}")
-    elif not os.path.samefile(found, command_link()):
+        hints.append(f"{links.command().parent} is not on your PATH. {_path_advice()}\n"
+                     f"Until then, use {shlex.quote(str(links.command()))}")
+    elif not os.path.samefile(found, links.command()):
         hints.append(f"Your shell finds another `chronicle` first: {found}")
-    if shutil.which("claude", path=path) is None and not (command_link().parent / "claude").exists():
+    if shutil.which("claude", path=path) is None and not (links.command().parent / "claude").exists():
         hints.append("Claude Code's `claude` command was not found. Summaries need it; recording does not.")
     return hints
 
@@ -301,26 +279,29 @@ def _path_advice() -> str:
     shell = Path(os.environ.get("SHELL", "")).name
     if shell == "fish":
         return "Run this once, then open a new terminal:\n  fish_add_path ~/.local/bin"
-    # Terminal windows on macOS are login shells, for which bash skips .bashrc.
-    file = {"zsh": "~/.zshrc", "bash": "~/.bash_profile" if sys.platform == "darwin" else "~/.bashrc"}
+    file = "~/.profile"
+    if shell == "zsh":
+        file = '"${ZDOTDIR:-$HOME}/.zshrc"'  # for zsh to fill in, because the variable need not be exported
+    elif shell == "bash":
+        file = _bash_login_file() if sys.platform == "darwin" else "~/.bashrc"
+    # The line break in front ends a last line that has none.
     return ("Run this once, then open a new terminal:\n"
-            f"  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {file.get(shell, '~/.profile')}")
+            f"  printf '\\nexport PATH=\"$HOME/.local/bin:$PATH\"\\n' >> {file}")
 
 
-def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> None:
-    """Remove what neither `current` nor the version just replaced needs."""
-    runtime = paths.runtime_dir()
+def _bash_login_file() -> str:
+    """Terminal windows on macOS are login shells, for which bash reads only the first of these that there is."""
+    names = ("~/.bash_profile", "~/.bash_login", "~/.profile")
+    return next((name for name in names if os.access(os.path.expanduser(name), os.R_OK)), names[0])
+
+
+def _remove_old_runtimes(keep: set[str], keep_oldest_layout: bool) -> list[str]:
+    """Remove what neither `current` nor the version just replaced needs. Returns what did not work."""
+    keep = keep | {"current"}
     if keep_oldest_layout:  # 0.12.x lies directly in runtime/
-        keep = keep | {"chronicle", "chronicle-hook", "_internal"}
-    for item in runtime.iterdir():
-        if item.name not in keep | {"current"} and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS:
-            _remove(item)
-    for name in ("runtime.new", "runtime.old"):  # left behind by interrupted 0.12.x installs
-        _remove(paths.home() / name)
-
-
-def _remove(item: Path) -> None:
-    if item.is_dir() and not item.is_symlink():
-        shutil.rmtree(item, ignore_errors=True)
-    else:
-        item.unlink(missing_ok=True)
+        keep |= {"chronicle", "chronicle-hook", "_internal"}
+    problems = belongings.delete(paths.home(), belongings.LEFTOVERS)
+    for item, kind in belongings.ours(paths.runtime_dir(), belongings.RUNTIME):
+        if item.name not in keep and item.lstat().st_mtime < time.time() - ABANDONED_SECONDS:
+            problems += belongings.delete_item(item, kind)
+    return problems

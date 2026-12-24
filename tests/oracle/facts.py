@@ -5,17 +5,18 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-from called import CALL_TABLES, PULL_TABLE, Called
 from nodes import COUNTERS
 from placing import instant
 from rawsession import Source
+from reported import COMMITS, PULLS, PUSHES, Reported
 from textmatch import hidden
-from worked import Change
+from worked import Change, in_repository
 
 OWN_WORDS = {"typed", "midturn", "command", "sdk"}
 AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+\u2212\u00b7][^\d\n,;+\u2212\u00b7]*)?")
-TOKENS = dict(zip(COUNTERS, ("Tokens in", "Tokens out", "Cache written", "Cache read")))
-MODEL_TABLE = ["", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"]
+INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
+         "input_tokens": "not cached"}
+MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
            "unlisted": "commands whose changes to files are not known"}
@@ -29,7 +30,7 @@ def amounts(text: str) -> dict[str, int]:
     return found
 
 
-class Facts(Called):
+class Facts(Reported):
     def count_source(self) -> None:
         """Everything the facts add up, over the live rows and each reply and call once."""
         self.models: dict[tuple[str, str], str] = {}
@@ -114,7 +115,7 @@ class Facts(Called):
         found: dict[str, list[tuple[str, Change]]] = defaultdict(list)
         for source, call in self.live_calls:
             for change in source.worked.changes.get(call, ()):
-                found[change.path].append((call, change))
+                found[in_repository(change.path)].append((call, change))
         return found
 
     # The figures
@@ -133,8 +134,8 @@ class Facts(Called):
         self.figure("Workflows", {"": len(self.session.runs | self.launches.keys())})
         self.figure("Files changed", {"": len(files)}, leave=("+", "\u2212"))
         self.figure("Tools", {"": len({source.worked.names[call] for source, call in self.live_calls})}, needed=False)
-        for key, label in TOKENS.items():
-            self.figure(label, {"": totals[key]})
+        self.figure("Input tokens", {"": sum(totals[key] for key in INPUT), **{how: totals[key] for key, how in INPUT.items()}})
+        self.figure("Output tokens", {"": totals["output_tokens"]})
         self.figure("Models and tokens", {"": sum(not name.startswith(("All agents", "Not counted", "Claude Code's"))
                                                   for name in self.usage)})
         self.figure("Prompts sent", dict(self.sent_status))
@@ -150,10 +151,8 @@ class Facts(Called):
             self.figure("Source files", Counter(item.get("state") for item in self.record.sources.values()))
             self.figure("Masked", self.record.redactions)
         self.check_words()
-        self.read_whole_outputs()
         self.check_tables(files)
-        known = {*TOKENS.values(), *self.compared}
-        for label in self.page_figures.keys() - known:
+        for label in self.page_figures.keys() - self.compared:
             self.gaps[f"fact_not_compared:{label if len(label) < 30 else 'a long label'}"] += 1
 
     def figure(self, label: str, wanted: dict, needed: bool = True, leave: tuple = ()) -> None:
@@ -174,8 +173,11 @@ class Facts(Called):
     def phrase(label: str, words: str) -> str:
         if label != "Not there":
             return words
-        return next((phrase for phrase in MISSING.values() if words.startswith(phrase) or words.endswith(phrase)),
-                    words)
+        def one(text: str) -> str:
+            return re.sub(r"s\b", "", text)
+
+        return next((phrase for phrase in MISSING.values()
+                     if one(words).startswith(one(phrase)) or one(words).endswith(one(phrase))), words)
 
     def check_words(self) -> None:
         """Facts that are words: names, versions, folders, the cost."""
@@ -231,27 +233,22 @@ class Facts(Called):
     # The tables
 
     def check_tables(self, files: dict) -> None:
-        unseen = {*CALL_TABLES.values(), "Pull requests"}
+        checks = {"Files changed": (["File", "Lines", "When"], lambda rows: self.check_file_table(rows, files)),
+                  "Tools": (["Tool", "Calls", "Failed or denied"], self.check_tool_table),
+                  "Models and tokens": (MODEL_TABLE, self.check_model_table), "Commits": (COMMITS, self.check_commits),
+                  "Pushes": (PUSHES, self.check_pushes), "Pull requests": (PULLS, self.check_pull_requests)}
+        found = {name: [] for name in checks}
         for table in self.page.static.tables:
             head, rows = (table[0], table[1:]) if table else ([], [])
-            if any(len(row) != len(head) for row in rows):
-                self.fault("wrong-table", " ".join(head)[:40], why="rows of another length")
-            elif head == ["File", "Lines", "Calls"]:
-                self.check_file_table(rows, files)
-            elif head == ["Tool", "Calls", "Failed or denied"]:
-                self.check_tool_table(rows)
-            elif head == MODEL_TABLE:
-                self.check_model_table(rows)
-            elif head == PULL_TABLE:
-                unseen.discard("Pull requests")
-                self.check_pull_requests(rows)
-            elif tuple(head) in CALL_TABLES:
-                unseen.discard(CALL_TABLES[tuple(head)])
-                self.check_call_table(CALL_TABLES[tuple(head)], rows)
+            name = next((name for name, (wanted, _) in checks.items() if wanted == head), None)
+            if name is None or found[name] or any(len(row) != len(head) for row in rows):
+                self.fault("wrong-table", name or "no table of the specification", why="its columns")
             else:
-                self.gaps["table_not_compared"] += 1
-        for label in sorted(unseen):
-            self.check_pull_requests([]) if label == "Pull requests" else self.check_call_table(label, [])
+                found[name] = rows
+        for name, (_, check) in checks.items():
+            check(found[name])
+        if found["Commits"] or found["Pushes"]:
+            self.check_quiet()
 
     def same_rows(self, table: str, shown: dict, wanted: dict) -> None:
         for name in shown.keys() | wanted.keys():
@@ -268,7 +265,7 @@ class Facts(Called):
                        dict(wanted))
 
     def check_model_table(self, rows: list) -> None:
-        keys = ("steps", *COUNTERS, "thinking")
+        keys = ("steps", *INPUT, "output_tokens", "thinking")
         wanted = {name: [amount[key] for key in keys] for name, amount in self.usage.items()}
         shown = {name: [amounts(cell).get("") for cell in cells] for name, *cells in rows}
         for name in ("All agents", "Claude Code's own requests"):

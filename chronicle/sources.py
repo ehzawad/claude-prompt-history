@@ -6,16 +6,18 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import BinaryIO
 
-from . import paths, rows
+from . import paths, projects, rows
 
 STASH_NAME = "pending"
+KEPT_BYTES = 64 << 20  # of a file that is no transcript
+_COMPARED = 1 << 16
 
 _UUID = paths.SESSION_ID.pattern
 _MAIN = re.compile(rf"({_UUID})\.jsonl", re.I)
@@ -95,11 +97,6 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
     return sessions
 
 
-def projects() -> list[str]:
-    """The names of Claude Code's projects."""
-    return [entry.name for entry in _entries(paths.claude_root() / "projects") if entry.is_dir(follow_symlinks=False)]
-
-
 def refresh(session: Session) -> Session:
     """The same session as it is on disk now."""
     now = discover(session.root, session.tasks, only=session.id)
@@ -113,26 +110,33 @@ def fingerprint(session: Session) -> str:
 
 
 def been_in(session: Session) -> Iterator[str]:
-    """The projects that the session belonged to, the present one first. `/cd` takes along what was said in one before.
+    """The places that the session was in, see projects.places. `/cd` takes along what was said in one before."""
+    return projects.places((session.project, *map(_project, session.files)), _folders(session))
 
-    A folder inside an earlier one is no other project: Claude's own commands go there and come back.
-    """
-    yield from (session.project, *map(_project, session.files))
+
+def folder(session: Session) -> str:
+    """The folder that the session's project is named after, or else the first that it ran in."""
+    first = ""
+    for place in _folders(session):
+        if named := projects.folder_of(session.project, [place]):
+            return named
+        first = first or place
+    return first
+
+
+def _folders(session: Session) -> Iterator[str]:
+    """The folders that the session ran in, in their order. Reads no more of the transcript than is asked for."""
     for file in session.mains:
-        places: list[str] = []
         same = b""
         with contextlib.suppress(OSError), open_file(file) as transcript:
             for line in transcript:
                 if b'"cwd"' not in line or same and same in line:
                     continue
                 row, _ = rows.parse(line)
-                folder = row.get("cwd") if isinstance(row, dict) else None
-                if not isinstance(folder, str):
-                    continue
-                same = b'"cwd":' + json.dumps(folder, ensure_ascii=False).encode("utf-8", "replace")
-                if not any(f"{folder}/".startswith(f"{place.rstrip('/')}/") for place in places):
-                    places.append(folder)
-                    yield paths.project_of(folder)
+                place = row.get("cwd") if isinstance(row, dict) else None
+                if isinstance(place, str) and place:
+                    same = b'"cwd":' + json.dumps(place, ensure_ascii=False).encode("utf-8", "replace")
+                    yield place
 
 
 def open_file(file: SourceFile):
@@ -149,8 +153,8 @@ def open_file(file: SourceFile):
 def stash(session: Session, out_dir: Path) -> int:
     """Copy background command output into the session's directory; returns files copied.
 
-    Cheap enough for every scan of an active session. The next capture takes the
-    copies into the record and `clear_stash` removes them.
+    Cheap enough for every scan of an active session: of output that only grew the rest is copied. The next
+    capture takes the copies into the record and `clear_stash` removes them.
     """
     copied = 0
     for file in session.files:
@@ -164,19 +168,32 @@ def stash(session: Session, out_dir: Path) -> int:
         except FileNotFoundError:
             pass
         paths.make_dir(target.parent)
-        temp = paths.temp_name(target)
-        try:
-            with open_file(file) as source, open(temp, "xb", opener=paths.private) as copy:
-                shutil.copyfileobj(source, copy)
-                copy.flush()
-                os.utime(temp, ns=(file.mtime_ns, file.mtime_ns))
-                paths.commit(copy, temp, target)
+        with contextlib.suppress(FileNotFoundError), open_file(file) as output, open(target, "a+b", opener=paths.private) as copy:
+            _bring_up_to_date(copy, output, file.size)
+            copy.flush()
+            os.utime(target, ns=(file.mtime_ns, file.mtime_ns))
+            os.fsync(copy.fileno())
+            paths.sync_dir(target.parent)
             copied += 1
-        except FileNotFoundError:
-            pass
-        finally:
-            temp.unlink(missing_ok=True)
     return copied
+
+
+def _bring_up_to_date(copy: BinaryIO, output: BinaryIO, size: int) -> None:
+    """Make `copy` hold the first `size` bytes of `output`, as far as a record keeps them. The rest becomes a hole."""
+    done = min(copy.seek(0, os.SEEK_END), KEPT_BYTES)
+    for place in (0, max(0, done - _COMPARED)):  # the output of a command only grows, so its two ends tell enough
+        output.seek(place)
+        copy.seek(place)
+        if output.read(min(_COMPARED, done - place)) != copy.read(min(_COMPARED, done - place)):
+            done = 0
+            break
+    copy.truncate(done)
+    output.seek(done)
+    while done < min(size, KEPT_BYTES) and (chunk := output.read(min(1 << 20, size - done, KEPT_BYTES - done))):
+        copy.write(chunk)
+        done += len(chunk)
+    if size > KEPT_BYTES:
+        copy.truncate(size)
 
 
 def with_stash(session: Session, out_dir: Path) -> Session:

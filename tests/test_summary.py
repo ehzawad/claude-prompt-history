@@ -1,11 +1,10 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
 import json
 import re
-import shutil
 
 import pytest
 
-from chronicle import claude_cli, db, digest, facts, gate, locks, model, paths, pipeline, record, sources, summary
+from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -95,25 +94,25 @@ def test_a_summary_is_written(home, capture, fake):
 
 def test_the_numbers_come_from_code(home, capture):
     session = sessions.everything(home)
-    made, commit, run, broken = session.main.reply(
+    made, commit, broken = session.main.reply(
         call("Write", file_path="/work/garden/plan.md", content="a\nb\n"), call("Bash", command="git commit -m x"),
-        call("Bash", command="pytest"), call("Bash", command="pytest tests"))
+        call("Bash", command="pytest"))
     session.main.result(made, "File created successfully", structured={
         "type": "create", "filePath": "/work/garden/plan.md", "content": "a\nb\n", "structuredPatch": []})
     session.main.result(commit, "[main 1a2b3c4] Plan the beds | pots\n 1 file changed")
-    session.main.result(run, "2 passed in 0.1s")
     session.main.result(broken, "Exit code 1\n1 failed", error=True)
     session.main.reply("Planned.")
     directory = capture()
     summary.write(directory)
     text = page(directory)
     for line in ("| When | 2031-03-15 09:00 UTC to 2031-03-15 09:", "| Folder | `/work/garden` |", "| Git branches | `main` |",
-                 "| Work | 6 prompts, 37 steps, 33 tool calls, 3 of them failed, 1 denied |",
+                 "| Work | 6 prompts, 37 steps, 32 tool calls, 3 of them failed, 1 denied |",
                  "| Agents | 10: 8 completed, 1 killed, 1 running |", "| Workflows | 3: 1 completed, 1 killed, 1 running |",
                  "| Files changed | 1, lines +2 −0 |", "| Commits | 1: `1a2b3c4` Plan the beds \\| pots |",
-                 "| Test runs | 2: 1 passed, 1 failed |", "| Models | claude-test-1 (37 steps) |",
+                 "| Models | claude-test-1 (37 steps) |",
                  "\n## Files changed\n\n- `plan.md` +2 −0, created\n"):
         assert line in text, line
+    assert "Test runs" not in text
 
 
 def test_a_decision_links_to_what_shows_it(home, capture, fake):
@@ -290,9 +289,7 @@ def test_a_session_deleted_meanwhile_stays_deleted(home, capture, monkeypatch):
 
     def deleted_while_asking(*args, **options):
         reply = ask(*args, **options)
-        with locks.work_lock():
-            paths.make_dir(paths.deleted_dir())
-            shutil.move(directory, paths.deleted_marker(directory.name))
+        assert library.remove([directory.name]) == {}
         return reply
 
     monkeypatch.setattr(gate, "ask", deleted_while_asking)

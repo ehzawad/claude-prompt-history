@@ -33,6 +33,8 @@ class Static(HTMLParser):
         self.figures: list[tuple[str, str]] = []
         # Rows of cells for each table, the head first.
         self.tables: list[list[list[str]]] = []
+        # Text that stands in no element with an id.
+        self.loose: list[str] = []
         self.title = ""
         self.reading: list[tuple[str, list[str]]] = []
         self.label = self.number = ""
@@ -50,6 +52,9 @@ class Static(HTMLParser):
             self.tables[-1].append([])
         elif tag == "br":
             self.keep("\n")
+        elif tag == "a" and self.reading and self.reading[-1][0] == "td":
+            href = dict(attrs).get("href") or ""
+            self.keep(f"{href[1:]} " if href.startswith("#") else "")  # a cell says what its links lead to
         elif tag in READ:
             self.reading.append((tag, []))
 
@@ -76,8 +81,7 @@ class Static(HTMLParser):
         self.pieces.append(data)
         self.keep(data)
         name = next((name for _, name in reversed(self.stack) if name), None)
-        if name:
-            self.own.setdefault(name, []).append(data)
+        (self.own.setdefault(name, []) if name else self.loose).append(data)
 
     def keep(self, data: str) -> None:
         for _, pieces in self.reading:

@@ -14,13 +14,15 @@ from dataclasses import dataclass, field
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
 from .branches import Link, rewound
-from .record import Event, File, Record
+from .record import Event, File, Record, is_cut
 from .texts import Search, Texts
 
-_SAVED = re.compile(r"saved to:? *\S*?tool-results/([^\s\]\"'<>]+)")
-_SAID_SAVED = ("<persisted-output>", "Error: result (")
+# Claude Code says in the first line of a result that it saved the output, and in the last that it saved a file it
+# fetched. The same words anywhere else are only a quotation.
+_SAVED = re.compile(r"\A(?:<persisted-output>\n(?:<[\w-]+/>\n)?|Error: result \()[^\n]*saved to:? [^\n]*/tool-results/([^/\s]+)"
+                    r"|\[Binary content [^]\n]*saved to [^]\n]*/tool-results/([^/\s]+)\]\s*\Z")
 # What the end of a result says about a command that goes on. In agents of a workflow nothing else does.
-IN_BACKGROUND = re.compile(r"^Command [^\n]{0,200}?\bbackground(?:ed)?\b[^\n]{0,30}?\bID: (\w+)", re.M)
+_IN_BACKGROUND = re.compile(r"^Command [^\n]{0,200}?\bbackground(?:ed)?\b[^\n]{0,30}?\bID: (\w+)", re.M)
 _MONITOR = re.compile(r"^Monitor started \(task (\w+)", re.M)
 _NESTED = ("repl_", "toolu_cc_")  # calls that code in a REPL call made
 _BY_CLIENT = "<synthetic>"  # the model of replies that Claude Code wrote itself
@@ -475,19 +477,21 @@ class Transcript:
     def _saved(self, event: Event, call: Call, parts: list[dict]) -> dict | None:
         """Where the whole output is when the result shows only its start."""
         text, details = plain(call.given), call.details
-        stated = string(details.get("persistedOutputPath"))
-        match = _SAVED.search(stated and f"saved to {stated}" or text[:4000])
+        name = string(details.get("persistedOutputPath")).rpartition("/")[2]
+        # Beside the output of a shell command Claude Code always notes that file.
+        if not name and "stdout" not in details and (said := _SAVED.search(text)):
+            name = (said[1] or said[2]).rstrip(".")
         command, watches = dig(call.block["input"], "command"), call.block["tool"] == "Monitor"
         task = details.get("taskId" if watches else "backgroundTaskId")
         if not details and command:
-            told = [*IN_BACKGROUND.findall(text[-2000:])[-1:], *_MONITOR.findall(text[-2000:])[-1:]]
+            told = [*_IN_BACKGROUND.findall(text[-2000:])[-1:], *_MONITOR.findall(text[-2000:])[-1:]]
             task = next(iter(told), None)
-        source = self.shared.saved.get(f"tool-results/{match[1].rstrip('.')}") if match else None
+        source = self.shared.saved.get(f"tool-results/{name}")
         if source is None and task:
             source = self.shared.saved.get(f"tasks/{task}.output")
         if source is not None:
             return self._saved_file(source, event)
-        if match and (stated or text.startswith(_SAID_SAVED)):
+        if name:
             kept = string(details.get("stdout"))
             if len(kept) > len(text):
                 parts.append({"text": kept})
@@ -508,8 +512,7 @@ class Transcript:
                 self.shared.outputs[source] = node
                 self.nodes.append(node)
             place = self.shared.outputs[source]
-        cut = any(string(reason).startswith("only the first") for _, reason in line["bad_rows"])
-        return {"file": place, "bytes": line["bytes"], "complete": not cut}
+        return {"file": place, "bytes": line["bytes"], "complete": not is_cut(line)}
 
 
 def _is_reply(row: object) -> bool:

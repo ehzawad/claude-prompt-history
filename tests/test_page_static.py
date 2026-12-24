@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from chronicle import facts, page
+from chronicle import facts, page, sources
 from chronicle.model import every_call
 from tests.support import sessions
 from tests.support.models import derive, of
@@ -233,48 +233,104 @@ def test_a_cut_reply_is_shown_and_says_why(home, out):
 def test_facts_that_are_lists_link_to_their_calls(home, out):
     main = home.session().main
     main.prompt("Plant and commit")
-    made, committed, tested = main.reply(
+    made, committed, sent = main.reply(
         call("Write", file_path="/work/garden/a & b.txt", content="one\ntwo\n"), call("Bash", command="git commit -m 'Plant'"),
-        call("Bash", command="pytest -q"))
+        call("Bash", command="git push"))
     main.result(made, "File created successfully at: /work/garden/a & b.txt", structured={
         "type": "create", "filePath": "/work/garden/a & b.txt", "structuredPatch": []})
     main.result(committed, "[main 1234567] Plant <beans>\n")
-    main.result(tested, "1 failed, 2 passed in 0.1s", error=True)
+    main.result(sent, "To shed\n   1a2b3c4..2b3c4d5  main -> peas")
     session = derive(home, out)
     text = render(session, out)
     ids = [block["id"] for step in of(session, "step") for block in every_call(step)]
-    assert all(f'<a href="#{name}">' in text for name in ids)
+    at = of(session, "step")[0]["at"]
+    for name in ids:  # said by its time: an id means nothing to a reader
+        assert f'<a href="#{name}"><time datetime="{at}">{at[:10]} {at[11:16]}</time></a>' in text
+        assert name not in Static(text).text
     assert "/work/garden/a &amp; b.txt" in text and "+2 −0" in text and "Plant &lt;beans&gt;" in text
-    assert "1 failed, 2 passed in 0.1s" in text
+    assert "<td>peas</td>" in text
+
+
+def test_a_file_that_was_changed_in_a_worktree_shows_both_places(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    copy = "/work/garden/.claude/worktrees/north/bed.py"
+    made, = main.reply(call("Write", file_path=copy, content="wet"))
+    main.result(made, f"File created successfully at: {copy}", structured={"type": "create", "filePath": copy})
+    text = Static(render(derive(home, out), out)).text
+    assert "/work/garden/bed.py (created)" in text and f"in a worktree: {copy}" in " ".join(text.split())
 
 
 def test_facts_say_what_is_not_known(home, out):
     main = home.session().main
     main.prompt("Plant and send")
     made, lost, sent, merged = main.reply(*(call("Bash", command=command) for command in (
-        "./plant", "./dig", "git commit -q -m \"$WHAT\" && git push -q", "gh pr merge 7")))
+        "./plant", "./dig", "git commit -q -m Plant", "gh pr merge 7")))
     main.result(made, "", structured={"bashEditDiff": {"files": [{"filePath": "/bed", "hunks": [{"lines": ["+wet"]}]}]}})
     main.result(lost, "", structured={"bashEditDiff": {"files": [], "unavailable": True}})
-    main.result(sent, "")
+    main.result(sent, "", structured={"gitOperation": {"commit": {"sha": "1a2b3c4", "kind": "committed"}}})
     main.result(merged, "", structured={"gitOperation": {"pr": {"number": 7, "action": "merged"}}})
     text = Static(render(derive(home, out), out)).text
     assert "Files may be missing here: Claude Code could not tell what 1 command changed." in text
-    assert "1 commands whose changes to files are not known" in text
-    assert all(said in text for said in ("not printed", "not known", "branch not printed", "#7 (merged)"))
+    assert "1 command whose changes to files are not known" in text
+    assert all(said in text for said in ("1a2b3c4", "not reported", "#7 (merged)"))
 
 
-def test_facts_say_which_test_runs_commits_and_pushes_are_listed(home, out):
+@pytest.mark.parametrize("times", [1, 2])
+def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
+    session = home.session(requests=False)
+    main = session.main
+    main.prompt("Plant")
+    for number in range(times):
+        gone, cut, unlisted, helper = main.reply(*(call("Bash", command=f"./{name}") for name in ("gone", "cut", "dig")), call("Agent", prompt="Dig"))
+        main.persisted(gone, "drop\n", keep=False)
+        main.persisted(cut, "drip\n" * 9000)
+        main.result(unlisted, "", structured={"bashEditDiff": {"files": [], "unavailable": True}})
+        main.result(helper, "Dug", structured={"agentId": f"a{number}", "status": "completed"})
+        main.reply(call("Read", file_path="/bed"))
+        main.queued(f"And water {number}")
+        main.raw(b"{broken")
+    model = derive(home, out)
+    found = facts.compute(model)["missing"]
+    assert found.keys() == page._ONE.keys()
+    shown = re.search("Not there(.*?)</div>", render(model, out), re.S)[1]
+    for many, one in page._ONE.items():
+        assert f"{found[many]} {one if found[many] == 1 else many}<" in shown
+    assert found["saved outputs that were cut"] == found["unreadable rows"] == times
+
+
+def test_facts_say_which_commits_and_pushes_are_listed(home, out):
     main = home.session().main
     main.prompt("Try")
-    for command, said in (("pytest -q", "1 passed in 0.1s"), ("./grow all", "2 passed in 0.1s"), ("./grow none", "nothing to grow"),
-                          ("./ship 'Plant beans'", "1a2b3c4 Plant beans"), ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main")):
+    for command, said in (("pytest -q", "1 passed in 0.1s"), ("git commit -m Plant", "[main 1a2b3c4] Plant"), ("git commit -qm Dig", ""),
+                          ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main")):
         made, = main.reply(call("Bash", command=command))
         main.result(made, said)
     text = Static(render(derive(home, out), out)).text
-    assert ("Here are the commands that name a test program, and 1 that did not but printed the closing line of one. "
-            "Tests that a script ran without printing such a line are not here.") in text
-    assert "A commit that a script made is here only when its hash and subject were printed." in text
-    assert "A push that a script made is here only when git’s own lines about it were printed." in text
+    assert "A quiet commit reports nothing, so it is only in the calls." in text
+    assert "A quiet push reports nothing, so it is only in the calls." in text
+    assert "Test runs" not in text
+
+
+def test_figures_explain_themselves(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.", usage={"input_tokens": 48, "output_tokens": 1892, "cache_creation_input_tokens": 10345,
+                                  "cache_read_input_tokens": 194075})
+    main.note("cost-state", totalCostUSD=1234.5)
+    figures = Static(render(derive(home, out), out)).text.partition("Input tokens")[2]
+    assert figures.startswith("204,468 194,075 from the cache, 10,345 written to the cache, 48 not cached")
+    assert "Output tokens1,892" in figures and "Cost$1,234.50 estimated by Claude Code" in figures
+    assert "Input from the cacheInput written to the cacheInput not cachedOutputof which thinking" in figures
+    assert figures.count("Cost") == 1  # it stands with the figures only
+
+
+def test_figures_that_nobody_recorded_are_left_out(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    text = Static(render(derive(home, out), out)).text
+    assert not [name for name in ("Input tokens", "Output tokens", "Cost") if name in text]
 
 
 def test_text_from_the_session_never_becomes_markup(home, out):
@@ -296,7 +352,7 @@ def test_text_from_the_session_never_becomes_markup(home, out):
     assert run.agents
     assert {tag for tag, _ in static.tags} <= TAGS
     assert not [name for _, attrs in static.tags for name in attrs if name.startswith("on")]
-    assert all(re.match(r"#|https?://|files/", attrs["href"]) for attrs in static.all("a"))
+    assert all(re.match(r"#|https?://|files/|summary\.md$", attrs["href"]) for attrs in static.all("a"))
     assert not static.all("img")
     for name in ("prompt", "args", "agent", "subject", "reply", "title"):
         assert HOSTILE + name in static.text

@@ -54,7 +54,7 @@ class Clever:
     def __init__(self):
         self.prompts, self.fresh, self.known = [], 0, {}
 
-    def __call__(self, prompt, schema, *, purpose, fresh=False):
+    def __call__(self, prompt, schema, *, purpose, gone, fresh=False):
         assert purpose == "story" and claude_cli.fits(prompt) and not prompt.lstrip().startswith("/")
         if prompt in self.known and not fresh:
             return Reply(Outcome.OK, answer=self.known[prompt], model="claude-test-1", called=False)
@@ -291,7 +291,7 @@ def test_0_12_stands_in_for_a_missing_summary(garden, fake):
     (held / paths.DETAIL_NAME).write_text("invented")
     with db.connect() as conn:
         db.save_session(conn, db.Session(session, GARDEN, title="", started_at="2031-03-02T10:00:00Z", prompts=4,
-                                         facts={"steps": 9, "turns": {"typed": 4}}), [])
+                                         facts={"steps": 9, "turns": {"typed": 4}, "directories": []}), [])
     fake.plan("overloaded")
     done = story.write(GARDEN)
     assert "no summary" not in done.message and "zq81x" not in (text() + fake.calls[0]["prompt"]).lower()

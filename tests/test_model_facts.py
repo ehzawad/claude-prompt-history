@@ -1,7 +1,7 @@
 """Facts that code counts from a derived session."""
 import pytest
 
-from chronicle import facts
+from chronicle import facts, sources
 from tests.support import sessions
 from tests.support.models import calls, derive
 from tests.support.sessions import MODEL, call
@@ -116,6 +116,49 @@ def test_files_that_were_changed(home, out):
     assert files["/new"]["calls"] == [one["id"] for one in calls(session)][:2]
 
 
+def test_a_file_in_a_worktree_is_the_file_itself(home, out):
+    session = home.session()
+    main, copy = session.main, "/work/garden/.claude/worktrees/north/bed.py"
+    main.prompt("Go")
+
+    def edit(thread, path, *lines, tool="Edit", **details):
+        made, = thread.reply(call(tool, file_path=path, old_string="", new_string="", content=""))
+        thread.result(made, "ok", structured={"filePath": path, "structuredPatch": [{"lines": list(lines)}], **details})
+
+    made, = main.reply(call("Agent", prompt="Dig"))
+    child = session.agent(made)
+    child.prompt("Dig")
+    edit(child, copy, "+dig", "+rake", "+}")
+    edit(child, copy, "-rake", "+rake it", "+}")
+    edit(child, "/work/garden/.claude/worktrees/north/new.py", "+a", tool="Write", type="create")
+    edit(main, "/work/garden/bed.py", "+}", "+water")
+    run(main, "git merge north", structured={"bashEditDiff": {"files": [
+        {"filePath": "/work/garden/bed.py", "hunks": [{"lines": ["+dig", "+rake it", "+}", "+}"]}]},
+        {"filePath": "/work/garden/new.py", "created": True, "hunks": [{"lines": ["+a"]}]}]}})
+    found = facts.compute(derive(home, out))
+    bed, new = found["files"]
+    assert (bed["path"], bed["copies"], bed["state"], len(bed["calls"])) == ("/work/garden/bed.py", [copy], "changed", 4)
+    # Merging brought "dig", "rake it" and two of the three braces, which the agent had written.
+    assert (bed["added"], bed["removed"]) == (7, 1)
+    assert (new["path"], new["state"], new["added"], len(new["calls"])) == ("/work/garden/new.py", "created", 1, 2)
+
+
+@pytest.mark.parametrize("path, directories, shown", [
+    ("/work/garden/bed/a.py", ["/work/garden/bed", "/work/garden"], "bed/a.py"),
+    ("/work/garden/bed/a.py", ["/work/garden/.claude/worktrees/north"], "bed/a.py"),
+    ("/work/gardens/a.py", ["/work/garden"], "/work/gardens/a.py"), ("/a.py", [], "/a.py")])
+def test_how_a_path_is_shortened(path, directories, shown):
+    assert facts.short_path(path, directories) == shown
+
+
+def test_an_output_that_was_cut_is_no_unreadable_row(home, out, monkeypatch):
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
+    main = home.session().main
+    main.prompt("Go")
+    main.persisted(*main.reply(call("Bash", command="./drip")), "drip\n" * 9000)
+    assert facts.compute(derive(home, out))["missing"] == {"saved outputs that were cut": 1}
+
+
 def test_changes_of_a_command_that_claude_code_could_not_tell(home, out):
     main = home.session().main
     main.prompt("Go")
@@ -174,3 +217,90 @@ def test_requests_that_claude_code_made_itself(home, out):
         "type": "model_call", "source": "compact", "came": {"isAnswered": True, "usage": tokens(7, 8)}})
     own = facts.compute(derive(home, out))["own_requests"]
     assert (own["count"], own["input_tokens"], own["output_tokens"]) == (1, 7, 8)
+
+
+# --- Commits, pushes and pull requests ---
+
+def shell(home, out, *runs):
+    """Facts of a session in which these (command, output[, what Claude Code noted that git did]) ran."""
+    main = home.session().main
+    main.prompt("Go")
+    for command, output, *noted in runs:
+        run(main, command, output, structured={"gitOperation": noted[0]} if noted else None)
+    return facts.compute(derive(home, out))
+
+
+def test_commits_are_those_that_git_or_claude_code_reported(home, out):
+    found = shell(
+        home, out,
+        ("git add . && git commit -m 'Plant beans'", "[main 1a2b3c4] Plant beans\n 1 file changed"),
+        ("cd bed; ./ship 'Water peas'", "[main 7a7a7a7] Water peas"),  # not a word about git
+        ("git -C bed commit -m x; git commit -m y", "[main (root-commit) 2b3c4d5] First\n[detached HEAD 3c4d5e6] Second [again]"),
+        ("git commit -qm 'Rake'", ""), ("git log --oneline -1", "4d5e6f7 Rake"),
+        ("git commit -qm 'Dig'", "", {"commit": {"sha": "5e6f7a8", "kind": "committed", "branch": "peas"}}),
+        ("git commit --amend --no-edit", "[main 1a2b3c4] Plant beans", {"commit": {"sha": "1a2b3c4d5e", "kind": "amended"}}),
+        ("git commit -m z", "nothing to commit, working tree clean"))
+    assert [(one["hash"], one["branch"], one["subject"]) for one in found["commits"]] == [
+        ("1a2b3c4", "main", "Plant beans"), ("2b3c4d5", "main", "First"), ("3c4d5e6", "detached HEAD", "Second [again]"),
+        ("5e6f7a8", "peas", None)]
+
+
+@pytest.mark.parametrize("command, output, refs", [
+    ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main\n * [new branch]      peas -> beans", ["main", "beans"]),
+    ("git push --force --tags 2>&1 | tail -2", " + 1a2b3c4...2b3c4d5 peas -> peas (forced update)\n * [new tag]  v2 -> v2", ["peas", "v2"]),
+    ("gh repo create garden --source . --push", "Created\n * [new branch]      HEAD -> main", ["main"]),
+    ("git push -q origin peas", "", []),
+    ("git push 2>&1 | cat", "Everything up-to-date", []),
+    ("git push", "To shed\n ! [rejected]        main -> main (fetch first)\n - [deleted]         peas", []),
+    ("./send", "To shed\n   1a2b3c4..2b3c4d5  main -> main", []),
+    ("git pull", "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/main\n * [new tag]         v2 -> v2\nUpdating 1..2", []),
+    ("git fetch | tail -1", "   1a2b3c4..2b3c4d5  bed/peas -> origin/bed/peas", []),
+    ("git fetch origin main:main; git push shed main",
+     "From here\n   1a2b3c4..2b3c4d5  main -> main\nTo shed\n   1a2b3c4..2b3c4d5  main -> peas", ["peas"]),
+])
+def test_pushes_are_those_that_git_reported(home, out, command, output, refs):
+    assert [one["ref"] for one in shell(home, out, (command, output))["pushes"]] == refs
+
+
+def test_a_push_that_only_claude_code_noted(home, out):
+    found = shell(home, out, ("./send", "", {"push": {"branch": "peas"}}),
+                  ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main", {"push": {"branch": "main"}}))
+    assert [one["ref"] for one in found["pushes"]] == ["peas", "main"]
+
+
+def test_pull_requests_that_were_linked_or_noted_with_a_call(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    three, five = (f"https://example.test/bed/garden/pull/{number}" for number in (3, 5))
+    main.note("pr-link", prNumber=3, prUrl=three, prRepository="bed/garden")
+    for number, action, more in ((2, "created", {}), (3, "merged", {}), (5, "created", {"url": five}), (2, "closed", {}),
+                                 (3, "commented", {"url": "https://example.test/shed/pull/3"})):
+        run(main, "gh pr", structured={"gitOperation": {"pr": {"number": number, "action": action, **more}}})
+    session = derive(home, out)
+    found = facts.compute(session)["pull_requests"]
+    assert [(one["url"], one["repository"], one["action"]) for one in found] == [
+        (three, "bed/garden", "merged"), ("#2", None, "closed"), (five, None, "created"),
+        ("https://example.test/shed/pull/3", None, "commented")]
+    ids = [one["id"] for one in calls(session)]
+    assert found[1]["calls"] == [ids[0], ids[3]]
+
+
+def test_a_commit_is_found_in_an_output_that_was_too_long(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    made, = main.reply(call("Bash", command="git commit -m Plant"))
+    main.persisted(made, "checking\n" * 5000 + "[main 1a2b3c4] Plant\n")
+    assert [one["hash"] for one in facts.compute(derive(home, out))["commits"]] == ["1a2b3c4"]
+
+
+def test_what_agents_did_stands_in_the_order_of_time(home, out):
+    session = home.session()
+    main = session.main
+    main.prompt("Go")
+    run(main, "git commit", "[main 1111111] First")
+    made, = main.reply(call("Agent", prompt="Dig"))
+    child = session.agent(made)
+    child.prompt("Dig")
+    run(child, "git commit", "[main 2222222] Second")
+    run(main, "git commit", "[main 3333333] Third")
+    assert [one["subject"] for one in facts.compute(derive(home, out))["commits"]] == ["First", "Second", "Third"]

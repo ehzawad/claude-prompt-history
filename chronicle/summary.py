@@ -11,13 +11,13 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import claude_cli, db, digest, facts as counted, gate, locks, model, paths, record, settings
+from . import claude_cli, deletions, digest, facts as counted, gate, locks, model, paths, record, settings
 from .bodies import iso, seconds
 from .digest import Digest
 
@@ -115,7 +115,8 @@ commands and code in backticks. Write "the user" and "Claude". Do not put ids an
 @dataclass(frozen=True)
 class Outcome:
     """`state` is "ok" (a new summary), "current" (nothing to do), "empty" (nothing to summarize), "deleted"
-    (the user deleted the session meanwhile), or the outcome of the call that failed.
+    (the user deleted the session meanwhile), "unwanted" (it must not be sent to Claude any more), or the outcome of the
+    call that failed.
 
     After limit, auth, config or cancelled no other session has a chance either.
     """
@@ -132,32 +133,38 @@ class Outcome:
                               claude_cli.Outcome.CANCELLED)
 
 
-def write(directory: Path, *, automatic: bool = False, fresh: bool = False) -> Outcome:
+def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwanted: Callable[[], str] = lambda: "") -> Outcome:
     """Bring the summary of a stored session up to date, with a call to Claude only if its content changed.
 
-    `fresh` asks again even if it did not. The caller must not hold the work lock: this waits for it, and a
-    call takes minutes. A session that is captured again meanwhile needs `refresh` afterwards. Raises
-    record.Damaged when the record cannot be read.
+    `fresh` asks again even if it did not. `unwanted` says before each call why the session must not be sent, if so.
+    The caller must not hold the work lock: this waits for it, and a call takes minutes. A session that is captured
+    again meanwhile needs `refresh` afterwards. Raises record.Damaged when the record cannot be read.
     """
+    deleted = deletions.known()
+
+    def settle(outcome: Outcome) -> Outcome:
+        return _settle(directory, outcome, facts, deleted)
+
     sha256, effort = _record_sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
     if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
-        return _settle(directory, Outcome("empty", old, "nothing was asked or done in this session"), facts)
+        return settle(Outcome("empty", old, "nothing was asked or done in this session"))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:
-        return _settle(directory, Outcome("current", old | {"record_sha256": sha256, "facts": facts}), facts)
+        return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
 
-    asking = _Asking(session.id, automatic)
+    asking = _Asking(session.id, automatic, lambda: deletions.any_since(deleted, [session.id]), unwanted)
     reply = _summarized(told, asking, fresh)
     if reply.outcome is not claude_cli.Outcome.OK:
-        failed = Outcome(reply.outcome, old, reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint,
-                         reply.not_before, asking.calls)
-        return _settle(directory, failed, facts)
+        why = unwanted() if reply.outcome is claude_cli.Outcome.CANCELLED else ""
+        return settle(Outcome("unwanted" if why else reply.outcome, old,
+                              why or reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint, reply.not_before,
+                              asking.calls))
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
             "input_hash": told.hash, "at": iso(time.time()), "model": reply.model, "effort": effort,
             **_checked(reply.answer, told), "facts": facts}
-    return _settle(directory, Outcome("ok", data, calls=asking.calls), facts)
+    return settle(Outcome("ok", data, calls=asking.calls))
 
 
 def read(directory: Path) -> dict | None:
@@ -191,13 +198,10 @@ def refresh(directory: Path, facts: dict, why: str = "") -> None:
     paths.write_atomic(directory / paths.SUMMARY_NAME, text)
 
 
-def _settle(directory: Path, outcome: Outcome, facts: dict) -> Outcome:
-    """Store what there is to store, unless the user deleted the session while Claude was working."""
+def _settle(directory: Path, outcome: Outcome, facts: dict, deleted: dict[str, str]) -> Outcome:
+    """Store what there is to store, unless the user deleted the session since it was read, even if it is back."""
     with locks.work_lock():
-        if not directory.is_dir() or paths.deleted_marker(directory.name).exists():
-            # The answer of a call that ended after the deletion is still among the calls.
-            with db.connect() as conn:
-                db.forget_session(conn, directory.name)
+        if not directory.is_dir() or deletions.any_since(deleted, [directory.name]):
             return Outcome("deleted", message="the session was deleted meanwhile", calls=outcome.calls)
         if outcome.state in ("ok", "current"):
             paths.write_atomic(directory / paths.SUMMARY_DATA_NAME, json.dumps(outcome.data, ensure_ascii=False, indent=1))
@@ -215,12 +219,13 @@ def _record_sha256(directory: Path) -> str:
 class _Asking:
     """The calls for one summary."""
 
-    def __init__(self, session_id: str, automatic: bool):
-        self.session_id, self.automatic, self.calls = session_id, automatic, 0
+    def __init__(self, session_id: str, automatic: bool, gone: Callable[[], bool], unwanted: Callable[[], str]):
+        self.options = {"purpose": "summary", "session_id": session_id, "automatic": automatic, "gone": gone, "unwanted": unwanted}
+        self.calls = 0
 
     def __call__(self, prompt: str, fresh: bool = False) -> gate.Reply:
-        reply = gate.ask(prompt, ANSWER, purpose="summary", session_id=self.session_id, automatic=self.automatic, fresh=fresh)
-        self.calls += reply.called
+        reply = gate.ask(prompt, ANSWER, fresh=fresh, **self.options)
+        self.calls += reply.calls
         return reply
 
 
@@ -373,11 +378,11 @@ def _sentence(text: str) -> str:
 
 def _changed_files(facts: dict) -> Iterator[str]:
     """Those in the session's folders first, then by how much was changed."""
-    def shown(path: str) -> str:
-        return next((path[len(place) + 1:] for place in facts["directories"] if path.startswith(f"{place}/")), path)
+    def shown(file: dict) -> str:
+        return counted.short_path(file["path"], facts["directories"])
 
     def rank(file: dict) -> tuple:
-        return shown(file["path"]) == file["path"], -file["added"] - file["removed"], file["path"]
+        return shown(file) == file["path"], -file["added"] - file["removed"], file["path"]
 
     files = sorted(facts["files"], key=rank)
     if not files:
@@ -385,7 +390,7 @@ def _changed_files(facts: dict) -> Iterator[str]:
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
         lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {_code(shown(file['path']))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        yield f"- {_code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in [the detail page](detail.html)"
 
@@ -424,16 +429,14 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
                                 f"−{sum(file['removed'] for file in files):,}")
     if commits := facts["commits"]:
-        named = [" ".join(filter(None, (one["hash"] and _code(one["hash"]), _prose(_short(one["subject"] or "", 80)))))
-                 for one in commits[:3]]
+        named = [f"{_code(one['hash'])} {_prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
-        yield "Commits", f"{len(commits):,}: {'; '.join(filter(None, named))}{more}"
+        yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
     yield "Pull requests", ", ".join(_prose(pull["url"]) for pull in facts["pull_requests"][:5])
-    yield "Test runs", digest.tally(facts["tests"]) if facts["tests"] else ""
     yield "Models", ", ".join(f"{_prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
-    usage = facts["usage"]
-    yield "Tokens", (f"{usage['input_tokens']:,} in, {usage['output_tokens']:,} out, {usage['cache_creation_input_tokens']:,} "
-                     f"written to the cache, {usage['cache_read_input_tokens']:,} read from it")
+    into, how = counted.input_tokens(facts["usage"])
+    yield "Input tokens", f"{into:,}: {how}" if into else ""
+    yield "Output tokens", f"{facts['usage']['output_tokens']:,}" if facts["usage"]["output_tokens"] else ""
     cost = facts["recorded_cost_usd"]
     yield "Cost", f"${cost:,.2f}, Claude Code's own estimate" if isinstance(cost, (int, float)) else ""
 

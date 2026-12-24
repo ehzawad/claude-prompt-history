@@ -66,14 +66,12 @@ def test_takes_its_hooks_along(pc):
                                               ("\nyes\n", True, False), ("", True, True)])
 def test_purge_asks_about_new_and_old_records_separately(pc, answers, new, old):
     install(pc)
-    before = {name: value for name, value in pc.hashes().items() if name != "config.json"}
+    before = pc.hashes()
     result = uninstall(pc, "--purge", answers=answers)
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("Type yes") == 2 and "which cannot be made again" in result.stdout
     assert program_is_gone(pc)
-    assert data_left(pc) is new and (pc.chronicle / "config.json").exists() is new
-    left = {name: value for name, value in pc.hashes().items() if name != "config.json"}
-    assert left == (before if old else {})
+    assert data_left(pc) is new and pc.hashes() == (before if old else {}), "the settings are by 0.12 too"
     assert pc.chronicle.exists() is (new or old)
 
 

@@ -29,6 +29,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_cli, "_stopping", False)
     monkeypatch.setattr(claude_cli, "STOP_GRACE", 0.3)
     monkeypatch.setattr(gate, "_tried", False)
+    monkeypatch.setattr(gate, "_unwritten", {})
     return fake
 
 
@@ -95,6 +96,73 @@ def test_an_answer_survives_trouble_with_the_database(fake, monkeypatch):
     assert ask().outcome is Outcome.OK
 
 
+@pytest.fixture
+def full_disk(monkeypatch):
+    """While True, no answer can be written down, though a new call can."""
+    state = {"full": True}
+
+    class Full(db._Connection):
+        def execute(self, sql, *given):
+            if state["full"] and "INTO calls" in sql and "answer" in sql:
+                raise db.sqlite3.OperationalError("database or disk is full")
+            return super().execute(sql, *given)
+
+    monkeypatch.setattr(db, "_Connection", Full)
+    return state
+
+
+def test_a_call_whose_end_cannot_be_written_down_is_not_waited_for(fake, full_disk):
+    fake.plan("invalid", "ok")
+    begun = time.monotonic()
+    assert ask().outcome is Outcome.OK and len(fake.calls) == 2
+    assert ask(fresh=True).called
+    assert time.monotonic() - begun < 15
+
+
+def test_what_could_not_be_written_down_at_once_is_written_later(fake, full_disk):
+    fake.plan("ok", "limit")
+    answer = ask().answer
+    ask("Another.")
+    full_disk["full"] = False
+    again = ask()
+    assert again.answer == answer and not again.called and len(fake.calls) == 2
+    assert [row["outcome"] for row in rows()] == ["ok", "limit"] and "limit" in pauses()
+
+
+@pytest.mark.parametrize("full", [False, True], ids=["at once", "later"])
+def test_the_answer_about_a_session_that_is_deleted_during_the_call_is_not_kept(fake, full_disk, full):
+    full_disk["full"] = full
+    reply = ask(gone=lambda: bool(fake.calls))
+    full_disk["full"] = False
+    ask("Another.")
+    assert (reply.outcome, reply.answer, reply.calls) == (Outcome.CANCELLED, None, 1) and "deleted" in reply.message
+    assert [row["answer"] is None for row in rows()] == [True, False]
+
+
+def test_an_answer_belongs_to_its_question_also_when_the_database_was_built_again_since(fake, monkeypatch):
+    """The first call of the new database would have the number of the first one of the old."""
+    begin, asked = gate.call_claude, []
+
+    def meanwhile(prompt, *given, **options):
+        asked.append(prompt)
+        if len(asked) == 1:
+            paths.database().unlink()
+            fake.answer = {"title": "Second"}
+            assert ask("Second.").answer == {"title": "Second"}
+            fake.answer = {"title": "First"}
+        return begin(prompt, *given, **options)
+
+    monkeypatch.setattr(gate, "call_claude", meanwhile)
+    ask("First.")
+    assert [json.loads(row["answer"])["title"] for row in rows()] == ["First", "Second"]
+    assert [ask(prompt).answer["title"] for prompt in ("First.", "Second.")] == ["First", "Second"] and len(asked) == 2
+
+
+def test_the_same_words_about_another_session_are_another_question(fake):
+    ask()
+    assert ask(session_id="22222222-2222-4222-8222-222222222222").called and not ask().called
+
+
 # --- failures and repeats ---
 
 def test_a_bad_answer_is_tried_once_more(fake):
@@ -105,6 +173,16 @@ def test_a_bad_answer_is_tried_once_more(fake):
     assert reply.outcome is Outcome.TRANSIENT and reply.answer is None
     assert len(fake.calls) == 4
     assert [row["answer"] is None for row in rows()] == [True, False, True, True]
+    assert reply.calls == 2 and gate.status().automatic_today == 0
+
+
+def test_every_call_that_was_started_counts(fake):
+    settings.save("daily_cap", 4)
+    fake.plan("invalid", "ok", "signed_out", "ok")
+    assert (auto().calls, auto().calls, auto("Another.").calls) == (2, 0, 1)
+    gate.resume()
+    assert auto("Another.").calls == 1 and gate.status().automatic_today == 4
+    assert auto("One more.").outcome is Outcome.LIMIT and len(fake.calls) == 4
 
 
 @pytest.mark.parametrize("mode", ["overloaded", "refusal", "crash", "limit"])
@@ -157,10 +235,29 @@ def test_being_offline_never_gives_up(fake):
         assert auto().called
         assert "transient" in pauses()
         assert not auto("Summarize: something else.").called
-        pass_time(7 * HOUR)
-    assert gate.status().automatic_today == 0
+        pass_time(HOUR)  # the longest that a question waits after the network came back
     fake.plan("ok")
     assert auto().outcome is Outcome.OK
+
+
+def test_a_day_without_a_network_does_not_use_up_the_daily_cap(fake):
+    fake.plan("offline")
+    hours = 0
+    while hours < 24:
+        assert auto(f"Question at {hours}.").called
+        wait = pauses()["transient"].until - time.time()
+        assert wait <= HOUR
+        hours += wait / HOUR
+        pass_time(wait + 1)
+    assert len(fake.calls) == gate.status().automatic_today < settings.load()["daily_cap"] * 3 / 4
+    fake.plan("ok", "offline")
+    assert auto().called and auto("Another.").called and pauses()["transient"].until < time.time() + gate.TROUBLE_PAUSE + 1
+
+
+def test_a_claude_that_did_not_start_made_no_call(fake):
+    fake.command.write_text("#!/no/such/interpreter\n")
+    reply = auto()
+    assert (reply.outcome, reply.calls, rows()) == (Outcome.CONFIG, 0, []) and "config" in pauses()
 
 
 def test_a_cancelled_call_is_not_a_failure(fake, monkeypatch):
@@ -171,7 +268,7 @@ def test_a_cancelled_call_is_not_a_failure(fake, monkeypatch):
     fake.plan("terminated", "ok")
     assert auto().outcome is Outcome.CANCELLED
     assert auto().outcome is Outcome.OK
-    assert [row["outcome"] for row in rows()] == ["cancelled", "cancelled", "ok"]
+    assert [row["outcome"] for row in rows()] == ["cancelled", "ok"], "without the one that was not begun"
 
 
 # --- pauses ---
@@ -283,11 +380,26 @@ def test_a_warning_does_not_pause(fake):
     assert auto().outcome is Outcome.OK and pauses() == {}
 
 
-def test_extra_usage_is_never_spent_automatically(fake):
-    fake.plan("extra_usage")
+@pytest.mark.parametrize("mode", ["extra_usage", "overage"])
+def test_extra_usage_is_never_spent_automatically(fake, mode):
+    fake.plan(mode)
     assert auto().outcome is Outcome.OK
-    assert auto("Another.").outcome is Outcome.LIMIT
-    assert ask("Another.").outcome is Outcome.OK
+    reply = auto("Another.")
+    assert (reply.outcome, reply.called) == (Outcome.LIMIT, False) and "extra usage" in reply.message
+    assert ask("Another.").outcome is Outcome.OK and len(fake.calls) == 2
+
+
+def test_a_bad_answer_that_cost_extra_is_not_asked_for_again_automatically(fake):
+    fake.plan("overage_and_invalid")
+    assert auto().called and not auto("Another.").called and len(fake.calls) == 1
+    assert ask("Another.").outcome is Outcome.TRANSIENT and len(fake.calls) == 3
+
+
+def test_a_limit_wins_over_what_else_is_wrong_with_the_answer(fake):
+    fake.plan("limit_and_invalid")
+    for question in ("One.", "Two."):
+        assert auto(question).outcome is Outcome.LIMIT
+    assert len(fake.calls) == 1 and pauses()["limit"].message == "the usage limit is reached"
 
 
 @pytest.mark.parametrize("mode, outcome", [("signed_out", Outcome.AUTH), ("bad_model", Outcome.CONFIG)])
@@ -301,7 +413,38 @@ def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outc
     assert not auto("Another.").called
     assert ask("Another.").outcome is Outcome.OK
     assert auto("A third.").called
-    assert gate.status().automatic_today == 1  # a call that never reached the model is not counted
+    assert gate.status().automatic_today == 2  # also the one that failed
+
+
+@pytest.mark.parametrize("mode", ["crash", "invalid"])
+def test_when_every_question_fails_automatic_calls_stop_and_say_what_to_do(fake, mode):
+    """Whatever it is, it is not about one question."""
+    fake.plan(mode)
+    for number in range(gate.GENERAL):
+        assert auto(f"Question {number}.").called
+    before = len(fake.calls)
+    reply = auto("One more.")
+    assert not reply.called and "claude -p hello" in reply.hint and reply.not_before > time.time() + 5 * HOUR
+    fake.plan("offline")
+    assert ask("By hand.").called and "claude -p hello" in pauses()["transient"].hint, "the longer pause stays as it was"
+    fake.plan(mode)
+    pass_time(7 * HOUR)
+    assert auto("One more.").called and not auto("Yet another.").called
+    assert len(fake.calls) <= before + 3
+    fake.plan("ok")
+    assert ask("Asked for.").outcome is Outcome.OK
+    assert auto("Yet another.").called
+
+
+def test_failures_of_single_questions_or_of_the_network_do_not_stop_the_others(fake):
+    fake.plan("crash", "crash", "crash", "ok", "crash", "offline")
+    for number in range(5):
+        assert auto(f"Question {number}.").called
+    for number in range(gate.GENERAL):
+        ask(f"Offline {number}.")
+    assert pauses()["transient"].until < time.time() + HOUR
+    pass_time(HOUR)
+    assert auto("One more.").called
 
 
 def test_changing_the_model_lifts_the_pause_it_caused(fake):
@@ -397,6 +540,46 @@ def test_waiting_for_another_process_can_be_stopped(fake):
     reply = gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary")
     assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.CANCELLED, False, 1)
     _kill(fake, process)
+
+
+@pytest.mark.parametrize("session_id", [SESSION, None], ids=["summary", "story"])
+def test_a_question_about_what_was_deleted_meanwhile_is_not_asked_again(fake, monkeypatch, session_id):
+    fake.plan("waits")
+    answers = []
+    first, second = (threading.Thread(target=lambda: answers.append(ask(session_id=session_id))) for _ in range(2))
+    first.start()
+    _until(lambda: fake.calls)
+    second.start()
+    monkeypatch.setattr(gate, "POLL", 1.5)
+    time.sleep(0.5)  # the second waits now, and looks again after the deletion
+    (fake.state / "go").touch()
+    first.join()
+    with db.connect() as conn:
+        db.forget_session(conn, SESSION)
+    second.join()
+    assert len(fake.calls) == 1 and [answer.outcome for answer in answers] == [Outcome.OK, Outcome.CANCELLED]
+    assert ask(session_id=session_id).called, "after it was restored"
+
+
+def test_what_is_gone_or_not_wanted_any_more_is_not_asked(fake):
+    for automatic in (True, False):
+        for reply in (ask(automatic=automatic, gone=lambda: True), ask(automatic=automatic, unwanted=lambda: "they were turned off")):
+            assert (reply.outcome, reply.calls) == (Outcome.CANCELLED, 0)
+        assert reply.message == "they were turned off"
+    assert fake.calls == []
+
+
+def test_a_bad_answer_is_not_asked_for_again_when_it_is_not_wanted_any_more(fake):
+    fake.plan("invalid", "ok")
+    reply = auto(unwanted=lambda: "they were turned off" if fake.calls else "")
+    assert (reply.outcome, reply.calls, len(fake.calls)) == (Outcome.TRANSIENT, 1, 1)
+
+
+def _until(condition):
+    deadline = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
 
 
 ASK = """

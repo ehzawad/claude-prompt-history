@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
+         "input_tokens": "not cached"}
 
 
 def iso(milliseconds: int) -> str:
@@ -157,8 +159,9 @@ class Stated:
             ("Tool calls", f"{len(calls)}" + f" {failed} failed" * bool(failed) + f" {denied} denied" * bool(denied)),
             ("Agents", f"{len(self.session.agents)}"), ("Workflows", f"{len(self.session.runs)}"),
             ("Files changed", f"{len(self.changes)} +{lines[0]} \u2212{lines[1]}"),
-            *((label, f"{self.totals[key]:,}") for key, label in zip(
-                COUNTERS, ("Tokens in", "Tokens out", "Cache written", "Cache read"))),
+            ("Input tokens", f"{sum(self.totals[key] for key in INPUT):,} "
+             + ", ".join(f"{self.totals[key]:,} {how}" for key, how in INPUT.items())),
+            ("Output tokens", f"{self.totals['output_tokens']:,}"),
             ("Session", Path(self.session.folders[0]).name), ("Project folder", self.session.folders[0].split("/")[0]),
             ("Captured", "2030-01-03 09:00, capture 1"), ("Record", self.sha(digest)),
             ("Claude Code", ", ".join(self.values(self.main_rows, "version"))),
@@ -197,11 +200,15 @@ class Stated:
                                                 sum(line[0] == "-" for line in patch), "", call["id"]))
             for path in details.get("bashEditDiff", {}).get("deletedFiles", []):
                 found[path].append((None, None, "deleted", call["id"]))
-        return found
+        merged: dict[str, list[tuple]] = defaultdict(list)
+        for path, changes in found.items():
+            repository, _, rest = path.partition("/.claude/worktrees/")
+            merged[f"{repository}/{rest.partition('/')[2]}" if rest else path] += changes
+        return merged
 
     def tables(self) -> dict[str, list[list[str]]]:
         calls = self.shown_calls()
-        files = [["File", "Lines", "Calls"]]
+        files = [["File", "Lines", "When"]]
         for path, changes in self.changes.items():
             fate = "".join(f" ({change[2]})" for change in changes if change[2])
             more = " or more" if any(change[0] is None for change in changes) else ""
@@ -213,29 +220,22 @@ class Stated:
             tools[call["tool"]][0] += 1
             tools[call["tool"]][1] += bool(call["result"] and call["result"]["error"])
 
-        def of(command: str) -> str:
-            return next(call["id"] for _, call in calls if command in str(call["input"].get("command")))
+        def of(command: str, whole: bool = False) -> str:
+            return next(call["id"] for _, call in calls if command == call["input"].get("command")
+                        or not whole and command in str(call["input"].get("command")))
 
         links = [row for row in self.main_rows if row["type"] == "pr-link"]
         return {
             "Files changed": files,
-            "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
-                        *[["not printed", "", of("commit()")]] * 2,
-                        ["not printed", "Count in fours for $5", of("-F -")],
+            "Commits": [["Commit", "Subject", "When"], ["abc1234", "Say two as a number", of("git add")],
                         ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")],
-                        ["a1b2c3d", "Count in sevens, up to a hundred", of("./ship")]],
-            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["branch not printed", of("commit()")],
-                       ["trunk", of("gh repo create")],
-                       ["topic", next(call["id"] for _, call in calls if call["input"].get("command") == "git push")]],
-            "Pull requests": [["Pull request", "Repository", "Calls"],
+                        ["0f1e2d", "", of("./release")]],
+            "Pushes": [["To", "When"], ["main", of("git push origin")], ["topic", of("git push", whole=True)],
+                       ["topic", of("--force")], ["release", of("./release")], ["trunk", of("gh repo create")]],
+            "Pull requests": [["Pull request", "Repository", "When"],
                               *([f"{r['prUrl']} (merged)", r["prRepository"], of("pr merge")] for r in links),
-                              ["#6 (created)", "", of("pr create")]],
-            "Test runs": [["Result", "Last line", "Call"], ["passed", "4 passed in 0.1s", of("pytest -q")],
-                          ["failed", "1 failed, 3 passed in 0.2s", of("$PY")],
-                          ["failed", "5 passed in 0.3s \u00b7 1 failed, 4 passed in 0.4s \u00b7 5 passed in 0.50s",
-                           of("for n in 1 2 3; do pytest")], ["passed", "Tests 12 passed (12)", of("npm --prefix")],
-                          ["passed", "part one: 7 passed in 0.6s", of("./try")],
-                          ["result not known", "", of("> new.log")]],
+                              ["#6 (created)", "", of("pr create")],
+                              ["https://example.invalid/pull/7 (commented)", "", of("pr comment")]],
             "Tools": [["Tool", "Calls", "Failed or denied"], *([name, str(n), str(bad or "")]
                                                               for name, (n, bad) in tools.items())]}
 
@@ -259,9 +259,9 @@ class Stated:
                     usage = row["attachment"]["came"]["usage"]
                     rows["Claude Code's own requests"].update({key: usage[key] for key in COUNTERS})
                     rows["Claude Code's own requests"]["thinking"] += usage["output_tokens_details"]["thinking_tokens"]
-        head = ["", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"]
+        head = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
         return [head, *([name, "" if name == "All agents" or "own" in name else f"{row['steps']:,}",
-                         *(f"{row[key]:,}" for key in (*COUNTERS, "thinking"))] for name, row in rows.items())]
+                         *(f"{row[key]:,}" for key in (*INPUT, "output_tokens", "thinking"))] for name, row in rows.items())]
 
     def head_part(self) -> str:
         figures, models = self.figures(), self.models()
@@ -272,4 +272,5 @@ class Stated:
                         for label, value in figures)
         cells = "".join("<table>" + "".join("<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>"
                                             for row in table) + "</table>" for table in tables)
-        return f"<title>{html.escape(title[0])}</title><style>p{{}}</style><dl>{lines}</dl>{cells}\n"
+        return f"<title>{html.escape(title[0])}</title><style>p{{}}</style><dl>{lines}</dl>{cells}" \
+               "<p>Quiet commits and pushes, which report nothing, are only in the calls.</p>\n"

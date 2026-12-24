@@ -3,7 +3,7 @@
     projects/<key>/sessions/<date>_<time>_<8 characters of the id>_<title>.md
     .processed/<hash>    first line: the whole session id
 
-`<key>` is Claude Code's project name without its first dash. A session file holds what Claude wrote
+`<key>` is Claude Code's project name without its first dash, or up to 0.9.1 with it. A session file holds what Claude wrote
 about the session, then a log of every turn, then the prompts.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import db, paths
+from . import db, paths, projects
 
 KIND = "0.12"  # of a hit in these files, next to the kinds of db.Entry
 
@@ -49,12 +49,10 @@ def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
     found = []
     for path in paths.legacy_projects_dir().glob("*/sessions/*.md"):
         name = _FILE.fullmatch(path.name)
-        if not name or project not in (None, _project(path)):
-            continue
-        known = whole.get(name[2], name[2])
-        if known not in hidden:
+        known = whole.get(name[2], name[2]) if name else ""
+        if name and known not in hidden:
             found.append(_old(path, name, known))
-    return sorted(found, key=lambda old: (old.started, old.id), reverse=True)
+    return sorted((old for old in found if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
 
 
 def find(text: str) -> list[Old]:
@@ -108,16 +106,19 @@ def _old(path: Path, name: re.Match, known_id: str) -> Old:
     day, minute = (name[1][:10], name[1][11:]) if name[1] != "unknown" else ("", "")
     from_name = f"{day}T{minute[:2]}:{minute[2:]}:00Z" if day else ""
     dated = about and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", about[1])
+    directory = head[3].removeprefix(_DIRECTORY) if head[3].startswith(_DIRECTORY) else ""
     return Old(
-        id=known_id, project=_project(path),
+        id=known_id, project=_project(path.parent.parent.name, directory),
         title=_plain(head[0].removeprefix("# ")) if head[0].startswith("# ") else (name[3] or "").replace("-", " "),
         started=about[1].replace(" ", "T") + "Z" if dated else from_name,
-        directory=head[3].removeprefix(_DIRECTORY) if head[3].startswith(_DIRECTORY) else "",
+        directory=directory,
         turns=int(about[2]) if about else 0, path=path)
 
 
-def _project(path: Path) -> str:
-    return "-" + path.parent.parent.name
+def _project(key: str, directory: str) -> str:
+    """Claude Code's name. "-x" is the folder "/x" as it was kept up to 0.9.1, or "/.x" as it was kept later."""
+    name = "-" + key
+    return key if key.startswith("-") and not projects.folder_of(name, [directory]) else name
 
 
 def _whole_ids() -> dict[str, str]:

@@ -123,6 +123,15 @@ def test_no_manager(pc):
     service.turn_off()
 
 
+def test_a_manager_that_cannot_be_asked_is_not_a_service_that_does_not_run(pc):
+    pid = service.turn_on()
+    pc.set_flag("no-manager")
+    assert (service.status().loaded, service.status().pid, service.problems()) == (None, pid, [])
+    os.kill(pid, signal.SIGKILL)
+    wait_for(lambda: locks.running_daemon() is None)
+    assert "No daemon is running" in service.problems()[0]
+
+
 def test_manager_program_missing(pc, monkeypatch):
     monkeypatch.setenv("PATH", str(pc.root / "nothing"))
     with pytest.raises(service.ManagerUnavailable, match="was not found"):
@@ -213,6 +222,14 @@ def test_any_path_survives(manager, tmp_path, monkeypatch):
     command = [f"/opt/{program}/chronicle", *NASTY, "daemon"]
     env = {f"V{number}": text for number, text in enumerate(NASTY)} | {"EQUALS": "a=b=c", "EMPTY": ""}
     assert manager.parse(manager.render(command, env)) == (command, env)
+
+
+def test_a_path_that_is_not_utf_8_survives_in_a_unit(tmp_path, monkeypatch):
+    """A folder that was named in another locale."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    command, env = [os.fsdecode(b"/opt/caf\xe9/chronicle"), "daemon"], {"CHRONICLE_HOME": os.fsdecode(b"/srv/caf\xe9")}
+    content = service._Systemd.render(command, env)
+    assert b"/opt/caf\xe9/chronicle" in content and service._Systemd.parse(content) == (command, env)
 
 
 def test_unit_as_another_parser_reads_it(tmp_path, monkeypatch):
