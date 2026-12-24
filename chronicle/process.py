@@ -14,7 +14,7 @@ from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 
-from . import claude_cli, db, gate, legacy, library, locks, naming, paths, pipeline, projects, settings, sources, summary
+from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, projects, settings, sources, summary
 from .claude_cli import Outcome
 from .listing import folder, has_content, when
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, one_line, say, width, wrap
@@ -55,10 +55,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     if wanted.session is None:
         wanted = replace(wanted, project=project)
     else:
-        session = naming.session(wanted.session)
-        if isinstance(session, legacy.Old):
-            raise library.NotFound(f"session {session.id[:8]} is known from Chronicle 0.12 only. `chronicle process --no-summaries` "
-                                   "records it if Claude Code still has it")
+        session = naming.session_to_record(wanted.session, found)
         if project not in (None, session.project):
             raise library.NotFound(f"session {session.id[:8]} belongs to {session.project}, not to {project}. Leave out --project")
         project, wanted = session.project, replace(wanted, project=None, session=session.id)

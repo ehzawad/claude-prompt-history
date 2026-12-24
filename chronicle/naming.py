@@ -40,6 +40,27 @@ def session(text: str) -> db.Stored | legacy.Old:
                                "in them") from None
 
 
+def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
+    """The session that `text` names, where it is not recorded yet among those that Claude Code has. Raises like `session`."""
+    try:
+        named = session(text)
+        if isinstance(named, db.Stored):
+            return named
+        prefix, unknown = named.id, library.NotFound(f"session {named.id[:8]} is known from Chronicle 0.12 only. Claude Code no longer has it")
+    except library.NotFound as error:
+        prefix, unknown = text.strip().lower(), error
+    removed = library.removed()
+    waiting = [one for one in found if len(prefix) >= 4 and one.id.startswith(prefix) and one.id not in removed]
+    if not waiting:
+        raise unknown
+    if len(waiting) > 1:
+        raise library.NotFound(f"{text!r} fits {len(waiting)} sessions that are not recorded yet. Give more of the id of one: "
+                               f"{', '.join(one.id for one in waiting)}")
+    if pipeline.is_left_out(waiting[0], settings.load()):
+        raise library.NotFound(f"session {waiting[0].id[:8]} is not recorded, because the setting skip_projects leaves it out")
+    return waiting[0]
+
+
 def listed(number: str) -> db.Stored | legacy.Old:
     """The session with this number in the last list. Raises library.NotFound."""
     if not (session_id := numbered(number)):

@@ -238,3 +238,48 @@ def test_a_project_in_which_nothing_was_asked_is_not_said_to_have_its_summaries(
     for words in (["--project", "empty"], ["--session", session.id]):
         assert shell("process", *words).out.endswith("No summary to write.\nSkipped 1 session in which nothing was asked or done.\n"), words
     assert "Every session has its summary.\n" in shell("process").out
+
+
+def test_a_session_that_is_not_recorded_yet_can_be_named(shell):
+    three(shell)
+    shell("process", "--no-summaries")
+    new = [shell.session(f"/work/{name}", f"Work on the {name}") for name in ("gate", "pond")]
+    assert f"\n  {new[0].id[:8]}  " in shell("process", "--dry-run").out
+    foreseen = shell("process", "--session", new[0].id[:8], "--dry-run")
+    assert foreseen.code == 0 and "Then up to 1 summary would be written" in said(foreseen)
+    done = shell("process", "--session", new[0].id[:8].upper())
+    assert done.code == 0 and "Recorded 2 sessions: 2 new." in done.out and f"summary ok: -work-gate/{new[0].id}" in done.out
+    assert "Wrote 1 summary with 1 Claude call." in done.out
+    last = shell.session("/work/well", "Work on the well")
+    assert f"summary ok: -work-well/{last.id}" in shell("process", "--session", last.id).out
+    assert "no recorded session fits 'cafe'" in shell("process", "--session", "cafe").err
+
+
+def test_an_unrecorded_session_that_0_12_knows_can_be_named(shell):
+    session, = three(shell, "garden")
+    by_0_12(shell, "Gate first", letters=session.id[:8])
+    done = shell("process", "--session", "gate first")
+    assert done.code == 0 and f"summary ok: -work-garden/{session.id}" in done.out
+    by_0_12(shell, "Fence", letters="0d0d0d0d")
+    gone = shell("process", "--session", "fence")
+    assert gone.code == 2 and "session 0d0d0d0d is known from Chronicle 0.12 only. Claude Code no longer has it" in said(gone)
+
+
+def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
+    session, broken, _ = three(shell, "diary", "shed", "roof")
+    shell("config", "skip_projects", "diary")
+    done = shell("process", "--session", session.id[:8])
+    assert done.code == 2 and f"session {session.id[:8]} is not recorded, because the setting skip_projects leaves it out" in said(done)
+    broken.main.path.chmod(0)
+    failed = shell("process", "--session", broken.id)
+    broken.main.path.chmod(0o600)
+    assert failed.code == 1 and "No summary to write." in failed.out and not shell.claude.calls
+    shell("process", "--no-summaries")
+    shell("delete", broken.id, "--yes")
+    deleted = shell("process", "--session", broken.id)
+    assert deleted.code == 2 and "no recorded session fits" in said(deleted)
+    alike = [broken.main.path.with_name(f"cafe000{number}-0000-4000-8000-000000000000.jsonl") for number in (1, 2)]
+    for path in alike:
+        path.write_bytes(broken.main.path.read_bytes())
+    several = shell("process", "--session", "cafe")
+    assert several.code == 2 and f"'cafe' fits 2 sessions that are not recorded yet. Give more of the id of one: {alike[0].stem}, {alike[1].stem}" in said(several)
