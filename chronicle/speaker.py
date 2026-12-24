@@ -1,7 +1,8 @@
 """Who said what: one transcript row as a turn, a notice or bookkeeping.
 
-The answer comes from the row's fields. Only a slash command and the output of a
-local command are told by their tags, because no field marks them.
+The answer comes from the row's fields. Only a slash command, the output of a local
+command and the interruptions of older versions are told by their text, because no field
+marks them.
 """
 from __future__ import annotations
 
@@ -12,7 +13,9 @@ from .bodies import blocks, dig, plain, string
 
 _COMMAND = ("<command-name>", "<command-message>", "<bash-input>")
 _COMMAND_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
+_INTERRUPTED = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")
 _SCHEDULED = re.compile(r"schedul|cron|wakeup")
+_TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 _COMMAND_NAME = re.compile(r"<command-name>\s*(.*?)\s*</command-name>", re.S)
 _COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
@@ -59,10 +62,10 @@ def read(row: dict | str, in_agent: bool) -> Said:
 
 
 def as_typed(content: object) -> str | None:
-    """A slash command as the user typed it."""
+    """A slash command or a shell command as the user typed it."""
     name = _COMMAND_NAME.search(text := plain(content))
     if not name:
-        return None
+        return f"! {shell[1]}" if (shell := _TYPED_SHELL.search(text)) else None
     given = _COMMAND_ARGS.search(text)
     return f"{name[1]} {given[1] if given else ''}".strip()
 
@@ -79,13 +82,15 @@ def _user(row: dict, content: str | list, in_agent: bool) -> Said:
     if origin:
         return Said("turn", origin, content)
     if row.get("isMeta"):
-        return Said("notice", "skill" if row.get("invokedSkill") else "meta", content)
+        return Said("notice", "skill" if row.get("invokedSkill") or row.get("sourceToolUseID") else "meta", content)
     if text.startswith(_COMMAND):
         return Said("turn", "command", content)
     if text.startswith(_COMMAND_OUTPUT):
         return Said("notice", "command output", content)
-    if row.get("interruptedMessageId") or row.get("rowSource") == "harness":
-        return Said("notice", "interrupted" if row.get("interruptedMessageId") else "harness", content)
+    if row.get("interruptedMessageId") or text.rstrip() in _INTERRUPTED:
+        return Said("notice", "interrupted", content)
+    if row.get("rowSource") == "harness":
+        return Said("notice", "harness", content)
     if in_agent:
         return Said("turn", "coordinator", content)
     return Said("turn", "sdk" if "sdk" in (row.get("promptSource"), row.get("turnOrigin")) else "typed", content)

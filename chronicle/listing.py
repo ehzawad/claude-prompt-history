@@ -10,7 +10,7 @@ from itertools import groupby
 
 from . import db, legacy, library, model, paths, record, summary
 from .bodies import dig, seconds, string
-from .digest import REQUESTS, tally
+from .digest import REQUESTS
 from .facts import output
 from .speaker import as_typed
 from .story import many, project_name
@@ -247,7 +247,7 @@ def compared(first: db.Stored, second: db.Stored) -> str:
 
 
 _COMPARED = ("Session", "Started", "Prompts", "Steps", "Tool calls", "Failed calls", "Agents", "Workflows", "Files changed",
-             "Lines", "Commits", "Test runs", "Models", "Output tokens", "Claude worked")
+             "Lines", "Commits", "Models", "Output tokens", "Claude worked")
 
 
 def _figures(session: db.Stored) -> tuple[str, ...]:
@@ -260,6 +260,5 @@ def _figures(session: db.Stored) -> tuple[str, ...]:
     return (session.id[:8], when(session.started_at), number(facts["prompts"]), number(facts["steps"]), number(facts["calls"]),
             number(facts["failed_calls"]), number(facts["agents"]["count"]), number(facts["workflows"]["count"]), number(len(files)),
             f"+{sum(file['added'] for file in files):,} -{sum(file['removed'] for file in files):,}" if files else "",
-            number(len(facts["commits"])), tally(facts["tests"]) if facts["tests"] else "",
-            ", ".join(one["model"] for one in facts["models"]), number(facts["usage"]["output_tokens"]),
-            many(minutes, "minute") if minutes else "")
+            number(len(facts["commits"])), ", ".join(one["model"] for one in facts["models"]),
+            number(facts["usage"]["output_tokens"]), many(minutes, "minute") if minutes else "")
