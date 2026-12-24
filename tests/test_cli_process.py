@@ -177,7 +177,7 @@ def test_force_looks_into_everything_again(shell):
     assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call. "
                                  "Nothing new: every session is recorded already (4). Writing 1 summary")
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
-    assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes them again too, one Claude call" in said(done)
+    assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes all 3 again, one Claude call each." in said(done)
     assert "without an up-to-date summary" not in said(done) and "Wrote 3 summaries" in shell("process", "--force", "--all").out
 
 
