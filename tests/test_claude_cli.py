@@ -89,6 +89,14 @@ def test_bad_answers_are_not_returned(fake, mode):
     assert (result.outcome, result.bad_answer, result.answer) == (Outcome.TRANSIENT, True, None)
 
 
+@pytest.mark.parametrize("mode, says", [
+    ("schema_enforcement", "Claude's answer did not have the form that was asked for; a later try may work"),
+    ("quiet_refusal", "Claude refused to answer")])
+def test_a_failure_without_words_of_its_own_is_explained(fake, mode, says):
+    fake.plan(mode)
+    assert call().message == says
+
+
 def test_text_followed_by_an_error_is_a_failure(fake):
     fake.plan("cut_off")
     result = call()

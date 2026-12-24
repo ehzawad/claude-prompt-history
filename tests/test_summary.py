@@ -244,7 +244,7 @@ FAILURES = {
     "limit": "limit", "limit_without_time": "limit", "overloaded": "transient", "offline": "transient", "crash": "transient",
     "signed_out": "auth", "login_expired": "auth", "bad_model": "config", "bad_schema": "config", "refusal": "refused",
     "too_long": "too_long", "empty": "transient", "blank": "transient", "invalid": "transient", "no_answer": "transient",
-    "schema_enforcement": "transient", "cut_off": "transient", "broken_output": "transient",
+    "schema_enforcement": "transient", "quiet_refusal": "refused", "cut_off": "transient", "broken_output": "transient",
 }
 
 
@@ -279,6 +279,7 @@ def test_without_a_summary_the_page_says_why(home, capture, fake, mode):
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
     text = page(directory)
     assert text.startswith("# ") and "There is no summary yet. " in text and "Write one with" not in text
+    assert f"({FAILURES[mode]})" not in text and "yet. ." not in text
     assert "| Work | 1 prompt, 2 steps, 1 tool call |" in text and "[the detail page](detail.html)" in text
     assert "## Still open" not in text
 

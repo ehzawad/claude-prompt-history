@@ -396,8 +396,10 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     cut_off = re.search(r"^API Error:.*", text, re.M | re.S) if not text.lstrip().startswith("{") else None
     if cut_off:
         return _failure(events, cut_off[0])
-    if result.get("stop_reason") in ("refusal", "schema_enforcement_failed"):
-        return _failure(events, text)
+    if result.get("stop_reason") == "refusal":
+        return _failure(events, text or "Claude refused to answer")
+    if _broke_the_schema(events):
+        return _failure(events, "Claude's answer did not have the form that was asked for; a later try may work")
     answer = result.get("structured_output")
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
