@@ -83,3 +83,17 @@ def test_show_prints_the_title_of_the_list_and_what_it_prints_finds_the_session(
     assert shown.out.startswith("The uploader waits longer\n") and re.search("^Title +API retries$", shown.out, re.M)
     assert shell("show", "uploader waits").out == shown.out
     assert shell("show", "uploader", "--diff", "shed").code == 0
+
+
+def test_search_shows_every_session_that_it_finds(shell):
+    for number in range(130):
+        session = shell.home.session(project="-work-api", requests=False)
+        session.main.prompt("Look at the uploader")
+        made, = session.main.reply("The uploader starts.", call("Bash", command="run uploader"))
+        session.main.result(made, "")
+        session.main.reply("The uploader works.")
+        shell.settle(session, "/work/api", hours=1 + number)
+    shell("process", "--no-summaries")
+    for words in ([], ["--full"]):
+        done = shell("search", "uploader", *words)
+        assert len(re.findall(r"^[0-9a-f]{8}  ", done.out, re.M)) == 130 and "\n130 sessions. " in done.out, words

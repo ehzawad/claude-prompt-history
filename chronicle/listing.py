@@ -112,7 +112,7 @@ def _short(name: str, room: int) -> str:
 def hits(text: str, project: str | None, everywhere: bool) -> int:
     """Print the sessions in which the text was found. Returns how many there are."""
     found: dict[str, list[db.Hit]] = {}
-    for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, limit=200, per_session=3):
+    for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, per_session=3):
         found.setdefault(hit.session_id, []).append(hit)
     old = legacy.by_id()
     stored = {one.id: one for one in library.index(db.list_sessions)}
