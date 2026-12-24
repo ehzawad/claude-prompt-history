@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import plistlib
 import re
-import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -47,7 +47,7 @@ class Status:
     file: Path | None   # None on a system without a supported service manager
     installed: bool
     home: Path | None   # the Chronicle home the installed service works for
-    loaded: bool        # the service manager knows the service
+    loaded: bool | None  # the service manager knows the service; None if it cannot be asked
     pid: int | None     # the daemon of this home, whoever started it
 
 
@@ -65,7 +65,7 @@ def status() -> Status:
     try:
         loaded = installed and _manager().loaded()
     except ManagerUnavailable:
-        loaded = False
+        loaded = None
     return Status(file, installed, installed_for(), loaded, locks.running_daemon())
 
 
@@ -106,11 +106,12 @@ def problems() -> list[str]:
     program = Path(_manager().parse(now.file.read_bytes())[0][0])
     if not os.access(program, os.X_OK):
         found.append(f"The service starts {program}, which is missing. Run the installer again.")
-    if not now.loaded:
+    if now.loaded is False:
         found.append("The service is installed but not loaded. Run `chronicle service on`.")
     elif now.pid is None:
-        found.append(f"The service is loaded but no daemon is running. See {paths.daemon_log()}, "
-                     "then run `chronicle service on`.")
+        found.append(("The service is loaded but no daemon is running." if now.loaded else
+                      "No daemon is running, and from here the service manager cannot be asked why.")
+                     + f" See {paths.daemon_log()}, then run `chronicle service on`.")
     return found
 
 
@@ -212,7 +213,7 @@ def _refuse_foreign() -> None:
     owner = installed_for()
     if owner:
         raise ServiceError(f"The background service of this account works for the Chronicle in {owner}. "
-                           f"Turn that one off first (CHRONICLE_HOME={owner} chronicle service off).")
+                           f"Turn that one off first (CHRONICLE_HOME={shlex.quote(str(owner))} chronicle service off).")
     raise ServiceError(f"{file} was not written by Chronicle. Move it away and try again.")
 
 
@@ -277,8 +278,10 @@ def _manager():
 def _run(*args: str) -> subprocess.CompletedProcess:
     env = os.environ | {"LC_ALL": "C"}
     session = Path(f"/run/user/{os.getuid()}")
-    if args[0] == "systemctl" and "XDG_RUNTIME_DIR" not in env and session.is_dir():
-        env["XDG_RUNTIME_DIR"] = str(session)  # missing after `su`, needed to find the user's systemd
+    if args[0] == "systemctl" and session.is_dir() and not _is_mine(env.get("XDG_RUNTIME_DIR")):
+        # systemctl finds the user's systemd by these. `su -` and cron set none, a plain `su` leaves those of the user before.
+        env["XDG_RUNTIME_DIR"] = str(session)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     try:
         return subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               errors="replace", timeout=90)
@@ -286,6 +289,13 @@ def _run(*args: str) -> subprocess.CompletedProcess:
         raise ManagerUnavailable(f"{args[0]} was not found") from error
     except subprocess.TimeoutExpired as error:
         raise ServiceError(f"`{' '.join(args)}` did not finish") from error
+
+
+def _is_mine(directory: str | None) -> bool:
+    try:
+        return directory is not None and os.stat(directory).st_uid == os.getuid()
+    except OSError:
+        return False
 
 
 def _said(result: subprocess.CompletedProcess) -> str:
@@ -305,13 +315,14 @@ class _Launchd:
 
     @classmethod
     def loaded(cls) -> bool:
-        return _run("launchctl", "print", cls._target()).returncode == 0
-
-    @classmethod
-    def check(cls) -> None:
         result = _run("launchctl", "print", cls._target())
         if result.returncode != 0 and re.search("Could not find domain|Domain does not support", result.stderr):
             raise ManagerUnavailable("nobody is logged in to the desktop of this Mac as this user")
+        return result.returncode == 0
+
+    @classmethod
+    def check(cls) -> None:
+        cls.loaded()
 
     @classmethod
     def stop(cls) -> None:
@@ -428,11 +439,11 @@ class _Systemd:
             "[Install]",
             "WantedBy=default.target",
         ]
-        return ("\n".join(lines) + "\n").encode()
+        return os.fsencode("\n".join(lines) + "\n")  # the bytes of a path are the same in every locale
 
     @staticmethod
     def parse(content: bytes) -> tuple[list[str], dict[str, str]]:
-        text = content.decode()
+        text = os.fsdecode(content)
         start = re.search(r"^ExecStart=(.+)$", text, re.M)
         if not start:
             raise ValueError("no ExecStart")

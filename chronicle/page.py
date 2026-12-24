@@ -18,6 +18,7 @@ import itertools
 import json
 import os
 import re
+import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +37,8 @@ SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
 _RUNNING = '<meta name="chronicle-running" content="yes">\n'
 _ASSETS = Path(__file__).with_name("assets")
 _SEAL = re.compile(rb"<!-- SHA-256 of all above: [0-9a-f]{64} -->\n</body>\n</html>\n")
+_INDEX_BLOCK = re.compile(rb'<script type="application/gzip" id="index">')
+_SEGMENT = re.compile(rb'<script type="application/x-chronicle" data-seg="\d+" data-thread="([^"]*)"')
 _FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
 _SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
 _SPEAKERS = {
@@ -79,6 +82,34 @@ def is_whole(path: Path) -> bool:
             digest.update(chunk)
             left -= len(chunk)
     return seal == _seal(digest.hexdigest())
+
+
+def sources(path: Path) -> list[dict] | None:
+    """The sources of the record that the page was made from, or None if the page does not say it, being damaged or missing."""
+    for _, lines in _blocks(path, _INDEX_BLOCK):
+        return lines[0].get("sources")
+    return None
+
+
+def nodes(path: Path) -> Iterator[tuple[str, dict]]:
+    """Every node that a page holds, with its thread. Of a damaged page those in its undamaged blocks."""
+    for thread, lines in _blocks(path, _SEGMENT):
+        for node in lines:
+            yield thread, node
+
+
+def _blocks(path: Path, begin: re.Pattern) -> Iterator[tuple[str, list[dict]]]:
+    """The undamaged data blocks of a page that begin so, each with the thread it names."""
+    if not path.exists():
+        return
+    with open(path, "rb") as page:
+        for line in page:
+            if named := begin.match(line):
+                try:
+                    data = gzip.decompress(base64.b64decode(line[line.index(b">") + 1:line.rindex(b"</script>")]))
+                    yield html.unescape("".join(map(bytes.decode, named.groups()))), list(map(json.loads, data.splitlines()))
+                except (ValueError, EOFError, OSError, zlib.error):
+                    continue
 
 
 def shows_running(path: Path) -> bool:
@@ -176,7 +207,7 @@ def _index(session: Session) -> dict:
     places = {thread.id: [" ".join((node["id"], *(call["id"] for call in every_call(node)))) for node in thread.nodes]
               for thread in session.threads}
     places[SHAPES] = [shape["id"] for shape in session.shapes]
-    return {"places": places, "directories": session.state.directories,
+    return {"places": places, "directories": session.state.directories, "sources": session.sources,
             "about": {one.id: _about(one) for one in (*session.agents, *session.workflows)}}
 
 
@@ -527,6 +558,8 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
         ("Not there", "<br>".join(f"{count:,} {_text(what)}" for what, count in facts["missing"].items())),
         ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),
+        ("Earlier pages", "<br>".join(f'<a href="{_text(name)}">{_text(name)}</a>' for name in session.earlier)
+         + " The record they were made from was damaged. They may show what could not be read again." if session.earlier else ""),
         ("Record", f"<code>{record_sha256}</code>"),
     ]
     return ('<dl class="facts">' + "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>\n" for name, value in rows if value)

@@ -1,0 +1,42 @@
+"""What the oracle takes for a report of git: its own lines behind a command that names it, and Claude Code's notes."""
+
+from __future__ import annotations
+
+import pytest
+
+from gitsaid import said
+
+
+@pytest.mark.parametrize("command, printed, commits", [
+    ("git commit -m a", "[main abc1234] a", [("abc1234", "a")]), ("./ship", "[main abc1234] a", []),
+    ("sh -c 'git cherry-pick a b'", "[a/b (root-commit) abc1234] a\n 1 file\n[detached HEAD abc1235]  b  c ",
+     [("abc1234", "a"), ("abc1235", "b c")]),
+    ("gh pr merge", "[main abc1234] a", []), ("git log", "see [main abc1234] a\n[main abc12] a\n[main] a", []),
+    ("digit commit", "[main abc1234] a", [])])
+def test_commits(command, printed, commits):
+    assert said(command, printed, {}).commits == commits
+
+
+@pytest.mark.parametrize("command, printed, pushes, perhaps", [
+    ("git push", "To x\n   1..2  main -> main", {"main": 1}, set()), ("cat log", "   1..2  main -> main", {}, set()),
+    ("gh repo create --push", "To x\n * [new branch]      HEAD -> refs/heads/a/b", {"a/b": 1}, set()),
+    ("git push --force | tail -1", " + 1...2 main -> main (forced update)", {"main": 1}, set()),
+    ("git push --all", "To x\n   1..2  a -> a\nTo y\n   1..2  a -> a\n   1..2  a -> a/a", {"a": 2, "a/a": 1}, set()),
+    ("git push", "To x\n ! [rejected]        main -> main (fetch first)\n = [up to date]      a -> a", {}, set()),
+    ("git push", "To x\n * [new tag]         v1 -> v1\n - [deleted]         old", {}, {"v1", "old"}),
+    ("git pull", "From x\n   1..2  a -> origin/a\n * branch b -> FETCH_HEAD\n   1..2  c -> d/c", {}, set()),
+    ("git fetch x a:a", "From x\n   1..2  a -> a", {}, {"a"}), ("git pull | tail -1", "   1..2  a -> upstream/a", {}, set()),
+    ("git pull; git push | tail -1", "From x\n   1..2  a -> origin/a\nAlready up to date.\n   1..2  a -> a", {"a": 1},
+     set())])
+def test_pushes(command, printed, pushes, perhaps):
+    found = said(command, printed, {})
+    assert (found.pushes, found.perhaps) == (pushes, perhaps)
+
+
+def test_notes_of_claude_code_count_whatever_the_command_was():
+    commit = {"sha": "abc123", "kind": "committed"}
+    done = said("git commit", "[main abc1234] a", {"gitOperation": {"commit": commit, "push": {"branch": "main"}}})
+    assert (done.commits, done.pushes) == ([("abc1234", "a")], {"main": 1})
+    done = said("", "", {"gitOperation": {"commit": commit, "pr": {"number": 3, "action": "created"}}})
+    assert (done.commits, done.pull) == ([("abc123", None)], (3, "", "created"))
+    assert said("git push", "", {"gitOperation": None}) == said("", "", {})

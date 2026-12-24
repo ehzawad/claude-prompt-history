@@ -328,6 +328,19 @@ def test_summaries_are_written_one_at_a_time_the_newest_first(home, start, fake)
     assert (stored(made[0].id) / paths.SUMMARY_DATA_NAME).exists()
 
 
+def test_what_was_recorded_of_a_project_that_is_left_out_later_gets_no_summary(home, start, fake):
+    left, other = sessions.small(home, project="-work-cellar"), sessions.small(home)
+    age(home, HOUR, left)
+    age(home, 2 * HOUR, other)
+    library.scan()
+    settings.save("skip_projects", ["-work-cellar"])
+    settings.save("summaries", True)
+    start()
+    until(lambda: library.index(db.get_session, other.id).summary.state == "ok")
+    time.sleep(1)
+    assert library.index(db.get_session, left.id).summary.state == "none" and len(fake.calls) == 1
+
+
 def test_switching_summaries_on_needs_no_restart(home, start, fake):
     sessions.small(home)
     age(home, HOUR)
