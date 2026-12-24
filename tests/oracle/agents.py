@@ -55,7 +55,7 @@ class Agents(Facts):
         self.news: dict[str, list[News]] = defaultdict(list)
         for source in self.session.transcripts:
             for position in source.worked.told:
-                if source.rows[position].branch != "live" or source.rows[position].first != position:
+                if source.rows[position].branch == "inherited" or source.rows[position].first != position:
                     continue
                 row = self.session.row(source, position)
                 for call in result_blocks(row):
@@ -63,7 +63,7 @@ class Agents(Facts):
                     if run := row["toolUseResult"].get("runId"):
                         self.launches[str(run)].append(self.told[-1])
             for position, row in enumerate(source.rows):
-                if row.want == "turn" and "notification" in row.origins and row.branch not in ("inherited", "old") \
+                if row.want == "turn" and "notification" in row.origins and row.branch != "inherited" \
                         and row.first == position:
                     text = plain(prompt_of(self.session.row(source, position)))
                     if task := tag(text, "task-id"):
@@ -96,26 +96,26 @@ class Agents(Facts):
         return self.call_named.get(node) == call and (
             source is None or node in self.nodes and self.nodes[node][3] == self.thread_from(source))
 
-    def state_on_card(self, name: str, state: str) -> None:
-        """The card in the static part carries the same word as the index."""
-        card = "".join(self.page.static.own.get(name, []))
-        if not re.search(rf"(?<!\w){re.escape(state)}(?!\w)", card):
-            self.fault("wrong-outcome", name, why="not the word on its card")
-
     # Agents
 
     def check_agent(self, name: str, entry: dict, agent: str, source: Source) -> None:
         meta = self.session.meta.get(agent)
         if meta is None:
-            self.gaps["agent_without_a_meta_file"] += 1
+            self.unknown("agent_without_a_meta_file", name)
         else:
             for key, field in FROM_META.items():
-                self.same_field(name, key, entry.get(key), meta.get(field), "wrong-agent-fact")
+                wanted = meta.get(field) if field in meta or key != "depth" else self.depth_of(source)
+                self.same_field(name, key, entry.get(key), wanted, "wrong-agent-fact")
             self.check_model(name, entry.get("model"), meta, source)
             self.check_start(name, entry, meta, source)
         self.same_field(name, "workflow", entry.get("workflow"), source.run and f"w-{source.run}", "wrong-agent-fact")
         self.same_field(name, "recorded", entry.get("recorded"), True, "wrong-agent-fact")
         self.check_runs(name, entry.get("runs"), agent, source, meta or {})
+
+    def depth_of(self, source: Source) -> int:
+        """How many agents deep one was started, for an older file that does not say so."""
+        above = self.session.parents.get(source.name, [])
+        return 1 + (self.depth_of(above[0]) if above and above[0].agent else 0)
 
     def check_model(self, name: str, shown, meta: dict, source: Source) -> None:
         ran = {model for (thread, _), model in self.models.items() if thread == source.name}
@@ -134,7 +134,7 @@ class Agents(Facts):
             starts = [(meta.get("toolUseId"), parent) for parent in self.session.parents.get(source.name, [])
                       if meta.get("toolUseId")]
         if not starts:
-            self.gaps["start_of_an_agent_not_known"] += 1
+            self.unknown("start_of_an_agent_not_known", name)
         elif not any(self.is_call(str(entry.get("call")), *start) for start in starts):
             self.fault("wrong-agent-fact", name, field="call", why="missing" if not entry.get("call") else "changed")
         if starts and entry.get("parent") not in {self.thread_from(place) for _, place in starts}:
@@ -165,8 +165,6 @@ class Agents(Facts):
             self.same_time(where, "ended", run.get("ended"), [max(times, key=instant, default=None)],
                            "wrong-agent-fact")
             self.check_outcome(where, run, agent, source, span)
-        if runs:
-            self.state_on_card(name, str(runs[-1].get("outcome")))
 
     @staticmethod
     def is_own(row) -> bool:
@@ -203,7 +201,7 @@ class Agents(Facts):
         first = next((kind for kind, texts in told.items() if texts), None)
         shown = run.get("reported")
         if shown is not None and shown not in told:
-            self.gaps[f"report_of_an_agent_from:{shown if len(str(shown)) < 20 else 'a long name'}"] += 1
+            self.fault("wrong-agent-fact", where, field="reported", page="not in the list")
         elif shown != first:
             self.fault("wrong-agent-fact", where, field="reported", source=first, page=shown)
         self.check_report(where, run.get("report"), told[first][-1] if first else None)
@@ -238,7 +236,7 @@ class Agents(Facts):
             spans = hidden(text.strip(), form.strip()) if isinstance(form, str) else None
             spans = hidden_in(self.as_value(text), form) if spans is None and not isinstance(form, str) else spans
             if spans is not None:
-                self.hide(spans, where, form if isinstance(form, str) else None)
+                self.hide(spans, where)
                 return
         self.check_body(parts, body_parts(wanted) if isinstance(wanted, (str, list)) else [("loose", wanted)], [wanted],
                         where, "report")

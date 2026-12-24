@@ -18,7 +18,7 @@ RULES = {
     "ledger": "ids and names of the replies, tools and services that handled data; a call it names by id is on the "
               "page, and a tool it only names may never have been called",
     "counter": "times, tokens and cost, which the page adds up in its facts",
-    "link": "the address of a pull request, or the id of the session this one came from",
+    "link": "the address of a pull request, or the session this one came from; the page lists both",
     "dropped": "how many thinking blocks the API left out, by hash",
     "journal": "an agent of a workflow was started; its own thread shows it",
     "queue": "the queue moved, without a text",
@@ -74,7 +74,9 @@ SILENT = {
                                 "scriptPath phases defaultModel agentCount totalTokens totalToolCalls logs "
                                 "workflowProgress result error args"),
     "file/custom-title.json": ("beside", "customTitle by at onServer"),
-    "file/precompact.json": ("beside", "summaryText precomputedAtUuid preserveUuids preCompactTokens"),
+    "file/precompact.json": ("beside", "summaryText summaryMessages precomputedAtUuid preserveUuids preCompactTokens "
+                                       "agentKey model cliVersion createdAt readyDurationMs attempt groupsPreserved "
+                                       "totalGroups forkAssistantMessageCount totalUsage leavesOutBlockedPrompts"),
 }
 
 

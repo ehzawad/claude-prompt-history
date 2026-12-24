@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 
-from placing import Placing
+from lossless import Lossless
 from rawsession import Source, body_parts, leaves, text_key
 from textmatch import Known, hidden, unwrapped
 
@@ -15,7 +15,7 @@ MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF
          b"%PDF": "application/pdf"}
 
 
-class Bodies(Placing):
+class Bodies(Lossless):
     @staticmethod
     def as_value(value):
         if isinstance(value, str):
@@ -84,7 +84,7 @@ class Bodies(Placing):
             spans = hidden(part["text"], expected[1])
             if spans is None:
                 return False
-            self.hide(spans, where, expected[1])
+            self.hide(spans, where)
             return True
         return all(leaf in part["text"] or json.dumps(leaf)[1:-1] in part["text"]
                    for leaf in leaves(expected[1], skip=("type",)))
@@ -126,7 +126,7 @@ class Bodies(Placing):
             elif spans is None:
                 self.fault(f"{what}-invented", where, part=next(iter(part), "empty"), characters=len(text or ""))
             else:
-                self.hide(spans, where, text)
+                self.hide(spans, where)
                 texts.append(text)
         return texts
 
