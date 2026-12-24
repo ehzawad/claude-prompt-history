@@ -67,8 +67,9 @@ def test_the_places_of_a_session(names, folders, expected):
 
 @pytest.mark.parametrize("project, folders, expected", [
     ("-work-shop-web", ["/work", "/work/shop-web/src", "/work/shop/web"], ["/work/shop-web"]), ("-work-shop-web", ["/work", "/work/shop"], []), ("-work", [], []),
-    (named(LONG), [LONG, f"{LONG}/deep", "/work", LONG], [LONG, f"{LONG}/deep"]), (named(LONG), [f"{LONG}/deep", LONG], [LONG, f"{LONG}/deep"]),
-    (named(LONG), [f"{LONG}/one", f"{LONG}/two", f"{LONG}/two/deep"], [f"{LONG}/two", f"{LONG}/one", f"{LONG}/two/deep"]), (named(LONG), ["", "/work"], [])])
+    (named(LONG), [LONG, f"{LONG}/deep", "/work", LONG], [LONG]), (named(LONG), [f"{LONG}/deep", LONG], [LONG]), (named(LONG), ["", "/work"], []),
+    (named(LONG), [f"{LONG}/deep", LONG, f"{LONG}/deep", "/work"], [LONG, f"{LONG}/deep"]),
+    (named(LONG), [f"{LONG}/one", f"{LONG}/two", f"{LONG}/two/deep"], [f"{LONG}/two", f"{LONG}/two/deep"])])
 def test_the_folders_that_a_project_may_be_named_after(project, folders, expected):
     assert projects.homes(project, iter(folders)) == expected
     assert projects.folder_of(project, folders) == next(iter(expected), "")

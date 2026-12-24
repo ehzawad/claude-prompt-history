@@ -12,7 +12,6 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from functools import reduce
 from itertools import chain, islice
 from pathlib import Path
 
@@ -27,15 +26,14 @@ _SAYS_SOMETHING = re.compile(rf"[^\W_]|[^\x00-\x7f{CUT}]")  # punctuation alone 
 def homes(project: str, folders: Iterable[str]) -> list[str]:
     """The folder that Claude Code named a project after, among those where a session was, in their order, and those around them.
 
-    A long name fits several, because Claude Code keeps only its beginning. The likeliest is first: the last that is not
-    inside one before, because Claude's own commands go deeper and come back, and the user moves a session anywhere with /cd.
+    A long name fits several, because Claude Code keeps only its beginning. Then it may be each that the session was still in
+    at the end, because only the user takes a session elsewhere, with /cd. The outermost is first: Claude's own commands go deeper.
     """
     fitting = (home for folder in folders if folder and (home := _named_so(project, folder)))
     if len(project) <= paths.PROJECT_LENGTH:
         return list(islice(fitting, 1))
-    found = list(dict.fromkeys(fitting))
-    likeliest = reduce(lambda one, other: one if one and _is_inside(other, one) else other, found, "")
-    return sorted(found, key=lambda home: home != likeliest)
+    found = list(fitting)
+    return sorted({home for home in found if _is_inside(found[-1], home)}, key=len)
 
 
 def _named_so(project: str, folder: str) -> str:

@@ -275,6 +275,23 @@ def test_projects_with_long_names_are_told_apart_by_their_other_sessions(shell):
     assert "Cut the trees" in shell("list", "--project", "trees").out
 
 
+@pytest.mark.parametrize("shop", ["shop", ODD["long"]], ids=["short", "long"])
+@pytest.mark.parametrize("sessions", [
+    {"": ["", "deep", ""], "deep": ["deep", "deep/src", "deep"]}, {"": ["", "deep"], "deep": ["deep", "deep/src"]}, {"one": ["two", "one"], "two": ["one", "two"]},
+    {"": ["", "src", ""], "deep": ["", "deep"]}, {"": ["", "deep", ""], "deep": ["", "deep"]}, {"one": ["one", "two"], "two": ["two"]}],
+    ids=["and back", "stayed inside", "crossed", "one moved in", "both in both", "ended in a folder that was added"])
+def test_each_folder_has_the_sessions_that_claude_code_keeps_there(shell, shop, sessions):
+    shop = shell.root / shop
+    for home, folders in sessions.items():
+        moves(shell, *(shop / folder for folder in folders), project=shop / home)
+    for _ in range(2):  # before and after they are recorded
+        for folder in (shop / home for home in sessions):
+            for words, cwd in (([], folder), ([folder], shell.root), ([folder.name], shell.root)):
+                done = shell("process", "--force", "--project", *words, cwd=cwd)
+                assert re.findall(r"summary ok: (\S+)/", done.out) == [claude_codes_name(str(folder))], (folder.name, words, done.err)
+                assert len(rows(shell("list", "--project", *words, cwd=cwd))) == 1
+
+
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
     recorded(shell, "/work/家計簿", "/work/shop")
     assert " 家計簿 " in shell("list").out

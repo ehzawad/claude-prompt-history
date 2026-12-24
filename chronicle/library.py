@@ -121,7 +121,7 @@ def _described(directory: Path, session: model.Session, facts: dict,
                   for node in session.threads[0].nodes)
     row = db.Session(
         id=directory.name, project=directory.parent.name,
-        cwd=projects.homes_or_first(directory.parent.name, facts["directories"])[0],
+        cwd=projects.homes_or_first(directory.parent.name, counted.way(facts, directory.parent.name))[0],
         title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
