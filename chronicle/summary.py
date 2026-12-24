@@ -424,12 +424,10 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
                                 f"−{sum(file['removed'] for file in files):,}")
     if commits := facts["commits"]:
-        named = [" ".join(filter(None, (one["hash"] and _code(one["hash"]), _prose(_short(one["subject"] or "", 80)))))
-                 for one in commits[:3]]
+        named = [f"{_code(one['hash'])} {_prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
-        yield "Commits", f"{len(commits):,}: {'; '.join(filter(None, named))}{more}"
+        yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
     yield "Pull requests", ", ".join(_prose(pull["url"]) for pull in facts["pull_requests"][:5])
-    yield "Test runs", digest.tally(facts["tests"]) if facts["tests"] else ""
     yield "Models", ", ".join(f"{_prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
     usage = facts["usage"]
     yield "Tokens", (f"{usage['input_tokens']:,} in, {usage['output_tokens']:,} out, {usage['cache_creation_input_tokens']:,} "

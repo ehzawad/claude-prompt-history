@@ -233,48 +233,47 @@ def test_a_cut_reply_is_shown_and_says_why(home, out):
 def test_facts_that_are_lists_link_to_their_calls(home, out):
     main = home.session().main
     main.prompt("Plant and commit")
-    made, committed, tested = main.reply(
+    made, committed, sent = main.reply(
         call("Write", file_path="/work/garden/a & b.txt", content="one\ntwo\n"), call("Bash", command="git commit -m 'Plant'"),
-        call("Bash", command="pytest -q"))
+        call("Bash", command="git push"))
     main.result(made, "File created successfully at: /work/garden/a & b.txt", structured={
         "type": "create", "filePath": "/work/garden/a & b.txt", "structuredPatch": []})
     main.result(committed, "[main 1234567] Plant <beans>\n")
-    main.result(tested, "1 failed, 2 passed in 0.1s", error=True)
+    main.result(sent, "To shed\n   1a2b3c4..2b3c4d5  main -> peas")
     session = derive(home, out)
     text = render(session, out)
     ids = [block["id"] for step in of(session, "step") for block in every_call(step)]
     assert all(f'<a href="#{name}">' in text for name in ids)
     assert "/work/garden/a &amp; b.txt" in text and "+2 −0" in text and "Plant &lt;beans&gt;" in text
-    assert "1 failed, 2 passed in 0.1s" in text
+    assert "<td>peas</td>" in text
 
 
 def test_facts_say_what_is_not_known(home, out):
     main = home.session().main
     main.prompt("Plant and send")
     made, lost, sent, merged = main.reply(*(call("Bash", command=command) for command in (
-        "./plant", "./dig", "git commit -q -m \"$WHAT\" && git push -q", "gh pr merge 7")))
+        "./plant", "./dig", "git commit -q -m Plant", "gh pr merge 7")))
     main.result(made, "", structured={"bashEditDiff": {"files": [{"filePath": "/bed", "hunks": [{"lines": ["+wet"]}]}]}})
     main.result(lost, "", structured={"bashEditDiff": {"files": [], "unavailable": True}})
-    main.result(sent, "")
+    main.result(sent, "", structured={"gitOperation": {"commit": {"sha": "1a2b3c4", "kind": "committed"}}})
     main.result(merged, "", structured={"gitOperation": {"pr": {"number": 7, "action": "merged"}}})
     text = Static(render(derive(home, out), out)).text
     assert "Files may be missing here: Claude Code could not tell what 1 command changed." in text
     assert "1 commands whose changes to files are not known" in text
-    assert all(said in text for said in ("not printed", "not known", "branch not printed", "#7 (merged)"))
+    assert all(said in text for said in ("1a2b3c4", "not reported", "#7 (merged)"))
 
 
-def test_facts_say_which_test_runs_commits_and_pushes_are_listed(home, out):
+def test_facts_say_which_commits_and_pushes_are_listed(home, out):
     main = home.session().main
     main.prompt("Try")
-    for command, said in (("pytest -q", "1 passed in 0.1s"), ("./grow all", "2 passed in 0.1s"), ("./grow none", "nothing to grow"),
-                          ("./ship 'Plant beans'", "1a2b3c4 Plant beans"), ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main")):
+    for command, said in (("pytest -q", "1 passed in 0.1s"), ("git commit -m Plant", "[main 1a2b3c4] Plant"), ("git commit -qm Dig", ""),
+                          ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main")):
         made, = main.reply(call("Bash", command=command))
         main.result(made, said)
     text = Static(render(derive(home, out), out)).text
-    assert ("Here are the commands that name a test program, and 1 that did not but printed the closing line of one. "
-            "Tests that a script ran without printing such a line are not here.") in text
-    assert "A commit that a script made is here only when its hash and subject were printed." in text
-    assert "A push that a script made is here only when git’s own lines about it were printed." in text
+    assert "A quiet commit reports nothing, so it is only in the calls." in text
+    assert "A quiet push reports nothing, so it is only in the calls." in text
+    assert "Test runs" not in text
 
 
 def test_text_from_the_session_never_becomes_markup(home, out):

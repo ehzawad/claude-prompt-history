@@ -1,4 +1,4 @@
-"""What code can say for certain about a session: times, tokens, files, commits, tests.
+"""What code can say for certain about a session: times, tokens, files, commits, pull requests.
 
 Everything is counted over live nodes. Rewound, old and inherited steps are counted apart,
 because they were not part of the session as it ended or belong to another thread.
@@ -10,26 +10,29 @@ from collections import Counter
 from collections.abc import Iterable
 from difflib import SequenceMatcher
 
-from . import noted, ran, tested
-from .bodies import dig, fields, string
+from . import noted
+from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
-from .ran import failed, output
 
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PROMPTS = ("typed", "midturn", "command", "sdk")
 
-_PULL = r"https?://[^\s\"'<>]+/([\w.-]+/[\w.-]+)/pull/{0}\b|\b([\w.-]+/[\w.-]+)#{0}\b"
+# Lines that git itself prints: "[main 1a2b3c4] Plant beans", and "   1a2b3c4..2b3c4d5  main -> main" below "To <where>".
+_COMMITTED = re.compile(r"^\[([^][\n]+?) (?:\(root-commit\) )?([0-9a-f]{7,40})\] (.*)$", re.M)
+_WHERE = re.compile(r"(To|From) \S")
+_REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)\s+-> (\S+)")
 
 
 def compute(session: Session) -> dict:
     """The facts as plain JSON values."""
     live = [node for node in session.nodes if node["branch"] == "live"]
     main = [node for node in live if node["thread"] == MAIN]
-    steps = [node for node in live if node["t"] == "step"]
+    # Threads run beside each other; what they did stands in the order in which it was done.
+    steps = sorted((node for node in live if node["t"] == "step"), key=lambda step: seconds(step["at"]) or 0)
     turns = Counter(node["origin"] for node in main if node["t"] == "turn")
     calls = [call for step in steps for call in every_call(step)]
     state = session.state
-    shell = ran.in_shell(calls, session.details, {node["id"]: node for node in session.nodes if node["t"] == "notice"})
+    shell = _in_shell(session, calls)
     return {
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
@@ -44,9 +47,8 @@ def compute(session: Session) -> dict:
         "recorded_cost_usd": state.cost.get("totalCostUSD"),
         "calls": len(calls), "failed_calls": sum(map(failed, calls)),
         "denied_calls": sum(bool(dig(call, "permission", "denial")) for call in calls), "tools": _tools(calls),
-        "files": _files(session, calls), "commits": ran.commits(shell),
-        "pushes": ran.pushes(shell), "pull_requests": _pull_requests(session, calls),
-        "tests": tested.tests(shell),
+        "files": _files(session, calls), "commits": _commits(shell),
+        "pushes": _pushes(shell), "pull_requests": _pull_requests(session, calls),
         "agents": {"count": len(session.agents), "in_workflows": sum(bool(one.workflow) for one in session.agents),
                    "outcomes": dict(Counter(one.outcome for one in session.agents).most_common())},
         "workflows": {"count": len(session.workflows),
@@ -96,6 +98,19 @@ def _own_requests(calls: list[dict]) -> dict:
 
 
 # --- Tools and what they changed ---
+
+def output(call: dict) -> str:
+    """The text of a call's result, as the model saw it."""
+    return _said(dig(call, "result", "body"))
+
+
+def _said(body: object) -> str:
+    return "\n".join(string(part.get("text")) for part in body or ())
+
+
+def failed(call: dict) -> bool:
+    return bool(dig(call, "result", "error"))
+
 
 def _tools(calls: list[dict]) -> list[dict]:
     names = Counter(call["tool"] or "without a name" for call in calls)
@@ -160,20 +175,63 @@ def _hunk_lines(hunks: object) -> tuple[int, int]:
     return signs["+"], signs["-"]
 
 
+# --- Commits, pushes and pull requests, as git or Claude Code reported them ---
+
+def _in_shell(session: Session, calls: list[dict]) -> list[tuple[dict, str, dict]]:
+    """Shell calls that got a result: (call, what it printed, what Claude Code noted that git did)."""
+    whole = {node["id"]: node["body"] for node in session.nodes if node["t"] == "notice"}
+    return [(call, _said(whole.get(dig(call, "result", "saved", "file"))) or output(call),
+             fields(dig(session.details.get(call["id"]), "gitOperation")))
+            for call in calls if call["result"] and string(dig(call["input"], "command"))]
+
+
+def _commits(shell: list[tuple[dict, str, dict]]) -> list[dict]:
+    """Each commit once. The subject is None when only Claude Code noted the commit."""
+    found: dict[str, dict] = {}
+    for call, printed, git in shell:
+        made = _COMMITTED.findall(printed) if re.search(r"\bgit\b", call["input"]["command"]) else []
+        commit = fields(git.get("commit"))
+        for branch, name, subject in (*made, (string(commit.get("branch")) or None, string(commit.get("sha")), None)):
+            if name and not any(name.startswith(known) or known.startswith(name) for known in found):
+                found[name] = {"hash": name, "branch": branch, "subject": subject, "call": call["id"]}
+    return list(found.values())
+
+
+def _pushes(shell: list[tuple[dict, str, dict]]) -> list[dict]:
+    found = []
+    for call, printed, git in shell:
+        refs = _pushed(printed) if re.search(r"\b(?:git|gh)\b", call["input"]["command"]) else []
+        noted_branch = string(dig(git, "push", "branch"))
+        found += [{"ref": ref, "call": call["id"]} for ref in refs or filter(None, [noted_branch])]
+    return found
+
+
+def _pushed(printed: str) -> list[str]:
+    """The refs that a push changed. A fetch prints such lines too, below "From <where>" and to "origin/<ref>"."""
+    refs, is_fetch = {}, False
+    for line in printed.splitlines():
+        if where := _WHERE.match(line):
+            is_fetch = where[1] == "From"
+        elif not (ref := _REF.match(line)):
+            is_fetch = False
+        elif not is_fetch and not ref[3].endswith(f"/{ref[2]}") and (ref[1][0] != "[" or ref[1].startswith("[new ")):
+            refs[ref[3]] = None
+    return list(refs)
+
+
 def _pull_requests(session: Session, calls: list[dict]) -> list[dict]:
-    """Those that Claude Code linked to the session, and those it noted beside a call by their number alone."""
+    """Those that Claude Code linked to the session, and those it noted beside a call, sometimes by number alone."""
     found = [{**linked, "action": None, "calls": []} for linked in session.state.pull_requests]
     for call in calls:
-        pull = dig(session.details.get(call["id"]), "gitOperation", "pr")
-        number = dig(pull, "number")
+        pull = fields(dig(session.details.get(call["id"]), "gitOperation", "pr"))
+        number, url = pull.get("number"), string(pull.get("url"))
         if not isinstance(number, int):
             continue
-        entry = next((one for one in found if one["number"] == number), None)
+        entry = next((one for one in found if one["number"] == number and (not url or one["url"] in (url, f"#{number}"))), None)
         if not entry:
-            named = re.search(_PULL.format(number), f"{dig(call['input'], 'command')}\n{output(call)}")
-            entry = {"url": named[0] if named else f"#{number}", "number": number,
-                     "repository": (named[1] or named[2]) if named else None, "at": None, "action": None, "calls": []}
+            entry = {"url": f"#{number}", "number": number, "repository": None, "at": None, "action": None, "calls": []}
             found.append(entry)
+        entry["url"] = url or entry["url"]
         entry["action"] = string(pull.get("action")) or entry["action"]
         entry["calls"].append(call["id"])
     return found

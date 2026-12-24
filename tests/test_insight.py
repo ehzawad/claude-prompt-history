@@ -112,6 +112,14 @@ def test_a_page_of_one_project(garden):
     assert "Paint" not in shown.text and "Projects" not in shown.lines and not re.search(r"\bshed\b", shown.text)
 
 
+def test_the_page_names_every_session_that_it_was_made_from(garden):
+    """`chronicle delete` finds by this what still tells of a session, also of one too short to be listed."""
+    ids = [garden.add(0), garden.add(1, hours=0), Project(SHED).add(3)]
+    for project, sessions in ((None, ids), (GARDEN, ids[:2])):
+        name, = (attrs["content"] for _, attrs in page(project).tags if attrs.get("name") == "chronicle-sessions")
+        assert name.split() == sessions
+
+
 @pytest.mark.parametrize("project", [None, GARDEN])
 def test_links_lead_to_files(garden, project):
     garden.add(0)
@@ -152,7 +160,7 @@ def test_a_worktree_counts_as_the_project_and_a_server_as_one_tool(garden, tmp_p
         return {"path": path, "state": "changed", "added": 1, "removed": 0, "exact": True, "calls": ["c-1"]}
     garden.add(0, calls=5, failed=0, directories=["/home/kim/garden/lower", "/home/kim/garden"], commits=[], tools=[
         {"tool": "mcp__plugin_weather__rain", "calls": 2, "failed": 0}, {"tool": "mcp__plugin_weather__wind", "calls": 3, "failed": 0}],
-        pushes=[], tests=[], missing={}, **{"files": 0})
+        pushes=[], missing={}, **{"files": 0})
     with db.connect() as conn:
         facts = json.loads(conn.execute("SELECT facts FROM sessions").fetchone()[0])
         facts["files"] = [file("/home/kim/garden/lower/a.py"), file("/home/kim/garden/.claude/worktrees/w1/lower/a.py"),

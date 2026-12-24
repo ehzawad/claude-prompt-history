@@ -139,6 +139,24 @@ def test_force_looks_into_everything_again(shell):
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
 
 
+def test_only_what_failed_is_tried_again(shell):
+    shell.claude.plan("too_long")
+    assert "3 summaries could not be written" in said(shell("process"))
+    shell.claude.plan("ok")
+    shell.session("/work/yard", "Sweep the yard")
+    skipped = said(shell("process", "--project", "api"))
+    assert "`chronicle process --project=-work-api --failed` tries again." in skipped
+    foreseen = shell("process", "--failed", "--dry-run")
+    assert "Then up to 3 summaries would be written" in said(foreseen)
+    calls = len(shell.claude.calls)
+    done = shell("process", "--failed", "--limit", 1)
+    assert done.code == 0 and "summary ok: -work-shed/" in done.out and len(shell.claude.calls) == calls + 1
+    assert "`chronicle process --failed --all` writes them too" in said(done)
+    assert "Wrote 2 summaries with 2 Claude calls.\n" in shell("process", "--failed", "--all").out
+    nothing = shell("process", "--failed")
+    assert nothing.code == 0 and nothing.out.endswith("No summary to write.\n") and len(shell.claude.calls) == calls + 3
+
+
 def test_a_changed_session_gets_a_new_summary(shell):
     session = shell.session("/work/yard", "Sweep the yard")
     shell("process")

@@ -259,8 +259,6 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
                        ("Workflows started", ("workflows", "count")), ("Commits", ("commits",)),
                        ("Pull requests", ("pull_requests",))):
         yield name, f"{used.total(*fact):,}"
-    runs = [run for session in used.sessions for run in session.facts["tests"]]
-    yield "Test runs", f"{len(runs):,}, of which {sum(run['passed'] is False for run in runs):,} failed"
     yield "Time Claude worked, without agents in the background", duration(used.total("worked_ms"))
     yield "Files changed", f"{len(used.files):,}"
     added, removed = used.lines
@@ -357,6 +355,8 @@ def _page(used: Use, kept: dict | None, missing: str, base: Path) -> str:
         ("Files that change most", _changed(used)), ("Longest sessions", _sessions_shown(used)))
     return Template(_asset("insight.html")).substitute(
         style_hash=_hash(style), script_hash=_hash(script), style=style, script=script,
+        # `chronicle delete` looks for these: the numbers and names of files come from every one of them.
+        sessions=" ".join(session.id for session in used.sessions),
         title=escape(title), period=escape(period), numbers=_numbers_shown(used), observations=_observations(kept, missing),
         sections="".join(f"<section>\n<h2>{name}</h2>\n{content}</section>\n" for name, content in sections if content),
         about=_about(used), kept=_KEPT_IN + json.dumps(kept).replace("<", "\\u003c") + "</script>")
