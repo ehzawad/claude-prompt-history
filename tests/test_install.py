@@ -703,7 +703,22 @@ def test_two_installs_at_once(computers):
     ok(pc.install())
 
 
-# --- No service manager ---
+# --- Another folder for units, and no service manager ---
+
+def test_a_systemd_that_looks_for_units_elsewhere(computers):
+    """XDG_CONFIG_HOME is set for the user's systemd, and not in the terminal."""
+    pc = computers("linux")
+    pc.release("1.0.0")
+    pc.set_flag("other-config")
+    for _ in range(2):
+        assert "service  on" in ok(pc.install()) and pc.service_pid() == pc.holder() is not None
+    ok(pc.run(pc.command, "service", "off"))
+    assert pc.service_pid() is None and not list(pc.home.rglob("*chronicle-daemon*"))
+    ok(pc.run(pc.command, "service", "on"))
+    assert pc.service_pid() == pc.holder() is not None
+    ok(pc.run(pc.command, "uninstall"))
+    assert pc.service_pid() is None and not list(pc.home.rglob("*chronicle-daemon*"))
+
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_without_a_service_manager(computers, platform):
