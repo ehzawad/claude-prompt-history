@@ -294,7 +294,7 @@ def is_of_others() -> bool:
     A file that tells nothing, because it is empty, no database or cannot be opened, is Chronicle's only where sessions are
     recorded, which nothing does without the database.
     """
-    uri = f"{paths.database().as_uri()}?mode=ro&immutable=1"
+    uri = paths.database_uri("mode=ro&immutable=1")
     with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.execute("PRAGMA writable_schema = ON")  # or SQLite does not look at the head when pages are missing, as also while the file grows
         if conn.execute("PRAGMA page_count").fetchone()[0]:

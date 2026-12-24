@@ -52,7 +52,7 @@ def recent_titles(project: str, folder: str, current_session: str, skipped: list
     if not project or not paths.database().exists():
         return []
     here = projects.folder_of(project, [folder]) if len(project) <= paths.PROJECT_LENGTH else ""  # a long name ends with a hash of its folder
-    conn = sqlite3.connect(f"{paths.database().as_uri()}?mode=ro", uri=True, timeout=0)
+    conn = sqlite3.connect(paths.database_uri("mode=ro"), uri=True, timeout=0)
     try:
         rows = conn.execute(
             "SELECT title, cwd, json_extract(facts, '$.been_in') FROM sessions"
