@@ -128,6 +128,54 @@ def test_a_late_notification_still_belongs_to_its_run(home, out):
     assert [said(run.report) for run in agent.runs] == ["Twelve.", "Three."]
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_a_notification_that_says_the_same_again_is_about_the_next_run(home, out, late):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    child.reply("Twelve.")
+    if not late:
+        session.main.notification(child.agent_id, result="Read the message.")
+    session.resume(child, "And the trays?")
+    if late:
+        session.main.notification(child.agent_id, result="Read the message.")
+    child.reply("Three.")
+    session.main.notification(child.agent_id, result="Read the message.")
+    model = derive(home, out)
+    first, second = model.agents[0].runs
+    assert (first.outcome, second.outcome) == ("completed", "completed")
+    assert [first.notice, second.notice] == [turn["id"] for turn in of(model, "turn", "main", origin="notification")]
+
+
+def test_a_late_notification_names_the_call_of_its_run(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Twelve.")
+    session.resume(child, "And the trays?")
+    session.main.notification(child.agent_id, result="Twelve.", tool_use_id=made.id)
+    child.reply("I look.")
+    first, second = derive(home, out).agents[0].runs
+    assert (first.outcome, first.reported, second.outcome, said(second.report)) == ("completed", "notification", "running", "I look.")
+
+
+def test_a_run_of_which_nothing_was_told_takes_no_later_notification(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    child = session.agent(launch(session))
+    child.reply("Twelve.")
+    session.main.notification(child.agent_id, result="Twelve.")
+    session.resume(child, "And the trays?")
+    child.reply("I look.")
+    woken = session.resume(child, "Well?")
+    child.reply("Three.")
+    for midturn in (True, False):
+        session.main.notification(child.agent_id, result="Three.", tool_use_id=woken.id, midturn=midturn)
+    runs = derive(home, out).agents[0].runs
+    assert [(run.outcome, said(run.report)) for run in runs] == [("completed", "Twelve."), ("running", "I look."), ("completed", "Three.")]
+
+
 def test_a_handback_is_the_report_before_the_last_text(home, out):
     session = home.session()
     session.main.prompt("Go")
@@ -155,6 +203,20 @@ def test_a_report_that_a_message_brought(home, out, background):
         child.path.unlink()
         run, = derive(home, out.with_name("without its transcript")).agents[0].runs
         assert (said(run.report), run.reported) == ("Twelve pots.", "result")
+
+
+def test_an_agent_that_hands_back_twice(home, out):
+    """Both notifications only say that the report came as a message."""
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    session.hand_back(made, child, "Twelve pots.", background=True)
+    woken = session.resume(child, "And the trays?")
+    session.hand_back(woken, child, "Three trays.", background=True)
+    agent, = derive(home, out).agents
+    assert [(run.outcome, said(run.report), run.reported) for run in agent.runs] == [
+        ("completed", "Twelve pots.", "handback"), ("completed", "Three trays.", "handback")]
 
 
 def test_a_handback_that_was_refused_is_no_report(home, out):

@@ -16,7 +16,7 @@ from .transcript import Call, Transcript
 IDLE_SECONDS = 30 * 60  # an open run counts as interrupted when nothing was written for so long
 
 NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
-_TAG = re.compile(r"<(task-id|status)>(.*?)</\1>", re.S)
+_TAG = re.compile(r"<(task-id|tool-use-id|status)>(.*?)</\1>", re.S)
 RESULT = re.compile(r"<result>(.*)</result>", re.S)
 _RUN_ID = re.compile(r"\bRun ID: (wf_[\w-]+)")
 _STATES = {"done": "completed", "error": "failed"}  # of agents in a workflow's run file
@@ -105,6 +105,7 @@ class Files:
 class _Told:
     """A task notification."""
     at: float
+    call: str  # the id of the call that began the run it is about, or nothing
     status: str
     report: list[dict]
     node: dict
@@ -188,17 +189,18 @@ def _each_once(placed: list[Placed]) -> list[Call]:
 
 
 def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[_Told]]:
-    """Task notifications by task id, oldest first. A copy counts only where nothing else tells the same."""
+    """Task notifications by task id, oldest first. Two that say the same may be about two runs."""
     found: dict[str, list[_Told]] = defaultdict(list)
-    turns = [node for transcripts in threads.values() for one in transcripts for node in one.nodes
-             if node.get("origin") == "notification"]
-    for node in sorted(_that_count(turns), key=_is_copy):
+    turns: dict[str, dict] = {}
+    for node in _that_count([node for transcripts in threads.values() for one in transcripts for node in one.nodes
+                             if node.get("origin") == "notification"]):
+        turns.setdefault(node["id"], node)
+    for node in turns.values():
         for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
             tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
-            told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and html.unescape(result[1])), node)
-            known = found[tags.get("task-id", "")]
-            if not any((one.status, one.report) == (told.status, told.report) for one in known):
-                known.append(told)
+            found[tags.get("task-id", "")].append(_Told(
+                seconds(node["at"]) or 0, tags.get("tool-use-id", ""), tags.get("status", "completed"),
+                body(result and html.unescape(result[1])), node))
     for known in found.values():
         known.sort(key=lambda one: one.at)
     return found
@@ -324,16 +326,20 @@ def _task(nodes: list[dict]) -> list[dict]:
 
 
 def _share(told: list[_Told], runs: list[Run]) -> list[_Told | None]:
-    """The notification of each run. One may arrive only after the next run has begun."""
+    """The notification of each run, and the first of those that say the same of it.
+
+    One may arrive only after the next run has begun: it names the call that began its own, or there is one for each run left.
+    """
     shares: list[_Told | None] = []
     left = list(told)
     for index in range(len(runs)):
         limit = seconds(runs[index + 1].started) if index + 1 < len(runs) else None
-        early = [one for one in left if limit is None or one.at < limit]
-        if not early and len(left) >= len(runs) - index:
-            early = left[:1]
-        shares.append(early[-1] if early else None)
-        left = [one for one in left if one not in early]
+        mine = [one for one in left if limit is None or one.at < limit]
+        began = [dig(run.call, "tool_use_id") for run in runs[index:]]
+        if not mine and left and (left[0].call == began[0] or left[0].call not in began and len(left) >= len(began)):
+            mine = left[:1]
+        shares.append(next((one for one in mine if (one.status, one.report) == (mine[-1].status, mine[-1].report)), None))
+        left = left[len(mine):]
     return shares
 
 
