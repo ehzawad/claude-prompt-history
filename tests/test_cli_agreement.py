@@ -108,5 +108,5 @@ def test_a_session_without_a_folder_has_the_project_name_of_its_neighbours(shell
     shell.session("/work/garden")
     assert "new: " in shell("process", "--no-summaries").out
     assert re.findall(r" (\S*garden) +", shell("list").out) == ["garden", "garden"]
-    assert "garden: without a title" in shell("delete", empty.id, "--yes").out
+    assert f"garden: Session {empty.id[:8]}" in shell("delete", empty.id, "--yes").out
     assert re.search(rf"^  {empty.id[:8]}  .+  garden$", shell("restore").out, re.M)

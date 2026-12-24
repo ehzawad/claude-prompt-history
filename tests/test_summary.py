@@ -1,4 +1,5 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
+import html
 import json
 import re
 import time
@@ -7,6 +8,7 @@ import pytest
 
 from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
 from chronicle.bodies import seconds
+from chronicle.markdown import unmarked
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -27,11 +29,14 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
     monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
     monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
     monkeypatch.setattr(claude_cli, "_stopping", False)
     monkeypatch.setattr(claude_cli, "STOP_GRACE", 0.3)
     monkeypatch.setattr(gate, "_tried", False)
     fake.answer = ANSWER
-    return fake
+    yield fake
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.fixture
@@ -242,7 +247,7 @@ FAILURES = {
     "limit": "limit", "limit_without_time": "limit", "overloaded": "transient", "offline": "transient", "crash": "transient",
     "signed_out": "auth", "login_expired": "auth", "bad_model": "config", "bad_schema": "config", "refusal": "refused",
     "too_long": "too_long", "empty": "transient", "blank": "transient", "invalid": "transient", "no_answer": "transient",
-    "schema_enforcement": "transient", "cut_off": "transient", "broken_output": "transient",
+    "schema_enforcement": "transient", "quiet_refusal": "refused", "cut_off": "transient", "broken_output": "transient",
 }
 
 
@@ -277,6 +282,7 @@ def test_without_a_summary_the_page_says_why(home, capture, fake, mode):
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
     text = page(directory)
     assert text.startswith("# ") and "There is no summary yet. " in text and "Write one with" not in text
+    assert f"({FAILURES[mode]})" not in text and "yet. ." not in text
     assert "| Work | 1 prompt, 2 steps, 1 tool call |" in text and "[the detail page](detail.html)" in text
     assert "## Still open" not in text
 
@@ -399,6 +405,20 @@ def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):
         "type": "create", "filePath": "/work/garden/plan.md", "content": "a\nb\n", "structuredPatch": []})
     directory = capture()
     assert "| Files changed | 2, lines +2 −0 or more |\n" in page(directory) and "\n- `beds.ipynb`\n" in page(directory)
+
+
+@pytest.mark.parametrize("prompt, name", [
+    ("Plant 3 *beans*", "Plant 3 *beans*"), ("Water the garden. " * 9, ("Water the garden. " * 9)[:89] + "…"), ("", "Session d6b5915c"),
+    ("<command-name>/fix-gate</command-name>\n<command-args>before Monday</command-args>", "/fix-gate before Monday")])
+def test_a_session_has_one_name_everywhere(home, capture, prompt, name):
+    session = home.session()
+    session.main.prompt(prompt)
+    session.main.reply("Planted.")
+    directory = capture()
+    listed = library.describe(directory)[0].title  # an empty one is told as here
+    assert (listed or f"Session {directory.name[:8]}") == name
+    assert unmarked(page(directory).split("\n")[0]) == f"# {name}"
+    assert f"<title>{html.escape(name)}</title>" in (directory / paths.DETAIL_NAME).read_text()
 
 
 def test_work_that_was_taken_back_is_something_to_summarize(home, capture, fake):

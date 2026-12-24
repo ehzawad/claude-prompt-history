@@ -144,7 +144,7 @@ def test_what_force_left_as_it_was_is_not_called_missing(shell):
     shell("process")
     done = said(shell("process", "--force", "--limit", 1))
     assert "Wrote 1 summary with 1 Claude call. Skipped 2 sessions to stay within the limit of 1. " \
-           "`chronicle process --force --all` summarizes them again too, one Claude call each." in done
+           "`chronicle process --force --all` summarizes all 3 again, one Claude call each." in done
     assert "Wrote 3 summaries with 3 Claude calls." in shell("process", "--force", "--all").out
 
 

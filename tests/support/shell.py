@@ -49,6 +49,23 @@ class Done:
         return [re.sub(r"\x1b\[K", "", re.split(r"\r(?=.)", line)[-1]).rstrip("\r") for line in self.out.replace("\r\n", "\n").split("\n")]
 
 
+@dataclass(frozen=True)
+class Measured(Done):
+    seconds: float = 0.0
+    megabytes: float = 0.0
+
+
+# On Linux a process begins with the memory that the one which started it had at most, so a small one stands between.
+_MEASURE = """
+import json, os, sys, time
+begun = time.monotonic()
+pid = os.posix_spawn(sys.argv[2], sys.argv[2:], os.environ)
+_, status, used = os.wait4(pid, 0)
+with open(sys.argv[1], "w") as file:
+    json.dump([os.waitstatus_to_exitcode(status), time.monotonic() - begun, used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)], file)
+"""
+
+
 class Shell:
     def __init__(self, root: Path):
         self.root = root
@@ -99,7 +116,7 @@ class Shell:
 
     def start(self, *words: object, **options) -> subprocess.Popen:
         env = self.env | options.pop("env", {})
-        return subprocess.Popen([*PROGRAM, *map(str, words)], cwd=options.pop("cwd", self.root),
+        return subprocess.Popen([*options.pop("by", ()), *PROGRAM, *map(str, words)], cwd=options.pop("cwd", self.root),
                                 env={name: value for name, value in env.items() if value is not None}, start_new_session=True, **options)
 
     def __call__(self, *words: object, input: str = "", **options) -> Done:
@@ -110,6 +127,20 @@ class Shell:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
         return Done(process.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"))
+
+    def measured(self, *words: object, patience: float = 600) -> Measured:
+        """Run a command and say how long it took and how much memory it had at most. `.out` also holds the errors."""
+        used = self.root / "measured"
+        used.unlink(missing_ok=True)
+        process = self.start(*words, by=[sys.executable, "-I", "-S", "-c", _MEASURE, used], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT)
+        try:
+            output, _ = process.communicate(timeout=patience)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+        code, seconds, megabytes = json.loads(used.read_text())
+        return Measured(code, output.decode(), "", seconds, megabytes)
 
     def terminal(self, *words: object, columns: int = 80, typed: str = "", interrupt: Callable[[str], bool] | None = None,
                  patience: float = 60, **options) -> Done:
@@ -133,6 +164,8 @@ class Shell:
                 break
             out += part
             if interrupt and interrupt(out.decode("utf-8", "replace")):
+                if b"Type yes" in out.rpartition(b"\n")[2]:
+                    time.sleep(0.3)  # nobody types faster, and Python's input() loses a Ctrl-C between its question and its wait for the answer
                 os.write(ours, b"\x03")
                 interrupt = None
         os.close(ours)
