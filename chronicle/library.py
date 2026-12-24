@@ -116,7 +116,8 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
 def _described(directory: Path, session: model.Session, facts: dict,
                record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     entries = list(_entries(session, facts, directory))
-    first = next((entry.text for entry in entries if entry.kind == "prompt"), "")
+    named = counted.naming_prompt(session)
+    first = _typed(named) if named else next((entry.text for entry in entries if entry.kind == "prompt"), "")
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
@@ -137,7 +138,7 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
         if thread.id not in (model.MODEL_CALLS, model.FILES):
-            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own prompts name it
+            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own come first among the finds
                 yield from _entries_of(node)
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
@@ -151,8 +152,7 @@ def _entries_of(node: dict) -> Iterator[db.Entry]:
     if model.is_repeated(node):
         return
     if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
-        text = _text(node["body"])
-        yield db.Entry("prompt", as_typed(text) or text, ref, at)
+        yield db.Entry("prompt", _typed(node), ref, at)
     elif node["t"] == "notice" and node["kind"] == "API error":
         yield db.Entry("error", _text(node["body"]), ref, at)
     elif node["t"] == "step":
@@ -182,6 +182,11 @@ def in_earlier_pages(directory: Path, known: set[str]) -> Iterator[tuple[str, di
             if thread != page.SHAPES and node["id"] not in known:
                 known.add(node["id"])
                 yield thread, node
+
+
+def _typed(prompt: dict) -> str:
+    text = _text(prompt["body"])
+    return as_typed(text) or text
 
 
 def _said_in(step: dict) -> str:

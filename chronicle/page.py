@@ -269,9 +269,8 @@ def _body(session: Session, facts: dict, record_sha256: str) -> str:
 
 
 def _title(session: Session, facts: dict) -> str:
-    prompts = [node for node in session.threads[0].nodes if node["t"] == "turn" and node["origin"] in counted.PROMPTS]
-    first = next((_typed(node) for node in sorted(prompts, key=lambda node: node["branch"] == "inherited")), "")
-    return facts["title"] or _short(first, 90) or f"Session {session.id[:8]}"
+    named = counted.naming_prompt(session)
+    return facts["title"] or named and _short(_typed(named), 90) or f"Session {session.id[:8]}"
 
 
 def _conversation(nodes: list[dict]) -> str:

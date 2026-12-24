@@ -614,7 +614,21 @@ def test_every_git_branch_of_the_work_is_named(main, tell):
     assert "feature/ledger" in told.page.partition("application/x-chronicle")[0]
 
 
-def branched(parent):
+def test_a_session_is_not_named_after_a_prompt_that_was_taken_back(main, home):
+    dead = main.prompt("Paint it red")
+    main.reply("Red.")
+    main.rewind(dead)
+    library.scan()
+    assert library.index(db.get_session, main.session.id).title == "Paint it red"  # as long as nothing took its place
+    main.prompt("Paint it green")
+    main.reply("Green.")
+    library.scan()
+    stored_as = library.index(db.get_session, main.session.id)
+    assert (stored_as.title, stored_as.prompts) == ("Paint it green", 1)
+    assert "<title>Paint it green</title>" in (stored(main.session.id) / paths.DETAIL_NAME).read_text()
+
+
+def branched(parent, requests=False):
     """What /branch makes of a session: another one that begins with a copy of its rows."""
     branch = parent.home.session(requests=False)
     for row in parent.main.rows:

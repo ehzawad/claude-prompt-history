@@ -66,6 +66,12 @@ def compute(session: Session) -> dict:
     }
 
 
+def naming_prompt(session: Session) -> dict | None:
+    """The prompt by which a session without a title is known: the first that is still part of it, or else the first."""
+    prompts = [node for node in session.threads[0].nodes if node["t"] == "turn" and node["origin"] in PROMPTS]
+    return min(prompts, key=lambda node: ("live", "rewound", "old", "inherited").index(node["branch"]), default=None)
+
+
 # --- Tokens ---
 
 def _usage(steps: Iterable[dict]) -> dict:
