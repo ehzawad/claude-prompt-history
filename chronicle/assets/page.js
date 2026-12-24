@@ -144,7 +144,7 @@ function foldable(box, button, fill) {
       if (inside) return filled;
       const content = inside = h("div", {class: "inside", "aria-busy": "true"});
       button.setAttribute("aria-expanded", "true");
-      box.append(inside);
+      button.after(inside);
       filled = Promise.resolve().then(fill).then(
         parts => content.append(...parts.flat().filter(Boolean)),
         () => content.append(h("p", {class: "bad"}, "This part of the page is damaged and cannot be shown.")),
@@ -263,8 +263,8 @@ function filesSaid(parts) {
 // --- Steps ---
 
 function step(node) {
-  const button = h("button", {type: "button", class: "when", title: "Model, tokens and prompt of this step"},
-    clock(node.at, "second") || "step");
+  const button = h("button", {type: "button", class: "when", title: "What was sent to the model for this step, and its model, effort and tokens"},
+    clock(node.at, "second"), " ", span("word", node.request.status === "not recorded" ? "details" : "prompt"));
   const blocks = node.blocks.map(block => ({
     text: () => h("div", {class: "text"}, prose(block.text)),
     note: () => h("div", {class: "text thought"}, prose(block.text)),

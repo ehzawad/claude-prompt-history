@@ -361,6 +361,37 @@ def test_keys_and_buttons_work_without_a_mouse(home, made):
     assert log == []
 
 
+@pytest.mark.parametrize("width", [390, 1440])
+def test_every_step_offers_its_prompt(home, made, width):
+    main = home.session().main
+    main.prompt("Plant")
+    main.result(*main.reply("Digging.", call("Bash", command="dig")), "dug")
+    main.result(*main.reply(call("Bash", command="rake"), usage={
+        "input_tokens": 9, "output_tokens": 1200, "cache_read_input_tokens": 18420,
+        "output_tokens_details": {"thinking_tokens": 1000}}), "raked")
+    main.reply("Planted.")
+    _, address = made()
+    opener = "document.querySelector('.work > .opener')"
+    button = "document.querySelectorAll('.step > .when')[1]"
+    results, log = drive(
+        {"view": {"width": width, "height": 900, "touch": width == 390}}, {"open": address}, {"run": f"{opener}.click()"},
+        {"until": button}, {"run": f"""[...document.querySelectorAll('.step > .when')].map(one => [
+            one.querySelector('.word').textContent, getComputedStyle(one.querySelector('.word')).textDecorationLine,
+            one.getBoundingClientRect().height >= 24])"""},
+        {"run": f"{button}.focus()"}, {"press": "Enter"}, {"until": f"{button}.parentElement.querySelector('.panel')"},
+        {"run": f"[{button}.getAttribute('aria-expanded'), {button}.nextElementSibling.textContent, "
+                f"{button}.parentElement.lastElementChild.className]"},
+        {"press": " "}, {"run": f"{button}.nextElementSibling.className"},
+        {"run": "document.querySelector('.reply .opener').textContent"})
+    assert results[4] == [["prompt", "underline", True]] * 2
+    expanded, said, last = results[8]
+    assert expanded == "true" and last == "blocks"  # what was sent opens under the word, above what came back
+    assert "Input tokens18,429: 18,420 from the cache, 9 not cached" in said
+    assert "Output tokens1,200, 1,000 of them thinking" in said and "Added to the prompt since the request before" in said
+    assert results[10:] == ["blocks", "prompt and tokens"]
+    assert log == []
+
+
 def test_markdown_is_styled_and_keeps_every_character(home, made):
     words = ("# Plan\n\nPlant **beans** and *peas* near `the_fence`, see [the map](https://example.invalid/a_(b)) "
              "or https://example.invalid/x.\n"

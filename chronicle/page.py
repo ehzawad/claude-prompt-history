@@ -295,7 +295,8 @@ def _reply(item: tuple[int, dict]) -> str:
                    for block in step["blocks"] if block["t"] == "text")
     ended = "" if step["stop"] in ("end_turn", None) else f' <span class="state bad">stopped: {_text(step["stop"])}</span>'
     calls = sum(1 for _ in every_call(step))
-    label = f'<span>{"thinking and " if any(b["t"] == "note" for b in step["blocks"]) else ""}details</span>'
+    label = f'<span>{"details" if step["request"]["status"] == "not recorded" else "prompt and tokens"}</span>'
+    label += "<span>thinking</span>" if any(block["t"] == "note" for block in step["blocks"]) else ""
     label += f'<span>{_many(calls, "tool call")}</span>' if calls else ""
     return (f'<div class="reply" id="{_text(step["id"])}" tabindex="-1">\n<h4>Claude {_time(step["at"])}{ended}</h4>\n'
             f'{said}{_opener(MAIN, place, place, label, "about")}</div>\n')
