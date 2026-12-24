@@ -121,20 +121,21 @@ def write_insight(given: Namespace) -> int:
 
 
 def _say_left_out(project: str | None) -> None:
-    config = settings.load()
-    if project:
-        process.say_if_left_out(project, config)
-    if count := sum(library.is_left_out(one, config, named=project) for one in library.index(db.list_sessions, project)):
+    config = process.with_named(project, settings.load())
+    if count := sum(library.is_left_out(one, config) for one in library.index(db.list_sessions, project)):
         say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 
 def _written(write: Callable[[], story.Written], wanted: str) -> int:
-    config = settings.load()
+    config, known = settings.load(), False
     if wanted:  # else there is nothing yet that Claude could be asked about
         say(wrap(f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}."))
+        known = process.say_usage()
     with claude_cli.stop_on_signals(), Progress() as progress:
         progress.show("Waiting for Claude")
         done = write()
+    if not known:
+        process.say_usage(only_extra=True)
     if done.outcome is Outcome.CANCELLED:
         return INTERRUPTED
     if done.message:
@@ -194,7 +195,7 @@ def _say_summaries() -> None:
     state = gate.status()
     say(f"Automatic summaries are on: {state.automatic_today} of at most {state.daily_cap} Claude calls made today.")
     for pause in state.pauses:
-        say(wrap(f"They wait until {listing.when(pause.until).strip()}: {pause.message.rstrip('.')}. {pause.hint}"))
+        say(wrap(f"They {doctor.waiting(pause)}"))
 
 
 def configure(given: Namespace) -> int:

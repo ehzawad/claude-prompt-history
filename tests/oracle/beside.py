@@ -39,6 +39,8 @@ class Beside(Requested):
         noted = {key: details[key] for key in NOTED if details.get(key)}
         if isinstance(details.get("bashEditDiff"), dict) and details["bashEditDiff"].get("unavailable"):
             noted["bashEditDiff"] = "unavailable"
+        if details.get("userModified"):
+            noted["userModified"] = "yes"
         notes = shown.get("notes") or {}
         spans = hidden_in(notes, noted) if isinstance(notes, dict) else None
         if spans is None:
@@ -59,7 +61,7 @@ class Beside(Requested):
         patch, given = details.get("structuredPatch"), "\n".join(leaves(block.get("input")))
         written, created = details.get("content"), details.get("type") == "create"
         if patch:
-            lacks = any(line[1:].strip() not in given for hunk in patch for line in hunk["lines"] if line[:1] in "+-")
+            lacks = bool(details.get("userModified")) or any(line[1:].strip() not in given for hunk in patch for line in hunk["lines"] if line[:1] in "+-")
             found.append((str(details.get("filePath")), "changed", as_diff(patch), lacks))
         elif created and isinstance(written, str) and written != (block.get("input") or {}).get("content"):
             # Claude Code itself puts a few lines on top of a memory file.

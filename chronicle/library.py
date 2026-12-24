@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import __version__, claude_cli, db, gate, locks, model, page, paths, pipeline, projects, record, settings, sources, summary
+from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, settings, sources, summary
 from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
@@ -132,7 +132,7 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
         if thread.id not in (model.MODEL_CALLS, model.FILES):
-            for node in thread.nodes:
+            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own prompts name it
                 yield from _entries_of(node)
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
@@ -142,9 +142,8 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
 
 
 def _entries_of(node: dict) -> Iterator[db.Entry]:
-    """A row that was copied into another transcript counts once."""
     ref, at = node["id"], node["at"] or ""
-    if node["branch"] == "inherited":
+    if model.is_repeated(node):
         return
     if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
         text = _text(node["body"])
@@ -301,15 +300,21 @@ def _left_out(config: dict) -> str:
     return f"left out by skip_projects: {', '.join(config['skip_projects'])}"
 
 
-def is_left_out(session: db.Stored, config: dict, named: str | None = None) -> bool:
-    """Whether skip_projects means a project that a stored session is in or was in. The project that the user `named` for
-    this one command is wanted: entries that mean it do not count.
+def is_left_out(session: db.Stored, config: dict) -> bool:
+    """Whether skip_projects means a project that a stored session is in or was in."""
+    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["directories"]))
+
+
+def with_named(config: dict, project: str | None) -> dict:
+    """The settings for a command in which the user names a project: no entry of skip_projects that means it counts.
+
+    One that means only some of several folders which share the name does.
     """
-    entries, folders = config["skip_projects"], session.facts["directories"]
-    if named:
-        itself = projects.folder_of(named, folders) or named
-        entries = [entry for entry in entries if not projects.leaves_out([entry], [itself])]
-    return projects.leaves_out(entries, projects.places([session.project], folders))
+    if not project or not config["skip_projects"]:
+        return config
+    folders = {projects.folder_of(project, [one.cwd]) or project for one in index(db.list_sessions, project)} or {project}
+    return config | {"skip_projects": [entry for entry in config["skip_projects"]
+                                       if not all(projects.leaves_out([entry], [folder]) for folder in folders)]}
 
 
 def is_unwanted(aside: db.Aside | None, config: dict) -> bool:
@@ -481,8 +486,18 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
 
     An error that concerns only this session comes back as an outcome with the state "failed".
     """
+    def unwanted() -> str:
+        """What the user turned off meanwhile holds from that moment, also between the parts of a long session."""
+        if not automatic:
+            return ""
+        config = settings.load()
+        if not config["summaries"]:
+            return "automatic summaries were turned off"
+        stored = index(db.get_session, directory.name)
+        return "its project was left out" if stored and is_left_out(stored, config) else ""
+
     try:
-        outcome = summary.write(directory, automatic=automatic, fresh=fresh)
+        outcome = summary.write(directory, automatic=automatic, fresh=fresh, unwanted=unwanted)
     except (sqlite3.Error, db.DatabaseTooNew, settings.SettingsError):
         raise
     except Exception as error:
@@ -490,7 +505,7 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
     # Two threads that a signal stopped may come here together. What the index misses then is still in the files.
     with contextlib.suppress(Stopped), _working():
         stored = index(db.get_session, directory.name)
-        if outcome.state == "deleted" or stored is None:
+        if outcome.state in ("deleted", "unwanted") or stored is None:
             return outcome
         written = summary.read(directory)
         if written and written["record_sha256"] != stored.record_sha256:
@@ -571,8 +586,7 @@ def remove(ids: Iterable[str]) -> dict[str, str]:
     for session_id in ids:
         with _working():
             try:
-                paths.make_dir(paths.deleted_dir())
-                paths.write_atomic(paths.deleted_marker(session_id), b"")
+                deletions.mark(session_id)
                 _erase(session_id)
             except OSError as error:
                 problems[session_id] = said(error)
@@ -581,9 +595,7 @@ def remove(ids: Iterable[str]) -> dict[str, str]:
 
 def removed() -> list[str]:
     """The ids of all sessions that remove() was used on."""
-    if not paths.deleted_dir().is_dir():
-        return []
-    return sorted(marker.name for marker in paths.deleted_dir().iterdir() if paths.is_session_id(marker.name))
+    return sorted(deletions.ids())
 
 
 def restore(text: str) -> db.Stored:
@@ -600,8 +612,7 @@ def restore(text: str) -> db.Stored:
         raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
     with _working():
         _erase(session_id)  # what a removal that was cut short left would pass for a whole session
-        paths.deleted_marker(session_id).unlink(missing_ok=True)
-        paths.sync_dir(paths.deleted_dir())
+        deletions.undo(session_id)
     results = scan(only=session_id).results
     stored = index(db.get_session, session_id)
     if not stored:

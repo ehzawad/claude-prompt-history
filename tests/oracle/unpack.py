@@ -52,6 +52,9 @@ class Static(HTMLParser):
             self.tables[-1].append([])
         elif tag == "br":
             self.keep("\n")
+        elif tag == "a" and self.reading and self.reading[-1][0] == "td":
+            href = dict(attrs).get("href") or ""
+            self.keep(f"{href[1:]} " if href.startswith("#") else "")  # a cell says what its links lead to
         elif tag in READ:
             self.reading.append((tag, []))
 
@@ -75,6 +78,7 @@ class Static(HTMLParser):
     def handle_data(self, data) -> None:
         if any(tag == "style" for tag, _ in self.stack[-1:]):
             return
+        data = data.replace("\u2400", "\0")  # HTML has no NUL, so the page shows the sign for it
         self.pieces.append(data)
         self.keep(data)
         name = next((name for _, name in reversed(self.stack) if name), None)

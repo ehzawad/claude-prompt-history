@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,7 @@ def write_summary(session_id, **changed):
 def summarized(monkeypatch, state, *, data=None, **options):
     """library.summarize with a stand-in for summary.write."""
     outcome = summary.Outcome(state, data, **options)
-    monkeypatch.setattr(summary, "write", lambda directory, *, automatic=False, fresh=False: outcome)
+    monkeypatch.setattr(summary, "write", lambda directory, **options: outcome)
     session = rows()[0]
     assert library.summarize(stored(session.id), automatic=True) is outcome
     return library.index(db.get_session, session.id).summary
@@ -177,7 +178,7 @@ def test_a_removed_session_leaves_nothing_and_does_not_come_back(home):
     with db.connect() as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     assert b"heirloom" not in everything_under(paths.home())
-    assert paths.deleted_marker(session.id).read_bytes() == b""
+    assert re.fullmatch("[0-9a-f]{16}", paths.deleted_marker(session.id).read_text())
     for resumed in (False, True):
         if resumed:
             session.main.prompt("Another heirloom")
@@ -331,7 +332,7 @@ def test_an_error_in_one_summary_is_its_outcome(home, monkeypatch):
     sessions.small(home)
     library.scan()
 
-    def fail(directory, *, automatic, fresh):
+    def fail(directory, **options):
         raise record.Damaged("cut off")
 
     monkeypatch.setattr(summary, "write", fail)
@@ -344,7 +345,7 @@ def test_a_session_that_changed_while_claude_worked(home, monkeypatch):
     session = sessions.small(home)
     library.scan()
 
-    def write(directory, *, automatic, fresh):
+    def write(directory, **options):
         data = write_summary(session.id)
         facts = library.index(db.get_session, session.id).facts
         session.main.prompt("And onions?")
@@ -363,7 +364,7 @@ def test_a_session_removed_while_claude_worked(home, monkeypatch):
     library.scan()
     directory = stored(session.id)
 
-    def write(directory, *, automatic, fresh):
+    def write(directory, **options):
         library.remove([session.id])
         return summary.Outcome("deleted")
 

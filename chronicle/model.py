@@ -8,7 +8,7 @@
     shape   t id system tools
 
 `src` is a list of [source path, row], rows counted from 1. `branch` is live, rewound,
-old (no longer in its source) or inherited (a copy of another thread's row). A step
+old (no longer in its source) or inherited (a copy of a row of another thread or session). A step
 without usage, stop reason and blocks is a request that got no answer. `sent` is what Claude
 was given for a turn when that was more than the words in its body, `unsent` what Claude Code
 kept beside a notice and sent only in a shorter form.
@@ -34,17 +34,17 @@ from dataclasses import dataclass, field
 
 from . import agents as links
 from .agents import Agent, Workflow
-from .bodies import blocks, body, dig, dump, fields, iso, plain, seconds, string
+from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record
 from .speaker import as_typed
-from .transcript import Shared, Transcript
+from .transcript import Shared, Transcript, copied_from
 
 MAIN, FILES, MODEL_CALLS = "main", "files", "model-calls"
 
 _AGENT_FILE = re.compile(r"/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$")
 _RUN_FOLDER = re.compile(r"/(wf_[^/]+?)(?:/|\.json$)")
 _SAVED_NAME = re.compile(r"/((?:tool-results|tasks)/.+)$")
-_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+_IN_THREAD = re.compile(r"-in-[\w-]*$")  # as `_name_nodes` tells copies apart
 _FILE_KINDS = {"tool-result": "saved output", "task-output": "background output",
                "workflow-script": "workflow script", "precompact": "prepared summary"}
 
@@ -68,6 +68,7 @@ class State:
     versions: list[str] = field(default_factory=list)
     cost: dict = field(default_factory=dict)  # Claude Code's own estimate
     pull_requests: list[dict] = field(default_factory=list)
+    origins: dict[str, str] = field(default_factory=dict)  # the sessions this one came from, "branch" where it began as a copy
     worked_ms: int = 0
     model_calls: list[dict] = field(default_factory=list)
 
@@ -99,6 +100,11 @@ class Session:
     def unlinked(self) -> list[str]:
         """Agents and workflows that no call is known to have started."""
         return [one.id for one in self.agents if not one.call] + [one.id for one in self.workflows if not one.calls]
+
+
+def is_repeated(node: dict) -> bool:
+    """Whether another thread of the session has the node too. A copy from another session may be the only one there is."""
+    return node["branch"] == "inherited" and bool(_IN_THREAD.search(node["id"]))
 
 
 def every_call(node: dict) -> Iterator[dict]:
@@ -152,24 +158,29 @@ def derive(record: Record) -> Session:
 
 # --- Reading the sources ---
 
+def _named(pattern: re.Pattern, path: str) -> str:
+    """The id of an agent or a workflow in the path of its file, or nothing."""
+    return plain_id(match[1]) if (match := pattern.search(path)) else ""
+
+
 def _files(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]], rows: Counter) -> links.Files:
     files = links.Files(seconds(record.header.get("at")))
     for kind in ("agent", "workflow-agent", "agent-meta", "workflow-run", "journal"):
         for index in kinds[kind]:
             path = record.sources[index]["path"]
-            agent, run = _AGENT_FILE.search(path), _RUN_FOLDER.search(path)
+            agent, run = _named(_AGENT_FILE, path), _named(_RUN_FOLDER, path)
             if agent and run:
-                files.run_of[agent[1]] = run[1]
+                files.run_of[agent] = run
             if kind in ("agent-meta", "workflow-run", "journal"):
                 rows[kind] += len(events[index])
             if kind == "agent-meta" and agent and events[index]:
-                files.metas[agent[1]] = fields(events[index][-1].row)
+                files.metas[agent] = fields(events[index][-1].row)
             elif kind == "workflow-run" and run and events[index]:
-                files.runs[run[1]] = fields(events[index][-1].row)
+                files.runs[run] = fields(events[index][-1].row)
             elif kind == "journal" and run:
                 for row in (event.row for event in events[index] if isinstance(event.row, dict)):
-                    if name := string(row.get("agentId")):
-                        files.run_of.setdefault(name, run[1])
+                    if name := plain_id(row.get("agentId")):
+                        files.run_of.setdefault(name, run)
                         files.journals.setdefault(name, {})[string(row.get("type"))] = row
     return files
 
@@ -182,11 +193,11 @@ def _transcripts(record: Record, events: dict[int, list[Event]], kinds: dict[str
         made[MAIN].append(Transcript(shared, index, MAIN))
 
     def depth(index: int) -> int:
-        deep = files.metas.get(_AGENT_FILE.search(record.sources[index]["path"])[1], {}).get("spawnDepth")
+        deep = files.metas.get(_named(_AGENT_FILE, record.sources[index]["path"]), {}).get("spawnDepth")
         return deep if isinstance(deep, int) else 1
 
     for index in sorted((*kinds["agent"], *kinds["workflow-agent"]), key=depth):
-        thread = f"a-{_AGENT_FILE.search(record.sources[index]['path'])[1]}"
+        thread = f"a-{_named(_AGENT_FILE, record.sources[index]['path'])}"
         made.setdefault(thread, []).append(Transcript(shared, index, thread))
     for index in kinds["model-calls"]:
         made.setdefault(MODEL_CALLS, []).append(Transcript(shared, index, MODEL_CALLS))
@@ -281,8 +292,8 @@ def _find_scripts(workflows: list[Workflow], record: Record, events: dict[int, l
     for node in nodes:
         if node["kind"] == _FILE_KINDS["workflow-script"]:
             versions[node["src"][0][0].rsplit("/", 1)[-1]].append(node)
-    runs = {f"w-{match[1]}": index for index in kinds["workflow-run"]
-            if events[index] and (match := _RUN_FOLDER.search(record.sources[index]["path"]))}
+    runs = {f"w-{run}": index for index in kinds["workflow-run"]
+            if events[index] and (run := _named(_RUN_FOLDER, record.sources[index]["path"]))}
     for flow in workflows:
         known = versions[string(flow.script_path).rsplit("/", 1)[-1]]
         flow.script = known[-1] if known else None
@@ -315,20 +326,26 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state, last, times, titles = State(), {}, [], {}
     seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}, "permissionMode": {}}
     pulls: dict[str, dict] = {}
-    for index in kinds["main"]:
-        for row in (event.row for event in events[index] if isinstance(event.row, dict)):
-            if at := seconds(row.get("timestamp")):
-                times.append(at)
-            for name, values in seen.items():
-                if string(row.get(name)):
-                    values[row[name]] = None
-            kind = row.get("type")
-            if kind in ("custom-title", "ai-title", "cost-state"):
-                last[kind] = row
-                titles[string(row.get("customTitle") or row.get("aiTitle"))] = None
-            elif kind == "pr-link" and string(row.get("prUrl")):
-                pulls[row["prUrl"]] = {"url": row["prUrl"], "number": row.get("prNumber"),
-                                       "repository": row.get("prRepository"), "at": row.get("timestamp")}
+    rows = [event.row for index in kinds["main"] for event in events[index] if isinstance(event.row, dict)]
+    own = [row for row in rows if not copied_from(row, record)]
+    state.origins = {other: "branch" for row in rows if (other := copied_from(row, record))}
+    for row in own if any(seconds(row.get("timestamp")) for row in own) else rows:
+        if at := seconds(row.get("timestamp")):
+            times.append(at)
+        for name, values in seen.items():
+            if string(row.get(name)):
+                values[row[name]] = None
+        kind = row.get("type")
+        if kind in ("custom-title", "ai-title", "cost-state"):
+            last[kind] = row
+            titles[string(row.get("customTitle") or row.get("aiTitle"))] = None
+        elif kind == "pr-link" and string(row.get("prUrl")):
+            pulls[row["prUrl"]] = {"url": row["prUrl"], "number": row.get("prNumber"),
+                                   "repository": row.get("prRepository"), "at": row.get("timestamp")}
+        elif kind == "derived-from" and isinstance(row.get("sessions"), list):
+            for other in map(fields, row["sessions"]):
+                if string(other.get("id")) not in ("", record.header.get("session")):
+                    state.origins.setdefault(other["id"], string(other.get("via")))
     for source in (index for kind in ("agent", "workflow-agent") for index in kinds[kind]):
         times += [at for event in events[source] if (at := seconds(dig(event.row, "timestamp")))]
     named = [string(dig(event.row, "customTitle")) for index in kinds["title"] for event in events[index]]
@@ -337,6 +354,7 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     titles.update(dict.fromkeys(named))
     state.other_titles = [title for title in titles if title not in ("", state.title)]
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
+    seen["gitBranch"].pop("HEAD", None)  # which only says that there was no branch, or no repository
     state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
     state.cost = fields(last.get("cost-state"))
     state.pull_requests = list(pulls.values())
@@ -355,7 +373,7 @@ def _name_nodes(session: Session) -> None:
     entries.sort(key=lambda one: (rank.get(one[1]["branch"], 0), one[1]["at"] or "~"))
     taken: dict[str, str] = {}
     for item, node in entries + [(shape, {}) for shape in session.shapes]:
-        full, kind = _UNSAFE.sub("", string(item["id"])) or "x", item["t"]
+        full, kind = plain_id(item["id"]) or "x", item["t"]
         prefix = {"turn": "t-", "step": "s-", "call": "c-", "notice": "n-", "shape": "p-"}[kind]
         for length in range(8, max(len(full), 8) + 4, 4):
             name = prefix + (full[-length:] if kind in ("step", "call") else full[:length])

@@ -9,7 +9,6 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import re
 import shlex
 import time
 from collections.abc import Callable, Iterable
@@ -18,10 +17,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, gate, legacy, library, paths, projects, settings
+from . import db, deletions, gate, legacy, library, locks, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .digest import REQUESTS
+from .markdown import one_line, prose
 from .redact import Redactor
 
 BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"  # the last line of such a file
@@ -85,29 +85,62 @@ class Story:
 
 def write(project: str) -> Written:
     """Write the story of one project, named as under `sessions/`. A story by Claude is only replaced by a new one."""
-    sessions = _sessions(project)
-    if not sessions:
-        return Written(None, message=f"no session of {project} with anything in it is stored")
     path = paths.story_file(project)
-    noted = [session for session in sessions if session.notes]
-    story, reply = _tell(noted) if noted else (None, None)
-    outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
-    said = [f"Claude did not write the text: {reply.message}"] if reply and not story else []
-    if not story and _keep(path):
-        return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
-    message = ". ".join((*said, *_missing(project, sessions)))
-    paths.make_dir(path.parent)
-    paths.write_atomic(path, _render(project, sessions, story, message))
-    return Written(path, outcome, message, hint)
+
+    def material() -> list[Session]:
+        return _sessions(project)
+
+    def tell(sessions: list[Session], gone: Callable[[], bool]) -> tuple[Story | None, gate.Reply | None]:
+        noted = [session for session in sessions if session.notes]
+        return _tell(noted, gone) if noted else (None, None)
+
+    def put(sessions: list[Session], story: Story | None, reply: gate.Reply | None) -> Written:
+        if not sessions:
+            return Written(None, message=f"no session of {project} with anything in it is stored")
+        outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
+        said = [f"Claude did not write the text: {reply.message}"] if reply and not story else []
+        if not story and _keep(path):
+            return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
+        message = ". ".join((*said, *_missing(project, sessions)))
+        paths.make_dir(path.parent)
+        paths.write_atomic(path, _render(project, sessions, story, message))
+        return Written(path, outcome, message, hint)
+
+    return written_of_what_is_there(material, tell, put)
 
 
-def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Read | None]) -> tuple[Read | None, gate.Reply]:
+def written_of_what_is_there[Told](
+        material: Callable[[], list], tell: Callable[[list, Callable[[], bool]], tuple[Told | None, gate.Reply | None]],
+        put: Callable[[list, Told | None, gate.Reply | None], Written]) -> Written:
+    """Read the sessions, let Claude tell of them, and write the file.
+
+    When the user deletes one of them meanwhile, nothing of the telling is used, and the file is written from the others.
+    """
+    def read() -> tuple[dict[str, str], list]:
+        deleted = deletions.known()
+        return deleted, [session for session in material() if session.id not in deleted]  # a deletion may have been cut short
+
+    def gone() -> bool:
+        return deletions.any_since(deleted, (session.id for session in sessions))
+
+    deleted, sessions = read()
+    told, reply = tell(sessions, gone) if sessions else (None, None)
+    while True:
+        with locks.work_lock():  # which a deletion holds
+            if not gone():
+                return put(sessions, told, reply)
+        deleted, sessions = read()
+        told, reply = None, gate.Reply(Outcome.TRANSIENT, message="a session was deleted meanwhile. The same command asks again")
+
+
+def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Read | None],
+              gone: Callable[[], bool]) -> tuple[Read | None, gate.Reply]:
     """What `read` makes of Claude's answer: None or empty when it cannot be used, which is worth one more call.
 
     That call is `fresh`, because the gate would give the same useless answer again and again.
     """
     for fresh in (False, True):
-        reply = gate.ask(prompt, schema, purpose=purpose, fresh=fresh)
+        reply = gate.ask(prompt, schema, purpose=purpose, fresh=fresh, gone=gone)
         if reply.outcome is not Outcome.OK:
             return None, reply
         if useful := read(reply.answer):
@@ -140,8 +173,8 @@ _NOTES = {
 
 def _sessions(project: str) -> list[Session]:
     """The sessions in which something happened, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
-    config, known = settings.load(), library.index(db.list_sessions, project)
-    left_out = [stored.id for stored in known if library.is_left_out(stored, config, named=project)]
+    config, known = library.with_named(settings.load(), project), library.index(db.list_sessions, project)
+    left_out = [stored.id for stored in known if library.is_left_out(stored, config)]
     found = {stored.id: _stored(stored, project) for stored in known if not _is_empty(stored) and stored.id not in left_out}
     masked = Redactor()  # 0.12 did not mask anything
     for old in legacy.sessions(project, covered=True):
@@ -156,7 +189,7 @@ def _sessions(project: str) -> list[Session]:
     short = {}
     for session in sorted(found.values(), key=lambda session: (session.at, session.id)):
         label = session.id[:8] if session.id[:8] not in short else session.id
-        short[label] = replace(session, label=label, title=_plain(session.title)[:200] or f"Session {session.id[:8]}")
+        short[label] = replace(session, label=label, title=one_line(session.title)[:200] or f"Session {session.id[:8]}")
     return list(short.values())
 
 
@@ -261,7 +294,7 @@ _OUTLINE_GIVEN = """Below, between the <chapters> tags, is the story so far, one
 first. Between the <open_items> tags is what each session left open when it ended, newest first."""
 
 
-def _tell(sessions: list[Session]) -> tuple[Story | None, gate.Reply]:
+def _tell(sessions: list[Session], gone: Callable[[], bool]) -> tuple[Story | None, gate.Reply]:
     """The story of sessions that have notes, or None with the reply that stopped it.
 
     A long history is told in parts, each a stretch of time. The gate keeps the answers, so next time only the
@@ -270,17 +303,17 @@ def _tell(sessions: list[Session]) -> tuple[Story | None, gate.Reply]:
     parts = _parts(sessions)
     if len(parts) == 1:
         prompt = _prompt(_NOTES_GIVEN, _ASK_CHAPTERS + _ASK_WHOLE, sessions=map(_told, sessions))
-        story, reply = ask(prompt, _object(**_CHAPTERS, **_WHOLE), "story", lambda answer: _story(answer, sessions))
+        story, reply = ask(prompt, _object(**_CHAPTERS, **_WHOLE), "story", lambda answer: _story(answer, sessions), gone)
     else:
         chapters = []
         for part in parts:
             prompt = _prompt(f"{_NOTES_GIVEN} They are one stretch of a longer history.", _ASK_CHAPTERS, sessions=map(_told, part))
-            told, reply = ask(prompt, _object(**_CHAPTERS), "story", lambda answer: _read_chapters(answer, part))
+            told, reply = ask(prompt, _object(**_CHAPTERS), "story", lambda answer: _read_chapters(answer, part), gone)
             if not told:
                 return None, reply
             chapters += told
         prompt = _prompt(_OUTLINE_GIVEN, _ASK_WHOLE, chapters=_outline(chapters), open_items=_left_open(sessions))
-        story, reply = ask(prompt, _object(**_WHOLE), "story", lambda answer: _story(answer, sessions, chapters))
+        story, reply = ask(prompt, _object(**_WHOLE), "story", lambda answer: _story(answer, sessions, chapters), gone)
     if story:
         story.model = reply.model
     return story, reply
@@ -389,6 +422,7 @@ def _begin(passage: Passage) -> str:
 
 # --- The file ---
 
+_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
 _WRITTEN_AGAIN = "*`chronicle story` writes this whole file again. Keep your own notes in another one.*"
 
 
@@ -398,7 +432,7 @@ def _keep(path: Path) -> bool:
         text = paths.read_edited(path)
     except FileNotFoundError:
         return False
-    return BY_CLAUDE.strip() in text.splitlines() and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))
+    return BY_CLAUDE.strip() in text.splitlines() and not any(gone in text for gone in deletions.ids())
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
@@ -407,17 +441,17 @@ def _render(project: str, sessions: list[Session], story: Story | None, message:
     span = f", {_period(dates[0], dates[-1])}" if dates else ""
     if story:
         noted = sum(bool(session.notes) for session in sessions)
-        made = f"Written by Claude ({markdown(story.model)}) on {day(time.time())} from the notes on {many(noted, 'session')}{span}."
-        body = [markdown(story.overview), *_section("What is still open", map(_point, story.still_open)),
+        made = f"Written by Claude ({prose(story.model)}) on {day(time.time())} from the notes on {many(noted, 'session')}{span}."
+        body = [prose(story.overview), *_section("What is still open", map(_point, story.still_open)),
                 *_section("Turning points", map(_turn, story.turning_points)), *itertools.chain(*map(_chapter, story.chapters))]
     else:
         made = f"{many(len(sessions), 'session')}{span}."
         recent = [session for session in reversed(sessions) if session.notes and session.notes["open_items"]][:_RECENT]
         body = _section("Left open in the latest sessions, perhaps finished since",
                         (_point(Passage(item, [session])) for session in recent for item in session.notes["open_items"]))
-    missing = [f"*{markdown(message)}.*"] if message else []
-    links = "\n".join(f'[{session.label}]: {session.link} "{_plain(session.title).translate(_IN_QUOTES)}"' for session in sessions)
-    parts = [f"# The story of {markdown(name)}", f"*{made}*", *missing, *body, "## All sessions",
+    missing = [f"*{prose(message)}.*"] if message else []
+    links = "\n".join(f'[{session.label}]: {session.link} "{one_line(session.title).translate(_IN_QUOTES)}"' for session in sessions)
+    parts = [f"# The story of {prose(name)}", f"*{made}*", *missing, *body, "## All sessions",
              *_all(sessions, outcomes=not story), links, _WRITTEN_AGAIN]
     return "\n\n".join(parts) + "\n" + (f"\n{BY_CLAUDE}" if story else "")
 
@@ -429,16 +463,16 @@ def _section(title: str, points: Iterable[str]) -> list[str]:
 
 def _chapter(chapter: Chapter) -> list[str]:
     period = _period(day(chapter.sessions[0].at), day(chapter.sessions[-1].at))
-    return ["## " + ": ".join(filter(None, (period, markdown(chapter.title)))),
-            *(f"{markdown(passage.text)} {_links(passage)}" for passage in chapter.passages)]
+    return ["## " + ": ".join(filter(None, (period, prose(chapter.title)))),
+            *(f"{prose(passage.text)} {_links(passage)}" for passage in chapter.passages)]
 
 
 def _turn(passage: Passage) -> str:
-    return " ".join(filter(None, (f"- **{markdown(passage.text)}**", markdown(passage.why), _links(passage))))
+    return " ".join(filter(None, (f"- **{prose(passage.text)}**", prose(passage.why), _links(passage))))
 
 
 def _point(passage: Passage) -> str:
-    return f"- {markdown(passage.text)} {_links(passage)}"
+    return f"- {prose(passage.text)} {_links(passage)}"
 
 
 def _links(passage: Passage) -> str:
@@ -459,8 +493,8 @@ def _all(sessions: list[Session], outcomes: bool) -> list[str]:
         lines = []
         for session in group:
             about = ", ".join(filter(None, (session.about, "" if session.notes else "no summary")))
-            lines.append(f"- {_dated(session)} {markdown(session.title)}" + (f" ({about})" if about else ""))
-            if outcomes and session.notes and (outcome := markdown(session.notes["outcome"])):
+            lines.append(f"- {_dated(session)} {prose(session.title)}" + (f" ({about})" if about else ""))
+            if outcomes and session.notes and (outcome := prose(session.notes["outcome"])):
                 lines.append(f"  {outcome}")
         parts.append("\n".join(lines))
     return parts
@@ -468,19 +502,3 @@ def _all(sessions: list[Session], outcomes: bool) -> list[str]:
 
 def _period(first: str, last: str) -> str:
     return first if first == last else f"{first} to {last}"
-
-
-_MARKS = re.compile(r"[\\`\[\]]|\*(?=\S)|(?<=\S)\*|~(?=~)|(?<=\S)~|(?<!\w)_|_(?!\w)|<(?=[A-Za-z/!?])|&(?=#?\w+;)")
-_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x9f]")
-_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
-
-
-def markdown(text: str) -> str:
-    """Text on one line that a Markdown reader shows as it is; only `code` keeps its meaning."""
-    parts = re.split(r"(`[^`]+`)", _plain(text))
-    shown = "".join(part if place % 2 else _MARKS.sub(r"\\\g<0>", part) for place, part in enumerate(parts))
-    return re.sub(r"^(\d+)(?=[.)](?:\s|$))|^(?=[#>+~-])", r"\1\\", shown)
-
-
-def _plain(text: str) -> str:
-    return " ".join(_CONTROL.sub(" ", text).split())

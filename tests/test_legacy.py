@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from chronicle import legacy, paths
+from chronicle import deletions, legacy, paths
 from tests.support.notes import Project, tree
 
 GARDEN = "-home-kim-garden"
@@ -57,10 +57,18 @@ def test_another_session_with_the_same_first_letters_stays(garden):
 
 def test_what_the_user_deleted_is_never_shown(garden):
     gone, stays = garden.add_old(1), garden.add_old(2)
-    paths.make_dir(paths.deleted_dir())
-    paths.deleted_marker(gone).touch()
+    deletions.mark(gone)
     assert [old.id for old in legacy.sessions(covered=True)] == [old.id for old in legacy.sessions()] == [stays]
     assert legacy.search("lawn")[0].session_id == stays
+
+
+def test_a_session_that_was_restored_does_not_hide_its_old_entry(garden):
+    old = garden.add_old(1, whole_id=False)
+    whole = f"{old[:8]}-1111-4111-8111-111111111111"
+    deletions.mark(whole)
+    assert legacy.sessions(covered=True) == []
+    deletions.undo(whole)
+    assert [one.id for one in legacy.sessions(covered=True)] == [old[:8]]
 
 
 def test_find_by_id_or_by_title(garden):
@@ -88,10 +96,32 @@ def test_the_text_is_the_file(garden):
     assert legacy.text(old) == old.path.read_text("utf-8")
 
 
+def test_only_what_the_old_version_made_an_entity_is_turned_back(garden):
+    garden.add_old(1, "Show &lt;details&gt; and &lt;!-- as &lt;b&gt;")
+    old, = legacy.sessions()
+    log = "````\nprintf '&lt;details&gt; &amp;nbsp;'\n````\n"
+    content = old.path.read_text("utf-8").replace("## Turn-by-turn log\n\n", f"## Turn-by-turn log\n\noutput: a &lt; b &amp;&amp; &amp;lt;\n\n{log}")
+    old.path.write_text(content, "utf-8")
+    old, = legacy.sessions()
+    assert old.title == "Show <details> and <!-- as &lt;b&gt;"  # the last one Claude wrote itself
+    told = legacy.text(old)
+    assert f"# {old.title}\n" in told and f"\noutput: a < b && &lt;\n\n{log}" in told
+    assert [bool(legacy.search(wanted)) for wanted in ('"b && &lt;"', "&nbsp;")] == [True, False]
+
+
+def test_a_block_of_code_right_behind_a_label_hides_its_own_headings_only(garden):
+    garden.add_old(1, written="## Key decisions\n\n### Log\n**Context**: ```sh\n### Not this\n```\n**Rationale**: Short\n\n"
+                              "### Name `a`\n**Rationale**: ~~~\n## Nor this\n~~~\n\n## Open questions\n\n- ```\n- one\n```\n- two\n- ```\nnever closed\n\n"
+                              "- three\n\n")
+    told = legacy.digest(legacy.sessions()[0])
+    assert [one["what"] for one in told["decisions"]] == ["Log", "Name `a`"] and told["decisions"][1]["why"] == "~~~ ## Nor this ~~~"
+    assert told["open_items"] == ["``` - one ```", "two", "``` never closed", "three"]
+
+
 def test_the_notes_have_the_names_of_a_summary(garden):
-    garden.add_old(1, "Dig &lt;a&gt; bed")
+    garden.add_old(1, "Dig &lt;details&gt; bed")
     assert legacy.digest(legacy.sessions()[0]) == {
-        "title": "Dig <a> bed", "outcome": "The bed is dug. It is two metres long.",
+        "title": "Dig <details> bed", "outcome": "The bed is dug. It is two metres long.",
         "what_happened": ["First the lawn was cut away.", "Then the spade broke.", "Problem: The spade broke Solution: Borrow one"],
         "decisions": [{"what": "Dig by hand", "why": "A digger would crush the roots.", "alternatives": ["Rent a digger"]},
                       {"what": "Fence the bed (deferred)", "why": None, "alternatives": []}],

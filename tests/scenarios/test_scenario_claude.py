@@ -99,7 +99,7 @@ def test_the_service_waits_for_the_reset_and_then_goes_on(busy):
 @pytest.mark.parametrize("mode", ["signed_out", "login_expired"])
 def test_signed_out_then_signed_in(busy, mode):
     busy.claude.plan(mode)
-    busy.signed_in(False)
+    busy.claude.signed_in(False)
     first = busy("process")
     assert first.code == 3 and "Recorded 5 sessions: 5 new." in first.out
     assert "Claude Code's sign-in does not work" in said(first) and "Sign in with `claude auth login`" in said(first)
@@ -108,7 +108,7 @@ def test_signed_out_then_signed_in(busy, mode):
     assert "Claude Code is not signed in, which summaries need. Sign in with `claude auth login`" in said(busy("doctor"))
 
     busy.claude.plan("ok")
-    busy.signed_in()
+    busy.claude.signed_in()
     done = busy("process")
     assert done.code == 0 and "Wrote 5 summaries with 5 Claude calls." in done.out
     all_recorded(busy, 5)
@@ -148,9 +148,15 @@ def test_claude_is_updated_to_one_that_answers_in_an_unknown_format(busy, name):
     lines, code = UNKNOWN_FORMATS[name]
     busy.claude_says(*lines, code=code)
     done = busy("process")
-    assert done.code in (1, 3) and "Traceback" not in done.out + done.err and "mistake in Chronicle" not in done.err, done
-    assert "Recorded 5 sessions: 5 new." in done.out and "could not be written" in said(done) or "Claude cannot be used now" in said(done)
-    assert busy.calls_of_other_claude() <= 10  # the plan is not used up on answers nobody can read
+    assert "Traceback" not in done.out + done.err and "mistake in Chronicle" not in done.err, done
+    assert "Recorded 5 sessions: 5 new." in done.out
+    # The plan is not used up on answers nobody can read.
+    if code:
+        assert done.code == 3 and "Claude cannot be used now: error: unknown option '--safe-mode'." in said(done)
+        assert busy.calls_of_other_claude() <= 2, "as many as were begun together"
+    else:
+        assert done.code == 1 and "5 summaries could not be written: " in said(done)
+        assert busy.calls_of_other_claude() <= 10
     all_recorded(busy, 0)
     shown = said(busy("show", "row 0"))
     assert "There is no summary yet." in shown and "Plant row 0" in shown

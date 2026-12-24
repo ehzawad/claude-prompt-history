@@ -1,7 +1,7 @@
 """Facts that code counts from a derived session."""
 import pytest
 
-from chronicle import facts
+from chronicle import facts, sources
 from tests.support import sessions
 from tests.support.models import calls, derive
 from tests.support.sessions import MODEL, call
@@ -151,6 +151,14 @@ def test_how_a_path_is_shortened(path, directories, shown):
     assert facts.short_path(path, directories) == shown
 
 
+def test_an_output_that_was_cut_is_no_unreadable_row(home, out, monkeypatch):
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
+    main = home.session().main
+    main.prompt("Go")
+    main.persisted(*main.reply(call("Bash", command="./drip")), "drip\n" * 9000)
+    assert facts.compute(derive(home, out))["missing"] == {"saved outputs that were cut": 1}
+
+
 def test_changes_of_a_command_that_claude_code_could_not_tell(home, out):
     main = home.session().main
     main.prompt("Go")
@@ -237,6 +245,38 @@ def test_commits_are_those_that_git_or_claude_code_reported(home, out):
         ("5e6f7a8", "peas", None)]
 
 
+def test_what_threads_did_beside_each_other_stands_in_the_order_of_time(home, out):
+    session = home.session()
+    main = session.main
+
+    def work(thread, name, commit):
+        made, = thread.reply(call("Write", file_path=f"/work/garden/{name}", content="x\n"))
+        thread.result(made, "File created successfully", structured={
+            "type": "create", "filePath": f"/work/garden/{name}", "content": "x\n", "structuredPatch": []})
+        run(thread, "git commit", f"[main {commit}] {name}")
+
+    main.prompt("Dig")
+    agent, = main.reply(call("Agent", prompt="Dig as well"))
+    child = session.agent(agent)
+    work(main, "north", "1a2b3c4")
+    work(child, "east", "2b3c4d5")
+    work(main, "south", "3c4d5e6")
+    found = facts.compute(derive(home, out))
+    assert [one["subject"] for one in found["commits"]] == ["north", "east", "south"]
+    assert [one["path"].rpartition("/")[2] for one in found["files"]] == ["north", "east", "south"]
+
+
+def test_a_folder_without_a_branch_names_none(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    main.reply("I looked.")
+    session = main.path.read_text()
+    main.path.write_text(session.replace('"gitBranch":"main"', '"gitBranch":"HEAD"', 1))
+    assert facts.compute(derive(home, out))["git_branches"] == ["main"]
+    main.path.write_text(session.replace('"gitBranch":"main"', '"gitBranch":"HEAD"'))
+    assert facts.compute(derive(home, out / "without"))["git_branches"] == []
+
+
 @pytest.mark.parametrize("command, output, refs", [
     ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main\n * [new branch]      peas -> beans", ["main", "beans"]),
     ("git push --force --tags 2>&1 | tail -2", " + 1a2b3c4...2b3c4d5 peas -> peas (forced update)\n * [new tag]  v2 -> v2", ["peas", "v2"]),
@@ -283,16 +323,3 @@ def test_a_commit_is_found_in_an_output_that_was_too_long(home, out):
     made, = main.reply(call("Bash", command="git commit -m Plant"))
     main.persisted(made, "checking\n" * 5000 + "[main 1a2b3c4] Plant\n")
     assert [one["hash"] for one in facts.compute(derive(home, out))["commits"]] == ["1a2b3c4"]
-
-
-def test_what_agents_did_stands_in_the_order_of_time(home, out):
-    session = home.session()
-    main = session.main
-    main.prompt("Go")
-    run(main, "git commit", "[main 1111111] First")
-    made, = main.reply(call("Agent", prompt="Dig"))
-    child = session.agent(made)
-    child.prompt("Dig")
-    run(child, "git commit", "[main 2222222] Second")
-    run(main, "git commit", "[main 3333333] Third")
-    assert [one["subject"] for one in facts.compute(derive(home, out))["commits"]] == ["First", "Second", "Third"]

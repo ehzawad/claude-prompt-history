@@ -54,7 +54,9 @@ def recent_titles(project: str, folder: str, current_session: str) -> list[str]:
     conn = sqlite3.connect(f"{paths.database().as_uri()}?mode=ro", uri=True, timeout=0)
     try:
         rows = conn.execute(
-            "SELECT title, cwd FROM sessions WHERE project = ? AND id != ? AND title != '' ORDER BY ended_at DESC",
+            "SELECT title, cwd FROM sessions WHERE project = ? AND id != ? AND title != ''"
+            " AND json_extract(facts, '$.steps') > 0"  # else Claude did nothing, as in one that only holds /exit
+            " ORDER BY ended_at DESC",
             (project, current_session))
         ours = (title for title, ran_in in rows if not here or projects.folder_of(project, [ran_in]) in ("", here))
         return [_one_line(title) for title in islice(ours, MOST_TITLES)]

@@ -254,6 +254,17 @@ def test_sessions_that_ran_in_the_root_folder_are_found(shell):
         assert "Work in /" in row and "shop" not in row
 
 
+def test_of_two_folders_that_share_one_name_only_the_one_that_is_meant_is_left_out(shell):
+    recorded(shell, "/work/shop/web", "/work/shop-web", "/work/garden")
+    assert "leaves out" not in said(shell("config", "skip_projects", "/work/shop/web")) and "1 of 3 projects (web)." in said(
+        shell("config", "skip_projects", "/work/shop/web"))
+    for words in (["process"], ["process", "--project", "/work/shop-web", "--force"], ["story", "shop-web"], ["insight", "shop-web"]):
+        done = shell(*words)
+        assert "1 session that the setting skip_projects keeps from Claude" in said(done) and "because you named it" not in said(done), words
+    assert not [one for one in shell.claude.calls if "Work in /work/shop/web" in one["prompt"]]
+    assert [one for one in shell.claude.calls if "Work in /work/shop-web" in one["prompt"]]
+
+
 def test_a_project_with_a_very_long_folder_can_be_named_though_it_is_left_out(shell):
     place = "/work/" + "private-notes-" * 16
     recorded(shell, place)
@@ -347,7 +358,8 @@ def test_before_the_first_recording_every_look_leads_to_it(shell):
     shell.session("/work/shop")
     for words in (["list", "--project", "shop"], ["story", "shop"]):
         done = shell(*words)
-        assert done.code == 2 and "nothing is recorded yet. See `chronicle list`" in done.err
+        assert done.code == 2 and "no session of shop is recorded yet. Claude Code has 1 session there: `chronicle process " in said(done)
+    assert "nothing is recorded yet. See `chronicle list`" in shell("list", "--project", "shed").err
     assert "Claude Code has 1 session here: chronicle process " in said(shell("list"))
 
 
@@ -471,7 +483,8 @@ def test_a_project_that_is_left_out_goes_to_claude_when_its_owner_names_it(shell
     recorded(shell, "/work/private-notes", "/work/shop")
     shell("config", "skip_projects", "private-notes")
     done = shell("process", "--project", "private-notes")
-    assert "skip_projects leaves out private-notes, so nothing new of it is recorded" in said(done) and "Wrote 1 summary" in done.out
+    assert "skip_projects leaves out private-notes. Nothing new of it is recorded, but what is" in said(done) and "Wrote 1 summary" in done.out
+    assert "you named it" not in said(shell("process", "--project", "private-notes", "--no-summaries"))
     assert "skip_projects leaves out private-notes" in said(shell("story", "private-notes")) and len(shell.claude.calls) > 1
     assert "skip_projects" not in said(shell("story", "shop"))
 

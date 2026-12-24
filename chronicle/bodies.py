@@ -16,6 +16,7 @@ from .record import File, Omitted
 REMINDER_START, REMINDER_END = "<system-reminder>", "</system-reminder>"
 _REMINDER = re.compile(rf"\A\s*{REMINDER_START}\n?(.*?)\n?{REMINDER_END}\s*\Z", re.S)
 
+_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 _LATEST = 253_402_300_800_000  # the year 10000 in epoch milliseconds
 
 
@@ -32,14 +33,21 @@ def string(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+def plain_id(value: object) -> str:
+    """An id from a row or a file name, without what no id holds: it is shown, linked and cited as it is."""
+    return _UNSAFE.sub("", string(value))
+
+
 def fields(value: object) -> dict:
     return value if isinstance(value, dict) else {}
 
 
 def blocks(content: object) -> list[dict]:
-    """Message content as a list of blocks."""
+    """Message content as a list of blocks. What a tool of the server answers may be a single one."""
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
+    if isinstance(content, dict):
+        return [content]
     if not isinstance(content, list):
         return []
     return [{"type": "text", "text": block} if isinstance(block, str) else block
@@ -69,11 +77,11 @@ def dump(value: object) -> str:
 
 
 def body(content: object) -> list[dict]:
-    """Message content as parts, in order; blocks that are neither text nor file stay JSON."""
+    """Message content as parts, in order; blocks that hold more than a text or a file stay JSON."""
     parts = []
     for block in blocks(content):
         file = dig(block, "source", "data")
-        if block.get("type") == "text" and isinstance(block.get("text"), str):
+        if isinstance(block.get("text"), str) and (block.get("type") == "text" or block.keys() == {"type", "text"}):
             if block["text"]:
                 parts.append({"text": block["text"]})
         elif isinstance(file, File):

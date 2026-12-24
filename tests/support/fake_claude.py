@@ -11,6 +11,7 @@ Modes are the methods of `_Run` below. Event shapes follow Claude Code 2.1.357.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
@@ -24,19 +25,35 @@ RESETS_IN = 3600
 MODEL = "claude-example-5"
 
 
+# What is not a call is answered at once and is not among the calls.
+_COMMAND = """#!/bin/sh
+case "$1" in
+    --version) echo "2.1.357 (Claude Code)"; exit ;;
+    auth) cat {login}; grep -q '"loggedIn": true' {login}; exit ;;
+esac
+exec {call} "$@"
+"""
+
+
 class FakeClaude:
     def __init__(self, root: Path):
         self.state = Path(root) / "fake-claude"
         self.bin = self.state / "bin"
         self.bin.mkdir(parents=True)
         self.command = self.bin / "claude"
-        self.command.write_text(f"#!/bin/sh\nexec {shlex.join([sys.executable, '-I', __file__, str(self.state)])} \"$@\"\n")
+        self.command.write_text(_COMMAND.format(login=shlex.quote(str(self.state / "auth")),
+                                                call=shlex.join([sys.executable, "-I", __file__, str(self.state)])))
         self.command.chmod(0o755)
         self.plan("ok")
+        self.signed_in()
 
     def plan(self, *modes: str) -> None:
         (self.state / "plan").write_text(json.dumps(modes))
         (self.state / "turn").write_text("")
+
+    def signed_in(self, yes: bool = True, **more: object) -> None:
+        """What `claude auth status` says, whatever becomes of a call."""
+        self.state.joinpath("auth").write_text(json.dumps({"loggedIn": yes} | ({"authMethod": "claude.ai"} if yes else {}) | more))
 
     @property
     def answer(self) -> object:
@@ -76,6 +93,7 @@ def example(schema: dict) -> object:
 class _Run:
     def __init__(self, state: Path, args: list[str], prompt: str):
         self.state, self.args, self.prompt = state, args, prompt
+        self.limited = False
         self.schema = json.loads(args[args.index("--json-schema") + 1]) if "--json-schema" in args else {}
 
     # --- events ---
@@ -87,9 +105,9 @@ class _Run:
         self.say({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": ["StructuredOutput"], "mcp_servers": [],
                   "model": MODEL, "permissionMode": "default", "apiKeySource": key_source, "claude_code_version": "2.1.357"})
 
-    def limits(self, status: str) -> None:
+    def limits(self, status: str, overage: bool = False) -> None:
         self.say({"type": "rate_limit_event", "rate_limit_info": {
-            "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour", "isUsingOverage": False}})
+            "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour", "isUsingOverage": overage}})
 
     def stay(self) -> None:
         """Until a signal comes, or whoever called has been gone for a while because a test killed it."""
@@ -123,13 +141,14 @@ class _Run:
 
     # --- modes: answers ---
 
-    def ok(self) -> None:
-        self.init()
+    def ok(self, key_source: str = "none") -> None:
+        self.init(key_source)
         answer = self.made_up()
         self.say({"type": "assistant", "parent_tool_use_id": None, "message": {
             "id": "msg_invented", "role": "assistant", "model": MODEL,
             "content": [{"type": "tool_use", "id": "toolu_invented", "name": "StructuredOutput", "input": answer}]}})
-        self.limits("allowed")
+        if not self.limited:
+            self.limits("allowed")
         self.finish(structured_output=answer, result=json.dumps(answer))
 
     def warning(self) -> None:
@@ -137,7 +156,14 @@ class _Run:
         self.ok()
 
     def extra_usage(self) -> None:
+        self.limited = True
         self.limits("rejected")
+        self.ok()
+
+    def overage(self) -> None:
+        """The same as Claude Code tells it when the account lets the call through."""
+        self.limited = True
+        self.limits("allowed", overage=True)
         self.ok()
 
     def slow(self) -> None:
@@ -171,6 +197,14 @@ class _Run:
 
     def invalid(self) -> None:
         self.finish(structured_output={"unexpected": 1}, result='{"unexpected": 1}')
+
+    def limit_and_invalid(self) -> None:
+        self.limits("rejected")
+        self.invalid()
+
+    def overage_and_invalid(self) -> None:
+        self.limits("allowed", overage=True)
+        self.invalid()
 
     def no_answer(self) -> None:
         self.finish(result="Here is what happened, in plain words.", stop_reason="end_turn")
@@ -235,7 +269,15 @@ class _Run:
     def api_key(self) -> None:
         self.init("apiKeyHelper")
         time.sleep(1)
-        self.ok()
+        self.ok("apiKeyHelper")
+
+    def api_key_at_once(self) -> None:
+        """All is said before anybody can have read it."""
+        sys.stdout = held = io.StringIO()
+        try:
+            self.ok("apiKeyHelper")
+        finally:
+            os.write(1, held.getvalue().encode())
 
     def refusal(self) -> None:
         self.finish(1, is_error=True, stop_reason="refusal",

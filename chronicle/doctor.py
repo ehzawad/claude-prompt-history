@@ -21,6 +21,7 @@ from . import (
     settings, sources,
 )
 from .bodies import seconds
+from .claude_cli import Outcome
 from .listing import when
 from .story import many
 from .terminal import Progress, one_line, say, wrap
@@ -88,10 +89,11 @@ def left_out(skipped: list[str]) -> tuple[str, str]:
     known = naming.every_project().values()
     if not known:
         return "", ""
-    names = [one.called for one in known if one.is_left_out(skipped)]
-    idle = [entry for entry in skipped if not any(one.is_left_out([entry]) for one in known)]
+    each = [part for one in known for part in one.left_out(skipped).items()]
+    names = [name for name, is_left_out in each if is_left_out]
+    idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)]
     more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
-    return (f"Left out by skip_projects: {len(names):,} of {many(len(known), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
+    return (f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
             f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
 
 
@@ -161,7 +163,7 @@ def _claude() -> Iterator[Check]:
     if not claude:
         yield Check("claude", missing, "the `claude` command was not found. Summaries need it, recording does not.")
         return
-    answer = _ask(claude, "--version", keys=config["api_key_billing"])
+    answer = claude_cli.about(claude, "--version", api_key_billing=config["api_key_billing"])
     version = re.match(r"(\d+)\.(\d+)\.(\d+)", answer.stdout) if answer else None
     if not version:
         yield Check("claude", missing, f"{claude} does not work: {_reason(answer)}")
@@ -171,15 +173,15 @@ def _claude() -> Iterator[Check]:
                                        "or newer: run `claude update`.")
         return
     yield Check("claude", OK, f"{claude}, version {version[0]}")
-    yield _login(_ask(claude, "auth", "status", keys=config["api_key_billing"]), missing, keys=config["api_key_billing"])
+    yield _login(claude, missing, keys=config["api_key_billing"])
 
 
-def _login(answer: subprocess.CompletedProcess | None, missing: str, keys: bool) -> Check:
-    try:
-        state = json.loads(answer.stdout if answer else "")
-    except ValueError:
+def _login(claude: str, missing: str, keys: bool) -> Check:
+    answer = claude_cli.about(claude, "auth", "status", api_key_billing=keys)
+    state = claude_cli.login_in(answer)
+    if state is None:
         return Check("login", missing, f"`claude auth status` gave no answer: {_reason(answer)}")
-    if not isinstance(state, dict) or not state.get("loggedIn"):
+    if not state.get("loggedIn"):
         return Check("login", missing, f"Claude Code is not signed in, which summaries need. {claude_cli.SIGN_IN}")
     method = state.get("authMethod", "unknown method")
     if method in ("third_party", *(() if keys else ("api_key", "api_key_helper"))):
@@ -192,15 +194,6 @@ def _login(answer: subprocess.CompletedProcess | None, missing: str, keys: bool)
 
 
 _NO_LOGIN = {"third_party": "another provider", "api_key": "an API key", "api_key_helper": "the API key of a helper"}
-
-
-def _ask(claude: str, *arguments: str, keys: bool) -> subprocess.CompletedProcess | None:
-    """What `claude` answers where Chronicle calls it: without API keys unless `keys`. None if it hangs or cannot start."""
-    try:
-        return subprocess.run([claude, *arguments], env=claude_cli.environment(keys), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              errors="replace", timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
 
 
 def _reason(answer: subprocess.CompletedProcess | None) -> str:
@@ -216,8 +209,13 @@ def _calls() -> Iterator[Check]:
     for pause in state.pauses:
         if config["summaries"] or not pause.automatic_only:
             yield Check("calls", PROBLEM if pause.hint else NOTE,
-                        f"{'automatic calls' if pause.automatic_only else 'calls'} to Claude wait until {when(pause.until).strip()}: "
-                        f"{pause.message.rstrip('.')}. {pause.hint}")
+                        f"{'automatic calls' if pause.automatic_only else 'calls'} to Claude {waiting(pause)}")
+
+
+def waiting(pause: gate.Pause) -> str:
+    """How long calls wait, why, and what to do."""
+    end = ("you have signed in again, or `chronicle process` works" if pause.kind == Outcome.AUTH else when(pause.until).strip())
+    return f"wait until {end}: {pause.message.rstrip('.')}. {pause.hint}"
 
 
 # --- --verify ---

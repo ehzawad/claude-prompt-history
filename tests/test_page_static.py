@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from chronicle import facts, page
+from chronicle import facts, page, sources
 from chronicle.model import every_call
 from tests.support import sessions
 from tests.support.models import derive, of
@@ -243,7 +243,10 @@ def test_facts_that_are_lists_link_to_their_calls(home, out):
     session = derive(home, out)
     text = render(session, out)
     ids = [block["id"] for step in of(session, "step") for block in every_call(step)]
-    assert all(f'<a href="#{name}">' in text for name in ids)
+    at = of(session, "step")[0]["at"]
+    for name in ids:  # said by its time: an id means nothing to a reader
+        assert f'<a href="#{name}"><time datetime="{at}">{at[:10]} {at[11:16]}</time></a>' in text
+        assert name not in Static(text).text
     assert "/work/garden/a &amp; b.txt" in text and "+2 −0" in text and "Plant &lt;beans&gt;" in text
     assert "<td>peas</td>" in text
 
@@ -269,8 +272,32 @@ def test_facts_say_what_is_not_known(home, out):
     main.result(merged, "", structured={"gitOperation": {"pr": {"number": 7, "action": "merged"}}})
     text = Static(render(derive(home, out), out)).text
     assert "Files may be missing here: Claude Code could not tell what 1 command changed." in text
-    assert "1 commands whose changes to files are not known" in text
+    assert "1 command whose changes to files are not known" in text
     assert all(said in text for said in ("1a2b3c4", "not reported", "#7 (merged)"))
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
+    session = home.session(requests=False)
+    main = session.main
+    main.prompt("Plant")
+    for number in range(times):
+        gone, cut, unlisted, helper = main.reply(*(call("Bash", command=f"./{name}") for name in ("gone", "cut", "dig")), call("Agent", prompt="Dig"))
+        main.persisted(gone, "drop\n", keep=False)
+        main.persisted(cut, "drip\n" * 9000)
+        main.result(unlisted, "", structured={"bashEditDiff": {"files": [], "unavailable": True}})
+        main.result(helper, "Dug", structured={"agentId": f"a{number}", "status": "completed"})
+        main.reply(call("Read", file_path="/bed"))
+        main.queued(f"And water {number}")
+        main.raw(b"{broken")
+    model = derive(home, out)
+    found = facts.compute(model)["missing"]
+    assert found.keys() == page._ONE.keys()
+    shown = re.search("Not there(.*?)</div>", render(model, out), re.S)[1]
+    for many, one in page._ONE.items():
+        assert f"{found[many]} {one if found[many] == 1 else many}<" in shown
+    assert found["saved outputs that were cut"] == found["unreadable rows"] == times
 
 
 def test_facts_say_which_commits_and_pushes_are_listed(home, out):
@@ -284,6 +311,26 @@ def test_facts_say_which_commits_and_pushes_are_listed(home, out):
     assert "A quiet commit reports nothing, so it is only in the calls." in text
     assert "A quiet push reports nothing, so it is only in the calls." in text
     assert "Test runs" not in text
+
+
+def test_figures_explain_themselves(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.", usage={"input_tokens": 48, "output_tokens": 1892, "cache_creation_input_tokens": 10345,
+                                  "cache_read_input_tokens": 194075})
+    main.note("cost-state", totalCostUSD=1234.5)
+    figures = Static(render(derive(home, out), out)).text.partition("Input tokens")[2]
+    assert figures.startswith("204,468 194,075 from the cache, 10,345 written to the cache, 48 not cached")
+    assert "Output tokens1,892" in figures and "Cost$1,234.50 Claude Code's own estimate" in figures
+    assert "Input from the cacheInput written to the cacheInput not cachedOutputof which thinking" in figures
+    assert figures.count("Cost") == 1  # it stands with the figures only
+
+
+def test_figures_that_nobody_recorded_are_left_out(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    text = Static(render(derive(home, out), out)).text
+    assert not [name for name in ("Input tokens", "Output tokens", "Cost") if name in text]
 
 
 def test_text_from_the_session_never_becomes_markup(home, out):
@@ -305,7 +352,7 @@ def test_text_from_the_session_never_becomes_markup(home, out):
     assert run.agents
     assert {tag for tag, _ in static.tags} <= TAGS
     assert not [name for _, attrs in static.tags for name in attrs if name.startswith("on")]
-    assert all(re.match(r"#|https?://|files/", attrs["href"]) for attrs in static.all("a"))
+    assert all(re.match(r"#|https?://|files/|summary\.md$", attrs["href"]) for attrs in static.all("a"))
     assert not static.all("img")
     for name in ("prompt", "args", "agent", "subject", "reply", "title"):
         assert HOSTILE + name in static.text

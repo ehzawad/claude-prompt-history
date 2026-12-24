@@ -92,7 +92,7 @@ CREATE TABLE pauses (
   kind TEXT PRIMARY KEY,
   automatic_only INTEGER NOT NULL,
   until REAL NOT NULL,
-  settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all
+  settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all; for auth the login that failed
   message TEXT NOT NULL,
   hint TEXT NOT NULL
 ) WITHOUT ROWID;
