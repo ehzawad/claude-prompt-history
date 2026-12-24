@@ -4,12 +4,13 @@ Every function reads the environment when called, so nothing is fixed at import.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import secrets
 import sys
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -140,6 +141,27 @@ def task_output_root() -> Path:
 
 
 # --- Writing ---
+
+_users_umask: int | None = None
+
+
+def keep_to_ourselves() -> None:
+    """From now on nobody but the user can read what this process writes, even where no mode is given."""
+    global _users_umask
+    before = os.umask(0o077)
+    if _users_umask is None:
+        _users_umask = before
+
+
+@contextlib.contextmanager
+def as_the_user_would() -> Iterator[None]:
+    """For starting a program that goes on by itself, such as a browser: what it saves gets the usual mode."""
+    before = os.umask(0o077 if _users_umask is None else _users_umask)
+    try:
+        yield
+    finally:
+        os.umask(before)
+
 
 def make_dir(path: Path) -> Path:
     """Create a directory and its missing parents, each readable by the owner only."""
