@@ -103,8 +103,13 @@ def stop_on_signals(patient: bool = False) -> Iterator[None]:
 # --- What goes in ---
 
 def estimate_tokens(text: str) -> int:
-    """A careful guess: 2.5 characters to a token, fewer in scripts with long UTF-8 forms."""
-    return int(max(len(text) / 2.5, len(text.encode("utf-8", "replace")) / 3))
+    """A careful guess: 3.5 small letters or spaces to a token, and one for any other sign, of which paths, ids and code are full.
+
+    For six prompts made of real sessions it was 1 to 4 % above what Claude counted, beside the 3,700 of Claude Code itself.
+    """
+    sent = text.encode("utf-8", "replace")
+    small = len(sent) - len(sent.translate(None, b"abcdefghijklmnopqrstuvwxyz \n"))
+    return int(small / 3.5 + (len(text) - small) * 1.05)
 
 
 def fits(prompt: str) -> bool:
