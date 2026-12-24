@@ -13,6 +13,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from . import rows, sources
+from .fingerprints import Finder, prints_of
 from .judge import is_credential, is_secret_alone
 from .plain import places
 from .secretfile import MASK, is_sensitive_path
@@ -46,6 +47,7 @@ class Sensitive:
     files: dict[str, str] = field(default_factory=dict)  # source that holds the output of such a call -> what of it
     values: set[str] = field(default_factory=set)  # secrets by themselves, to mask everywhere
     typed: str = ""  # what the last command shows that the user ran with "!"
+    masked: dict[str, str] = field(default_factory=dict)  # id of a row or a call in which something is masked -> what of it
 
     def mask(self, value: object, removed: list[str], how: str = "") -> object:
         """A row, or a part that shows `how` much of such a file, without its content. That is added to `removed`."""
@@ -139,29 +141,60 @@ _SEARCHED = 4 << 20  # of a saved output, for values to mask elsewhere
 _REMINDER = re.compile(r"</?system-reminder>")
 _PATH_IN_JSON = re.compile(rb'ilePath"\s*:\s*"([^"]+)"')
 _RESULT_OF = re.compile(rb'"tool_use_id"\s*:\s*"([^"]+)"')
-_NAME_VALUE = re.compile(r"^[ \t+\-]*(?:export\s+)?[\"']?([A-Za-z_][\w.-]*)[\"']?\s*[=:]\s*[\"']?([^\s\"',]+)", re.M)
+_NAME_VALUE = re.compile(
+    r"(?:^|(?<=[{,]))[ \t+\-]*(?:export\s+)?[\"']?([A-Za-z_][\w.-]*)[\"']?[ \t]*[=:][ \t]*"
+    r"(?:(\"(?:[^\"\\\n]|\\.)*\")|'([^'\n]*)'|(\S+))", re.M)
 
 
-def collect(files: Iterable[sources.SourceFile]) -> Sensitive:
-    """Everything that calls of a session read from sensitive files or wrote to them."""
-    found = Sensitive()
+def collect(files: Iterable[sources.SourceFile], before: dict | None = None, known: dict[str, int] | None = None,
+            key: str = "") -> Sensitive:
+    """Everything that calls of a session read from sensitive files or wrote to them.
+
+    `before` is what `to_remember` gave the last time, for when what told it is gone, and `known` how many bytes of a
+    source have no secret in clear that was known then.
+    """
+    before, known = before or {}, known or {}
+    found = Sensitive(dict(before.get("calls", ())), masked=dict(before.get("calls", ())))
     outputs = [file for file in files if file.kind in ("tool-result", "task-output")]
+    found.files = {file.rel: before["files"][file.path.name] for file in outputs if file.path.name in before.get("files", ())}
+    finder = Finder(map(tuple, before.get("values", ())), key)
     for file in files:
-        if file.kind in sources.ROW_KINDS:
-            try:
-                _collect_rows(file, outputs, found)
-            except OSError:
-                continue
+        with contextlib.suppress(OSError):
+            if file.kind in sources.ROW_KINDS:
+                _collect_rows(file, outputs, found, finder, known.get(file.rel, 0))
+            elif before and known.get(file.rel) != file.size:
+                with sources.open_file(file) as handle:
+                    _recognise(handle.read(sources.KEPT_BYTES), finder, found)
     return found
 
 
-def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], found: Sensitive) -> None:
+def to_remember(found: Sensitive, before: dict, key: str) -> dict:
+    """What a record tells the next capture of what is masked in it, without the values themselves."""
+    calls = {name: how for name, how in found.calls.items() if how != TOLD} | found.masked
+    files = before.get("files", {}) | {rel.rsplit("/", 1)[-1]: how for rel, how in found.files.items()}
+    values = {*map(tuple, before.get("values", ())), *prints_of(found.values, key)}
+    return {name: held for name, held in (("calls", calls), ("files", files), ("values", sorted(values))) if held}
+
+
+def _recognise(data: bytes, finder: Finder, found: Sensitive) -> None:
+    for form in finder.values_in(data.decode("utf-8", "replace")):
+        found.values.add(form)
+        with contextlib.suppress(ValueError):
+            found.values |= _in_json([json.loads(f'"{form}"')])
+
+
+def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], found: Sensitive, finder: Finder,
+                  known: int) -> None:
     found.typed = ""
     with sources.open_file(file) as handle:
-        for start, _, line in rows.lines(handle, file.size):
+        for start, end, line in rows.lines(handle, file.size):
+            if end > known:
+                _recognise(line, finder, found)
             if not _concerns(line, found):
                 continue
-            row, removed, typed = rows.parse(line)[0], [], found.typed
+            row, removed = rows.parse(line)[0], []
+            name = str(row.get("uuid")) if isinstance(row, dict) else ""
+            typed = found.typed = found.masked.get(name, found.typed)
             with contextlib.suppress(RecursionError):  # such a row is kept as text
                 if isinstance(row, dict):
                     _collect_calls(row, found)
@@ -171,6 +204,9 @@ def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], f
             is_torn = isinstance(row, str) and any(found.calls.get(call, TOLD) != TOLD for call in _results_in(line))
             if removed or is_torn:
                 found.rows[file.rel, start] = typed
+                found.masked |= {call: found.calls[call] for call in _results_in(line) if call in found.calls}
+                if b"<bash-stdout>" in line and found.typed:
+                    found.masked[name] = found.typed
             for text in removed:
                 found.values |= secrets_in(text)
 
@@ -178,8 +214,11 @@ def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], f
 def _collect_calls(row: dict, found: Sensitive) -> None:
     for made in _blocks(row, "tool_use"):
         given = made.get("input")
+        name = str(made.get("id"))
         if how := shows(given) or _shown_again(found.files, given):
-            found.calls[str(made.get("id"))] = how
+            found.calls[name] = how
+        else:
+            found.calls.pop(name, None)
 
 
 def _outputs(row: dict, outputs: list[sources.SourceFile], found: Sensitive) -> list[str]:
@@ -190,11 +229,11 @@ def _outputs(row: dict, outputs: list[sources.SourceFile], found: Sensitive) -> 
         if not (how := found.shown_by(result)):
             continue
         said = json.dumps([result, row.get("toolUseResult") if len(results) == 1 else None])
-        for output in outputs:
-            if output.rel not in found.files and output.path.stem in said:
-                found.files[output.rel] = how
-                with sources.open_file(output) as saved:
-                    masked_text(saved.read(_SEARCHED).decode("utf-8", "replace"), how, removed)
+        for output in [output for output in outputs if output.path.stem in said]:
+            outputs.remove(output)
+            found.files[output.rel] = how
+            with sources.open_file(output) as saved:
+                masked_text(saved.read(_SEARCHED).decode("utf-8", "replace"), how, removed)
     return removed
 
 
@@ -228,8 +267,13 @@ def _shown_again(outputs: dict[str, str], tool_input: object) -> str:
 
 def secrets_in(text: str) -> set[str]:
     """The values in a sensitive file that are secrets wherever they stand."""
-    pairs = _NAME_VALUE.findall(_LINE_NUMBER.sub("", text))
-    return _in_json(value for name, value in pairs if is_secret_alone(name, value))
+    found = set()
+    for name, double, single, bare in _NAME_VALUE.findall(_LINE_NUMBER.sub("", text)):
+        values = {double[1:-1], single, bare.rstrip(",;"), re.split("[,\"']", bare)[0]}
+        with contextlib.suppress(ValueError):
+            values.add(json.loads(double))
+        found.update(value for value in values if is_secret_alone(name, value))
+    return _in_json(found)
 
 
 def _in_json(texts: Iterable[str]) -> set[str]:

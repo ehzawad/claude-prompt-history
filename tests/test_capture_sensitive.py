@@ -1,7 +1,7 @@
 """Files that hold secrets: what a call reads from them or writes to them is masked there, and words stay words elsewhere."""
 import gzip
-import re
 import json
+import re
 import time
 
 import pytest
@@ -296,3 +296,16 @@ def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
     assert stored("q8Zt4Lw9Xv2K") == before
     main.reply("Good.")
     assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before
+
+
+@pytest.mark.parametrize("value", ["q8Zt4Lw9Xv2K", 'q8Zt\\4Lw9"Xv2K', "q8Zt4Lw9'Xv2K", "q8Zt4,Lw9Xv2K", "q8Zt4Lw9;Xv2K", "q8Zt4Lw$9Xv2K!"])
+def test_the_secrets_in_a_file_are_found_however_it_writes_them(value):
+    said = json.dumps(value)
+    for held in (f"A=b\nexport SIGNING={value}\n", f"SIGNING={value},", f"     3\tSIGNING={said}", f'{{"bed":"north","signing":{said},"b":1}}', f"signing: {said}  \n", f"A=\nSIGNING={value}",
+                 f"{{bed: north, signing: {said}}}"):
+        assert value in sensitive.secrets_in(held), held
+
+
+@pytest.mark.parametrize("held", ["BEDS=north", "note: the beds were dug, and the rows too", '{"bed":"north","rows":12}', "PATH=/usr/bin:/bin", "A=,\nB=\n", "SIGNING=true", "URL=https://shop.example/a,b"])
+def test_other_values_in_a_file_of_secrets_are_words(held):
+    assert sensitive.secrets_in(held) == set()

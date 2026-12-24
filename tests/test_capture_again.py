@@ -63,6 +63,79 @@ def test_nothing_new_writes_nothing(home, out):
     assert capture(home, out, force=True).capture == 2
 
 
+SIGNING = "q8Zt4Lw9Xv2K"
+
+
+def spaced(lines):
+    """The same rows as another program writes them."""
+    return [json.dumps(json.loads(line)).encode() + b"\n" for line in lines]
+
+
+def without(*words):
+    return lambda lines: [line for line in lines if not any(word.encode() in line for word in words)]
+
+
+def kept_secret(out, *secrets):
+    stored = gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+    assert [secret for secret in secrets if secret in stored] == []
+    return stored
+
+
+@pytest.mark.parametrize("secret", [SIGNING, "q8Zt+4Lw9/Xv2K==", "ab-Zt4Lw9-Xv2K.77", 'q8Zt\\4Lw9"Xv2K'])
+def test_a_value_stays_masked_when_the_transcript_that_told_of_it_is_gone(home, out, secret):
+    made = sessions.small(home)
+    helper = made.agent(made.main.reply(call("Agent", prompt="Look"))[0])
+    looked, = helper.reply(call("Read", file_path="/work/.env"))
+    helper.result(looked, f"SIGNING={secret}\nBEDS=north")
+    helper.reply("Read.")
+    made.main.prompt(f"It signs with {secret} now")
+    capture(home, out)
+    in_json = json.dumps(secret)[1:-1]
+    assert "It signs with [redacted:sensitive-file] now" in kept_secret(out, secret, in_json)
+    helper.path.unlink()
+    made.main.prompt(f"Again: {secret}")
+    wrote, = made.main.reply(call("Bash", command=f"sign <<EOF\n{secret}\nEOF"))
+    made.main.result(wrote, json.dumps({"signed": f"with\n{secret}"}))
+    capture(home, out)
+    assert "Again: [redacted:sensitive-file]" in kept_secret(out, secret, in_json)
+    rewrite(made.main.path, spaced)
+    made.main.prompt(f"And again: {secret}, beds in rows")
+    capture(home, out)
+    assert "And again: [redacted:sensitive-file], beds in rows" in kept_secret(out, secret, in_json)
+
+
+def test_what_a_call_showed_stays_masked_when_the_call_is_gone(home, out):
+    made = home.session()
+    made.main.prompt("Which pin is it?")
+    shown, = made.main.reply(call("Bash", command="cat .env"))
+    made.main.result(shown, "PIN=tulip")
+    looked, = made.main.reply(call("Bash", command="grep -rn PIN ."))
+    made.main.result(looked, ".env:3:PIN=tulip\nbeds.md:4:PIN the rows")
+    saved, = made.main.reply(call("Bash", command="cat app/.env"))
+    made.main.persisted(saved, "PIN=tulip\n" * 5000)
+    made.main.row({"type": "user", "uuid": "in", "message": {"role": "user", "content": "<bash-input>cat .env</bash-input>"}})
+    made.main.row({"type": "user", "uuid": "out", "message": {"role": "user", "content": "<bash-stdout>PIN=tulip</bash-stdout><bash-stderr></bash-stderr>"}})
+    made.main.reply("Seen.")
+    capture(home, out)
+    kept_secret(out, "tulip")
+    rewrite(made.main.path, without("cat .env", "grep -rn", "cat app/.env"))
+    rewrite(made.main.path, spaced)
+    for _, file in sorted((file.stat().st_size, file) for file in made.main.path.with_suffix("").rglob("*.txt")):
+        file.write_text(file.read_text() + "PIN=tulip\n")
+    capture(home, out)
+    assert "beds.md:4:PIN the rows" in kept_secret(out, "tulip")
+
+
+def test_a_record_does_not_hold_what_it_masks(home, out):
+    made = home.session()
+    shown, = made.main.reply(call("Read", file_path="/work/.env"))
+    made.main.result(shown, f"SIGNING={SIGNING}")
+    capture(home, out)
+    kept_secret(out, SIGNING, "q8Zt")
+    assert loaded(out).header["hidden"]["calls"] == {shown.id: "whole"}
+    assert len(loaded(out).header["hidden"]["values"]) == 1
+
+
 def test_the_rows_of_a_request_are_known_also_when_they_left_their_file(home, out):
     made = sessions.small(home)
     helper = made.agent(made.main.reply(call("Agent", prompt="Dig"))[0])
@@ -275,7 +348,7 @@ def test_a_new_redaction_version_masks_what_is_already_stored(home, out, monkeyp
     made.main.path.write_text("")
     monkeypatch.setattr(redact, "VERSION", 2)
     collect = record.sensitive.collect
-    monkeypatch.setattr(record.sensitive, "collect", lambda files: replace(collect(files), values={"marigold"}))
+    monkeypatch.setattr(record.sensitive, "collect", lambda *given: replace(collect(*given), values={"marigold"}))
     result = capture(home, out)
     assert (result.status, result.old) == ("written", 2)
     assert b"marigold" not in gzip.decompress((out / paths.RECORD_NAME).read_bytes())
