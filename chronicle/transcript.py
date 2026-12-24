@@ -576,7 +576,7 @@ def copied_rows(events: list[Event], record: Record, of_agent: bool = False) -> 
     as long as no row of this session stands before it. Old rows are of earlier states of the file. Where the numbers begin
     again, so does another state.
     """
-    linked = {position: uuid for position, event in enumerate(events) if (uuid := dig(event.row, "uuid"))}
+    linked = {position: uuid for position, event in enumerate(events) if (uuid := string(dig(event.row, "uuid")))}
     marked = {position for position, event in enumerate(events) if copied_from(event.row, record, of_agent)}
     names = {linked.get(position) for position in marked}
     copied = marked | {position for position, uuid in linked.items() if uuid in names}
