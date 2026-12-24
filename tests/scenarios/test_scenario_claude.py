@@ -180,7 +180,7 @@ def test_claude_is_updated_to_one_that_answers_in_an_unknown_format(busy, name):
 
 @pytest.mark.parametrize("mode, says", [
     ("empty", "unusable answer"), ("blank", "unusable answer"), ("invalid", "unusable answer"), ("no_answer", "unusable answer"),
-    ("cut_off", "API Error: Connection lost mid-response"), ("refusal", "can't help with this"), ("quiet_refusal", ""),
+    ("cut_off", "API Error: Connection lost mid-response"), ("refusal", "can't help with this"), ("quiet_refusal", "refused without saying why"),
     ("too_long", "Prompt is too long"), ("crash", "internal trouble"), ("broken_output", "")])
 def test_an_answer_that_cannot_be_used_never_replaces_a_summary(person, mode, says):
     session = person.works("Plant beans")

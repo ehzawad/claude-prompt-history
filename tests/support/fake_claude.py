@@ -303,6 +303,9 @@ class _Run:
     def quiet_refusal(self) -> None:
         self.finish(stop_reason="refusal")
 
+    def quiet_failure(self) -> None:
+        self.finish(1, is_error=True, stop_reason=None)
+
     def too_long(self) -> None:
         self.fail("Prompt is too long", 400, "invalid_request", terminal_reason="prompt_too_long")
 

@@ -263,7 +263,8 @@ def test_every_failure_leaves_a_good_story_alone(garden, fake, mode, outcome):
     assert first.outcome is outcome and first.message
     assert "Plant beans is done." in text() and story.BY_CLAUDE not in text() and not re.search(r"\.\.(?!/)", text())
 
-    gate.resume()
+    with db.connect() as conn:
+        conn.execute("DELETE FROM pauses")
     fake.plan("ok")
     fake.answer = answer(beans)
     assert story.write(GARDEN).outcome is Outcome.OK
