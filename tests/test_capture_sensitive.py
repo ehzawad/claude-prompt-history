@@ -1,5 +1,6 @@
 """Files that hold secrets: what a call reads from them or writes to them is masked there, and words stay words elsewhere."""
 import gzip
+import re
 import json
 
 import pytest
@@ -25,7 +26,7 @@ def stored(main, tmp_path):
         session, = sources.discover(home.root, home.tasks)
         assert record.capture(session, out).status == "written"
         assert record.verify(out) == []
-        whole = gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+        whole = re.sub("[0-9a-f]{32,}", "", gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode())  # no hashes
         assert [word for word in gone if word in whole] == []
         return [event.row for event in record.load(out / paths.RECORD_NAME).events if event.source == 0]
     return stored

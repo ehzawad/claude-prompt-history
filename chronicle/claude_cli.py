@@ -30,7 +30,7 @@ LINGER = 10.0        # for a process that stays after its result
 POLL = 0.05
 
 MAX_PROMPT_BYTES = 9_500_000  # Claude Code reads at most 10 MB from stdin
-PROMPT_TOKENS = 150_000       # leaves room for the answer in a 200,000 token window
+PROMPT_TOKENS = 130_000       # of a 200,000 token window: the answer needs room, and so do languages with more tokens to a word
 
 
 class Outcome(StrEnum):

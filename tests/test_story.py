@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from chronicle import claude_cli, db, gate, paths, story
+from chronicle import claude_cli, db, gate, paths, settings, story
 from chronicle.claude_cli import Outcome
 from chronicle.gate import Reply
 from tests.support.fake_claude import FakeClaude
@@ -54,7 +54,7 @@ class Clever:
     def __init__(self):
         self.prompts, self.fresh, self.known = [], 0, {}
 
-    def __call__(self, prompt, schema, *, purpose, gone, fresh=False):
+    def __call__(self, prompt, schema, *, purpose, fresh=False, **_):
         assert purpose == "story" and claude_cli.fits(prompt) and not prompt.lstrip().startswith("/")
         if prompt in self.known and not fresh:
             return Reply(Outcome.OK, answer=self.known[prompt], model="claude-test-1", called=False)
@@ -297,6 +297,14 @@ def test_0_12_stands_in_for_a_missing_summary(garden, fake):
     assert "no summary" not in done.message and "zq81x" not in (text() + fake.calls[0]["prompt"]).lower()
     assert "[redacted:named-secret]" in fake.calls[0]["prompt"]
     assert f"] Dig a bed (4 prompts)\n" in text() and f"]: ../../sessions/{GARDEN}/{session}/detail.html" in text()
+
+
+def test_what_0_12_wrote_in_a_folder_that_is_left_out_stays_out(garden, fake):
+    garden.add(1, "Dig a bed")
+    garden.directory = "/home/kim-garden"  # which has the same name for Claude Code
+    garden.add_old(2, "Private diary")
+    settings.save("skip_projects", ["/home/kim-garden"])
+    assert story.write(GARDEN).path and "Dig a bed" in fake.calls[0]["prompt"] and "Private diary" not in fake.calls[0]["prompt"] + text()
 
 
 @pytest.mark.parametrize("content", ["", "null", "[]", "{", '{"title": 1}', '{"title": "T", "outcome": "O"}', "\x00"])

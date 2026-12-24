@@ -233,6 +233,19 @@ def test_search_finds_what_claude_was_sent_around_a_message(home, made):
     assert log == []
 
 
+def test_search_finds_a_note_by_the_name_it_has_on_the_page(home, made):
+    session = home.session()
+    session.main.prompt("Plant peas")
+    session.main.linked("attachment", attachment={"type": "edited_text_file", "filename": "/work/garden/beds.txt", "snippet": "1\tpeas"})
+    session.main.reply("Done.")
+    session, address = made()
+    note, = (node for node in of(session, "notice") if node["kind"] == "edited_text_file")
+    results, log = drive({"open": address}, *search("Edited text file"), {"click": "#found a"}, {"until": shown(note["id"], "edited text file")},
+                         {"run": "[...CSS.highlights.get('found')].map(String)"}, {"press": "Escape"}, *search("text fil"))
+    assert results[3] == results[-1] == "1 result" and results[6] == ["edited text file"]
+    assert log == []
+
+
 def test_search_reaches_everything_an_agent_or_workflow_holds(home, made):
     session = home.session()
     main = session.main

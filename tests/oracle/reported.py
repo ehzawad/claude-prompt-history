@@ -74,9 +74,9 @@ class Reported(Nodes):
                 self.fault("wrong-table", "Commits", why="another call")
             elif shown[key] > 1:
                 self.fault("wrong-table", "Commits", why="the same commit twice")
-            elif not any(is_subject(subject, words) for words in subjects or {""}):
+            elif not any(is_subject(subject, words) for words in subjects or {"not reported"}):
                 self.fault("wrong-table", "Commits", why="not the subject")
-            self.gaps["commit_only_in_a_saved_output"] += key is not None and key not in required
+            self.unknown("commit_only_in_a_saved_output", "Commits", key is not None and key not in required)
         for key in required.keys() - shown.keys():
             self.row_missing("Commits", *required[key])
 
@@ -90,18 +90,18 @@ class Reported(Nodes):
                     self.row_missing("Pushes", source, call)
                 elif listed > times:
                     self.fault("wrong-table", "Pushes", why="the same push twice")
-                self.gaps["several_pushes_to_a_branch_in_one_row"] += 0 < listed < times
+                self.unknown("several_pushes_to_a_branch_in_one_row", "Pushes", 0 < listed < times)
             for branch in report.perhaps:
-                self.gaps["tag_or_deletion_listed_as_a_push"] += shown.pop((call, branch), 0)
+                self.unknown("tag_or_deletion_listed_as_a_push", "Pushes", shown.pop((call, branch), 0))
         for call, report in self.only_in_files().items():
             for branch in {*report.pushes, *report.perhaps}:
-                self.gaps["push_only_in_a_saved_output"] += shown.pop((call, branch), 0)
+                self.unknown("push_only_in_a_saved_output", "Pushes", shown.pop((call, branch), 0))
         for _ in shown:
             self.fault("wrong-table", "Pushes", why="nobody reported it")
 
     def check_quiet(self) -> None:
         """Commits and pushes that print nothing are only among the calls, which the page has to say at the lists."""
-        said_so = QUIET.search(" ".join(" ".join(self.page.static.loose).split()))
+        said_so = QUIET.search(self.page.static.own(""))
         if not said_so or not re.search("commit|push", said_so[0]):
             self.fault("fact-missing", "that quiet commits and pushes are not listed")
 
@@ -118,7 +118,7 @@ class Reported(Nodes):
             if report.pull:
                 number, address, action = report.pull
                 homes = [address] if address else [url for url in linked if numbers[url] == number]
-                self.gaps["pull_request_with_the_number_of_another"] += len(homes) > 1
+                self.unknown("pull_request_with_the_number_of_another", "Pull requests", len(homes) > 1)
                 done[homes[0] if homes else f"#{number}"][action].add(call)
         wanted, shown = linked.keys() | done.keys(), Counter()
         for name, repository, calls in rows:
@@ -142,7 +142,7 @@ class Reported(Nodes):
         return [self.call_named.get(node) for node in re.findall(r"\bc-[\w-]+", cell)]
 
     def names_calls(self, cell: str, wanted: set[str]) -> bool:
-        """Two links `and 3 more`."""
+        """`c-one, c-two and 3 more`."""
         nodes, _, more = cell.partition(" and ")
         named = set(self.linked_from(nodes))
         left = re.fullmatch(r"([\d,]+) more", more)

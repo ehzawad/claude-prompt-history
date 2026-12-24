@@ -10,21 +10,26 @@ import gzip
 import hashlib
 import html
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from rawsession import Session, Source
+from drawn import Drawing, heading
+from rawsession import Session, Source, files_of
 from stated import COUNTERS, Stated
 
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "application/pdf": "pdf"}
+OMITTED = {"signature": "thinking signature", "organizationUuid": "account label", "credential": "account label",
+           "accountUuid": "account label"}
 SEGMENT = 2_000_000
 
 
 class Builder(Stated):
-    def __init__(self, transcript: Path, out: Path, redact=str, old: dict[str, dict[int, dict]] | None = None,
-                 extra_files: list[Path] = ()):
-        self.session, self.out, self.redact = Session([transcript], extra_files=extra_files), out, redact
-        self.old = old or {}
+    def __init__(self, transcript: Path, out: Path, redact=str, old: dict[str, list] | None = None,
+                 gone: dict[str, list] | None = None, extra_files: list[Path] = ()):
+        self.session, self.out, self.redact = Session(files_of([transcript], extra_files), kept=gone), out, redact
+        self.old, self.gone = old or {}, gone or {}
+        self.listed: list[dict] = []
+        self.put: Counter = Counter()
         for name, rows in self.old.items():
             self.session.add_old(name, rows)
         (out / "files").mkdir(parents=True, exist_ok=True)
@@ -37,7 +42,6 @@ class Builder(Stated):
         self.alike: dict[tuple, list[str]] = {}
         self.twins: dict[str, list[str]] = {}
         self.totals = dict.fromkeys(COUNTERS, 0)
-        self.static: list[str] = []
 
     def clean(self, value):
         if isinstance(value, str):
@@ -81,7 +85,7 @@ class Builder(Stated):
 
     def src(self, source: Source, positions) -> list[list]:
         name = source.name.removesuffix("#old")
-        return [[name, source.rows[p].n + (source.old is None)] for p in positions] if source.rows else [[name, 1]]
+        return [[name, source.rows[p].n + 1] for p in positions] if source.rows else [[name, 1]]
 
     def transcript(self, source: Source) -> None:
         rows = [self.session.row(source, p) for p in range(len(source.rows))]
@@ -151,9 +155,6 @@ class Builder(Stated):
         self.nodes.append({"t": "turn", "id": name, "thread": self.thread(source), "origin": origin,
                            "at": row.get("timestamp"), "branch": self.branch(source, p), "src": self.src(source, [p]),
                            "body": self.body(content), **({"sent": sent} if sent else {})})
-        if not source.agent and self.branch(source, p) == "live":
-            self.static += [f"<div id='{name}'>", *(html.escape(part.get("text", "")) for part in
-                                                    self.nodes[-1]["body"]), "</div>"]
         return name
 
     def remember(self, source: Source, row, name: str) -> None:
@@ -254,8 +255,6 @@ class Builder(Stated):
             "model": message["model"], "effort": row.get("effort"), "stop": message.get("stop_reason"),
             "usage": usage, "branch": branch, "src": self.src(source, [*asked, *places]),
             "request": self.request(source, row.get("requestRef")), "blocks": blocks})
-        if not source.agent and branch == "live" and message.get("stop_reason") == "end_turn":
-            self.static += [f"<p>{html.escape(b['text'])}</p>" for b in blocks if b["t"] == "text"]
 
     def request(self, source: Source, wanted: str | None) -> dict:
         request = source.requests.get(wanted)
@@ -382,7 +381,7 @@ class Builder(Stated):
         for source in self.session.sources.values():
             if spilled and "/tool-results/" in source.name and source.path.name in text \
                     or source.name.endswith(f"/tasks/{background}.output"):
-                data = source.path.read_bytes()
+                data = source.whole()
                 if source.path.suffix in (".txt", ".md", ".json", ".output"):
                     data = self.redact(data.decode()).encode()
                 name = self.store(data, source.path.suffix[1:])
@@ -420,62 +419,76 @@ class Builder(Stated):
     def write_record(self) -> None:
         with gzip.open(self.out / "record.jsonl.gz", "wt", encoding="utf-8") as handle:
             def put(item: dict) -> None:
+                self.put[item["k"]] += 1
                 handle.write(json.dumps(item, ensure_ascii=False).encode("utf-8", "replace").decode() + "\n")
 
-            def held(value):
-                if isinstance(value, str) and len(value) > 200:
-                    key = hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
-                    put({"k": "value", "id": key, "text": value})
-                    return {"$v": key}
+            def held(value, name: str = "") -> object:
+                if name in OMITTED and value:
+                    return {"$omitted": OMITTED[name], "bytes": len(value)}
+                if isinstance(value, dict) and value.get("type") == "base64":
+                    data = base64.b64decode(value["data"])
+                    put({"k": "value", "id": self.sha(data), "bytes": len(data), "media": value["media_type"],
+                         "file": self.store(data, EXTENSIONS[value["media_type"]])})
+                    return {**value, "data": {"$v": self.sha(data)}}
                 if isinstance(value, dict):
-                    return {k: held(v) for k, v in value.items()}
-                return [held(v) for v in value] if isinstance(value, list) else value
+                    return {key: held(item, key) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [held(item) for item in value]
+                if not isinstance(value, str) or len(self.redact(value)) <= 200:
+                    return self.clean(value)
+                text = self.redact(value).encode("utf-8", "replace").decode()
+                put({"k": "value", "id": self.sha(text.encode()), "text": text})
+                return {"$v": self.sha(text.encode())}
 
             put({"k": "header", "schema": 1, "session": "s", "project": "p", "capture": 1, "open": False,
                  "at": "2030-01-03T08:00:30Z", "redaction": 1})
-            present = [source for source in self.session.sources.values() if source.old is None]
-            names = [source.name for source in present] + [n for n in self.old if n not in self.session.sources]
-            self.states = {"present": len(present), **({"gone": gone} if (gone := len(names) - len(present)) else {})}
-            for number, name in enumerate(names):
-                source = self.session.sources.get(name)
-                data = source.path.read_bytes()[: source.size] if source else b""
-                put({"k": "source", "i": number, "path": name, "kind": source.kind if source else "main",
-                     "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "rows": 0, "bad_rows": [],
-                     "state": "present" if source else "gone"})
-                for row in source.rows if source else []:
-                    put({"k": "event", "s": number, "n": row.n + 1, "h": row.digest, "row": {}})
-                for n, row in self.old.get(name, {}).items():
+            sources = [source for source in self.session.sources.values() if not source.old]
+            self.states = Counter("present" if source.held is None else "gone" for source in sources)
+            for number, source in enumerate(sources):
+                data = source.path.read_bytes()[: source.size] if source.held is None else b""
+                self.listed.append({"k": "source", "i": number, "path": source.name, "kind": source.kind,
+                                    "bytes": len(data), "sha256": self.sha(data), "rows": len(source.rows) or 1,
+                                    "bad_rows": [[row.n + 1, "not valid JSON"] for row in source.rows
+                                                 if row.type == "unparsed"], "state": "present" if source.held is None else "gone"})
+                put(self.listed[-1])
+                gone = {} if source.held is None else {"old": True, "gone": True}
+                for row in source.rows:
+                    put({"k": "event", "s": number, "n": row.n + 1, "h": row.digest, "row": held(source.read(row)), **gone})
+                if source.kind == "side":
+                    put({"k": "event", "s": number, "n": 1, "h": self.sha(data)[:32], "row": held(self.one_row(source))})
+                for n, row in self.old.get(source.name, []):
                     put({"k": "event", "s": number, "n": n, "h": "0" * 32, "row": held(row), "old": True})
-            put({"k": "end", "events": 0, "values": 0, "redactions": {"key": 3}})
+            put({"k": "end", "events": self.put["event"], "values": self.put["value"], "redactions": {"key": 3}})
+
+    @staticmethod
+    def one_row(source: Source) -> object:
+        """A file that has no rows is one row: a JSON object, or its text."""
+        text = source.whole().decode("utf-8", "replace")
+        return json.loads(text) if source.path.suffix == ".json" else text
 
     def write_page(self) -> None:
-        threads: dict[str, list[dict]] = defaultdict(list)
-        for node in self.nodes:
-            threads[node.get("thread", "")].append(node)
         with open(self.out / "detail.html", "w", encoding="utf-8", errors="replace") as page:
             digest = hashlib.sha256((self.out / "record.jsonl.gz").read_bytes()).hexdigest()
             index = self.index()
             page.write(f"<!doctype html><meta name=record content={digest}>{self.head_part()}")
             page.write(index_block(index))
-            page.write("\n".join(self.static).encode("utf-8", "replace").decode() + self.agent_list(index["about"]))
+            whens = [row["timestamp"] for source in self.session.sources.values() for row in self.raw(source)
+                     if row.get("timestamp")]
+            worked = sum(row["durationMs"] for row in self.main_rows if row.get("subtype") == "turn_duration") / 1000
+            drawing = Drawing(self.nodes)
+            page.write(drawing.outline(index["about"], heading(self.title(), whens, worked, self.values(
+                self.main_rows, "cwd")[0])))
             number = 0
-            for nodes in threads.values():
-                lines, size = [], 0
+            for thread, nodes in drawing.threads.items():
+                lines, size, first = [], 0, 0
                 for position, node in enumerate(nodes):
                     lines.append(json.dumps(node, ensure_ascii=False).encode("utf-8", "replace"))
                     size += len(lines[-1])
                     if size > SEGMENT or position == len(nodes) - 1:
                         block = base64.b64encode(gzip.compress(b"\n".join(lines), 1)).decode()
-                        page.write(f'<script type="application/x-chronicle" data-seg="{number}">{block}</script>\n')
-                        lines, size, number = [], 0, number + 1
-
-    def agent_list(self, about: dict[str, dict]) -> str:
-        runs = defaultdict(list)
-        for agent, source in self.session.agents.items():
-            state = html.escape(about[f"a-{agent}"]["runs"][-1]["outcome"])
-            runs[source.run].append(f"<li id='a-{agent}'>{state}</li>")
-        return "".join(f"<ul id='w-{run}'>completed{''.join(items)}</ul>" if run else "".join(items)
-                       for run, items in runs.items())
+                        page.write(f'<script type="application/x-chronicle" data-seg="{number}" '
+                                   f'data-thread="{thread}" data-first="{first}">{block}</script>\n')
+                        lines, size, number, first = [], 0, number + 1, position + 1
 
 
 def index_block(index: dict) -> str:
@@ -483,7 +496,8 @@ def index_block(index: dict) -> str:
     return f'<script type="application/gzip" id="index">{packed}</script>\n'
 
 
-def build(transcript: Path, out: Path, redact=str, old: dict | None = None, extra_files: list[Path] = ()) -> Builder:
-    builder = Builder(transcript, out, redact, old, extra_files)
+def build(transcript: Path, out: Path, redact=str, old: dict | None = None, gone: dict | None = None,
+          extra_files: list[Path] = ()) -> Builder:
+    builder = Builder(transcript, out, redact, old, gone, extra_files)
     builder.build()
     return builder
