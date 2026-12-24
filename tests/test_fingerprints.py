@@ -13,9 +13,10 @@ def test_a_value_is_found_in_text_and_in_json(value):
     prints = prints_of(VALUES + [json.dumps(value, ensure_ascii=False)[1:-1]], "garden")
     assert value not in str(prints)
     finder = Finder(prints, "garden")
-    assert value in finder.values_in(f"Again: {value}, he said")
-    said = json.dumps({"text": f"with\n{value}", "more": f"\x1b{value}"}, ensure_ascii=False)
-    assert list(finder.values_in(said)).count(json.dumps(value, ensure_ascii=False)[1:-1]) == 2
+    on_one_line = " ".join(value.split())
+    assert on_one_line in finder.values_in(f"Again: {value}, he said")
+    said = json.dumps({"text": f"with\n{value}", "more": f"\x1b[32m{value}\x1b[0m"}, ensure_ascii=False)
+    assert list(finder.values_in(said)) == [on_one_line] * 2
 
 
 def test_other_words_and_other_keys_are_no_match():

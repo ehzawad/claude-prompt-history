@@ -315,6 +315,24 @@ def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
     assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before
 
 
+@pytest.mark.parametrize("said", ["\x1b[32mq8Zt4Lw9Xv2K\x1b[0m done", "\x1b[1mq8Zt\x1b[32m4Lw9Xv2K\x1b[0m", "a\tq8Zt4Lw9Xv2K", '{"a": "\\nq8Zt4Lw9Xv2K"}'])
+def test_a_secret_that_was_masked_is_found_again_in_colour_and_in_json(main, stored, said):
+    main.prompt("Ask an agent")
+    run, = main.reply(call("Agent", prompt="Read it"))
+    agent = main.session.agent(run)
+    read, = agent.reply(call("Bash", command="cat .env"))
+    agent.result(read, ENV)
+    agent.reply("Read.")
+    main.result(run, "Read.")
+    main.reply("It is read.")
+    stored("q8Zt4Lw9Xv2K")
+    agent.path.unlink()
+    made, = main.reply(call("Bash", command="make check"))
+    main.result(made, said)
+    main.reply("Good.")
+    stored("q8Zt4Lw9Xv2K", "4Lw9Xv2K")
+
+
 @pytest.mark.parametrize("command", [
     "ssh -p 22 dana@h 'cat >> .env' <<EOF\nPIN=marigold\nEOF", "sudo bash -c 'cat > .env' <<EOF\nPIN=marigold\nEOF",
     "docker exec -i web sh -c 'cat > /app/.env' <<EOF\nPIN=marigold\nEOF", "ssh h bash -s <<EOF\necho PIN=marigold >> .env\nEOF",

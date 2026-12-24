@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator
 
 from . import headers, named, options
 from .judge import is_credential, is_placeholder, kind_of
-from .plain import flat, places, plain
+from .plain import flat, on_one_line, places, plain
 
 VERSION = 1
 
@@ -84,13 +84,16 @@ class Redactor:
 
     def __init__(self, texts: Iterable[str] = ()):
         self.counts: Counter[str] = Counter()
-        self._texts = sorted(set(texts), key=len, reverse=True)
+        known = sorted(filter(None, map(on_one_line, texts)), key=len, reverse=True)
+        self._words = [text for text in known if " " not in text]
+        spaced = [r"\s+".join(map(re.escape, text.split())) for text in known if " " in text]
+        self._spaced = re.compile("|".join(spaced)) if spaced else None
 
     def suspicious(self, text: str) -> bool:
         """Whether JSON text may hold a secret; wrong only by saying yes."""
-        if "PRIVATE KEY" in text or any(part in text for part in self._texts):
-            return True
         text, _ = plain(text)
+        if "PRIVATE KEY" in text or next(self._known(text), None):
+            return True
         flat_text = flat(text)
         lower = flat_text.lower()
         return next(_spans(text, flat_text, lower), None) is not None or next(named.names(text, lower), None) is not None
@@ -102,12 +105,9 @@ class Redactor:
         """
         if len(text) < _SHORTEST:
             return text
-        for part in () if is_id else self._texts:
-            if part in text:
-                self.counts["sensitive-file"] += text.count(part)
-                text = text.replace(part, "[redacted:sensitive-file]")
         meant, place = plain(text)
-        spans = *_keys(meant), *named.spans_of(name, meant), *_all_spans(meant)
+        spans = [] if is_id else [(*span, "sensitive-file") for span in self._known(meant)]
+        spans += *_keys(meant), *named.spans_of(name, meant), *_all_spans(meant)
         return self._cut(text, [(*place(start, end), rule) for start, end, rule in spans])
 
     def item(self, text: str, secrets: dict[str, str]) -> str:
@@ -118,6 +118,12 @@ class Redactor:
                 self.counts[rule] += 1
                 return f"{head}[redacted:{rule}]"
         return text
+
+    def _known(self, text: str) -> Iterator[tuple[int, int]]:
+        for word in self._words:
+            yield from ((at, at + len(word)) for at in places(text, word))
+        if self._spaced:
+            yield from (found.span() for found in self._spaced.finditer(text))
 
     def _cut(self, text: str, spans: list[Span]) -> str:
         if not spans:
