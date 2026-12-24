@@ -30,12 +30,12 @@ from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
 from .speaker import as_typed
+from .wording import short
 
 QUIET_SECONDS = 5 * 60    # a waiting scan captures a session when nothing was written for so long,
 LONGEST_WAIT = 30 * 60    # or so long after its last capture
 ACTIVE_SECONDS = 60 * 60  # an agent can work for so long while nothing else in its session changes
 RETRY_DELAYS = (0, 10 * 60, 60 * 60, 6 * 60 * 60)  # before a waiting scan captures again what failed
-TITLE_LENGTH = 90
 SEARCHED_LENGTH = 4000  # of a command or an error; detail.html holds the rest
 
 
@@ -116,14 +116,13 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
 def _described(directory: Path, session: model.Session, facts: dict,
                record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     entries = list(_entries(session, facts, directory))
-    named = counted.naming_prompt(session)
-    first = _typed(named) if named else next((entry.text for entry in entries if entry.kind == "prompt"), "")
+    first = next((entry.text for entry in entries if entry.kind == "prompt"), "")  # in a page, when the record was damaged
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
         id=directory.name, project=directory.parent.name,
         cwd=projects.folder_or_first(directory.parent.name, facts["directories"]),
-        title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
+        title=facts["name"] or short(first, 90), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
         workflows=facts["workflows"]["count"], facts=facts, record_sha256=record_sha256)
@@ -195,11 +194,6 @@ def _said_in(step: dict) -> str:
 
 def _text(parts: list[dict]) -> str:
     return "\n".join(part["text"] for part in parts if "text" in part)
-
-
-def _short(text: str) -> str:
-    line = " ".join(text.split())
-    return line if len(line) <= TITLE_LENGTH else line[:TITLE_LENGTH - 1] + "…"
 
 
 # --- Scanning ---

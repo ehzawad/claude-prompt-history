@@ -1,4 +1,5 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
+import html
 import json
 import re
 import time
@@ -7,6 +8,7 @@ import pytest
 
 from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
 from chronicle.bodies import seconds
+from chronicle.markdown import unmarked
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -398,6 +400,20 @@ def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):
         "type": "create", "filePath": "/work/garden/plan.md", "content": "a\nb\n", "structuredPatch": []})
     directory = capture()
     assert "| Files changed | 2, lines +2 −0 or more |\n" in page(directory) and "\n- `beds.ipynb`\n" in page(directory)
+
+
+@pytest.mark.parametrize("prompt, name", [
+    ("Plant 3 *beans*", "Plant 3 *beans*"), ("Water the garden. " * 9, ("Water the garden. " * 9)[:89] + "…"), ("", "Session d6b5915c"),
+    ("<command-name>/fix-gate</command-name>\n<command-args>before Monday</command-args>", "/fix-gate before Monday")])
+def test_a_session_has_one_name_everywhere(home, capture, prompt, name):
+    session = home.session()
+    session.main.prompt(prompt)
+    session.main.reply("Planted.")
+    directory = capture()
+    listed = library.describe(directory)[0].title  # an empty one is told as here
+    assert (listed or f"Session {directory.name[:8]}") == name
+    assert unmarked(page(directory).split("\n")[0]) == f"# {name}"
+    assert f"<title>{html.escape(name)}</title>" in (directory / paths.DETAIL_NAME).read_text()
 
 
 def test_work_that_was_taken_back_is_something_to_summarize(home, capture, fake):

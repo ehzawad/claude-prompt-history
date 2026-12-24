@@ -30,8 +30,7 @@ from . import __version__, facts as counted, paths, redact
 from .agents import Agent, Workflow
 from .bodies import dig, iso, seconds, string
 from .model import FILES, MAIN, MODEL_CALLS, Session, every_call
-from .speaker import as_typed
-from .wording import many
+from .wording import many, short
 
 SEGMENT_BYTES = 2_000_000
 SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
@@ -167,7 +166,7 @@ def _seal(sha256: str) -> bytes:
 
 def _page(session: Session, facts: dict, record_sha256: str) -> Iterator[bytes]:
     static = "".join((
-        _head(record_sha256), _RUNNING if _is_running(session) else "", f"<title>{_text(_title(session, facts))}</title>\n",
+        _head(record_sha256), _RUNNING if _is_running(session) else "", f"<title>{_text(_title(facts))}</title>\n",
         f"<style>{_asset('page.css')}</style>\n</head>\n<body>\n", _body(session, facts, record_sha256),
         f"<script>{_asset('page.js')}</script>\n"))
     yield static.encode("utf-8", "replace")
@@ -270,9 +269,8 @@ def _body(session: Session, facts: dict, record_sha256: str) -> str:
         '</main>\n</div>\n')
 
 
-def _title(session: Session, facts: dict) -> str:
-    named = counted.naming_prompt(session)
-    return facts["title"] or named and _short(_typed(named), 90) or f"Session {session.id[:8]}"
+def _title(facts: dict) -> str:
+    return facts["name"] or f"Session {facts['session'][:8]}"
 
 
 def _conversation(nodes: list[dict]) -> str:
@@ -386,7 +384,7 @@ def _reply(item: _Item) -> str:
 
 def _prompt(node: dict) -> str:
     parts = []
-    typed = _typed(node)
+    typed = counted.typed(node)
     text = "\n".join(string(part.get("text")) for part in node["body"])
     if typed != text:
         parts.append(f'<div class="text typed">{_text(typed)}</div>\n<details class="raw"><summary>As recorded</summary>'
@@ -400,14 +398,8 @@ def _prompt(node: dict) -> str:
 
 
 def _link_to(turn: dict) -> str:
-    said = _typed(turn) if turn["origin"] in counted.PROMPTS else _told(turn)
-    return f'<a href="#{_text(turn["id"])}">{_text(_short(said, 90) or _files_said(turn))}</a>'
-
-
-def _typed(node: dict) -> str:
-    """A prompt as the user typed it: commands are recorded in tags."""
-    text = "\n".join(string(part.get("text")) for part in node["body"])
-    return node["origin"] == "command" and as_typed(text) or text
+    said = counted.typed(turn) if turn["origin"] in counted.PROMPTS else _told(turn)
+    return f'<a href="#{_text(turn["id"])}">{_text(short(said, 90) or _files_said(turn))}</a>'
 
 
 def _told(node: dict) -> str:
@@ -416,7 +408,7 @@ def _told(node: dict) -> str:
         return "Claude went on from a summary of everything before."
     text = "\n".join(string(part.get("text")) for part in node["body"])
     summaries = _SUMMARY.findall(text) if node["origin"] == "notification" else []
-    return _short(" · ".join(summaries) or text, 280) or _files_said(node)
+    return short(" · ".join(summaries) or text, 280) or _files_said(node)
 
 
 def _file(part: dict) -> str:
@@ -527,7 +519,7 @@ def _entry(name: str, what: str, title: str, outcome: str, notes: list, begun: s
     kind = {"completed": "good", "running": "", "interrupted": "warn", "unknown": "warn"}.get(outcome, "bad")
     said = "".join(f"<span>{_text(note)}</span>" for note in (*notes, took) if note)
     return (f'<li id="{_text(name)}" tabindex="-1"><div class="card"><span class="what">{what}</span> '
-            f'<strong>{_text(_short(title, 200))}</strong> <span class="state {kind}">{_text(state)}</span> '
+            f'<strong>{_text(short(title, 200))}</strong> <span class="state {kind}">{_text(state)}</span> '
             f'<span class="notes">{said}{_time(begun)}</span></div>\n{inner}</li>\n')
 
 
@@ -570,7 +562,7 @@ def _header(session: Session, facts: dict) -> str:
     lists = [(name, _details(name, count, table)) for name, count, table in _fact_lists(facts, times) if count]
     names = ", ".join(name for name, _ in lists)
     details = "".join(table for _, table in lists)
-    return (f'<h1>{_text(_title(session, facts))}</h1>\n<p class="when">'
+    return (f'<h1>{_text(_title(facts))}</h1>\n<p class="when">'
             + "<br>\n".join(line for line in lines_said if line) + '</p>\n'
             + "".join('<dl class="figures">' + "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in row)
                       + "</dl>\n" for row in (shown, spent) if row)
@@ -656,11 +648,6 @@ def _more(session: Session) -> str:
 
 def _text(value: object) -> str:
     return html.escape("" if value is None else str(value)).replace("\0", "\N{SYMBOL FOR NULL}")  # HTML has no such character
-
-
-def _short(text: str, limit: int) -> str:
-    text = " ".join(text[:limit * 4].split())
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def _number(value: object) -> str:
