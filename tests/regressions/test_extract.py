@@ -246,6 +246,11 @@ def test_what_claude_reads_from_a_file_of_secrets_is_masked(main, tell, made):
     pytest.param(call("Bash", command="sed -i 's/crocus/marigold/' .env"), id="sed_without_a_name"),
     pytest.param(call("Bash", command="sed -i s/crocus/marigold/ .env"), id="sed_without_quotes"),
     pytest.param(call("Bash", command="ssh h 'echo STRIPE_KEY=marigold >> /srv/.env'"), id="on_another_computer"),
+    pytest.param(call("Bash", command=f'ssh h "cat > /srv/.env" <<EOF\n{ENV}EOF'), id="here_document_for_another_computer"),
+    pytest.param(call("Bash", command="F=.env; echo STRIPE_KEY=marigold >> $F"), id="path_in_a_variable"),
+    pytest.param(call("Bash", command="echo STRIPE_KEY=marigold >| .env"), id="overwritten"),
+    pytest.param(call("Bash", command="python3 - <<'EOF'\nenv = {'STRIPE_KEY': 'marigold'}\nwith open('.env', 'w') as f:\n    for name, value in env.items():\n"
+                                      "        f.write(f'{name}={value}\\n')\nEOF"), id="loop_of_a_program"),
     pytest.param(call("Bash", command="python3 - <<'EOF'\np = Path('.env')\np.write_text(p.read_text().replace('crocus', 'marigold'))\nEOF"), id="program"),
     pytest.param(call("Bash", command=["bash", "-c", "echo STRIPE_KEY=marigold >> .env"]), id="words_of_a_command"),
     pytest.param(call("mcp__files__write_file", path="/work/garden/.env", content=ENV), id="tool_of_a_server"),
@@ -276,7 +281,7 @@ def test_what_claude_code_tells_of_a_changed_file_of_secrets_is_masked(main, tel
 
 @pytest.mark.parametrize("command", ["ssh h 'cat /srv/app/.env'", "bash -c 'cat .env'", "(cd app; cat .env)", "docker exec shop sh -c 'cat .env'", "F=.env; cat $F",
                                      "ls; grep PIN .env | cut -d= -f2", "while read -r line; do echo ${line#*=}; done < .env", 'echo "It is $(grep PIN .env | cut -d= -f2)"',
-                                     "cat \\\n  .env"])
+                                     "cat \\\n  .env",])
 def test_what_a_command_shows_of_a_file_of_secrets_is_masked_however_it_is_run(main, tell, command):
     main.prompt("Which pin is it?")
     made, = main.reply(call("Bash", command=command))

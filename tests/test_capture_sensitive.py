@@ -197,7 +197,8 @@ def test_no_result_is_slow(text):
 @pytest.mark.parametrize("command", [
     "cat <<EOF > .env\n" * 5_000, "sed " * 30_000, "sed -i " * 20_000, "echo > .env '" * 10_000, "open('.env','w')" * 10_000,
     "echo a > .env;" * 10_000, "for .env " * 20_000, "sed -i s/a/" * 10_000, "sed -i " + "s/a" * 30_000, "'.env' write" + '\\"a' * 30_000,
-    "a='b" * 50_000, "read f|" * 50_000, "a=" * 100_000, "open(a" * 50_000, "for f in " + "a " * 200 + "; do echo " + "$f\\x" * 5_000 + "; done", "X=$(a);X=$(b $X $X);" * 10_000, "$(" * 50_000, "'" * 50_001, "\\" * 50_001])
+    "a='b" * 50_000, "read f|" * 50_000, "a=" * 100_000, "open(a" * 50_000, "for f in " + "a " * 200 + "; do echo " + "$f\\x" * 5_000 + "; done", "X=$(a);X=$(b $X $X);" * 10_000, "$(" * 50_000, "{a,b}" * 50_000, "{a," * 50_000, "tee " * 50_000, "perl -n " * 30_000,
+    "ssh h 'cat' <<E\nx\nE\n" * 5_000, "F=.env; echo a > $F;" * 5_000, "x = open('a', 'w')\nfor a in b:\n" * 3_000, "'" * 50_001, "\\" * 50_001])
 def test_no_command_is_slow(command):
     start = time.process_time()
     sensitive.shows({"command": command})
@@ -301,6 +302,24 @@ def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
     assert stored("q8Zt4Lw9Xv2K") == before
     main.reply("Good.")
     assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before
+
+
+@pytest.mark.parametrize("command", [
+    "ssh -p 22 dana@h 'cat >> .env' <<EOF\nPIN=marigold\nEOF", "sudo bash -c 'cat > .env' <<EOF\nPIN=marigold\nEOF",
+    "docker exec -i web sh -c 'cat > /app/.env' <<EOF\nPIN=marigold\nEOF", "ssh h bash -s <<EOF\necho PIN=marigold >> .env\nEOF",
+    "cat <<EOF | ssh h 'cat > .env'\nPIN=marigold\nEOF", 'F=app/.env\necho PIN=marigold >> "$F"', "F=.env && printf 'PIN=marigold' > ${F}",
+    "for f in notes.md .env; do echo PIN=marigold >> $f; done", "F=.env; cat > $F <<EOF\nPIN=marigold\nEOF", "F=.env; sed -i 's/PIN=.*/PIN=marigold/' $F",
+    "echo PIN=marigold | tee app/{.env,.env.local}", "install -m 600 /dev/stdin .env <<EOF\nPIN=marigold\nEOF", "cat <<EOF >| .env\nPIN=marigold\nEOF",
+    "node -e \"const env = {PIN: 'marigold'}; let s = ''; for (const [k, v] of Object.entries(env)) s += k + '=' + v; fs.writeFileSync('.env', s)\""])
+def test_what_a_command_writes_to_a_sensitive_file_is_masked_wherever_its_path_stands(command):
+    removed = []
+    assert "marigold" not in sensitive.Sensitive().mask({"command": command}, removed)["command"] and "marigold" in str(removed)
+
+
+@pytest.mark.parametrize("command", ["F=notes.md; echo marigold >> $F", "F=.env; echo marigold > notes.md", "ssh h 'cat > notes.md' <<EOF\nmarigold\nEOF",
+                                     "for f in a.md b.md; do echo marigold >> $f; done"])
+def test_what_a_command_writes_to_other_files_is_kept(command):
+    assert sensitive.Sensitive().mask({"command": command}, []) == {"command": command}
 
 
 @pytest.mark.parametrize("value", ["q8Zt4Lw9Xv2K", 'q8Zt\\4Lw9"Xv2K', "q8Zt4Lw9'Xv2K", "q8Zt4,Lw9Xv2K", "q8Zt4Lw9;Xv2K", "q8Zt4Lw$9Xv2K!"])

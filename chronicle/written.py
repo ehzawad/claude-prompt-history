@@ -12,7 +12,8 @@ from .secretfile import MASK, is_sensitive_path
 _STATEMENT = re.compile(
     r"(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|\{[^{}]*\}|\([^()]*\)|\\.|\d?>&\d?|&>|[^;&\n\"'\\])+", re.S)
 _WORD = re.compile(r"(?:[^\s\"'<>]|\"[^\"]*\"|'[^']*')+")
-_WRITES_TO = re.compile(r"(?:(?<![=\-<>])>>?|\btee(?:\s+-a)?)\s*[\"']?([^\s\"'<>|;&()]+)")
+_WRITES_TO = re.compile(r"(?:(?<![=\-<>])>[>|]?|\bof=|/dev/stdin(?=\s))\s*[\"']?([^\s\"'<>|;&()]+)")
+_TEE = re.compile(r"\btee\s([^|;&<>\n]+)")
 _EDITOR = re.compile(r"\b(?:sed|perl)(?=\s)")
 _ASSIGNED = re.compile(r"(?<![\w$\-])([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
 _ARGUMENT = re.compile(r"\"(?:[^\"\\]|\\.)*+(?:\"|\Z)|'[^']*+(?:'|\Z)", re.S)
@@ -31,11 +32,12 @@ def masked_command(command: str, removed: list[str]) -> str:
     if not _WRITER.search(command):
         return command
     out, writer = [], ""
+    variables = shell.variables(command) if "$" in command else {}
     for part, is_document in shell.parts(command):
         if not is_document:
             writer = part.rstrip("\n").rsplit("\n", 1)[-1]
-            part = _masked_statements(part, removed)
-        elif part and any(map(_writes, _STATEMENT.findall(writer))):
+            part = _masked_statements(part, variables, removed)
+        elif part and any(_writes(statement, variables) for statement in _STATEMENT.findall(writer)):
             removed.append(part)
             part = MASK
         else:
@@ -44,14 +46,16 @@ def masked_command(command: str, removed: list[str]) -> str:
     return "".join(out)
 
 
-def _writes(statement: str) -> bool:
+def _writes(statement: str, variables: dict[str, list[str]]) -> bool:
     editor = _EDITOR.search(statement)
     option = shell.IN_PLACE.search(statement, editor.end()) if editor else None
-    edited = [word.strip("\"'") for word in _WORD.findall(statement, option.end())] if option else []
-    return any(map(is_sensitive_path, [*_WRITES_TO.findall(statement), *edited]))
+    named = [statement[option.end():] if option else "", *_TEE.findall(statement)]
+    words = [word.strip("\"'") for words in named for word in _WORD.findall(words)]
+    return any(is_sensitive_path(path) for word in (*_WRITES_TO.findall(statement), *words)
+               for path in shell.expanded(word, variables))
 
 
-def _masked_statements(command: str, removed: list[str]) -> str:
+def _masked_statements(command: str, variables: dict[str, list[str]], removed: list[str]) -> str:
     def hide(match: re.Match) -> str:
         if len(re.sub(r"\W", "", _NOT_LITERAL.sub("", match[match.lastindex]))) < 3:
             return match[0]
@@ -62,7 +66,7 @@ def _masked_statements(command: str, removed: list[str]) -> str:
         statement = match[0]
         if shell.INTERPRETER.search(statement):
             statement = _ARGUMENT.sub(lambda code: code[0][0] + masked_code(code[0][1:], removed), statement)
-        if not _writes(statement):
+        if not _writes(statement, variables):
             return statement
         for pattern in (_SUBSTITUTES, _INSERTS) if _EDITOR.search(statement) else ():
             statement = pattern.sub(hide, statement)
@@ -95,11 +99,12 @@ _WRITES_FILE = re.compile(  # with the path as an argument
     rf"|(?:(?:write|append|output)\w*(?:File|Json|JSON)\w*|(?:File|Bun)\.write|createWriteStream|set_key|file_put_contents){_FIRST})")
 _WRITES_IT = re.compile(r"\.(?:write\w*|open\(\s*(?:mode\s*=\s*)?\\{0,4}[\"'][wax])")  # with the path or the file before it
 _WRITES_LAST = re.compile(r"\b(?:dump\([^\n]*?,\s*(\w+)\s*[,)]|print\([^\n]*?\bfile\s*=\s*(\w+)|fwrite\(\s*\$?(\w+))")
-_WRITER = re.compile(rf">|\btee\b|\b(?:sed|perl)\b|{_WRITES_FILE.pattern}|{_WRITES_IT.pattern}")  # every command that writes has it
+_WRITER = re.compile(rf">|\btee\b|\bof=|/dev/stdin|\b(?:sed|perl)\b|{_WRITES_FILE.pattern}|{_WRITES_IT.pattern}")  # every command that writes has it
 _BINDS = re.compile(r"^\s*(?:(?:const|let|var|my)\s+)?\$?(\w+)\s*(?::[^=\n]*)?=(?!=)|\bas\s+(\w+)|\bfor\s+(\w+)\s+in\b", re.M)
 _CHANGES = re.compile(
-    r"^\s*(?:(?:const|let|var|my)\s+)?\$?(\w+)(?:\[[^\]\n]*\])*\s*"
+    r"(?:^|[;)])\s*(?:(?:const|let|var|my)\s+)?\$?(\w+)(?:\[[^\]\n]*\])*\s*"
     r"(?:[+|.]?=(?!=)|\.(?:append|update|extend|insert|push|set\w*|add)\()", re.M)
+_LOOPS = re.compile(r"\bfor\b[\s(]+(?:(?:const|let|var)\s+)?([\w\s,()\[\]]+?)\s+(?:in|of)\b")
 _CALLS = re.compile(  # whose result is no path and no open file
     r"\b(?!(?:Path|PurePath|str|open|join|joinpath|resolve|abspath|expanduser|expandvars|with_name|createWriteStream|fopen)\()\w+\(")
 _NAME = re.compile(r"[A-Za-z_]\w*")
@@ -129,7 +134,8 @@ def masked_code(code: str, removed: list[str]) -> str:
             paths.update(name for names in _BINDS.findall(line) for name in names if name)
     values: set[str] = set()  # variables that hold what is written
     for at in reversed(range(len(lines))) if writing else ():
-        if at in writing or not values.isdisjoint(_CHANGES.findall(lines[at])):
+        changed = [*_CHANGES.findall(lines[at]), *(name for names in _LOOPS.findall(lines[at]) for name in _NAME.findall(names))]
+        if at in writing or not values.isdisjoint(changed):
             values.update(_NAME.findall(_IN_QUOTES.sub(" ", lines[at])))
             values.update(name for text in _IN_QUOTES.finditer(lines[at]) for name in _IN_BRACES.findall(text["text"]))
             values -= paths

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from fnmatch import fnmatchcase
 
 MASK = "[redacted:sensitive-file]"
 
@@ -14,14 +15,16 @@ _NAME = re.compile(
     r"|cookies?\.txt|cookie[_-]?jar(?:\.txt)?|[._]netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials"
     r"|\.dockercfg|\.vault-token"
     r"|kubeconfig|service[_-]?account[\w.-]*\.json")
+_ENCRYPTED = re.compile(r"\.(?:gpg|age|enc|asc)$")
 _PATH = re.compile(
     r"/\.ssh/(?!(?:config|known_hosts|authorized_keys)|.*\.pub$)[^/]+$|/\.docker/config\.json$|/\.kube/config$")
 
 
 def is_sensitive_path(path: str) -> bool:
-    return bool(_NAME.fullmatch(file_name(path)) or _PATH.search("/" + path))
+    return bool(_NAME.fullmatch(file_name(path)) or _PATH.search("/" + path)
+                or "/.e" in "/" + path and "*" in path and fnmatchcase(".env", path.rsplit("/", 1)[-1]))
 
 
 def file_name(path: str) -> str:
     """The name of a file, .env for .env* too."""
-    return path.rsplit("/", 1)[-1].removesuffix("*").removesuffix(".")
+    return _ENCRYPTED.sub("", path.rsplit("/", 1)[-1].removesuffix("*").removesuffix("."))
