@@ -22,7 +22,7 @@ Keeps a readable record of every Claude Code session on this computer.
 {commands}
 
 ID is a number from the last `chronicle list`, the first 4 or more characters of
-a session's id, or words of its title.
+a session's id, or words of its title in quotes.
 P is a project: its folder, the last part of that, or `.` for the current one.
 
 `chronicle COMMAND -h` explains a command, `chronicle --version` prints the
@@ -33,6 +33,8 @@ class _Parser(argparse.ArgumentParser):
     """Says what is wrong in one line, without repeating the whole usage."""
 
     def error(self, message: str):
+        if re.match("unrecognized arguments: (?!-)", message) and any(action.metavar in ("ID", "P") for action in self._actions):
+            message += ". A title or name of several words needs quotes"
         warn(f"{message}\nSee `{self.prog} -h`.")
         raise SystemExit(USAGE)
 
@@ -65,7 +67,7 @@ class Command:
         return parser
 
 
-_ID = _argument("id", metavar="ID", help="number from the last list, start of an id, or words of a title")
+_ID = _argument("id", metavar="ID", help="number from the last list, start of an id, or words of a title in quotes")
 _PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="only this project; without P the current folder's")
 
 COMMANDS = {

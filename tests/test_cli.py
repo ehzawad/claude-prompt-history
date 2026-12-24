@@ -59,7 +59,7 @@ def test_help_shows_every_command_in_80_columns(shell):
     assert len({done.out for done in texts}) == 1
     for name, command in COMMANDS.items():
         assert (f"\n  {name} " in texts[0].out) == bool(command.group), name
-    assert max(map(len, texts[0].lines)) <= 80
+    assert max(map(len, texts[0].lines)) <= 80 and "words of its title in quotes" in texts[0].out
 
 
 @pytest.mark.parametrize("name", COMMANDS)
@@ -78,6 +78,10 @@ def test_h_only_prints_help(shell, name):
     (["--verbose"], "there is no command '--verbose'"),
     (["show"], "the following arguments are required: ID\nSee `chronicle show -h`."),
     (["list", "--foo"], "unrecognized arguments: --foo\nSee `chronicle list -h`."),
+    (["show", "gate", "worktree"], "unrecognized arguments: worktree. A title or name of several words needs quotes\nSee `chronicle show -h`."),
+    (["process", "--session", "gate", "worktree"], "A title or name of several words needs quotes"),
+    (["story", "my", "shop"], "A title or name of several words needs quotes"),
+    (["config", "effort", "low", "high"], "unrecognized arguments: high\nSee `chronicle config -h`."),
     (["process", "--limit", "0"], "'0' is not a whole number of 1 or more"),
     (["process", "--limit", "many"], "'many' is not a whole number of 1 or more"),
     (["service", "up"], "invalid choice: 'up' (choose from 'on', 'off', 'status')"),
