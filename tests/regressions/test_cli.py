@@ -650,7 +650,9 @@ def test_what_config_doctor_and_list_say_of_an_entry_is_what_process_does(shell)
     moves(shell, shop / "diary", shop)
     shell("config", "skip_projects", "diary, cellar")
     for command in (["config", "skip_projects", "diary, cellar"], ["doctor"]):
-        assert "Nothing is left out for cellar in skip_projects: no project fits." in said(shell(*command))
+        told = said(shell(*command))
+        assert "No project fits diary, but sessions that were there for a time are left out." in told
+        assert "Nothing is left out for cellar in skip_projects: no project fits." in told
     told = said(shell("list", "--project", "shop"))
     assert "nothing of shop is recorded, because the setting skip_projects leaves it out" in told and "chronicle process" not in told
     shell("config", "skip_projects", "")
