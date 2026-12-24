@@ -746,19 +746,22 @@ def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place):
 
 
 @pytest.mark.parametrize("name", ["story.md", "summary.md"])
-def test_words_a_user_added_to_a_page_do_not_vanish_unannounced(shell, name):
+def test_words_a_user_added_to_a_page_stay(shell, name):
     session = shell.session("/work/garden")
     shell("process")
     shell("story", "/work/garden")
     page, = shell.chronicle.rglob(name)
-    page.write_text(page.read_text() + "\nMy own note: buy more string.\n")
     before = page.read_text()
+    page.write_text(before + "\nMy own note: buy more string.\n")
     session.main.prompt("And onions?")
     session.main.reply("Onions too.")
     shell.settle(session)
-    said = "".join(shell(*words).out for words in (("process",), ("story", "/work/garden")))
-    kept = any("buy more string" in path.read_text(errors="replace") for path in page.parent.iterdir() if path.is_file())
-    assert kept or re.search("by hand|your own (notes|words)|written (again|anew)", before + said)
+    shell("process")
+    shell("story", "/work/garden")
+    told, _, below = page.read_text().partition("\n*Chronicle writes everything above this line again. What you write below it stays.*\n")
+    assert below == "\nMy own note: buy more string.\n" and told not in before
+    said = " ".join(shell("delete", session.id, input="n\n").out.split())
+    assert (f"What you wrote below the summary of {session.id[:8]} is deleted too" in said) == (name == "summary.md")
 
 
 def test_the_lock_files_of_an_editor(shell):

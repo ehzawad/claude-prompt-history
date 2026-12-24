@@ -24,7 +24,7 @@ from .digest import REQUESTS
 from .markdown import one_line, prose
 from .redact import Redactor
 
-BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"  # the last line of such a file
+BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"
 
 _ROOM = PROMPT_TOKENS - 5_000   # tokens for notes in one prompt, beside the instructions
 _LONGEST = (1_500, 500, 150)    # letters of one text in a session's notes: less when a session has a great many
@@ -103,7 +103,7 @@ def write(project: str) -> Written:
             return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
         message = ". ".join((*said, *_missing(project, sessions)))
         paths.make_dir(path.parent)
-        paths.write_atomic(path, _render(project, sessions, story, message))
+        paths.write_atomic(path, paths.with_notes(path, _render(project, sessions, story, message)))
         return Written(path, outcome, message, hint)
 
     return written_of_what_is_there(material, tell, put)
@@ -423,13 +423,12 @@ def _begin(passage: Passage) -> str:
 # --- The file ---
 
 _IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
-_WRITTEN_AGAIN = "*`chronicle story` writes this whole file again. Keep your own notes in another one.*"
 
 
 def _keep(path: Path) -> bool:
     """Whether a story by Claude is there that names no session the user deleted since."""
     try:
-        text = paths.read_edited(path)
+        text = paths.read_edited(path).partition(paths.WRITTEN_AGAIN)[0]
     except FileNotFoundError:
         return False
     return BY_CLAUDE.strip() in text.splitlines() and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))
@@ -452,7 +451,7 @@ def _render(project: str, sessions: list[Session], story: Story | None, message:
     missing = [f"*{prose(message)}.*"] if message else []
     links = "\n".join(f'[{session.label}]: {session.link} "{one_line(session.title).translate(_IN_QUOTES)}"' for session in sessions)
     parts = [f"# The story of {prose(name)}", f"*{made}*", *missing, *body, "## All sessions",
-             *_all(sessions, outcomes=not story), links, _WRITTEN_AGAIN]
+             *_all(sessions, outcomes=not story), links]
     return "\n\n".join(parts) + "\n" + (f"\n{BY_CLAUDE}" if story else "")
 
 

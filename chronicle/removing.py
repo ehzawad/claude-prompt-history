@@ -27,6 +27,8 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
              "again."))
     if lost:
         say(wrap(f"No transcript is left of {', '.join(lost)}: deleting {'it' if len(lost) == 1 else 'them'} cannot be undone."))
+    if noted := [one.id[:8] for one in chosen if paths.notes_below(paths.session_dir(one.id, one.project) / paths.SUMMARY_NAME).strip()]:
+        say(wrap(f"What you wrote below the summary of {', '.join(noted)} is deleted too, and nothing brings it back."))
     agreed = sure or ask("Delete?")
     if not agreed:
         say(wrap("Nothing was deleted." + (" There was nobody to ask; `--yes` deletes without asking." if agreed is None else "")))
