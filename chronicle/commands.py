@@ -81,7 +81,7 @@ def show(given: Namespace) -> int:
 def open_page(given: Namespace) -> int:
     session = naming.session(given.id)
     if isinstance(session, legacy.Old):
-        raise library.LibraryError(f"Chronicle 0.12 made no page of this session. `chronicle show {given.id}` prints what it wrote.")
+        raise library.LibraryError(f"Chronicle 0.12 made no page of this session. `chronicle show {session.id[:8]}` prints what it wrote.")
     page = paths.sessions_dir() / session.project / session.id / paths.DETAIL_NAME
     if not page.exists():
         raise library.LibraryError(f"{page} is missing. `chronicle process --no-summaries` makes it again.")
@@ -129,11 +129,11 @@ def print_prompts(given: Namespace) -> int:
     if given.session is not None:
         session = naming.session(given.session)
         if isinstance(session, legacy.Old):
-            raise library.LibraryError(f"Chronicle 0.12 recorded this session. `chronicle show {given.session}` prints all that it wrote, "
+            raise library.LibraryError(f"Chronicle 0.12 recorded this session. `chronicle show {session.id[:8]}` prints all that it wrote, "
                                        "the prompts at the end.")
         sessions = [session]
     else:
-        project = None if given.all else naming.project(given.project or naming.HERE)
+        project = None if given.all else naming.project(naming.HERE if given.project is None else given.project)
         sessions, old = library.index(db.list_sessions, project), legacy.sessions(project)
         if not sessions and not old:
             say(_nothing_yet())

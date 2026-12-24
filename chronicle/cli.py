@@ -45,6 +45,8 @@ class _Parser(argparse.ArgumentParser):
                    and not (_NUMBER_OR_ID.fullmatch(word) and _NUMBER_OR_ID.fullmatch(after)) for word, after in pairwise(words))
 
     def error(self, message: str):
+        if message == "argument P: not allowed with argument --session":  # which it says when P is the second word of a title
+            message += ". A title of several words needs quotes"
         warn(f"{message}\nSee `{self.prog} -h`.")
         raise SystemExit(USAGE)
 
@@ -107,7 +109,7 @@ COMMANDS = {
         _argument("--full", action="store_true", help="also in what tools printed and what Claude noted for itself; slow"),
         _PROJECT),
         "Without --full: prompts, replies, commands, errors, changed files, titles and summaries."),
-    "prompts": Command("Look", "print every prompt of a project, the oldest first", commands.print_prompts, (
+    "prompts": Command("Look", "print every prompt of a project, the oldest session first", commands.print_prompts, (
         _argument("project", metavar="P", nargs="?", help="project (default: that of the current folder)"),
         _argument("--session", metavar="ID", help="only the prompts of this session"),
         _argument("--all", action="store_true", help="those of every project")),

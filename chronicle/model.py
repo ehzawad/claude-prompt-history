@@ -46,6 +46,7 @@ _AGENT_FILE = re.compile(r"/agent-([^/]+?)(?:\.meta\.json|\.jsonl)$")
 _RUN_FOLDER = re.compile(r"/(wf_[^/]+?)(?:/|\.json$)")
 _SAVED_NAME = re.compile(r"/((?:tool-results|tasks)/.+)$")
 _IN_THREAD = re.compile(r"-in-[\w-]*$")  # as `_name_nodes` tells copies apart
+OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
 _FILE_KINDS = {"tool-result": "saved output", "task-output": "background output",
                "workflow-script": "workflow script", "precompact": "prepared summary"}
 

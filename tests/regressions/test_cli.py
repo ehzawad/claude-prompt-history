@@ -147,8 +147,8 @@ def test_punctuation_alone_names_no_project(shell, name):
         assert done.code == 2 and not shell.claude.calls, folder
 
 
-@pytest.mark.parametrize("words", [["list", "--project"], ["search", "work", "--project"], ["process", "--project"], ["story"], ["insight"]],
-                         ids=lambda words: words[0])
+@pytest.mark.parametrize("words", [["list", "--project"], ["search", "work", "--project"], ["process", "--project"], ["story"], ["insight"],
+                                   ["prompts"]], ids=lambda words: words[0])
 def test_an_empty_project_name_is_refused(shell, words):
     here = shell.root / "here"
     here.mkdir()

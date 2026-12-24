@@ -96,16 +96,16 @@ def wrap(text: str, first: str = "", rest: str | None = None) -> str:
 
 def _words(text: str) -> list[str]:
     """Spaces as one, words with paths, and wide characters one by one, because a line can end after any of them."""
-    words: list[str] = []
-    joins = False
+    words, word, joins = [], "", False
     for piece in _PATH_OR_CHARACTER.findall(" ".join(text.split())):
         wide = len(piece) == 1 and _columns(piece) == 2
-        if joins and piece != " " and not wide or words and columns(piece) == 0:
-            words[-1] += piece
+        if joins and piece != " " and not wide or word and columns(piece) == 0:
+            word += piece  # an item of the list would be copied each time, which is slow for a very long word
         else:
-            words.append(piece)
+            words += [word] if word else []
+            word = piece
         joins = piece != " " and not wide
-    return words
+    return [*words, word] if word else words
 
 
 # --- Talking to the user ---

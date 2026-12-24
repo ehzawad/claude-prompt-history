@@ -180,7 +180,7 @@ def prompts(directory: Path) -> list[dict]:
     else:
         nodes = every_node(directory)
     return [node for node in nodes if node["t"] == "turn" and node["origin"] in counted.PROMPTS
-            and node["thread"] != model.MODEL_CALLS and not model.is_repeated(node)]
+            and node["thread"] != model.MODEL_CALLS and not model.is_repeated(node) and not model.OTHER_VERSION.search(node["id"])]
 
 
 def in_earlier_pages(directory: Path, known: set[str]) -> Iterator[tuple[str, dict]]:

@@ -22,7 +22,7 @@ from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
 from .facts import PROMPTS, folders, lines as changed_lines, output, short_path
-from .model import MAIN, Session, every_call, is_repeated
+from .model import MAIN, OTHER_VERSION, Session, every_call, is_repeated
 from .speaker import as_typed
 from .terminal import ESCAPES
 from .wording import many
@@ -121,7 +121,6 @@ _ROUTINE = re.compile(  # what Claude Code adds by itself: reminders, the names 
     r"\s*(?:<(system-reminder|local-command-caveat)>.*</\1>|<command-(?:name|message)>.*|(?:\[Image: [^\n]*\]\s*)+)\s*", re.S)
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
-_OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
 _BREAK = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1f\x85\u2028\u2029]")
 _INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\U000e0000-\U000e007f]")
 
@@ -187,7 +186,7 @@ class _Told:
         self._saved = {node["id"]: _text(node["body"]) for node in session.nodes
                        if node.get("kind") in ("saved output", "background output")}
         main = [node for node in session.threads[0].nodes
-                if node["branch"] != "inherited" and not any(_OTHER_VERSION.search(one["id"]) for one in (node, *every_call(node)))]
+                if node["branch"] != "inherited" and not any(OTHER_VERSION.search(one["id"]) for one in (node, *every_call(node)))]
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
         self._last_words = next((node["id"] for node in reversed(main) if _speaks(node) and node["branch"] == "live"), None)

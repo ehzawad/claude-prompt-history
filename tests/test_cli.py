@@ -84,6 +84,7 @@ def test_h_only_prints_help(shell, name):
     (["show", "gate", "worktree"], "unrecognized arguments: worktree. A title or name of several words needs quotes\nSee `chronicle show -h`."),
     (["process", "--session", "gate", "worktree"], "A title or name of several words needs quotes"),
     (["story", "my", "shop"], "A title or name of several words needs quotes"),
+    (["prompts", "--session", "gate", "worktree"], "A title of several words needs quotes"),
     (["config", "effort", "low", "high"], "unrecognized arguments: high\nSee `chronicle config -h`."),
     (["process", "--limit", "0"], "'0' is not a whole number of 1 or more"),
     (["process", "--limit", "many"], "'many' is not a whole number of 1 or more"),
@@ -350,6 +351,18 @@ def test_prompts_copied_by_a_branch_are_printed_once(shell):
     assert "2 prompts in 1 session." in shell("prompts", "--session", branch.id).out
 
 
+def test_prompts_are_printed_once_after_their_rows_were_rewritten(shell):
+    session = shell.session("/work/garden", "Plant beans", hours=3)
+    shell("process", "--no-summaries")
+    before = shell("prompts", "garden").out
+    path = session.main.path
+    path.write_text(path.read_text().replace('"gitBranch":"main"', '"gitBranch":"beds"'))
+    shell.settle(session, hours=2)
+    assert "1 changed" in shell("process", "--no-summaries").out
+    after = shell("prompts", "garden").out
+    assert "1 prompt in 1 session." in before and after.splitlines()[1:] == before.splitlines()[1:]
+
+
 def test_prompts_are_read_from_the_record_where_the_page_is_damaged(garden):
     whole = garden("prompts", "--all")
     directory = garden.chronicle / f"sessions/-work-api/{garden.uploader.id}"
@@ -370,7 +383,7 @@ def test_prompts_says_what_only_0_12_knows(garden):
     assert "4 prompts in 4 sessions. 1 session more is known from Chronicle 0.12 only: `chronicle show ID`" in " ".join(garden("prompts", "--all").out.split())
     assert "No prompt was found. 1 session more is known" in " ".join(garden("prompts", "shed").out.split())
     done = garden("prompts", "--session", "0a0a")
-    assert (done.code, done.out) == (1, "") and "`chronicle show 0a0a` prints all that it wrote" in " ".join(done.err.split())
+    assert (done.code, done.out) == (1, "") and "`chronicle show 0a0a0a0a` prints all that it wrote" in " ".join(done.err.split())
 
 
 # --- Story and insight ---

@@ -74,6 +74,13 @@ def test_80_columns_without_a_terminal(shell):
     assert max(map(columns, rows)) == 80 and sum(row.endswith("…") for row in rows) == 2
 
 
+def test_a_long_word_is_wrapped_in_a_moment(shell):
+    shell.session("/work/paste", '{"bed":3},' * 200_000, hours=1)
+    shell("process", "--no-summaries")
+    began = time.monotonic()
+    assert '{"bed":3},{"bed":3}' in shell.terminal("prompts", "paste").out and time.monotonic() - began < 10
+
+
 def test_a_narrow_terminal_still_shows_titles(shell):
     shell("process", "--no-summaries")
     assert "Fix the retry loop" in shell.terminal("list", columns=30).out

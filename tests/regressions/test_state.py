@@ -315,7 +315,7 @@ def test_a_session_that_moved_out_of_a_project_to_leave_out(shell):
 
 
 @pytest.mark.parametrize("words", [("process", "--project", ""), ("list", "--project", ""), ("search", "beans", "--project", ""),
-                                   ("story", ""), ("insight", ""), ("search", "")], ids=" ".join)
+                                   ("story", ""), ("insight", ""), ("prompts", ""), ("search", "")], ids=" ".join)
 def test_an_empty_name_does_not_mean_everything(shell, words):
     shell.session("/work/garden", "Plant beans")
     shell("process", "--no-summaries")

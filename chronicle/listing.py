@@ -190,7 +190,7 @@ def _strings(value: object) -> Iterator[str]:
 # --- prompts ---
 
 def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
-    """Print what was asked, the oldest first, and once what a branch copied from another session.
+    """Print what was asked, the oldest session first, and once what a branch copied from another.
 
     Returns how many prompts there are, in how many sessions, and how many sessions could not be read.
     """
@@ -203,9 +203,12 @@ def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
             warn(f"the prompts of session {session.id[:8]} cannot be read: {library.said(error)}")
             unread += 1
             continue
-        told = [(node["at"] or "", typed(node).strip("\n") or f"[{page.files_said(node)}]") for node in asked]
-        new = [one for one in told if not one[0] or one not in printed]
-        printed.update(new)
+        new = []
+        for node in asked:
+            one = node["at"] or "", typed(node).strip("\n") or f"[{page.files_said(node)}]"
+            if not one[0] or one not in printed:
+                new.append(one)
+                printed.add(one)
         if not new:
             continue
         begin = f"{session.id[:8]}  {when(session.ended_at):12}  "
