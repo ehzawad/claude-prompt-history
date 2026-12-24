@@ -285,7 +285,11 @@ def test_a_secret_is_masked_when_its_name_is_in_a_field_or_an_argument_beside_it
     secret = "q8Zt4Lw9Xv2K" + long
     main = home.session().main
     given = {"env": [{"name": "API_KEY", "value": secret}, {"value": secret, "key": "DB_PASSWORD"}, {"name": "BED", "value": "north"}],
-             "args": ["deploy", "--token", secret, "--bed", "north"], "password": secret}
+             "args": ["deploy", "--token", secret, "--bed", "north"], "password": secret,
+             "output": {"OutputKey": "DbPassword", "OutputValue": secret}, "vault": {"secret": {"value": secret, "label": "of the shop"}},
+             "variable": {"key": "API_KEY", "scopes": ["builds"], "values": [{"id": "1", "value": secret}]}, "api_keys": ["first", secret],
+             "stripe": {"name": "API_KEY", "description": "Stripe key for payments", "value": secret}, "cookies": {"sid": secret, "theme": "dark2"},
+             "db_password": {"data": {"value": secret}, "rules": [{"name": "minLength", "value": "12letters"}]}, "token": {"kind": "word", "value": "bed"}}
     main.reply(call("mcp__garden__deploy", **given))
     capture(home, out)
     assert secret not in gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
