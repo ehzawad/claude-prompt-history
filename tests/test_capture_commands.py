@@ -64,7 +64,7 @@ def test_a_command_that_shows_no_secret_keeps_its_output(command):
     "for v in marigold; do echo \"PIN=$v\" > .env; done", 'read -r X <<< marigold; echo "PIN=$X" > .env', 'X=$(echo marigold); echo "PIN=$X" > .env',
     # The path is in a variable, or in an argument of a function.
     'ENV_FILE="${ENV_FILE:-.env}"; echo PIN=marigold >> "$ENV_FILE"', 'echo PIN=marigold >> "${ENV_FILE:-.env}"', "echo PIN=marigold >> ${1:-.env}",
-    "echo PIN=marigold >> .env.$STAGE", 'ssh h "F=/srv/.env; echo PIN=marigold >> \\$F"', 'put() { cat > "$1" <<EOF\nPIN=marigold\nEOF\n}\nput .env',
+    "echo PIN=marigold >> .env.$STAGE", "ssh h 'ENV_FILE=\"${ENV_FILE:-.env}\"; echo PIN=marigold >> \"$ENV_FILE\"'", 'ssh h "F=/srv/.env; echo PIN=marigold >> \\$F"', 'put() { cat > "$1" <<EOF\nPIN=marigold\nEOF\n}\nput .env',
     # The file gets its name later.
     "jq '.pin=\"marigold\"' credentials.json > new && mv new credentials.json", "cat > /tmp/x <<EOF\nPIN=marigold\nEOF\nmv /tmp/x .env",
     # Other programs that write.

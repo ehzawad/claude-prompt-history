@@ -17,9 +17,9 @@ _TEE = re.compile(r"\b(?:tee|sponge|(?:Set|Add)-Content|Out-File)\s([^|;&<>\n]+)
 _EDITOR = re.compile(r"\b(?:sed|perl|yq)(?=\s)")
 _TAKEN_AS_IT_IS = re.compile(r"<<-?[ \t]*[\\\"']")  # a here-document in which $PIN stands for itself
 _MOVES = re.compile(r"\b(?:mv|cp|install)\s")
-_GIVEN = re.compile(r"(?<![\w$\-])([A-Za-z_]\w*)=[\"']?([\w./~-]+)")
+_GIVEN = re.compile(r"(?<![\w$\-])([A-Za-z_]\w*)=[\"']?(?:\$\{\w+:?[-=])?([\w./~-]+)")
 _USED = re.compile(r"(?:\$ENV\.|\$\{?|\b(?:str)?env[(.])([A-Za-z_]\w*)")  # variables, in jq and yq too
-_ASSIGNED = re.compile(r"(?<![\w$\-])([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
+_ASSIGNED = re.compile(r"(?<![\w$\-])(?!(?:if|of|bs)=)([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
 _FILLED = re.compile(  # for v in ...; read v <<< ...; v=$(echo ...)
     r"(\b(?:for\s+(\w+)\s+in|read\s+(?:-\w+\s+)*(\w+)\s*<<<|(\w+)=\$\((?:echo|printf))\s+)([^;\n)]+)")
 _ARGUMENT = re.compile(r"\"(?:[^\"\\]|\\.)*+(?:\"|\Z)|'[^']*+(?:'|\Z)", re.S)
