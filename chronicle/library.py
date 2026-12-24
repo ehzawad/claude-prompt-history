@@ -121,7 +121,7 @@ def _described(directory: Path, session: model.Session, facts: dict,
                   for node in session.threads[0].nodes)
     row = db.Session(
         id=directory.name, project=directory.parent.name,
-        cwd=projects.homes_or_first(directory.parent.name, facts["directories"])[0],
+        cwd=projects.folder_or_first(directory.parent.name, counted.way(facts, directory.parent.name)),
         title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
@@ -302,7 +302,7 @@ def _left_out(config: dict) -> str:
 
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
-    """Whether skip_projects means a project that a stored session is in or was in."""
+    """Whether the setting skip_projects keeps a stored session from Claude."""
     names = session.project, session.facts["project"]  # it stays where it was first stored, also when Claude Code moves it
     return projects.leaves_out(config["skip_projects"], projects.places(names, session.facts["directories"]))
 
@@ -314,9 +314,9 @@ def with_named(config: dict, project: str | None) -> dict:
     """
     if not project or not config["skip_projects"]:
         return config
-    folders = {projects.folder_of(project, [one.cwd]) or project for one in index(db.list_sessions, project)} or {project}
-    return config | {"skip_projects": [entry for entry in config["skip_projects"]
-                                       if not all(projects.leaves_out([entry], [folder]) for folder in folders)]}
+    folders = {projects.folder_of(project, [one.cwd]) for one in index(db.list_sessions, project)} or {""}
+    return config | {"skip_projects": [entry for entry in config["skip_projects"] if not all(
+        projects.leaves_out([entry], projects.places([project], filter(None, [folder]))) for folder in folders)]}
 
 
 def is_unwanted(aside: db.Aside | None, config: dict) -> bool:

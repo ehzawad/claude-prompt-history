@@ -14,7 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import paths, rows
-from .judge import kind_of
+from .headers import SESSION
+from .judge import COOKIE, kind_of
 from .redact import Redactor
 
 LONG = 200
@@ -34,8 +35,8 @@ _OPAQUE = {
     "encrypted_content": ("", "encrypted content"), "encryptedContent": ("", "encrypted content"),
 }
 # Fields that tell what another field of the same object is: {"name": "API_KEY", "value": "..."}.
-_NAMING = ("name", "key", "variable", "header", "Name", "Key", "ParameterKey")
-_NAMED = frozenset(("value", "Value", "default", "ParameterValue"))
+_NAMING = re.compile(r"(?i)\w*(?:key|name)|variable|header|field|label|option|param(?:eter)?")
+_NAMED = re.compile(r"\w*(?:[Vv]alues?|VALUE)|[Dd]efault")
 # Fields by which Claude Code's rows refer to each other.
 _IDS = frozenset(
     "id uuid parentUuid logicalParentUuid leafUuid sessionId promptId messageId requestId agentId tool_use_id toolUseId"
@@ -87,13 +88,13 @@ class Packer:
         """The stored form of a row, as JSON."""
         if isinstance(row, str):
             return self.finish(self._string("", row))
-        return self.finish(self._dict(_without_labels(row), 1))
+        return self.finish(self._dict(_without_labels(row), 1, ""))
 
     def finish(self, packed: object) -> bytes:
         """Mask what is left in short strings and encode."""
         data = rows.encode(packed)
         if self._redactor.suspicious(data.decode()):
-            data = rows.encode(self._scrub("", packed))
+            data = rows.encode(self._scrub(packed, ""))
         return data
 
     def text(self, text: str, name: str = "") -> dict | str:
@@ -123,7 +124,8 @@ class Packer:
             self._emit(value)
             self.values.add(value["id"])
 
-    def _dict(self, source: dict, depth: int) -> dict:
+    def _dict(self, source: dict, depth: int, outer: str) -> dict:
+        """`outer` is the name of the secret that the object is or belongs to, if any."""
         if depth > DEEPEST:
             raise RecursionError
         packed = {}
@@ -133,17 +135,17 @@ class Packer:
                 value = _Omitted(_OPAQUE[key][1], value)
             elif kind is str:
                 if len(value) > LONG:
-                    value = self._embedded(key, value, source) or self._string(_name(key, source), value)
+                    value = self._embedded(key, value, source) or self._string(_name(key, source, outer), value)
             elif kind is dict:
-                value = self._dict(value, depth + 1)
+                value = self._dict(value, depth + 1, _inherited(key, source, outer))
             elif kind is list:
-                value = self._list(value, depth + 1)
+                value = self._list(value, depth + 1, _inherited(key, source, outer))
             packed[key] = value
         if len(source) <= 2 and any(map(_MARKER.fullmatch, source)):
             packed = {f"${key}" if _MARKER.fullmatch(key) else key: value for key, value in packed.items()}
         return packed
 
-    def _list(self, source: list, depth: int) -> list:
+    def _list(self, source: list, depth: int, outer: str) -> list:
         if depth > DEEPEST:
             raise RecursionError
         packed = []
@@ -151,11 +153,11 @@ class Packer:
             kind = type(value)
             if kind is str:
                 if len(value) > LONG:
-                    value = self._string(_option(source[at - 1]) if at else "", value)
+                    value = self._string(at and _option(source[at - 1]) or outer, value)
             elif kind is dict:
-                value = self._dict(value, depth + 1)
+                value = self._dict(value, depth + 1, outer)
             elif kind is list:
-                value = self._list(value, depth + 1)
+                value = self._list(value, depth + 1, outer)
             packed.append(value)
         return packed
 
@@ -185,29 +187,44 @@ class Packer:
             known = self._embeds[name] = self.file(data)
         return known
 
-    def _scrub(self, key: str, value: object) -> object:
-        if isinstance(value, str):
-            return self.text(self._redactor.text(value, key, is_id=key in _IDS))
+    def _scrub(self, value: object, outer: str) -> object:
         if isinstance(value, list):
-            return [self._scrub(_option(before), item) for before, item in zip(("", *value), value)]
+            return [self._scrubbed(item, _option(before) or outer) if isinstance(item, str) else self._scrub(item, outer)
+                    for before, item in zip(("", *value), value)]
         if not isinstance(value, dict) or value.keys() == {"$v"}:
-            return value
+            return value if not isinstance(value, str) else self._scrubbed(value, outer)
         clean: dict = {}
-        for name, item in value.items():
-            item = self._scrub(_name(name, value), item)
-            name = self._redactor.text(name, is_id=True)
-            while name in clean:
-                name += "'"
-            clean[name] = item
+        for key, item in value.items():
+            if isinstance(item, str):
+                item = self._scrubbed(item, _name(key, value, outer), is_id=key in _IDS)
+            else:
+                item = self._scrub(item, _inherited(key, value, outer))
+            key = self._redactor.text(key, is_id=True)
+            while key in clean:
+                key += "'"
+            clean[key] = item
         return clean
 
+    def _scrubbed(self, text: str, name: str, is_id: bool = False) -> dict | str:
+        return self.text(self._redactor.text(text, name, is_id))
 
-def _name(key: str, holder: dict) -> str:
-    """The name of what stands under a key: of the value in {"name": "API_KEY", "value": "..."} that is API_KEY."""
-    if key in _NAMED:
-        names = (holder.get(name) for name in _NAMING)
-        return next((name for name in names if isinstance(name, str) and kind_of(name)), key)
-    return key
+
+def _name(key: str, holder: dict, outer: str) -> str:
+    """What the text under a key of `holder` is. A value is named by a field beside it, {"name": "API_KEY", "value": "..."},
+    or by the object that holds it, {"password": {"value": "..."}}."""
+    if kind_of(outer) == COOKIE and SESSION.search(key):
+        return "token"  # {"cookies": {"sid": "..."}}
+    if not _NAMED.fullmatch(key):
+        return key
+    names = [name for field, name in holder.items()
+             if isinstance(name, str) and _NAMING.fullmatch(field) and not any(map(str.isspace, name))]
+    return next(filter(kind_of, names), key) if names else outer or key
+
+
+def _inherited(key: str, holder: dict, outer: str) -> str:
+    """The name of a secret that an object or a list under a key passes on to what it holds."""
+    name = _name(key, holder, outer)
+    return name if kind_of(name) else outer
 
 
 def _option(before: object) -> str:

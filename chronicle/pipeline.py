@@ -26,8 +26,8 @@ class Captured:
 
 
 def is_left_out(session: Session, settings: dict) -> bool:
-    """Whether skip_projects names a project that the session is in or was in. Reads the transcript if it has to."""
-    return projects.leaves_out(settings["skip_projects"], been_in(session))
+    """Whether the setting skip_projects keeps the session out of the record. Reads the transcript if it has to."""
+    return projects.leaves_out(settings["skip_projects"], been_in(session), from_record=True)
 
 
 def capture_session(session: Session, home: Path, settings: dict, check: bool = False) -> Captured:

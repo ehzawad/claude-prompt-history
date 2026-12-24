@@ -1,0 +1,193 @@
+"""What the result of a call shows of files that hold secrets."""
+from __future__ import annotations
+
+import re
+import shlex
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+
+from . import shell
+from .secretfile import file_name, is_sensitive_path
+
+# What of a result is masked: all of it, the values in lines of NAME=value, those in lines of any such form, or what is
+# told to come from such a file: ".env:3:PIN=...", or its part in a diff.
+WHOLE, PAIRS, LINES, TOLD = "whole", "pairs", "lines", "told"
+
+COMMAND_KEYS = ("command", "cmd", "script")
+CODE_KEY = "code"
+_PATH_KEYS = frozenset(
+    "file_path filePath notebook_path filename path file paths file_paths files uri filepath file_name relative_path"
+    " absolute_path target_file".split())
+
+_OF_PAIRS = re.compile(r"(?i)\.env(?:rc|\..+)?|.+\.env|\.npmrc")  # they hold lines of NAME=value
+# Commands that print what files hold; some get a pattern before the files, and some print less than whole lines.
+_READERS = frozenset("cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut paste rev sort uniq tr xargs".split())
+_PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
+_CHANGERS = frozenset("awk gawk jq yq cut tr base64 xxd od hexdump paste rev python python3 node perl ruby read done".split())
+_SEARCHERS = frozenset("grep egrep fgrep rg ag diff show log stash".split())  # what tells from which file a line is
+_SHELLS = frozenset("sh bash zsh dash ksh ssh su eval watch".split())  # they run a word as a script
+_QUIET = frozenset(
+    "cd set export declare local readonly typeset source . true false sleep for done fi test [ [[ mkdir touch chmod rm cp mv ln unset"
+    " read trap wait exit return".split())
+_READS = re.compile(
+    r"\b(?:open|Path|readFile(?:Sync)?|load_dotenv|dotenv_values|config)\(\s*(?:\{\s*path:\s*)?[\"']([^\"'\n]+)[\"']")
+_BOUND = re.compile(r"\b(\w+)\s*=[^\"'\n;=]{0,200}[\"']([^\s\"'\n]+)[\"']")  # a variable of code, and the path in it
+_READS_BOUND = re.compile(r"\b(?:open|readFile(?:Sync)?|load_dotenv|dotenv_values)\(\s*(\w+)|\b(\w+)\.(?:read_|open\()")
+_VARIABLE = re.compile(r"\$\{?[A-Za-z_]")
+_ONLY_NAMES = re.compile(  # of the settings in a file
+    r"\bcut (?:-s )?-d ?= -f ?1(?![\d,-])|\bawk -F ?=(?: [^{]*)? ?\{ ?print \$1 ?;? ?\}|\bsed (?:-\w+ )*s/=\.\*/[^/]*/")
+_SCRIPT = re.compile(r"[\s;|&]")
+
+
+def shows(tool_input: object) -> str:
+    """What of the result of a call came from a sensitive file, "" when nothing did."""
+    if not isinstance(tool_input, dict):
+        return ""
+    if any(map(names_file, _dicts(tool_input))):
+        return WHOLE
+    script = "\n".join(_scripts(tool_input))
+    if not script:
+        return TOLD if "pattern" in tool_input else ""
+    parts, code = list(shell.parts(script)), [script]
+    for (head, _), (document, is_document) in zip(parts, parts[1:]):
+        if is_document and not shell.INTERPRETER.search(head.rstrip("\n").rsplit("\n", 1)[-1]):
+            code = [text for text, is_document in parts if not is_document]
+    shown = _Shown()
+    shown.add(shell.commands("".join(text for text, is_document in parts if not is_document)))
+    if opened := [path for text in code for path in _opened(text) if is_sensitive_path(path)]:
+        shown.files += opened
+        shown.other = True
+    if not shown.files:
+        return LINES if shown.is_names else TOLD if shown.is_search else ""
+    if not shown.is_names and (not shown.other or shown.is_changed):
+        return WHOLE
+    return PAIRS if not shown.is_names and all(_OF_PAIRS.fullmatch(file_name(file)) for file in shown.files) else LINES
+
+
+def _opened(code: str) -> Iterator[str]:
+    """The files that code reads."""
+    yield from _READS.findall(code)
+    read = {name for names in _READS_BOUND.findall(code) for name in names}
+    yield from (path for name, path in _BOUND.findall(code) if name in read)
+
+
+def _scripts(tool_input: dict) -> Iterator[str]:
+    """The commands and the code that a call runs."""
+    for key in (*COMMAND_KEYS, CODE_KEY):
+        given = tool_input.get(key)
+        if isinstance(given, str):
+            yield given
+        elif isinstance(given, list) and all(isinstance(word, str) for word in given):
+            yield shlex.join(given)
+
+
+@dataclass
+class _Shown:
+    """What the commands of a script print."""
+    files: list[str] = field(default_factory=list)  # the sensitive files among it
+    other: bool = False  # anything else too
+    is_changed: bool = False  # a file is not printed line by line as it is
+    is_names: bool = False  # the names of the settings in such a file, without their values
+    is_search: bool = False
+    sourced: list[str] = field(default_factory=list)  # sensitive files that set variables
+
+    def add(self, commands: list[shell.Command]) -> None:
+        in_pipe: list[str] = []  # words of the commands before in the same pipe
+        fed: int | None = None  # how many files were found before the first of them that prints one
+        for command in commands:
+            if not command.is_piped:
+                in_pipe, fed = [], None
+            found = self._found(command, in_pipe)
+            in_pipe += command.words
+            name = _program(command.words)
+            self.is_search |= found.is_search or not _SEARCHERS.isdisjoint(command.words)
+            if name in ("source", "."):
+                self.sourced += filter(is_sensitive_path, command.words[1:])
+            if command.writes and "/dev/stdout" not in command.writes:
+                continue
+            self.is_names |= found.is_names
+            self.other |= found.other and fed is None
+            if fed is None and found.files:
+                fed = len(self.files)
+            self.files += found.files
+            if fed is not None and _ONLY_NAMES.search(" ".join(command.words)):
+                del self.files[fed:]
+                self.is_names = True
+            else:
+                self.is_changed |= found.is_changed or fed is not None and _changes(command.words)
+
+    def _found(self, command: shell.Command, in_pipe: list[str]) -> _Shown:
+        """What one command prints."""
+        found, words, name = _Shown(sourced=self.sourced), command.words, _program(command.words)
+        inner = _Shown(sourced=self.sourced)
+        inner.add(command.inner)
+        if name in ("echo", "printf"):
+            found.files += inner.files or (self.sourced if any(map(_VARIABLE.search, words)) else ())
+            found.other, found.is_changed = not found.files, bool(found.files)
+            found.is_names, found.is_search = inner.is_names, inner.is_search
+        elif name == "export" and inner.files:
+            self.sourced += inner.files
+        elif name in ("env", "printenv", "set") and len(words) == 1:
+            found.files += self.sourced
+            found.other = True
+        elif name in ("done", ""):  # the input of a loop, or the whole file in $(< .env)
+            found.files += filter(is_sensitive_path, command.reads)
+        elif not _SHELLS.isdisjoint(words) and (scripts := list(filter(_SCRIPT.search, words))):
+            for script in scripts:
+                found.add(shell.commands(script))
+        else:
+            found.files, is_all = _files_shown(words, command.reads)
+            if not found.files and ("xargs" in words or "-exec" in words) and not (_READERS | _PATTERN_FIRST).isdisjoint(words):
+                found.files += filter(is_sensitive_path, [*in_pipe, *words])
+            if not found.files and not (_READERS | _PATTERN_FIRST).isdisjoint(words):  # cat $(find . -name .env)
+                found.files += (word for one in command.inner for word in one.words if is_sensitive_path(word))
+            found.other = not is_all and bool(words) and name not in _QUIET
+        return found
+
+
+def _program(words: list[str]) -> str:
+    return words[0].rsplit("/", 1)[-1] if words else ""
+
+
+def _changes(words: list[str]) -> bool:
+    """Whether a command prints less than whole lines of what it reads."""
+    return not _CHANGERS.isdisjoint(words) or "-o" in words or "sed" in words and "-n" not in words
+
+
+def _files_shown(words: list[str], reads: list[str]) -> tuple[list[str], bool]:
+    """The sensitive files that a command prints, and whether it prints nothing else."""
+    git = words.index("git") if "git" in words else len(words)
+    for at, word in enumerate(words):
+        name, is_git = word.rsplit("/", 1)[-1], at > git and word in ("diff", "show")
+        if name in _READERS or name in _PATTERN_FIRST or is_git:
+            files = [w for w in words[at + 1:] if not w.startswith("-") and not w.isdigit()]
+            if is_git:
+                files = [file.split(":", 1)[-1] for file in files]
+            elif name in _PATTERN_FIRST:
+                files = files[1:] or (files if any(map(str.isdigit, words[at + 1:])) else [])  # a number may be the pattern
+            files += reads
+            if name == "sed" and shell.IN_PLACE.search(" ".join(words)):
+                return [], True
+            sensitive = list(filter(is_sensitive_path, files))
+            return sensitive, bool(sensitive) and len(sensitive) == len(files) and not is_git
+    return [], False
+
+
+def names_file(value: dict) -> bool:
+    """Whether an object is about a sensitive file: the input of a call, a file that was read, a change."""
+    for key in () if _PATH_KEYS.isdisjoint(value) else _PATH_KEYS & value.keys():
+        named = value[key]
+        if isinstance(named, str) and is_sensitive_path(named):
+            return True
+        if isinstance(named, list) and any(isinstance(name, str) and is_sensitive_path(name) for name in named):
+            return True
+    return False
+
+
+def _dicts(value: object) -> Iterator[dict]:
+    if isinstance(value, dict):
+        yield value
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from _dicts(item)

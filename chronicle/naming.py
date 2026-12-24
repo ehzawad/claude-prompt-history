@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import db, legacy, library, paths, projects, settings, sources, story
+from . import db, facts, legacy, library, paths, pipeline, projects, settings, sources, story
 
 HERE = "."  # the project of the current folder
 
@@ -57,10 +57,10 @@ def numbered(text: str) -> str | None:
 class Project:
     """What is known of a project that Claude Code or Chronicle has sessions of."""
     name: str  # Claude Code's, as under `sessions/`
-    folders: list[str] = field(default_factory=list)  # of each session projects.homes, or else the first it ran in
-    homes: set[str] = field(default_factory=set)  # of a long name, which does not tell it, those that may be the project's own
+    folders: list[str] = field(default_factory=list)  # for each session the project's own, or else the first that it ran in
+    homes: dict[str, bool] = field(default_factory=dict)  # that a long name fits and every session was in, and whether all ended there
     recorded: bool = False
-    waiting: int = 0  # sessions that are not recorded
+    waiting: list[sources.Session] = field(default_factory=list)  # that are not recorded
 
     @property
     def called(self) -> str:
@@ -70,7 +70,7 @@ class Project:
         """Whether skip_projects means it, for each of the folders that share its name, such as shop/web and shop-web."""
         ran_in: dict[str, list[str]] = {}
         for folder in self.folders or [""]:
-            ran_in.setdefault("" if self.homes else projects.folder_of(self.name, [folder]), []).append(folder)
+            ran_in.setdefault(projects.folder_of(self.name, [folder]), []).append(folder)
         return {projects.called(self.name, [own, *folders]): projects.leaves_out(entries, projects.places([self.name], filter(None, folders)))
                 for own, folders in ran_in.items()}
 
@@ -80,31 +80,44 @@ def every_project() -> dict[str, Project]:
     known: dict[str, Project] = {}
 
     def of(name: str, folders: Iterable[str]) -> Project:
-        project, found = known.setdefault(name, Project(name)), projects.homes_or_first(name, folders)
-        project.folders += filter(None, found)
-        if len(name) > paths.PROJECT_LENGTH and (own := set(projects.homes(name, found))):
-            project.homes = project.homes & own or project.homes | own  # every session was in it
+        project = known.setdefault(name, Project(name))
+        if len(name) > paths.PROJECT_LENGTH:
+            folders = list(folders)
+            ended = projects.homes(name, folders)
+            homes = {home: home in ended for folder in dict.fromkeys(folders) for home in projects.homes(name, [folder])}
+            project.homes = {home: project.homes[home] and homes[home] for home in project.homes if home in homes} or project.homes | homes
+        project.folders += filter(None, [projects.folder_or_first(name, folders)])
         return project
 
     for stored in library.index(db.list_sessions):
-        of(stored.project, stored.facts["directories"]).recorded = True
+        of(stored.project, facts.way(stored.facts, stored.project)).recorded = True
     for old in legacy.sessions():
         of(old.project, [old.directory]).recorded = True
     settled = library.index(db.states).keys() | set(library.removed())
     for session in sources.discover():
         if session.id not in settled:
-            of(session.project, sources.folders(session)).waiting += 1
-    _tell_apart(known.values())
+            of(session.project, sources.folders(session)).waiting.append(session)
+    _tell_apart([one for one in known.values() if one.homes])
     return known
 
 
-def _tell_apart(known: Iterable[Project]) -> None:
-    """Of the folders that may be the own of a project with a long name, leave out those that are certainly another's."""
-    certain = {home for one in known if len(one.homes) == 1 for home in one.homes}
-    for one in known:
-        if one.homes:
-            one.homes = one.homes - certain or one.homes
-            one.folders = [folder for folder in one.folders if folder in one.homes]
+def _tell_apart(long: list[Project]) -> None:
+    """Give each project with a long name the likeliest folder of those that are not certainly another's.
+
+    Certain is the only one that all its sessions were in, then the only one that all ended in.
+    """
+    def possible(one: Project, at_the_end: bool) -> list[str]:
+        return [home for home, ended in one.homes.items() if ended or not at_the_end]
+
+    for at_the_end in (False, True):
+        before = None
+        while before != (certain := {homes[0] for one in long if len(homes := possible(one, at_the_end)) == 1}):
+            before = certain
+            for one in long:
+                if len(possible(one, at_the_end)) != 1:
+                    one.homes = {home: ended for home, ended in one.homes.items() if home not in certain} or one.homes
+    for one in long:
+        one.folders = [min(one.homes, key=lambda home: (not one.homes[home], len(home)))]  # Claude's own commands go deeper
 
 
 def project(text: str, to_record: bool = False) -> str:
@@ -124,10 +137,11 @@ def project(text: str, to_record: bool = False) -> str:
     elif folder:
         found = _of_folder(folder, known, text == HERE)
     else:
-        how_well = {name: projects.fits(text, name, one.folders) for name, one in known.items()}
-        best = max(how_well.values(), default=projects.NO)
+        how_well = {name: max((projects.fits(text, name, one.folders), True), (projects.fits(text, name, one.homes), False))
+                    for name, one in known.items()}
+        best = max(how_well.values(), default=(projects.NO, True))
         least = projects.WHOLE if text.startswith("-") else projects.PART  # `-a` may be a mistyped option
-        found = [known[name] for name in sorted(known) if how_well[name] == best >= least]
+        found = [known[name] for name in sorted(known) if how_well[name] == best and best[0] >= least]
     choice = found if to_record else [one for one in found if one.recorded]
     if len(choice) == 1:
         return choice[0].name
@@ -148,8 +162,8 @@ def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Proj
         if place in (Path.home(), Path("/")) and place != folder:
             break
         spellings, every = projects.spelled(str(place)), [one for _, one in sorted(known.items())]
-        if found := ([one for one in every if one.name in map(paths.project_of, spellings) or spellings & one.homes]
-                     or [one for one in every if spellings.intersection(one.folders)]):
+        if found := ([one for one in every if one.name in map(paths.project_of, spellings) or one.homes and one.folders[0] in spellings]
+                     or [one for one in every if spellings.intersection([*one.folders, *one.homes])]):
             return found
     return []
 
@@ -162,10 +176,11 @@ def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
 
 def _why_not(found: list[Project]) -> str:
     """Why nothing is recorded of these projects, and what to do."""
-    skipped, names = settings.load()["skip_projects"], " or ".join(one.called for one in found)
-    if all(all(one.left_out(skipped).values()) for one in found):
+    config, names = settings.load(), " or ".join(one.called for one in found)
+    waiting = [session for one in found for session in one.waiting]
+    if all(pipeline.is_left_out(session, config) for session in waiting):
         return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
-    count = story.many(sum(one.waiting for one in found), "session")
+    count = story.many(len(waiting), "session")
     return f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process --no-summaries` records what is new"
 
 

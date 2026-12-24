@@ -110,14 +110,14 @@ def fingerprint(session: Session) -> str:
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
 
 
-def been_in(session: Session) -> Iterator[str]:
+def been_in(session: Session) -> Iterator[tuple[str, bool]]:
     """The places that the session was in, see projects.places. `/cd` takes along what was said in one before."""
     return projects.places((session.project, *map(_project, session.files)), folders(session))
 
 
 def folder(session: Session) -> str:
     """The folder that the session's project is named after, or else the first that it ran in."""
-    return projects.homes_or_first(session.project, folders(session))[0]
+    return projects.folder_or_first(session.project, folders(session))
 
 
 def folders(session: Session) -> Iterator[str]:

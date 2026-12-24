@@ -16,6 +16,7 @@ _VALUE = r"(?=\S{6})[A-Za-z0-9._~+/=\-]++(?::[A-Za-z0-9._~+/=\-]++)?+(?![(\[{])"
 _ALONE = re.compile(rf"\s*({_VALUE})")
 _END = re.compile(r"[ \t]*(?:[\r\n\"'`,;]|\\+[nr\"']|$)")
 _AFTER_SCHEME = re.compile(rf"\s*([A-Za-z][\w-]*):?\s+({_VALUE})")
+_QUOTED_PARAMETER = re.compile(r"[\w-]{1,30}=\\{0,16}\"\w")
 _PARAMETER = re.compile(r"(?i)\b(?:response|signature|oauth_token|mac)=\\{0,16}\"?([^\s\",\\]{12,})")
 # A cookie holds no brackets, code around the word cookie does.
 _COOKIE_PAIR = re.compile(r"(?<![^\s;,\"'\\])([\w.$!%*-]+)=([^\s;,\"'\\()\[\]{}<>]+)(?=[\s;,\"'\\]|$)")
@@ -48,7 +49,7 @@ def authorization(text: str, start: int, end: int, least: int) -> Iterator[Span]
     if not found:
         return
     scheme = found[1].lower()
-    if scheme in _SCHEMES or "=" not in found[2].rstrip("="):
+    if scheme in _SCHEMES or "=" not in found[2].rstrip("=") and not _QUOTED_PARAMETER.match(text, found.start(2)):
         if is_credential(found[2], MIXED if scheme in _SCHEMES else RANDOM) or scheme == "basic" and is_login(found[2]):
             yield found.span(2)
     else:

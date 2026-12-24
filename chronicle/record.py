@@ -496,6 +496,7 @@ class _Capture:
         self.previous = previous
         self.parts = _pair(session.files, previous.sources)
         self.from_record: list[_Part] = []  # those that have, or may have, rows only in the last record
+        self.known: dict[str, int] = {}  # source -> how many of its bytes the last record has, masked by the same rules
         self.unread: list[str] = []  # files that are there but cannot be read, each with the reason
         self.problems: list[str] = []
         self.body = paths.temp_name(self.target)
@@ -537,7 +538,9 @@ class _Capture:
         return f"it cannot be made again, because Claude Code's files no longer hold all of {lost[0]}{more}"
 
     def read_all(self) -> None:
-        self.sensitive = sensitive.collect(self.session.files)
+        # What told that something is a secret can be gone only with a source, or a part of it.
+        self.hidden = self.previous.header.get("hidden", {}) if self.from_record else {}
+        self.sensitive = sensitive.collect(self.session.files, self.hidden, self.known, self.session.id)
         self.redactor = redact.Redactor(self.sensitive.values)
         self.out = _Writer(self.body)
         self.packer = Packer(self.target.parent / paths.FILES_NAME, self.redactor,
@@ -572,11 +575,13 @@ class _Capture:
         elif self.previous.problems:
             self.previous.set_aside()
         earlier = [page.name for page in earlier_pages(self.target.parent)]
+        hidden = sensitive.to_remember(self.sensitive, self.hidden, self.session.id)
         header = {
             "k": "header", "schema": SCHEMA, "session": self.session.id, "project": self.session.project,
             "capture": capture_number, "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "open": still_open,
             "redaction": redact.VERSION, "fingerprint": sources.fingerprint(self.session),
             **({"earlier": earlier} if earlier else {}), **({"unread": self.unread} if self.unread else {}),
+            **({"hidden": hidden} if hidden else {}),
         }
         counts = dict(sorted(self.redactor.counts.items()))
         self.out.write(rows.encode({"k": "end", "events": self.events, "values": len(self.packer.values),
@@ -612,6 +617,8 @@ class _Capture:
             index = part.before["i"]
             try:
                 if part.file and part.before["state"] != "gone" and _starts_with(part.file, part.before):
+                    if self.previous.header.get("redaction") == redact.VERSION:
+                        self.known[part.file.rel] = part.before["bytes"]
                     if part.before["state"] == "present":
                         continue
                     grown.add(index)

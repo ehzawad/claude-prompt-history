@@ -243,6 +243,11 @@ def test_what_claude_reads_from_a_file_of_secrets_is_masked(main, tell, made):
     pytest.param(call("Bash", command="echo 'STRIPE_KEY=marigold' >> .env"), id="quoted_echo"),
     pytest.param(call("Bash", command="echo STRIPE_KEY=marigold >> .env"), id="echo"),
     pytest.param(call("Bash", command="sed -i 's/^STRIPE_KEY=.*/STRIPE_KEY=marigold/' .env"), id="sed"),
+    pytest.param(call("Bash", command="sed -i 's/crocus/marigold/' .env"), id="sed_without_a_name"),
+    pytest.param(call("Bash", command="sed -i s/crocus/marigold/ .env"), id="sed_without_quotes"),
+    pytest.param(call("Bash", command="ssh h 'echo STRIPE_KEY=marigold >> /srv/.env'"), id="on_another_computer"),
+    pytest.param(call("Bash", command="python3 - <<'EOF'\np = Path('.env')\np.write_text(p.read_text().replace('crocus', 'marigold'))\nEOF"), id="program"),
+    pytest.param(call("Bash", command=["bash", "-c", "echo STRIPE_KEY=marigold >> .env"]), id="words_of_a_command"),
     pytest.param(call("mcp__files__write_file", path="/work/garden/.env", content=ENV), id="tool_of_a_server"),
     pytest.param(call("mcp__files__edit_file", path="/work/garden/.env", edits=[{"oldText": "A=1", "newText": ENV}]), id="edits_of_a_server")])
 def test_what_claude_writes_into_a_file_of_secrets_is_masked(main, tell, made):
@@ -252,6 +257,57 @@ def test_what_claude_writes_into_a_file_of_secrets_is_masked(main, tell, made):
     main.reply("Added.")
     told = tell()
     assert "marigold" not in told.record + told.page + told.digest
+
+
+@pytest.mark.parametrize("command", ["echo PIN=marigold >> .env", "echo 'A=1' | tee -a .env", "cp /srv/shop.env .env", "./configure --now", "sed -i 's/crocus/marigold/' .env"])
+@pytest.mark.parametrize("changed", [{"lines": ["-PIN=crocus", "+PIN=marigold"]},
+                                     {"hunks": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-PIN=crocus", "+PIN=marigold"]}]}],
+                         ids=["lines", "hunks"])
+def test_what_claude_code_tells_of_a_changed_file_of_secrets_is_masked(main, tell, command, changed):
+    main.prompt("Set the pin")
+    made, = main.reply(call("Bash", command=command))
+    main.result(made, "", structured={"stdout": "", "stderr": "", "bashEditDiff": {"files": [
+        {"filePath": "/work/.env", **changed}, {"filePath": "/work/beds.md", "hunks": [{**changed.get("hunks", [{}])[0], "lines": ["+Rose beds"]}]}]}})
+    main.reply("Set.")
+    told = tell()
+    assert [word for word in ("marigold", "crocus") if word in told.record + told.page + told.digest] == []
+    assert "Rose beds" in told.record
+
+
+@pytest.mark.parametrize("command", ["ssh h 'cat /srv/app/.env'", "bash -c 'cat .env'", "(cd app; cat .env)", "docker exec shop sh -c 'cat .env'", "F=.env; cat $F",
+                                     "ls; grep PIN .env | cut -d= -f2", "while read -r line; do echo ${line#*=}; done < .env", 'echo "It is $(grep PIN .env | cut -d= -f2)"',
+                                     "cat \\\n  .env"])
+def test_what_a_command_shows_of_a_file_of_secrets_is_masked_however_it_is_run(main, tell, command):
+    main.prompt("Which pin is it?")
+    made, = main.reply(call("Bash", command=command))
+    main.result(made, "crocus\nmarigold")
+    main.reply("I know it now.")
+    told = tell()
+    assert [word for word in ("marigold", "crocus") if word in told.record + told.page + told.digest] == []
+
+
+@pytest.mark.parametrize("command, shown", [
+    ("cat .env", "Exit code 1\ncat: .env: No such file or directory"),
+    ("for name in Credential Token; do grep -n $name count.py | cut -c1-80; done", "12:    seen: Counter[str] = Counter()\n13:    seen.update(words)"),
+    ("sed -i 's/a/b/' .env; ls beds", "north\nBED=south"), ("cat .env > copy; ls beds", "north\nBED=south"),
+    ("ssh -i ~/.ssh/id_rsa dana@h 'cat beds.md'", "north\nBED=south"), ("curl -H \"X-Pin: $(cat .vault-token)\" https://h.example", "north\nBED=south")])
+def test_what_a_command_shows_of_other_files_is_kept(main, tell, command, shown):
+    main.prompt("Look")
+    made, = main.reply(call("Bash", command=command))
+    main.result(made, shown)
+    main.reply("Seen.")
+    one, = calls(tell().session)
+    assert said(one) == shown
+
+
+def test_a_long_output_that_was_sent_beside_a_file_of_secrets_is_kept(main, tell):
+    main.prompt("Read both")
+    secret, notes = main.reply(call("Read", file_path="/work/garden/.env"), call("Bash", command="cat notes.md"))
+    main.result(secret, ENV + "# see notes.md")
+    main.persisted(notes, "The beds were dug. " * 5000)
+    main.reply("Read.")
+    told = tell()
+    assert "tulips" not in told.record and "The beds were dug. The beds were dug." in told.record
 
 
 # --- Ordinary text that was taken for a secret ---

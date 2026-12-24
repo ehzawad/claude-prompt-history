@@ -1,7 +1,7 @@
 """Files that hold secrets: what a call reads from them or writes to them is masked there, and words stay words elsewhere."""
 import gzip
-import re
 import json
+import re
 import time
 
 import pytest
@@ -56,7 +56,20 @@ def test_sensitive_paths(path, expected):
     ("ls; cat credentials.json", "lines"), ("git diff .env", "pairs"), ("git show HEAD:config/.env", "pairs"),
     ("diff .env .env.example", "pairs"), ("ls -la .env", ""), ("git add .env", ""), ("ls | grep .env", "told"), ("cat .env.example", ""),
     ("cp .env.example .env", ""), ("source .env && make", ""), ("echo cats", ""), ("git diff src", "told"),
-    ("python3 - <<'EOF'\nrun('x')\ncat .env\nEOF", ""), ("ssh host bash <<EOF\ncat .env\nEOF", "pairs")])
+    ("python3 - <<'EOF'\nrun('x')\ncat .env\nEOF", ""), ("ssh host bash <<EOF\ncat .env\nEOF", "pairs"),
+    ("sudo -u app cat .env", "whole"), ("kubectl exec p -- cat .env", "whole"), ("ssh dana@h \"cd /srv && cat .env; ls\"", "pairs"),
+    ("bash -lc \"docker compose exec web cat /app/.env\"", "whole"), ("for d in a b; do cat $d/.env; done", "whole"), ("ls; base64 .env", "whole"),
+    ("ls; jq -r .pin credentials.json", "whole"), ("X=$(cat .env); echo $X", "whole"), ("source .env && echo $PIN", "whole"),
+    ("export $(grep -v '^#' .env | xargs) && env", "pairs"), ("export $(cat .env | xargs); make", ""), ("find . -name .env -exec cat {} \\;", "pairs"),
+    ("python3 - <<'EOF'\nprint(open('.env').read())\nEOF", "pairs"), ("cat > x.py <<'EOF'\nprint(open('.env').read())\nEOF", ""),
+    ("grep 5432 .env", "whole"), ("awk 1 .env", "whole"), ("grep 5432", "told"), ("tr ';' ' ' < .env", "whole"), ("ssh h <<EOF\ncat .env\nEOF", "pairs"),
+    ("cat $(find . -name .env)", "pairs"), ("find . -name '.env*' | sort | while IFS= read -r f; do cat $f; done", "pairs"),
+    ("find . -name '*.md' | while read f; do cat $f; done", ""), ("printf '%s' \"$(<.env)\"", "whole"), ("find . | xargs grep -n PIN", "told"),
+    ("python3 -c \"p='.env'; print(open(p).read())\"", "pairs"), ("python3 - <<'EOF'\np = root / 'app/.env'\nprint(p.read_text())\nEOF", "pairs"),
+    ("python3 - <<'EOF'\np = '.env'\nq = 'beds.md'\nprint(p, open(q).read())\nEOF", ""),
+    ("cat .env 2>/dev/null | head -3", "whole"), ("test -f .env && echo yes", ""), ("wc -l < .env", ""), ("cat notes # and .env", ""),
+    ("make 2>&1 | tail; echo credentials", ""), ("grep -v '^#' .env | cut -d= -f1 | sort", "lines"), ("cut -d= -f1,2 .env", "whole"),
+    ("awk -F= '{print $1}' .env", "lines"), ("awk -F= '{print $2}' .env", "whole"), ("sed 's/=.*/=***/' .env", "lines")])
 def test_commands_that_show_a_sensitive_file(command, expected):
     assert sensitive.shows({"command": command}) == expected
 
@@ -97,6 +110,16 @@ def test_what_a_call_reads_is_masked_as_a_whole_there(main, stored, made, struct
     (call("Bash", command='echo "A=$A\nPIN=tulip" > .env; make BED=north'), {"command": f"echo {MASK} > .env; make BED=north"}),
     (call("Bash", command="python3 - <<EOF\nPath('.env').write_text('PIN=tulip')\nEOF"), {"command": f"python3 - <<EOF\nPath('.env').write_text('PIN={MASK}')\nEOF"}),
     (call("Bash", command="ssh h bash <<EOF\necho PIN=tulip > .env\nls\nEOF"), {"command": f"ssh h bash <<EOF\necho {MASK} > .env\nls\nEOF"}),
+    (call("Bash", command="sed -i 's/rose/tulip/' .env && ls"), {"command": f"sed -i 's/{MASK}' .env && ls"}),
+    (call("Bash", command="sed -i 's/rose/tulip/; s/PIN=a/PIN=tulip/g' .env"), {"command": f"sed -i 's/{MASK}; s/PIN={MASK}' .env"}),
+    (call("Bash", command="sed -i '$a tulip' .vault-token"), {"command": f"sed -i '$a {MASK}' .vault-token"}),
+    (call("Bash", command="tee .vault-token <<< tulip"), {"command": f"tee .vault-token <<< {MASK}"}),
+    (call("Bash", command="node -e \"fs.writeFileSync('.vault-token', 'tulip')\""), {"command": f"node -e \"fs.writeFileSync('.vault-token', '{MASK}')\""}),
+    (call("Bash", command="python3 - <<EOF\nd = json.load(open('credentials.json'))\nd['pin'] = 'tulip'\njson.dump(d, open('credentials.json', 'w'))\nEOF"),
+     {"command": f"python3 - <<EOF\nd = json.load(open('credentials.json'))\nd['pin'] = '{MASK}'\njson.dump(d, open('credentials.json', 'w'))\nEOF"}),
+    (call("Bash", command="python3 - <<EOF\np = root / '.env'\npin = 'tulip'\nnote = 'beds in rows'\nwith open(p, 'w') as f:\n    print(f'PIN={pin}', file=f)\nEOF"),
+     {"command": f"python3 - <<EOF\np = root / '.env'\npin = '{MASK}'\nnote = 'beds in rows'\nwith open(p, 'w') as f:\n    print(f'PIN={MASK}', file=f)\nEOF"}),
+    (call("mcp__shell__run", script="echo PIN=tulip > .env"), {"script": f"echo {MASK} > .env"}),
     (call("Bash", command="python3 -c \"open('.env', 'w').write('PIN=tulip')\""), {"command": f"python3 -c \"open('.env', 'w').write('PIN={MASK}')\""})])
 def test_what_a_call_writes_is_masked_there(main, stored, made, written):
     main.prompt("Write it")
@@ -112,7 +135,8 @@ def test_what_a_call_writes_is_masked_there(main, stored, made, written):
     'echo "API_KEY=$API_KEY" >> .env', "touch .env", "cp a .env", "PORT=80 make > out.log", "echo 'PIN=tulip' > notes.txt",
     "python3 - <<'EOF'\nprint('PIN=tulip')\nEOF\ntouch .env", "node -e 'beds.map(b => b.key)'; A=beds make", "make 2>&1 > out.log",
     "python3 - <<'EOF'\nif len(beds) > one.key:\n    text = 'BED=north'\nEOF", "export PATH=/beds:$PATH; cp a .env",
-    "cat > .env <<EOF\nEOF", "python3 - <<'EOF'\nprint('echo PIN=tulip > .env')\nEOF",
+    "cat > .env <<EOF\nEOF", "sed -i '/^PIN=/d' .env", "sed -i 's/rose/tulip/' notes.md; touch .env", "python3 - <<'EOF'\nopen('beds.md', 'w').write('tulip')\nEOF",
+    "python3 - <<'EOF'\nkeys = ['/w/.env', 'tulip']\nseen = run('tulip', env=keys)\nprint('tulip', seen)\nout = Path('beds.md')\nout.write_text('tulip')\nEOF", "python3 - <<'EOF'\nprint('echo PIN=tulip > .env')\nEOF",
     'A="beds and rows"; echo "PIN=$PIN" >> .env; make BED=north'])
 def test_commands_that_write_no_secret_are_kept(main, stored, command):
     made, = main.reply(call("Bash", command=command))
@@ -172,7 +196,8 @@ def test_no_result_is_slow(text):
 
 @pytest.mark.parametrize("command", [
     "cat <<EOF > .env\n" * 5_000, "sed " * 30_000, "sed -i " * 20_000, "echo > .env '" * 10_000, "open('.env','w')" * 10_000,
-    "echo a > .env;" * 10_000, "for .env " * 20_000, "$(" * 50_000, "'" * 50_001, "\\" * 50_001])
+    "echo a > .env;" * 10_000, "for .env " * 20_000, "sed -i s/a/" * 10_000, "sed -i " + "s/a" * 30_000, "'.env' write" + '\\"a' * 30_000,
+    "a='b" * 50_000, "read f|" * 50_000, "a=" * 100_000, "open(a" * 50_000, "for f in " + "a " * 200 + "; do echo " + "$f\\x" * 5_000 + "; done", "X=$(a);X=$(b $X $X);" * 10_000, "$(" * 50_000, "'" * 50_001, "\\" * 50_001])
 def test_no_command_is_slow(command):
     start = time.process_time()
     sensitive.shows({"command": command})
@@ -199,7 +224,7 @@ def test_an_edit_of_a_sensitive_file_with_the_names_of_fields_changes_no_row(mai
         assert row.keys() == kept.keys() and all(row.get(key) == kept.get(key) for key in ("uuid", "parentUuid", "type", "sessionId"))
 
 
-@pytest.mark.parametrize("said", ["cat: .env: No such file or directory", "<tool_use_error>File does not exist.</tool_use_error>", "(No content)", ""])
+@pytest.mark.parametrize("said", ["cat: .env: No such file or directory", "Exit code 1\ncat: .env: No such file or directory", "<tool_use_error>File does not exist.</tool_use_error>", "(No content)", ""])
 def test_what_a_tool_says_about_the_file_stays(main, stored, said):
     made, = main.reply(call("Bash", command="cat .env"))
     main.result(made, said, error=True)
@@ -276,3 +301,16 @@ def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
     assert stored("q8Zt4Lw9Xv2K") == before
     main.reply("Good.")
     assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before
+
+
+@pytest.mark.parametrize("value", ["q8Zt4Lw9Xv2K", 'q8Zt\\4Lw9"Xv2K', "q8Zt4Lw9'Xv2K", "q8Zt4,Lw9Xv2K", "q8Zt4Lw9;Xv2K", "q8Zt4Lw$9Xv2K!"])
+def test_the_secrets_in_a_file_are_found_however_it_writes_them(value):
+    said = json.dumps(value)
+    for held in (f"A=b\nexport SIGNING={value}\n", f"SIGNING={value},", f"     3\tSIGNING={said}", f'{{"bed":"north","signing":{said},"b":1}}', f"signing: {said}  \n", f"A=\nSIGNING={value}",
+                 f"{{bed: north, signing: {said}}}"):
+        assert value in sensitive.secrets_in(held), held
+
+
+@pytest.mark.parametrize("held", ["BEDS=north", "note: the beds were dug, and the rows too", '{"bed":"north","rows":12}', "PATH=/usr/bin:/bin", "A=,\nB=\n", "SIGNING=true", "URL=https://shop.example/a,b"])
+def test_other_values_in_a_file_of_secrets_are_words(held):
+    assert sensitive.secrets_in(held) == set()
