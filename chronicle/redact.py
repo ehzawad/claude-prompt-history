@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator
 
 from . import headers, named, options
 from .judge import is_credential, is_placeholder, kind_of
-from .plain import flat, on_one_line, places, plain
+from .plain import anywhere, flat, on_one_line, places, plain
 
 VERSION = 1
 
@@ -75,6 +75,7 @@ _HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?![\w\-]|\.\w)")
 _PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature|hmac))=([^\s&;#\"'<>`\\()*|]{12,1000}+)(?!\()")
 _SIG = re.compile(r"(?i)(?:(?<![\w.$-])sig|(?<=[?&])signature)=([^\s&;#\"'<>`\\()*|]{12,1000}+)(?!\()")
 _SHORTEST = 6
+_VARIES = re.compile(r"[ \\\"']")  # what stands in another way when a text is wrapped or put into JSON
 
 Span = tuple[int, int, str]
 
@@ -89,9 +90,9 @@ class Redactor:
     def __init__(self, texts: Iterable[str] = ()):
         self.counts: Counter[str] = Counter()
         known = sorted(filter(None, map(on_one_line, texts)), key=len, reverse=True)
-        self._words = [text for text in known if " " not in text]
-        spaced = [r"\s+".join(map(re.escape, text.split())) for text in known if " " in text]
-        self._spaced = re.compile("|".join(spaced)) if spaced else None
+        self._words = [text for text in known if not _VARIES.search(text)]
+        varied = [anywhere(text) for text in known if _VARIES.search(text)]
+        self._varied = re.compile("|".join(varied)) if varied else None
 
     def suspicious(self, text: str) -> bool:
         """Whether JSON text may hold a secret; wrong only by saying yes."""
@@ -126,8 +127,8 @@ class Redactor:
     def _known(self, text: str) -> Iterator[tuple[int, int]]:
         for word in self._words:
             yield from ((at, at + len(word)) for at in places(text, word))
-        if self._spaced:
-            yield from (found.span() for found in self._spaced.finditer(text))
+        if self._varied:
+            yield from (found.span() for found in self._varied.finditer(text))
 
     def _cut(self, text: str, spans: list[Span]) -> str:
         if not spans:

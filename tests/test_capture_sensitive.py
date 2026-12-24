@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from chronicle import paths, record, sensitive, sources
+from chronicle import paths, record, redact, sensitive, sources
 from tests.support import sessions
 from tests.support.sessions import call, text
 
@@ -314,6 +314,29 @@ def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
     assert stored("q8Zt4Lw9Xv2K") == before
     main.reply("Good.")
     assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before
+
+
+@pytest.mark.parametrize("version", [redact.VERSION, redact.VERSION + 1], ids=["same_rules", "new_rules"])
+@pytest.mark.parametrize("secret", ["q8Zt4Lw9Xv2K", 'q8Zt"4Lw9"Xv2K', r"q8Zt\4Lw9Xv2K", "q8Zt'4Lw9'Xv2K"], ids=["plain", "quotes", "backslash", "single_quotes"])
+def test_a_secret_in_json_is_masked_also_when_the_transcript_that_told_of_it_is_gone(main, stored, monkeypatch, secret, version):
+    more = {"note": "The beds are dug. " * 30}
+    forms = [json.dumps({"pin": secret}), json.dumps({"pin": secret} | more), json.dumps({"said": json.dumps({"pin": secret})}), repr({"pin": secret})]
+    main.prompt("Ask an agent")
+    run, = main.reply(call("Agent", prompt="Read it"))
+    agent = main.session.agent(run)
+    read, = agent.reply(call("Bash", command="cat .env"))
+    agent.result(read, f"BED=north\nSIGNING={secret}\n")
+    agent.reply("Read.")
+    main.result(run, "Read.")
+    for transcript_is_gone in (False, True):
+        if transcript_is_gone:
+            agent.path.unlink()
+            monkeypatch.setattr(redact, "VERSION", version)
+        for said in forms:
+            made, = main.reply(call("Bash", command="make check"))
+            main.result(made, said)
+        main.reply("Good.")
+        stored("4Lw9")
 
 
 @pytest.mark.parametrize("said", ["\x1b[32mq8Zt4Lw9Xv2K\x1b[0m done", "\x1b[1mq8Zt\x1b[32m4Lw9Xv2K\x1b[0m", "a\tq8Zt4Lw9Xv2K", '{"a": "\\nq8Zt4Lw9Xv2K"}'])
