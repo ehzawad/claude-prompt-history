@@ -579,7 +579,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
     rows += [("All agents", facts["agent_usage"])] if any(facts["agent_usage"].values()) else []
     rows += [(f"Not counted: {branch}", usage) for branch, usage in facts["not_counted"].items()]
     rows += [("Claude Code's own requests", facts["own_requests"])] if facts["own_requests"]["count"] else []
-    yield "Models and tokens", len(facts["models"]), _table(
+    yield "Models and tokens", len(facts["models"]) or len(rows), _table(
         ("", "Steps", *(f"Input {name}" for name in counted.INPUT.values()), "Output", "of which thinking"),
         [(name, _number(one["steps"]) if "steps" in one else "", *(_number(one.get(key, 0)) for key in tokens))
          for name, one in rows])

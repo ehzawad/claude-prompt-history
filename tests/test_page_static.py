@@ -236,6 +236,16 @@ def test_a_reply_that_was_made_again_is_set_apart_with_its_work(home, out):
     assert "It is green." in after and "red" not in after.partition("</article>")[0]
 
 
+def test_the_tokens_of_replies_that_were_all_taken_back_are_named(home, out):
+    main = home.session(requests=False).main
+    dead = main.prompt("Paint it red")
+    main.reply("It is red.")
+    main.rewind(dead)
+    main.prompt("Paint it green")
+    text = Static(render(derive(home, out), out)).text
+    assert "Models and tokens" in text and "Not counted: rewound" in text
+
+
 def test_a_cut_reply_is_shown_and_says_why(home, out):
     main = home.session().main
     main.prompt("Tell me everything")
