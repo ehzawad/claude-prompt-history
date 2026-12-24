@@ -43,8 +43,8 @@ def test_the_newest_first_up_to_the_limit(shell):
     done = shell("process", "--limit", 1)
     assert "then writing up to 1 summary, one Claude call each." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
     assert "summary ok: -work-shed/" in done.out
-    assert "Skipped 2 sessions without an up-to-date summary, to stay within the limit of 1. `chronicle process --all` writes them too" in said(done)
-    assert "to stay within the limit of 1. `chronicle process --all` writes it too, one Claude call" in said(shell("process", "--limit", 1))
+    assert "Skipped 2 sessions without an up-to-date summary, to stay within the limit of 1. `chronicle process --all` summarizes them too" in said(done)
+    assert "to stay within the limit of 1. `chronicle process --all` summarizes it too, one Claude call" in said(shell("process", "--limit", 1))
     assert "Wrote 1 summary with 1 Claude call." in shell("process", "--all").out
 
 
@@ -175,6 +175,8 @@ def test_force_looks_into_everything_again(shell):
     assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call each. "
                                  "Nothing new: every session is recorded already (4). Writing 1 summary")
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
+    assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes them again too, one Claude call" in said(done)
+    assert "without an up-to-date summary" not in said(done) and "Wrote 3 summaries" in shell("process", "--force", "--all").out
 
 
 def test_only_what_failed_is_tried_again(shell):
@@ -189,7 +191,7 @@ def test_only_what_failed_is_tried_again(shell):
     calls = len(shell.claude.calls)
     done = shell("process", "--failed", "--limit", 1)
     assert done.code == 0 and "summary ok: -work-shed/" in done.out and len(shell.claude.calls) == calls + 1
-    assert "`chronicle process --failed --all` writes them too" in said(done)
+    assert "`chronicle process --failed --all` summarizes them too" in said(done)
     assert "Wrote 2 summaries with 2 Claude calls.\n" in shell("process", "--failed", "--all").out
     nothing = shell("process", "--failed")
     assert nothing.code == 0 and nothing.out.endswith("No summary to write.\n") and len(shell.claude.calls) == calls + 3
