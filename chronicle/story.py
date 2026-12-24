@@ -437,11 +437,8 @@ _IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
 
 def _keep(path: Path) -> bool:
     """Whether a story by Claude is there that names no session the user deleted since."""
-    try:
-        text = paths.read_edited(path).partition(paths.WRITTEN_AGAIN)[0]
-    except FileNotFoundError:
-        return False
-    return BY_CLAUDE.strip() in text.splitlines() and not any(gone in text for gone in deletions.ids())
+    page, _ = paths.page_and_notes(path)
+    return BY_CLAUDE.strip() in page.splitlines() and not any(gone in page for gone in deletions.ids())
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
