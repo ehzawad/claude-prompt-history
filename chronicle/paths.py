@@ -56,6 +56,14 @@ def absolute(path: str) -> Path:
                        "Name it, or go to another folder") from None
 
 
+def _to_stay(path: Path) -> Path:
+    """The same place without "..", which leads there only while the folder in front of it exists."""
+    if ".." not in path.parts:
+        return path
+    end = len(path.parts) - path.parts[::-1].index("..")
+    return Path(os.path.realpath(Path(*path.parts[:end])), *path.parts[end:])
+
+
 # --- Chronicle's own files ---
 
 class NoPlace(ValueError):
@@ -70,7 +78,7 @@ def home() -> Path:
     if not os.path.isabs(place):
         raise NoPlace(f"CHRONICLE_HOME is {value!r}, which is another place in every folder. Give it the whole path, "
                       "which begins with / or ~/.")
-    return Path(place)
+    return _to_stay(Path(place))
 
 
 def config_file() -> Path:
@@ -174,7 +182,7 @@ def _checked(session_id: str) -> str:
 def claude_root() -> Path:
     # Claude Code does not expand "~" in this variable, so neither does this.
     value = os.environ.get("CLAUDE_CONFIG_DIR")
-    return absolute(value) if value else Path.home() / ".claude"
+    return _to_stay(absolute(value)) if value else Path.home() / ".claude"
 
 
 def project_of(folder: str) -> str:

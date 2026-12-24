@@ -178,6 +178,20 @@ def test_home_that_is_not_absolute(computers, given, place):
     assert (pc.chronicle / "runtime/current/chronicle").exists()
 
 
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_the_folder_that_the_installer_ran_in_is_not_needed_later(computers, platform):
+    """Such as an unpacked download, when the data goes beside it."""
+    pc = computers(platform)
+    pc.release("1.0.0")
+    pc.chronicle = pc.root / "data"
+    ok(pc.run("/bin/bash", "-c", f"mkdir unpacked && cd unpacked && CHRONICLE_HOME=../data CLAUDE_CONFIG_DIR=../claude bash '{REPO}/install.sh'"))
+    env = pc.daemon_env()
+    assert (env["CHRONICLE_HOME"], env["CLAUDE_CONFIG_DIR"]) == (str(pc.chronicle), str(pc.root / "claude"))
+    (pc.root / "unpacked").rmdir()
+    ok(pc.run(pc.command, "service", "on"))
+    assert pc.service_pid() == pc.holder() is not None and alive(pc.holder())
+
+
 def test_second_home_does_not_take_over(computers):
     pc = computers()
     pc.release("1.0.0")
