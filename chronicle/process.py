@@ -205,9 +205,12 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
         return NEEDS_USER
     say(wrap(f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}): "
              f"{_calls(len(choice.now))}{_LONG}."))
-    say_usage()
+    known = say_usage()
     outcomes = _ask_for_all(choice.now, wanted.force)
-    return _report(choice, outcomes, wanted)
+    code = _report(choice, outcomes, wanted)
+    if not known:
+        say_usage(only_extra=True)
+    return code
 
 
 def _ask_for_all(sessions: list[db.Stored], fresh: bool) -> dict[str, summary.Outcome]:
@@ -260,7 +263,6 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
         say(wrap(f"{'Not begun or not finished' if claude_cli.stopping() else 'Left to write'}: {_count(left)}."
                  + ("" if wanted.force else " The same command goes on from there.")))
     _say_skipped(choice, wanted)
-    say_usage(only_extra=True)
     if claude_cli.stopping() or states[Outcome.CANCELLED]:
         return INTERRUPTED
     return NEEDS_USER if stopped else SOME_FAILED if failed else OK
@@ -281,14 +283,17 @@ def after_the_limit() -> str:
     return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
 
 
-def say_usage(only_extra: bool = False) -> None:
-    """What a call costs or meets now, before one that the user asked for, and `only_extra` afterwards."""
-    for pause in gate.status().pauses:
+def say_usage(only_extra: bool = False) -> bool:
+    """What a call costs or meets now, before one that the user asked for, and `only_extra` afterwards if this did not say
+    before that calls cost extra: True if it did."""
+    pauses = gate.status().pauses
+    for pause in pauses:
         if pause.kind == "extra":
             say(wrap("Note: the usage of your plan is used up, so calls are billed as extra usage now."))
         elif pause.kind == "limit" and not only_extra:
             say(wrap(f"The usage limit of your plan was reached before and ends {when(pause.until).strip()}. One call is tried "
                      "all the same, in case that has changed."))
+    return any(pause.kind == "extra" for pause in pauses)
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:

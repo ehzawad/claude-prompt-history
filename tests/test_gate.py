@@ -416,6 +416,46 @@ def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outc
     assert gate.status().automatic_today == 2  # also the one that failed
 
 
+def days_pass(days):
+    """The daemon asks again whenever it is time to, for questions that were not asked before."""
+    for number in range(int(days * 24 * HOUR / gate.LOGIN_LOOK)):
+        blocked = gate.blocked(automatic=True)
+        assert blocked is None or blocked.not_before > time.time(), "or the daemon would never rest"
+        auto(f"Day {number}.")
+        pass_time(gate.LOGIN_LOOK + 1)
+
+
+@pytest.mark.parametrize("after", [{"yes": False}, {"loginExpiresAt": "2030-01-01T00:00:00Z"}], ids=["signed out", "login refused"])
+def test_nothing_is_sent_until_the_user_has_signed_in_again(fake, after):
+    fake.signed_in(**after)
+    fake.plan("signed_out")
+    assert auto().outcome is Outcome.AUTH
+    days_pass(1)
+    assert len(fake.calls) == 1 and list(pauses()) == ["auth"]
+    fake.signed_in(loginExpiresAt="2031-01-01T00:00:00Z")
+    fake.plan("ok")
+    pass_time(gate.LOGIN_LOOK + 1)
+    assert gate.blocked(automatic=True) is None and auto().outcome is Outcome.OK and not pauses()
+
+
+def test_a_call_by_hand_ends_the_wait_for_a_login_that_looks_the_same(fake):
+    fake.plan("login_expired", "login_expired", "ok")
+    assert auto().outcome is Outcome.AUTH and not auto().called
+    assert ask().called and not auto("Another.").called
+    assert ask().outcome is Outcome.OK and auto("Another.").called
+
+
+def test_a_key_that_would_be_billed_is_met_once_and_used_when_the_user_agrees(fake):
+    fake.signed_in(authMethod="api_key")
+    fake.plan("api_key")
+    assert auto().outcome is Outcome.AUTH
+    days_pass(1)
+    assert len(fake.calls) == 1
+    settings.save("api_key_billing", True)
+    pass_time(gate.LOGIN_LOOK + 1)
+    assert auto().outcome is Outcome.OK
+
+
 @pytest.mark.parametrize("mode", ["crash", "invalid"])
 def test_when_every_question_fails_automatic_calls_stop_and_say_what_to_do(fake, mode):
     """Whatever it is, it is not about one question."""

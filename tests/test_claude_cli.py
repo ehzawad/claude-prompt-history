@@ -196,7 +196,7 @@ def test_api_key_only_when_allowed(fake, monkeypatch):
 def test_a_key_that_claude_would_bill_is_noticed(fake, mode):
     fake.plan(mode)
     result = call()
-    assert result.outcome is Outcome.CONFIG and "api_key_billing" in result.hint and result.answer is None
+    assert result.outcome is Outcome.AUTH and "api_key_billing" in result.hint and result.answer is None
     assert call(api_key_billing=True).outcome is Outcome.OK
 
 
