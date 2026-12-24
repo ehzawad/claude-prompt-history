@@ -47,7 +47,7 @@ class Status:
     file: Path | None   # None on a system without a supported service manager
     installed: bool
     home: Path | None   # the Chronicle home the installed service works for
-    loaded: bool        # the service manager knows the service
+    loaded: bool | None  # the service manager knows the service; None if it cannot be asked
     pid: int | None     # the daemon of this home, whoever started it
 
 
@@ -65,7 +65,7 @@ def status() -> Status:
     try:
         loaded = installed and _manager().loaded()
     except ManagerUnavailable:
-        loaded = False
+        loaded = None
     return Status(file, installed, installed_for(), loaded, locks.running_daemon())
 
 
@@ -106,11 +106,12 @@ def problems() -> list[str]:
     program = Path(_manager().parse(now.file.read_bytes())[0][0])
     if not os.access(program, os.X_OK):
         found.append(f"The service starts {program}, which is missing. Run the installer again.")
-    if not now.loaded:
+    if now.loaded is False:
         found.append("The service is installed but not loaded. Run `chronicle service on`.")
     elif now.pid is None:
-        found.append(f"The service is loaded but no daemon is running. See {paths.daemon_log()}, "
-                     "then run `chronicle service on`.")
+        found.append(("The service is loaded but no daemon is running." if now.loaded else
+                      "No daemon is running, and from here the service manager cannot be asked why.")
+                     + f" See {paths.daemon_log()}, then run `chronicle service on`.")
     return found
 
 
@@ -314,13 +315,14 @@ class _Launchd:
 
     @classmethod
     def loaded(cls) -> bool:
-        return _run("launchctl", "print", cls._target()).returncode == 0
-
-    @classmethod
-    def check(cls) -> None:
         result = _run("launchctl", "print", cls._target())
         if result.returncode != 0 and re.search("Could not find domain|Domain does not support", result.stderr):
             raise ManagerUnavailable("nobody is logged in to the desktop of this Mac as this user")
+        return result.returncode == 0
+
+    @classmethod
+    def check(cls) -> None:
+        cls.loaded()
 
     @classmethod
     def stop(cls) -> None:

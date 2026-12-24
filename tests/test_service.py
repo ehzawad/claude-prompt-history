@@ -123,6 +123,15 @@ def test_no_manager(pc):
     service.turn_off()
 
 
+def test_a_manager_that_cannot_be_asked_is_not_a_service_that_does_not_run(pc):
+    pid = service.turn_on()
+    pc.set_flag("no-manager")
+    assert (service.status().loaded, service.status().pid, service.problems()) == (None, pid, [])
+    os.kill(pid, signal.SIGKILL)
+    wait_for(lambda: locks.running_daemon() is None)
+    assert "No daemon is running" in service.problems()[0]
+
+
 def test_manager_program_missing(pc, monkeypatch):
     monkeypatch.setenv("PATH", str(pc.root / "nothing"))
     with pytest.raises(service.ManagerUnavailable, match="was not found"):
