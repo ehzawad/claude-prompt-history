@@ -233,10 +233,7 @@ def _run(words: list[str]) -> int:
     except (library.NotFound, naming.AmbiguousProject, paths.NoFolder) as error:
         warn(str(error))
         return USAGE
-    except settings.SettingsError as error:
-        warn(doctor.unusable(error))
-        return NEEDS_USER
-    except (install_hooks.HooksError, db.NotUsable, paths.NoPlace) as error:
+    except (settings.SettingsError, install_hooks.HooksError, db.NotUsable, paths.NoPlace) as error:
         warn(str(error))
         return NEEDS_USER
     except sqlite3.Error as error:

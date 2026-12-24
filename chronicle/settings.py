@@ -41,13 +41,17 @@ class SettingsError(ValueError):
     """The settings file or a new value cannot be used; the message says why."""
 
 
+class WrongValue(SettingsError):
+    """One value cannot be used, wherever it comes from."""
+
+
 def load() -> dict:
     """Every setting with its value. Raises SettingsError if the file is unusable."""
     values = {name: setting.default for name, setting in SETTINGS.items()}
-    for name, value in _read().items():
-        if name in SETTINGS and value is not None:
-            values[name] = _check(name, value)
-    return values
+    try:
+        return values | {name: _check(name, value) for name, value in _read().items() if name in SETTINGS and value is not None}
+    except WrongValue as error:
+        raise SettingsError(f"{error}. The wrong value is in {paths.config_file()}.") from error
 
 
 def parse(name: str, text: str) -> object:
@@ -90,9 +94,9 @@ def _read() -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
-        raise SettingsError(f"cannot read {file}: {error}") from error
+        raise SettingsError(f"cannot read {file}: {error}. Repair the file or delete it.") from error
     if not isinstance(content, dict):
-        raise SettingsError(f"{file} must hold a JSON object")
+        raise SettingsError(f"{file} must hold a JSON object. Repair the file or delete it.")
     if _WRITTEN_BY_0_8.items() <= content.items():
         return {name: value for name, value in content.items() if name not in _WRITTEN_BY_0_8}
     return content
@@ -111,5 +115,5 @@ def _check(name: str, value: object) -> object:
     if name == "daily_cap":
         good = good and value >= 0
     if not good:
-        raise SettingsError(f"{name} cannot be {value!r}, only {SETTINGS[name].allowed}")
+        raise WrongValue(f"{name} cannot be {value!r}, only {SETTINGS[name].allowed}")
     return value

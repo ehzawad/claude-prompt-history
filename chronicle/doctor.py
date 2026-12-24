@@ -76,7 +76,7 @@ def _settings() -> Iterator[Check]:
     try:
         config = settings.load()
     except settings.SettingsError as error:
-        yield Check("settings", PROBLEM, f"{unusable(error)} Until then nothing is recorded in the background.")
+        yield Check("settings", PROBLEM, f"{error} Until then nothing is recorded in the background.")
         return
     changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
     yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
@@ -109,10 +109,13 @@ def _keeps_a_session(entry: str) -> bool:
                if session.id not in removed and library.is_changed(session, known.get(session.id)))
 
 
-def unusable(error: settings.SettingsError) -> str:
-    """What is wrong with the settings, and where they are."""
-    return f"{error}. Repair the file or delete it." if str(paths.config_file()) in str(error) else (
-        f"{error}. The wrong value is in {paths.config_file()}.")
+def is_about_the_settings(problem: str) -> bool:
+    """Whether what the service said is only that the settings, which are read here too, cannot be used."""
+    try:
+        settings.load()
+    except settings.SettingsError as error:
+        return one_line(str(error)) in problem
+    return False
 
 
 def _index() -> Iterator[Check]:
@@ -147,6 +150,9 @@ def _space() -> Iterator[Check]:
 
 def _service() -> Iterator[Check]:
     found, now = service.problems(), service.status()
+    if any(map(is_about_the_settings, found)):
+        yield Check("service", NOTE, f"on, process {now.pid}, and waits until the settings are repaired")
+        return
     yield from (Check("service", PROBLEM, text) for text in found)
     if not found:
         yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(

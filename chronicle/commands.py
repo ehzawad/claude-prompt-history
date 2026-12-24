@@ -197,7 +197,9 @@ def switch_service(given: Namespace) -> int:
     if found:
         for problem in found:
             say(wrap(problem))
-        settings.load()  # says what the user has to repair, if it is that
+        if any(map(doctor.is_about_the_settings, found)):
+            return NEEDS_USER
+        settings.load()  # says what the user has to repair, if the daemon has not noticed it yet
         return SOME_FAILED
     if given.state == "on":
         say(wrap(f"The background service is on (process {now.pid}). It records sessions on this computer as they go quiet and starts "
