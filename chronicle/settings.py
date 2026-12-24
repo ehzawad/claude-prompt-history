@@ -24,7 +24,8 @@ SETTINGS = {
     "daily_cap": Setting(40, "most automatic Claude calls in one day"),
     "api_key_billing": Setting(False, "let Claude calls bill an API key from the environment"),
     "session_titles": Setting(False, "show Claude the titles of recent sessions when one starts"),
-    "skip_projects": Setting([], "projects to leave out: folders with all that is in them, or words in the names of folders"),
+    "skip_projects": Setting([], "projects to leave out: folders with all that is in them, or words in the names of folders. A session that was "
+                             "ever in one is not sent to Claude"),
 }
 
 # What 0.12 and older versions kept in the same file and this one has no use for.

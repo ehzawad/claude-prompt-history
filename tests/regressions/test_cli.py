@@ -617,17 +617,22 @@ def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_l
 
 
 @pytest.mark.parametrize("entry", ["path", "word"])
-@pytest.mark.parametrize("way", ["into", "out of"])
+@pytest.mark.parametrize("way", ["into", "out of", "through", "through and elsewhere"])
 @pytest.mark.parametrize("shop", ["shop", ODD["long"]], ids=["short", "long"])
-def test_nothing_goes_to_claude_of_a_session_that_moved_into_or_out_of_a_folder_that_is_left_out(shell, monkeypatch, shop, way, entry):
+def test_nothing_goes_to_claude_of_a_session_that_was_in_a_folder_that_is_left_out(shell, monkeypatch, shop, way, entry):
     shop = shell.root.resolve() / shop
     diary = shop / "diary"
     entry = str(diary) if entry == "path" else "diary"
-    moves(shell, *((shop, diary) if way == "into" else (diary, shop)))
+    moves(shell, *{"into": (shop, diary), "out of": (diary, shop), "through": (shop, diary, shop),
+                   "through and elsewhere": (shop, diary, shop.with_name("garden"))}[way])
     shell("config", "skip_projects", entry)
-    assert "Not recorded: 1 session that the setting skip_projects leaves out." in shell("process").out and not rows(shell("list"))
+    only_passed = entry == "diary" and way.startswith("through")
+    # Claude's own commands may have gone there, so a word alone, such as `docs`, does not keep the session out of the record.
+    assert ("Skipped 1 session that the setting skip_projects keeps from Claude." if only_passed else
+            "Not recorded: 1 session that the setting skip_projects leaves out.") in said(shell("process")) and not shell.claude.calls
+    assert len(rows(shell("list"))) == only_passed
     shell("config", "skip_projects", "")
-    assert "1 new" in shell("process", "--no-summaries").out
+    assert only_passed or "1 new" in shell("process", "--no-summaries").out
     assert "Nothing is left out" not in said(shell("config", "skip_projects", entry))
     assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process"))
     assert "Without 1 session that the setting skip_projects keeps from Claude." in said(shell("insight"))

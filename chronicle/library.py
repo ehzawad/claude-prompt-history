@@ -301,7 +301,7 @@ def _left_out(config: dict) -> str:
 
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
-    """Whether skip_projects means a project that a stored session is in or was in."""
+    """Whether the setting skip_projects keeps a stored session from Claude."""
     names = session.project, session.facts["project"]  # it stays where it was first stored, also when Claude Code moves it
     return projects.leaves_out(config["skip_projects"], projects.places(names, session.facts["directories"]))
 
@@ -313,9 +313,9 @@ def with_named(config: dict, project: str | None) -> dict:
     """
     if not project or not config["skip_projects"]:
         return config
-    folders = {projects.folder_of(project, [one.cwd]) or project for one in index(db.list_sessions, project)} or {project}
-    return config | {"skip_projects": [entry for entry in config["skip_projects"]
-                                       if not all(projects.leaves_out([entry], [folder]) for folder in folders)]}
+    folders = {projects.folder_of(project, [one.cwd]) for one in index(db.list_sessions, project)} or {""}
+    return config | {"skip_projects": [entry for entry in config["skip_projects"] if not all(
+        projects.leaves_out([entry], projects.places([project], filter(None, [folder]))) for folder in folders)]}
 
 
 def is_unwanted(aside: db.Aside | None, config: dict) -> bool:
