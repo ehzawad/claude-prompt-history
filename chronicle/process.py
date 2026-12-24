@@ -25,6 +25,7 @@ AT_ONCE = 2  # calls to Claude
 GIVE_UP = 4  # after so many failures in a row, for example without a network
 _LONG = ", more only if a session is too long to be read at once"
 _EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
+_PERHAPS_EXTRA = "Note: at the last call the usage of your plan was used up. As long as it is, calls are billed as extra usage."
 
 
 @dataclass(frozen=True)
@@ -240,7 +241,7 @@ class Calls:
             said = [self._text]
             if "extra" in pauses:
                 self._extra = True
-                said.append(_EXTRA)
+                said.append(_PERHAPS_EXTRA)
             if "limit" in pauses:
                 said.append(f"The usage limit of your plan was reached before and ends {when(pauses['limit'].until).strip()}. One call "
                             "is tried all the same, in case that has changed.")

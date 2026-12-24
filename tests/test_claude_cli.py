@@ -52,7 +52,7 @@ def test_answer(fake):
     assert result.answer == {"title": "Renamed a function", "open_items": []}
     assert result.model == MODEL
     assert (result.input_tokens, result.output_tokens, result.cost_estimate) == (2424, 153, 0.021)
-    assert result.spent and not result.limit_reached
+    assert result.spent and result.in_plan and not result.limit_reached
 
 
 @pytest.mark.parametrize("mode, outcome", [
@@ -123,10 +123,11 @@ def test_a_warning_is_not_a_limit(fake):
     assert result.outcome is Outcome.OK and not result.limit_reached
 
 
-def test_an_answer_paid_with_extra_usage_is_kept(fake):
-    fake.plan("extra_usage")
+@pytest.mark.parametrize("mode", ["extra_usage", "overage"])
+def test_an_answer_paid_with_extra_usage_is_kept(fake, mode):
+    fake.plan(mode)
     result = call()
-    assert result.outcome is Outcome.OK and result.limit_reached and result.resets_at
+    assert result.outcome is Outcome.OK and result.limit_reached and result.resets_at and not result.in_plan
 
 
 # Messages from the Claude Code error reference, as -p reports them: exit 1, no tokens used.

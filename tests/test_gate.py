@@ -450,6 +450,25 @@ def test_extra_usage_is_never_spent_automatically(fake, mode):
     assert ask("Another.").outcome is Outcome.OK and len(fake.calls) == 2
 
 
+def test_automatic_calls_go_on_when_an_answer_was_not_billed_as_extra_usage(fake):
+    """The user has a bigger plan now, long before the limit of the old one would have ended."""
+    fake.plan("extra_usage", "ok")
+    ask()
+    assert "extra" in pauses() and ask("Another.").outcome is Outcome.OK and not pauses()
+    assert auto("A third.").called
+
+
+def test_an_answer_to_a_call_that_began_before_the_plan_was_used_up_tells_nothing_new(fake):
+    fake.plan("waits", "extra_usage")
+    first = threading.Thread(target=ask)
+    first.start()
+    _until(lambda: fake.calls)
+    ask("Another.")
+    (fake.state / "go").touch()
+    first.join()
+    assert [row["outcome"] for row in rows()] == ["ok", "ok"] and list(pauses()) == ["extra"]
+
+
 def test_a_bad_answer_that_cost_extra_is_not_asked_for_again_automatically(fake):
     fake.plan("overage_and_invalid")
     assert auto().called and not auto("Another.").called and len(fake.calls) == 1

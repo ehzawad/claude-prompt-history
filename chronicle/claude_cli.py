@@ -54,6 +54,7 @@ class Result:
     hint: str = ""                   # what the user can do
     resets_at: float | None = None   # when the usage limit ends, if Claude said so
     limit_reached: bool = False      # also true for a call paid for with extra usage
+    in_plan: bool = False            # Claude said that no extra usage paid for it
     bad_answer: bool = False         # Claude answered, but not as the schema demands
     called: bool = True              # False when claude did not start
     spent: bool = True               # False when nobody can have read the question: no login, no network
@@ -309,6 +310,7 @@ class _Events:
         self._rest = b""
         self.result: dict | None = None
         self.limit: dict = {}      # what was said last of a usage limit that is reached
+        self.in_plan = False       # whether it was said that no extra usage pays
         self.error = ""            # Claude Code's own category for a failed request
         self.started = False       # False after a bad option or schema: nothing was sent
         self.api_key = ""          # where an API key came from, if one is used
@@ -332,6 +334,8 @@ class _Events:
                 self.result = event
             case {"type": "rate_limit_event", "rate_limit_info": ({"status": "rejected"} | {"isUsingOverage": True}) as info}:
                 self.limit = info
+            case {"type": "rate_limit_event", "rate_limit_info": {"isUsingOverage": False}}:
+                self.in_plan = True
             case {"type": "assistant", "error": str(error)}:
                 self.error = error
             case {"type": "system", "subtype": "init"}:
@@ -398,7 +402,8 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
         return _failure(events, f"unusable answer: {problem or 'it is empty'}", bad_answer=True)
-    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(events))
+    return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit),
+                  in_plan=events.in_plan and not events.limit, **_usage(events))
 
 
 def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
