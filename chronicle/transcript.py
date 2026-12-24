@@ -79,7 +79,7 @@ class Transcript:
         self.worked_ms = 0  # how long the turns took, as Claude Code measured them
         self.wakes: dict[str, float] = {}  # when a message, by its id, woke this agent for another run
         self.model_calls: list[dict] = []  # requests of Claude Code's own, such as for a compaction
-        self._turns: dict[bool, dict] = {}  # the last turn before a row, by whether the row is old: those of now follow no old one
+        self._turns: list[tuple[Event, dict]] = []
         self._repl: dict[bool, Call] = {}  # the last such call, by whether it is old
         self._shown: dict[int, list[dict]] = {}  # position of a row -> what it became
         self._by_uuid: dict[str, list[dict]] = {}
@@ -252,7 +252,7 @@ class Transcript:
             node["unsent"] = body(unsent)
         self._show(event, node)
         if said.what == "turn":
-            self._turns |= {True: node} if event.old else {True: node, False: node}
+            self._turns.append((event, node))
             if said.label == "coordinator" and row.get("type") == "user" and row.get("isMeta") \
                     and node["branch"] != "inherited" and not self._is_elsewhere(row) and (at := seconds(node["at"])):
                 self.wakes[node["id"]] = at
@@ -296,7 +296,7 @@ class Transcript:
         if key is None:
             params, branch = event.row.get("params"), self._branch_here(event)
             self.nodes.append({
-                "t": "step", "id": name or event.h, "turn": self._turns.get(event.old), "thread": self.thread,
+                "t": "step", "id": name or event.h, "turn": self._turn_of(event, branch), "thread": self.thread,
                 "at": _time(event.row), "model": string(dig(params, "model")) or None,
                 "effort": dig(params, "output_config", "effort"),
                 "stop": None, "usage": None, "branch": branch, "src": [[self.path, event.n]],
@@ -398,7 +398,8 @@ class Transcript:
             for event in reply:
                 self._show(event, self._node("notice", event, {"kind": kind}, body(event.row["message"]["content"])))
             return
-        branch, turn, repl = self._branch(reply[0]), self._turns.get(reply[0].old), self._repl.get(reply[0].old)
+        branch, repl = self._branch(reply[0]), self._repl.get(reply[0].old)
+        turn = self._turn_of(reply[0], branch)
         node = {
             "t": "step", "id": key[0], "turn": turn, "thread": self.thread,
             "at": (request and _time(request.row)) or _time(first), "model": string(message.get("model")) or None,
@@ -422,6 +423,11 @@ class Transcript:
             self.nodes.append(node)
         for event in reply:
             self._show(event, node)
+
+    def _turn_of(self, event: Event, branch: str) -> dict | None:
+        """The last turn before a step, but of one that is in the file now no old one, and of a live one none that was rewound."""
+        return next((node for said, node in reversed(self._turns)
+                     if event.old or not said.old and (branch == "rewound" or node["branch"] != "rewound")), None)
 
     @staticmethod
     def _ids(reply: Iterable[Event]) -> set[str]:

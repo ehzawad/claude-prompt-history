@@ -112,6 +112,31 @@ def with_a_reply_made_again(rows):
     rows.reply(text("Second answer, made again."), ask=False)
 
 
+def with_a_reply_made_again_after(what):
+    """The user goes back to the first prompt from something that came after its reply."""
+    def write(rows):
+        asked = rows.typed("Which colour?")
+        rows.reply(text("Red."), ask=False)
+        if what == "command":
+            rows.typed("<command-name>/cost</command-name>\n<command-message>cost</command-message>\n<command-args></command-args>")
+        elif what == "midturn":
+            rows.queued("human", "Or a pale one", humanTurn=True)
+        elif what == "notification":
+            rows.user("<task-notification><task-id>a0</task-id><status>completed</status></task-notification>",
+                      origin={"kind": "task-notification"}, promptSource="system")
+        else:
+            rows.user("A colleague says hello", origin={"kind": "peer"}, promptSource="system")
+        rows.last = asked["uuid"]
+        call = rows.call("Bash", {"command": "ls paint"})
+        rows.reply(call, stop="tool_use", ask=False)
+        rows.result(call["id"], "green")
+        rows.reply(text("Green."), ask=False)
+        rows.typed("Good")
+        rows.reply(text("Painted."), ask=False)
+    write.__name__ = f"with_a_reply_made_again_after_a_{what}"
+    return write
+
+
 def with_work_done_again(rows):
     begun(rows)
     asked = rows.typed("List them")
@@ -276,6 +301,7 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_work_done_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
             with_a_pull_request_from_before_a_branch, with_work_from_before_a_branch,
+            *map(with_a_reply_made_again_after, ("command", "midturn", "notification", "message")),
             with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
             with_a_search_for_a_word_that_is_no_file, with_a_short_document)
 

@@ -24,6 +24,7 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
+from typing import NamedTuple
 
 from . import __version__, facts as counted, paths, redact
 from .agents import Agent, Workflow
@@ -276,9 +277,8 @@ def _title(session: Session, facts: dict) -> str:
 def _conversation(nodes: list[dict]) -> str:
     """The main thread by turns: what was said, and for the work in between a line that opens it."""
     parts = []
-    turns = [list(group) for _, group in itertools.groupby(enumerate(nodes), _Counter())]
-    for branch, group in itertools.groupby(turns, lambda turn: turn[0][1]["branch"]):
-        shown = "".join(map(_turn, group))
+    for branch, turns in itertools.groupby(_turns(nodes), lambda turn: turn[0].branch):
+        shown = "".join(_turn(turn, nodes[max(turn[0].place - 1, 0)]["at"]) for turn in turns)
         parts.append(shown if branch == "live" else _set_apart(branch, shown))
     return "".join(parts) or '<p class="quiet">Nothing was said in this session.</p>\n'
 
@@ -287,59 +287,71 @@ def _set_apart(branch: str, shown: str) -> str:
     return f'<details class="apart"><summary>{_text(_APART[branch])}</summary>\n{shown}</details>\n'
 
 
-class _Counter:
-    """Numbers the turns: each turn node starts the next one."""
-
-    def __init__(self) -> None:
-        self.number = 0
-
-    def __call__(self, item: tuple[int, dict]) -> int:
-        self.number += item[1]["t"] == "turn"
-        return self.number
+class _Item(NamedTuple):
+    place: int  # of the node in its thread
+    node: dict
+    branch: str  # that it is shown with
 
 
-def _turn(turn: list[tuple[int, dict]]) -> str:
-    head = turn[0][1]
-    is_prompt = head["t"] == "turn" and head["origin"] in counted.PROMPTS
-    parts = [f'<div class="said">{_prompt(head)}</div>\n'] if is_prompt else []
-    begun = head["at"]
-    for branch, group in itertools.groupby(turn[is_prompt:], _Branch(head["branch"])):
+def _turns(nodes: list[dict]) -> list[list[_Item]]:
+    """The nodes by turns. What goes on after a turn that is set apart, but not with it, stands by itself."""
+    turns: list[list[_Item]] = []
+    for item in map(_Item, itertools.count(), nodes, _shown_with(nodes)):
+        if not turns or item.node["t"] == "turn" or turns[-1][0].branch not in ("live", item.branch):
+            turns.append([])
+        turns[-1].append(item)
+    return turns
+
+
+def _shown_with(nodes: list[dict]) -> list[str]:
+    """The branch that each node is shown with: its own, but notices do not part what belongs together.
+
+    One stands with what is before it, unless only what comes after it is on its branch.
+    """
+    now, shown = "live", []
+    for node in nodes:
+        now = now if node["t"] == "notice" else node["branch"]
+        shown.append(now)
+    now = "live"
+    for place, node in reversed(list(enumerate(nodes))):
+        if now == node["branch"]:
+            shown[place] = now
+        now = shown[place]
+    return shown
+
+
+def _turn(turn: list[_Item], begun: str | None) -> str:
+    """One turn, or the work that went on at `begun` without one."""
+    head = turn[0]
+    node, is_turn = head.node, head.node["t"] == "turn"
+    is_prompt = is_turn and node["origin"] in counted.PROMPTS
+    parts = [f'<div class="said">{_prompt(node)}</div>\n'] if is_prompt else []
+    begun = node["at"] if is_turn else begun
+    for branch, group in itertools.groupby(turn[is_prompt:], lambda item: item.branch):
         items = list(group)
         shown = _answer(items, begun)
-        parts.append(shown if branch == head["branch"] else _set_apart(branch, shown))
-        begun = items[-1][1]["at"]
-    if head["t"] != "turn":
+        parts.append(shown if branch == head.branch else _set_apart(branch, shown))
+        begun = items[-1].node["at"]
+    if not is_turn:
         return f'<div class="turn start">\n{"".join(parts)}</div>\n'
     kind = "prompt" if is_prompt else "aside"
-    told = "" if is_prompt else f' <span class="told">{_text(_told(head))}</span>'
-    return (f'<article class="turn {kind}" id="{_text(head["id"])}" tabindex="-1">\n<h3>{_SPEAKERS[head["origin"]]} '
-            f'{_time(head["at"])}</h3>{told}\n{"".join(parts)}</article>\n')
+    told = "" if is_prompt else f' <span class="told">{_text(_told(node))}</span>'
+    return (f'<article class="turn {kind}" id="{_text(node["id"])}" tabindex="-1">\n<h3>{_SPEAKERS[node["origin"]]} '
+            f'{_time(node["at"])}</h3>{told}\n{"".join(parts)}</article>\n')
 
 
-class _Branch:
-    """The branch of each node of a turn that began on `branch`. Notices stand with the step before them."""
-
-    def __init__(self, branch: str) -> None:
-        self.begun = self.now = branch
-
-    def __call__(self, item: tuple[int, dict]) -> str:
-        if item[1]["t"] == "step":
-            self.now = self.begun if item[1]["branch"] == "live" else item[1]["branch"]
-        return self.now
-
-
-def _answer(items: list[tuple[int, dict]], begun: str | None) -> str:
+def _answer(items: list[_Item], begun: str | None) -> str:
     """Replies, and the work before and after each of them."""
     parts = []
-    waiting: list[tuple[int, dict]] = []
+    waiting: list[_Item] = []
     for item in items:
-        if not _is_reply(item[1]):
+        if not _is_reply(item.node):
             waiting.append(item)
             continue
         if waiting:
-            parts.append(_work(waiting, begun, item[1]["at"]))
+            parts.append(_work(waiting, begun, item.node["at"]))
         parts.append(_reply(item))
-        begun, waiting = item[1]["at"], []
+        begun, waiting = item.node["at"], []
     if waiting:
         parts.append(_work(waiting, begun))
     return "".join(parts)
@@ -350,8 +362,8 @@ def _is_reply(node: dict) -> bool:
     return node["t"] == "step" and node["stop"] != "tool_use" and any(block["t"] == "text" for block in node["blocks"])
 
 
-def _reply(item: tuple[int, dict]) -> str:
-    place, step = item
+def _reply(item: _Item) -> str:
+    place, step, _ = item
     said = "".join(f'<div class="text prose">{_text(block["text"])}</div>\n'
                    for block in step["blocks"] if block["t"] == "text")
     ended = "" if step["stop"] in ("end_turn", None) else f' <span class="state bad">stopped: {_text(step["stop"])}</span>'
@@ -408,13 +420,13 @@ def _files_said(node: dict) -> str:
     return ", ".join(_many(count, kind) for kind, count in kinds.items()) or "(empty)"
 
 
-def _work(items: list[tuple[int, dict]], begun: str | None, ended: str | None = None) -> str:
-    nodes = [node for _, node in items]
+def _work(items: list[_Item], begun: str | None, ended: str | None = None) -> str:
+    nodes = [item.node for item in items]
     label = _done(nodes)
     times = [at for at in (seconds(begun), *(seconds(node["at"]) for node in nodes), seconds(ended)) if at]
     if any(node["t"] == "step" for node in nodes) and times and max(times) - min(times) >= 1:
         label += f"<span>{_duration(max(times) - min(times))}</span>"
-    return _opener(MAIN, items[0][0], items[-1][0], label)
+    return _opener(MAIN, items[0].place, items[-1].place, label)
 
 
 def _opener(thread: str, first: int, last: int, label: str, kind: str = "") -> str:

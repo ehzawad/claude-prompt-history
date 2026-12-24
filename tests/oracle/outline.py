@@ -95,6 +95,9 @@ class Outline(Silent):
         self.tallies: dict[str, list[Counter]] = defaultdict(list)
         self.moments: dict[str, list[float | None]] = defaultdict(list)
         self.place: dict[str, int] = {}
+        self.homes: dict[str, str] = {}  # what each reply of the conversation has to stand in
+        self.home, self.home_branch = "conversation", "live"
+        self.branches: dict[str, list[str | None]] = defaultdict(list)  # of each node; notices have no say in where they stand
         self.moment_of: dict[str, str | None] = {}
         super().__init__(*given, **options)
 
@@ -105,6 +108,13 @@ class Outline(Silent):
         self.tallies[thread].append(tally(node))
         self.moments[thread].append(instant(node.get("at")))
         self.moment_of.update((str(part.get("id")), node.get("at")) for part in (node, *calls_of(node)))
+        self.branches[thread].append(None if node.get("t") == "notice" else str(node.get("branch")))
+        if thread == "main" and node.get("t") == "turn":
+            self.home, self.home_branch = name, str(node.get("branch"))
+        elif thread == "main" and node.get("t") == "step":
+            if node.get("branch") != self.home_branch != "live":
+                self.home, self.home_branch = "conversation", "live"  # it goes on after a turn that is set apart
+            self.homes[name] = self.home
         if name in self.page.static.by_id:
             self.outlined[name] = node
         elif thread == "main" and node.get("branch") == "live":
@@ -140,14 +150,12 @@ class Outline(Silent):
 
     def check_spoken(self, element: Element, node: dict) -> None:
         name, is_turn = element.id, node.get("t") == "turn"
-        if element.owner() != name or (element.outer.owner() if element.outer else "") != (
-                "conversation" if is_turn else node.get("turn")):
+        home = "conversation" if is_turn else self.homes.get(name)
+        if element.owner() != name or (element.outer.owner() if element.outer else "") != home \
+                or home not in ("conversation", node.get("turn")):
             self.fault("static-misplaced", name)
         own = [part for part in element.all(own=True) if not self.is_closed_part(part)]
-        apart = [part.lines() for outer in element.around() if outer.tag == "details" and outer.attrs.get("class") == "apart"
-                 for part in outer.parts if isinstance(part, Element) and part.tag == "summary"]
-        label = APART.get(str(node.get("branch")))
-        if len(apart) != bool(label) or label and not apart[0].startswith(label):
+        if not self.is_set_apart(element, str(node.get("branch"))):
             self.fault("static-branch", name)
         heads = [part for part in own if part.tag in ("h3", "h4")]
         speaker = SPEAKERS.get(str(node.get("origin")), "Message") if is_turn else "Claude"
@@ -171,6 +179,14 @@ class Outline(Silent):
             pictures = [part.attrs.get("src") or part.attrs.get("href") for part in own if part.tag in ("img", "a")]
             if pictures != files_of(node.get("body")):
                 self.fault("static-file", name)
+
+    @staticmethod
+    def is_set_apart(element: Element, branch: str) -> bool:
+        """Whether an element stands in one box that names this branch, or in none if it is the live one."""
+        apart = [part.lines() for outer in element.around() if outer.tag == "details" and outer.attrs.get("class") == "apart"
+                 for part in outer.parts if isinstance(part, Element) and part.tag == "summary"]
+        label = APART.get(branch)
+        return apart[0].startswith(label) if label and len(apart) == 1 else not label and not apart
 
     @staticmethod
     def is_closed_part(element: Element) -> bool:
@@ -214,6 +230,8 @@ class Outline(Silent):
             self.fault("static-closed-part", owner or thread, why="no such nodes")
             return
         self.opened.append((thread, first, last))
+        if thread == "main" and not all(self.is_set_apart(bar, branch) for branch in self.branches[thread][first:last + 1] if branch):
+            self.fault("static-branch", owner, why="a closed part")
         words = [part.words() for part in bar.all() if part.words()]
         if "about" in bar.attrs.get("class", "").split():
             status = (self.outlined.get(owner, {}).get("request") or {}).get("status")
