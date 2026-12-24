@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
-from .bodies import dig, dump, string
+from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
 from .facts import PROMPTS, output
 from .model import MAIN, Session, every_call
@@ -88,12 +88,19 @@ _SPEAKERS = {
     "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
     "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
 }
+_PRINTS = ("command output", "local_command")
+_ATTACHED = ("file", "directory", "mcp_resource", "pdf_reference", "selected_lines_in_ide")
 _NOTICES = {  # what says why Claude went on: who speaks, and the kind of text whose limit it has
     # Not the recap that Claude Code writes when the user is away: it is late, and only repeats what was said.
     "queued, delivery unknown": ("USER typed this, but it is not known whether Claude ever saw it", "prompt"),
     "interrupted": ("USER INTERRUPTED CLAUDE", "error"), "API error": ("API ERROR", "error"),
     "meta": ("CLAUDE CODE told Claude", "error"), "expanded command": ("WHAT THAT COMMAND TELLS CLAUDE", "note"),
+    "edited_text_file": ("A FILE CHANGED since Claude last read it, by the user or a program", "error"),
+    **dict.fromkeys(_ATTACHED, ("ATTACHED to that", "report")),
+    **dict.fromkeys(_PRINTS, ("WHAT THAT COMMAND PRINTED", "error")),
 }
+_PRINTED = re.compile(r"</?(?:local-command|bash)-std(?:out|err)>")
+_CHANGED = re.compile(r"\ANote: (.*?) (?:changed on disk|was modified)\b.*")  # the changed lines follow, if they are told
 _ROUTINE = re.compile(r"\s*(?:<|\[Image: )")  # reminders of Claude Code itself, and the sizes of pictures
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
@@ -199,9 +206,20 @@ class _Told:
             return
         if kind in ("meta", "skill") and self._commanded:
             kind = "expanded command"
-        if kind in _NOTICES:
-            label, limit = _NOTICES[kind]
-            self._say(node["id"], label, text, getattr(self.level, limit))
+        if kind not in _NOTICES:
+            return
+        label, limit = _NOTICES[kind]
+        if kind in _PRINTS:
+            text = _PRINTED.sub("", text)
+        elif kind in _ATTACHED:
+            text = "\n".join(unwrapped(string(part.get("text"))) for part in node["body"])
+        elif kind == "edited_text_file":
+            text = _CHANGED.sub(r"\1", unwrapped(text))
+            if self.level.run and "\n" not in text:
+                return  # a name without a change is not worth a break in a run of calls
+        if text.strip():
+            limit = getattr(self.level, limit)
+            self._say(node["id"], label, _gist(text, limit), limit)
 
     def _step(self, node: dict) -> None:
         name, undone = node["id"], node["branch"] == "rewound"

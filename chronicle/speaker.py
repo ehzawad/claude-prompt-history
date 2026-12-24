@@ -15,6 +15,7 @@ _COMMAND = ("<command-name>", "<command-message>", "<bash-input>")
 _COMMAND_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
 _INTERRUPTED = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")
 _SCHEDULED = re.compile(r"schedul|cron|wakeup")
+_TYPED_SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 _COMMAND_NAME = re.compile(r"<command-name>\s*(.*?)\s*</command-name>", re.S)
 _COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
@@ -61,10 +62,10 @@ def read(row: dict | str, in_agent: bool) -> Said:
 
 
 def as_typed(content: object) -> str | None:
-    """A slash command as the user typed it."""
+    """A slash command or a shell command as the user typed it."""
     name = _COMMAND_NAME.search(text := plain(content))
     if not name:
-        return None
+        return f"! {shell[1]}" if (shell := _TYPED_SHELL.search(text)) else None
     given = _COMMAND_ARGS.search(text)
     return f"{name[1]} {given[1] if given else ''}".strip()
 

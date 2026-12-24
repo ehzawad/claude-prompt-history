@@ -154,6 +154,25 @@ def test_what_a_command_of_the_user_tells_claude_is_told_and_what_claude_code_ad
     assert not re.search("How to use a hoe|3000x2000|The shed is open", text)
 
 
+def test_what_the_user_ran_attached_and_changed_is_told(home, build):
+    main = home.session().main
+    main.prompt("<bash-input>water --all</bash-input>")
+    main.linked("user", message={"role": "user", "content": "<bash-stdout>The tank is empty.</bash-stdout><bash-stderr></bash-stderr>"})
+    main.prompt("Read @plan.md")
+    main.linked("attachment", attachment={"type": "file", "filename": "/work/garden/plan.md"}, renderedRole="system", rendered=[
+        {"content": '<system-reminder>\nCalled the Read tool with the following input: {"file_path":"plan.md"}\n</system-reminder>'},
+        {"content": "<system-reminder>\nResult of calling the Read tool:\n1\tDig.\n2\tSow.\n</system-reminder>"}])
+    main.reminder("Note: /work/garden/plan.md changed on disk since you last read it. That is usually deliberate. Here are the "
+                  "relevant changes (shown with line numbers):\n2\tSow beans.")
+    main.reminder("Note: /work/garden/log.txt was modified, either by the user or by a linter. The changes are not shown here.")
+    main.reply("Sown.")
+    in_order(build().text, "USER ran a command, 2031-03-15 09:00 UTC:\n| ! water --all\n",
+             "WHAT THAT COMMAND PRINTED:\n| The tank is empty.\n", "| Read @plan.md\n",
+             "ATTACHED to that:\n| Called the Read tool with", "\n| Result of calling the Read tool:\n| 1\tDig.\n| 2\tSow.\n",
+             "A FILE CHANGED since Claude last read it, by the user or a program:\n| /work/garden/plan.md\n| 2\tSow beans.\n",
+             "or a program:\n| /work/garden/log.txt\n", "| Sown.")
+
+
 def test_the_end_of_what_a_command_in_the_background_printed_is_told(home, build):
     session = home.session()
     session.main.prompt("Water the beds")
