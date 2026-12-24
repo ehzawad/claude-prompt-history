@@ -88,9 +88,9 @@ _SPEAKERS = {
     "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
     "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
 }
-_NOTICES = {
+_NOTICES = {  # not the recap that Claude Code writes when the user is away: it is late, and only repeats what was said
     "queued, delivery unknown": "USER typed this, but it is not known whether Claude ever saw it",
-    "interrupted": "USER INTERRUPTED CLAUDE", "API error": "API ERROR", "away_summary": "RECAP by Claude Code",
+    "interrupted": "USER INTERRUPTED CLAUDE", "API error": "API ERROR",
 }
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TASK = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
@@ -192,8 +192,8 @@ class _Told:
         text = _text(node["body"])
         label = _NOTICES.get(node["kind"])
         if label and not text.lstrip().startswith("<task-notification>"):
-            limits = {"queued, delivery unknown": self.level.prompt, "away_summary": self.level.recap}
-            self._say(node["id"], label, text, limits.get(node["kind"], self.level.error))
+            limit = self.level.prompt if node["kind"] == "queued, delivery unknown" else self.level.error
+            self._say(node["id"], label, text, limit)
 
     def _step(self, node: dict) -> None:
         name, undone = node["id"], node["branch"] == "rewound"
