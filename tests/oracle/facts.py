@@ -193,8 +193,9 @@ class Facts(Reported):
         versions = {value for source in self.session.transcripts if source.kind == main.kind or source.agent
                     for value in self.versions(source)}
         cost = (self.last_of("cost-state") or {}).get("totalCostUSD")
+        branches = [name for name in self.values_of("gitBranch") if name != "HEAD"]  # what git says when there is none
         for label, wanted in {"Session": [session], "Project folder": [project], "Claude Code": sorted(versions),
-                              "Git branches": self.values_of("gitBranch"), "Directories": self.values_of("cwd"),
+                              "Git branches": branches, "Directories": self.values_of("cwd"),
                               "Permission modes": sorted(modes),
                               "Other titles": sorted(titles - {self.page.static.title}),
                               "Cost": [] if cost is None else [f"${cost:,.2f}"]}.items():

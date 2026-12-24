@@ -341,6 +341,7 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     titles.update(dict.fromkeys(named))
     state.other_titles = [title for title in titles if title not in ("", state.title)]
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
+    seen["gitBranch"].pop("HEAD", None)  # which only says that there was no branch, or no repository
     state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
     state.cost = fields(last.get("cost-state"))
     state.pull_requests = list(pulls.values())

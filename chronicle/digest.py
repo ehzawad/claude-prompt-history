@@ -464,8 +464,8 @@ def _ends_turn(node: dict) -> bool:
 
 def _about(session: Session, facts: dict) -> str:
     lines = [f"Folder: {_line(', '.join(facts['directories'][:5]), 600) or 'not recorded'}"]
-    if branches := [name for name in facts["git_branches"] if name != "HEAD"]:  # HEAD: no branch, or no repository
-        lines.append(f"Git branches: {_line(', '.join(branches), 300)}")
+    if facts["git_branches"]:
+        lines.append(f"Git branches: {_line(', '.join(facts['git_branches']), 300)}")
     if facts["title"]:
         lines.append(f"Title in Claude Code: {_line(facts['title'], 200)}")
     files = facts["files"]

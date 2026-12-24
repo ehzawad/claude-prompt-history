@@ -413,7 +413,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         + ("; still open when this was captured" if facts["open"] else "")
     places = facts["directories"]
     yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
-    yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6] if name != "HEAD")
+    yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])
     failed, denied = facts["failed_calls"], facts["denied_calls"]
     yield "Work", ", ".join(filter(None, (
         _many(facts["prompts"], "prompt"), _many(facts["steps"], "step"), _many(facts["calls"], "tool call"),
