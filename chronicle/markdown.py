@@ -23,6 +23,7 @@ _FULL_STOPS = {  # of scripts that have their own, by the first word of the name
     **dict.fromkeys(("DEVANAGARI", "BENGALI", "GURMUKHI", "ORIYA"), "।"), "ARMENIAN": "։", "ETHIOPIC": "።", "KHMER": "។",
     "MYANMAR": "။", "TIBETAN": "།",
 }
+_QUOTED = re.compile("[\"“”„«‘'「『].+?[\"“”»’'」』]")
 
 
 def one_line(text: str) -> str:
@@ -34,8 +35,23 @@ def sentence(text: str) -> str:
     last = next((sign for sign in reversed(text) if sign not in " \"'*_" and unicodedata.category(sign) not in ("Pe", "Pf", "Pi")), "")
     if last and _ENDS.search(unicodedata.name(last, "")):
         return text
-    letter = next(filter(str.isalpha, reversed(re.sub(_CODE_SPAN, "", text))), ".")
-    return text + _FULL_STOPS.get(re.split("[ -]", unicodedata.name(letter, "other"))[0], ".")
+    return text + _full_stop(re.sub(_CODE_SPAN, " ", text))
+
+
+def _full_stop(text: str) -> str:
+    """That of the language of a text. Names and commands have Latin letters in every language, so a few such words do not count."""
+    unquoted = _QUOTED.sub(" ", text)
+    letters = [*filter(str.isalpha, unquoted)] or [*filter(str.isalpha, text)]
+    stops = [stop for stop in map(_own_stop, letters) if stop is not None]
+    words = [word for place, word in enumerate(re.findall(r"[^\s,;:()]+", unquoted))
+             if word.isalpha() and _own_stop(word[0]) is None and word[place == 0:] == word[place == 0:].lower()]
+    if not stops or _own_stop(letters[0]) is None and len(words) > max(2, len(stops)):
+        return "."
+    return stops[0]
+
+
+def _own_stop(letter: str) -> str | None:
+    return _FULL_STOPS.get(re.split("[ -]", unicodedata.name(letter, "-"))[0])
 
 
 def prose(text: str) -> str:
