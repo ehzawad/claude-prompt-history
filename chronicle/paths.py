@@ -76,6 +76,10 @@ def lock_file() -> Path:
     return home() / "chronicle.lock"
 
 
+def commands_lock() -> Path:
+    return home() / "commands.lock"
+
+
 def runtime_dir() -> Path:
     return home() / "runtime"
 
@@ -185,11 +189,23 @@ def as_the_user_would() -> Iterator[None]:
         os.umask(before)
 
 
+class HomeRemoved(OSError):
+    """Somebody deleted the home while this process worked, and so did not want what it still has to write."""
+
+
+_seen: Path | None = None  # the home, once this process has used it
+
+
 def make_dir(path: Path) -> Path:
     """Create a directory and its missing parents, each readable by the owner only."""
+    global _seen
     if not path.is_dir():
+        if path == _seen:
+            raise HomeRemoved(f"{path} was removed. Nothing is written any more.")
         make_dir(path.parent)
         path.mkdir(mode=0o700, exist_ok=True)
+    if path == home():
+        _seen = path
     return path
 
 

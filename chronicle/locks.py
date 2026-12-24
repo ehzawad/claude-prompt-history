@@ -39,6 +39,44 @@ def work_lock(wait: bool = True):
                   fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+@contextlib.contextmanager
+def home_lock(alone: bool = False) -> Iterator[bool]:
+    """Held by every command while it runs, so that uninstall, which holds it `alone`, removes nothing under its hands.
+
+    Yields False if the others do not allow it. The file goes when nobody needs it any more, which is after `alone`.
+    """
+    paths.make_dir(paths.home())
+    fd = _open_locked(paths.commands_lock(), fcntl.LOCK_EX if alone else fcntl.LOCK_SH)
+    try:
+        yield fd is not None
+        if alone and fd is not None:
+            paths.commands_lock().unlink(missing_ok=True)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _open_locked(path: Path, mode: int) -> int | None:
+    """A descriptor of the file that is at `path` now, or None if others hold it."""
+    while True:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        if _is_open_as(fd, path):
+            return fd
+        os.close(fd)  # removed between opening and locking it
+
+
+def _is_open_as(fd: int, path: Path) -> bool:
+    try:
+        return os.path.samestat(os.fstat(fd), os.stat(path))
+    except OSError:
+        return False
+
+
 def directory_lock(directory: Path, shared: bool = False):
     """A short lock on a directory itself, for creating or replacing files in it."""
     return _flock(directory, os.O_RDONLY, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
@@ -71,10 +109,7 @@ class DaemonLock:
 
     def still_valid(self) -> bool:
         """False once daemon.pid was removed or replaced: another daemon can then start."""
-        try:
-            return os.path.samestat(os.fstat(self._fd), os.stat(paths.daemon_pid()))
-        except OSError:
-            return False
+        return _is_open_as(self._fd, paths.daemon_pid())
 
     def release(self) -> None:
         os.close(self._fd)

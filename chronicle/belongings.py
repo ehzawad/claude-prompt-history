@@ -28,7 +28,7 @@ RECORDED: Layout = {
     "sessions": {".+": {_ID: _SESSION}},
     "stories": {r"insight\.html": FILE, ".+": {r"story\.md|insight\.html": FILE}},
     "deleted": {_ID: FILE},
-    r"(config|hooked)\.json|chronicle\.(db|db-wal|db-shm|damaged|lock)|daemon\.(log|pid)|commands\.lock": FILE}
+    r"(config|hooked)\.json|chronicle\.(db|db-wal|db-shm|damaged|lock)|daemon\.(log|pid)": FILE}
 
 # By 0.6 to 0.12, which wrote X first as X.tmp.
 OLD: Layout = {

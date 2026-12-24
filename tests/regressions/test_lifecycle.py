@@ -545,7 +545,7 @@ def test_the_daemon_reaches_the_network_as_the_shell_does(monkeypatch):
              "SSL_CERT_DIR", "CLAUDE_CODE_CERT_STORE", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CONFIG_DIR"]
     for name in names:
         monkeypatch.setenv(name, f"/given/{name}")
-    call, daemon = claude_cli._environment(api_key_billing=False), service.environment()
+    call, daemon = claude_cli.environment(api_key_billing=False), service.environment()
     assert {name: call.get(name) for name in names} == {name: daemon.get(name) for name in names} == {name: f"/given/{name}" for name in names}
 
 
@@ -787,6 +787,54 @@ def test_purge_deletes_what_was_moved_to_another_disk(account, linked):
     done = person("uninstall", "--purge", input="yes\n")
     left = [path for path in disk.rglob("*") if path.is_file()]
     assert not left or done.code != 0, f"{len(left)} files are left, and it says:\n{done.out}"
+
+
+def test_purge_leaves_a_running_command_alone(account):
+    """It would write its story, with all that was said, after everything was deleted."""
+    person = account()
+    person.installs()
+    session = person.works("Mark the indigo beds")
+    ok(person("process"))
+    person.claude_tells("Private indigo note", session.id)
+    person.claude.plan("slow")
+    with person.start("story", "garden", stdout=subprocess.PIPE, stderr=subprocess.PIPE) as writer:
+        wait_for(lambda: len(person.claude.calls) == 2)
+        refused = person("uninstall", "--purge", input="yes\n")
+        writer.communicate(timeout=20)
+    assert refused.code == 1 and "Another `chronicle` command is running" in refused.err and writer.returncode == 0
+    assert person.is_stored(session) and person.chronicle.joinpath("stories/-work-garden/story.md").is_file()
+    ok(person("uninstall", "--purge", input="yes\n"))
+    assert not person.chronicle.exists()
+
+
+def test_no_command_starts_while_chronicle_is_removed(account):
+    person = account()
+    person.installs()
+    person.works("Mark the indigo beds")
+    ok(person("process"))
+    with person.start("uninstall", "--purge", stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as going:
+        assert going.stdout.readline() == "Everything Chronicle recorded:\n"  # and it asks
+        for words in (("process",), ("config", "summaries", "on"), ("service", "on"), ("uninstall",)):
+            done = person(*words)
+            assert done.code == 1 and "uninstall" in done.err.lower(), done
+        assert "Deleted:" in going.communicate("yes\n", timeout=20)[0]
+    assert not person.chronicle.exists()
+
+
+def test_a_command_whose_home_was_deleted_writes_nothing(account):
+    """By hand, with rm -r."""
+    person = account()
+    person.installs()
+    session = person.works("Mark the indigo beds")
+    ok(person("process"))
+    person.claude_tells("Private indigo note", session.id)
+    person.claude.plan("slow")
+    with person.start("story", "garden", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as writer:
+        wait_for(lambda: len(person.claude.calls) == 2)
+        shutil.rmtree(person.chronicle)
+        out, err = writer.communicate(timeout=20)
+    assert writer.returncode == 1 and "was removed" in err and "Traceback" not in err, out + err
+    assert not person.chronicle.exists()
 
 
 def test_purge_keeps_files_that_chronicle_did_not_make(account):

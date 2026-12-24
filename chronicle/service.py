@@ -185,6 +185,43 @@ def start() -> int:
     return _wait_until_steady(log, begin)
 
 
+@dataclass(frozen=True)
+class Before:
+    """How the background work of this home was, for putting it back."""
+    file: bytes | None   # None: the account has no service, or one that is not of this home
+    running: bool        # by the service manager
+    by_hand: bool        # a daemon that the service manager did not start, or cannot start again from here
+
+
+def remember() -> Before:
+    now = status()
+    ours = is_ours()
+    return Before(now.file.read_bytes() if ours else None, bool(ours and now.loaded), now.pid is not None and not (ours and now.loaded))
+
+
+def put_back(before: Before) -> None:
+    if before.file is not None:
+        stop()
+        paths.write_atomic(service_file(), before.file)
+        if before.running:
+            start()
+    elif is_ours():
+        turn_off()
+    if before.by_hand and locks.running_daemon() is None:
+        _start_by_hand()
+
+
+def _start_by_hand() -> None:
+    """In the background, because the terminal that it had is not known."""
+    log, oldest = paths.daemon_log(), paths.runtime_dir() / "chronicle"
+    begin = log.stat().st_size if log.exists() else 0
+    with open(log, "ab", opener=paths.private) as out:
+        subprocess.Popen([str(oldest), "daemon"] if oldest.exists() and not (paths.runtime_dir() / "current").exists() else command(),
+                         env=os.environ | {"CHRONICLE_HOME": str(paths.home())}, cwd=Path.home(), stdin=subprocess.DEVNULL,
+                         stdout=out, stderr=out, start_new_session=True)
+    _wait_until_steady(log, begin)
+
+
 def command() -> list[str]:
     if not getattr(sys, "frozen", False):
         return [sys.executable, "-m", "chronicle", "daemon"]

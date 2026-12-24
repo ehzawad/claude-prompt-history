@@ -405,7 +405,7 @@ def test_update_and_uninstall_from_source(garden):
     assert garden("uninstall").code == 0 and (garden.chronicle / "sessions").exists()
     old = old_session(garden)
     kept = garden("uninstall", "--purge", input="yes\nno\n")
-    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Records written by Chronicle 0.12" in kept.out
+    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Written by Chronicle 0.12" in kept.out
     assert not (garden.chronicle / "sessions").exists() and old.exists()
 
 
