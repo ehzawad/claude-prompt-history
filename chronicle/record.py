@@ -455,7 +455,7 @@ class _Capture:
             return False
         unread = set()
         for part in self.parts:
-            if part.file and (error := _refused(part.file)):
+            if part.file and (error := sources.refused(part.file)):
                 unread.add(_said(part.file, error))
             if not part.file or error:
                 if part.before and part.before["state"] != "gone":
@@ -740,13 +740,6 @@ def _place(rel: str) -> str:
     if rel.startswith("tmp/"):
         rel = rel[4:]
     return rel.split("/", 1)[-1]
-
-
-def _refused(file: sources.SourceFile) -> OSError | None:
-    try:
-        sources.open_file(file).close()
-    except OSError as error:
-        return error
 
 
 def _said(file: sources.SourceFile, error: OSError) -> str:

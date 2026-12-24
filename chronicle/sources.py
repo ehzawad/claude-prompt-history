@@ -148,6 +148,14 @@ def open_file(file: SourceFile):
     return os.fdopen(fd, "rb", buffering=1 << 20)
 
 
+def refused(file: SourceFile) -> OSError | None:
+    """Why the file cannot be opened, if it cannot."""
+    try:
+        open_file(file).close()
+    except OSError as error:
+        return error
+
+
 # --- Background command output, which Claude Code deletes soon ---
 
 def stash(session: Session, out_dir: Path) -> int:
@@ -197,11 +205,11 @@ def _bring_up_to_date(copy: BinaryIO, output: BinaryIO, size: int) -> None:
 
 
 def with_stash(session: Session, out_dir: Path) -> Session:
-    """Add stashed output whose original is gone."""
-    present = {file.rel for file in session.files}
-    base = out_dir / STASH_NAME
-    extra = [file for file in _walk(base, "", task_output=True) if file.rel not in present]
-    return replace(session, files=tuple(sorted((*session.files, *extra), key=_order))) if extra else session
+    """Add stashed output whose original is gone or can no longer be read."""
+    files = {file.rel: file for file in session.files}
+    stashed = {copy.rel: copy for copy in _walk(out_dir / STASH_NAME, "", task_output=True)
+               if copy.rel not in files or refused(files[copy.rel])}
+    return replace(session, files=tuple(sorted((files | stashed).values(), key=_order))) if stashed else session
 
 
 def clear_stash(out_dir: Path, captured: Iterable[SourceFile]) -> None:

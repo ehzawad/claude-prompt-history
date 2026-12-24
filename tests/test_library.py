@@ -250,6 +250,18 @@ def test_output_that_cannot_be_copied_is_reported_and_does_not_stop_the_scan(hom
     assert set(scan.busy) == {session.id, other.id}
 
 
+def test_saved_output_stands_in_for_one_that_can_no_longer_be_read(home):
+    session = sessions.small(home)
+    library.scan()
+    output = session.task_output("b1", "drip drip")
+    library.scan(wait_for_quiet=True)
+    output.chmod(0)
+    for _ in range(4):
+        library.scan()
+        assert "drip drip" in [event.row for event in record.load(stored(session.id) / paths.RECORD_NAME).events]
+    assert record.load(stored(session.id) / paths.RECORD_NAME).header["capture"] <= 3
+
+
 def test_an_unfinished_workflow_is_looked_at_again_when_it_must_have_ended(home, monkeypatch):
     session = home.session()
     session.main.prompt("Go")
