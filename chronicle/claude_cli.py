@@ -395,8 +395,8 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
 def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
     outcome, told = Outcome.TRANSIENT if bad_answer else _why(events, reason), _usage(events)
     bad_answer = bad_answer or outcome is Outcome.TRANSIENT and _broke_the_schema(events)
-    if events.limit.get("status") == "rejected" and outcome is not Outcome.CANCELLED:
-        # It comes first, whatever else is wrong: until it ends no answer is better.
+    if events.limit.get("status") == "rejected" and not events.limit.get("isUsingOverage") and outcome is not Outcome.CANCELLED:
+        # It comes first, whatever else is wrong: until it ends no answer is better. Usage beyond the plan lets calls through.
         reason = reason if outcome is Outcome.LIMIT else "the usage limit is reached"
         outcome, bad_answer = Outcome.LIMIT, False
     if outcome is None:

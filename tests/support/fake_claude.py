@@ -107,7 +107,8 @@ class _Run:
 
     def limits(self, status: str, overage: bool = False) -> None:
         self.say({"type": "rate_limit_event", "rate_limit_info": {
-            "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour", "isUsingOverage": overage}})
+            "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour",
+            "overageStatus": "allowed" if overage else "rejected", "isUsingOverage": overage}})
 
     def stay(self) -> None:
         """Until a signal comes, or whoever called has been gone for a while because a test killed it."""
@@ -157,11 +158,11 @@ class _Run:
 
     def extra_usage(self) -> None:
         self.limited = True
-        self.limits("rejected")
+        self.limits("rejected", overage=True)
         self.ok()
 
     def overage(self) -> None:
-        """The same as Claude Code tells it when the account lets the call through."""
+        """The same, told in another way."""
         self.limited = True
         self.limits("allowed", overage=True)
         self.ok()
@@ -203,8 +204,12 @@ class _Run:
         self.invalid()
 
     def overage_and_invalid(self) -> None:
-        self.limits("allowed", overage=True)
+        self.limits("rejected", overage=True)
         self.invalid()
+
+    def overage_and_refusal(self) -> None:
+        self.limits("rejected", overage=True)
+        self.refusal()
 
     def no_answer(self) -> None:
         self.finish(result="Here is what happened, in plain words.", stop_reason="end_turn")

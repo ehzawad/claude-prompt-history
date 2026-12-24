@@ -408,6 +408,12 @@ def test_a_bad_answer_that_cost_extra_is_not_asked_for_again_automatically(fake)
     assert ask("Another.").outcome is Outcome.TRANSIENT and len(fake.calls) == 3
 
 
+def test_what_goes_wrong_while_extra_usage_pays_is_no_limit(fake):
+    fake.plan("overage_and_refusal", "ok")
+    assert ask().outcome is Outcome.REFUSED and list(pauses()) == ["extra"]
+    assert ask("Another.").outcome is Outcome.OK
+
+
 def test_a_limit_wins_over_what_else_is_wrong_with_the_answer(fake):
     fake.plan("limit_and_invalid")
     for question in ("One.", "Two."):
