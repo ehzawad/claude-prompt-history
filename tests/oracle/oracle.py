@@ -115,17 +115,13 @@ class Oracle(Outline):
             self.allowed[row.reason] += 1
 
     def finish_side(self, source: Source) -> None:
-        name = source.path.name
+        kind = self.kind_of(source)
         if (source.name, 0, "") in self.claims or source.name in self.saved_shown:
             return
         if "/tool-results/" in source.name or source.name.startswith("tmp/"):
             self.fault("saved-file-missing", source.name)
-        elif name.endswith(".meta.json"):
-            self.allowed[rule_of("file/agent")] += 1
-        elif source.name in self.stated:
-            self.allowed[rule_of("file/workflow")] += 1
-        elif rule := rule_of(f"file/{name}"):
-            self.allowed[rule] += 1
+        elif rule_of(kind) and (kind != "file/workflow" or source.name in self.stated):
+            self.allowed[rule_of(kind)] += 1
         else:
             self.fault("file-not-shown", source.name)
 
