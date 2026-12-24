@@ -176,10 +176,7 @@ def to_remember(found: Sensitive, before: dict, key: str) -> dict:
 
 
 def _recognise(data: bytes, finder: Finder, found: Sensitive) -> None:
-    for form in finder.values_in(data.decode("utf-8", "replace")):
-        found.values.add(form)
-        with contextlib.suppress(ValueError):
-            found.values |= _in_json([json.loads(f'"{form}"')])
+    found.values.update(finder.values_in(data.decode("utf-8", "replace")))
 
 
 def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], found: Sensitive, finder: Finder,
@@ -255,7 +252,7 @@ def _attached(row: dict, found: Sensitive) -> set[str]:
         return set()
     parts = row["rendered"] if isinstance(row["rendered"], list) else []
     texts = [part["content"] for part in parts if isinstance(part, dict) and isinstance(part.get("content"), str)]
-    return _in_json(_REMINDER.sub("", text).strip() for text in texts)
+    return {_REMINDER.sub("", text).strip() for text in texts}
 
 
 def _shown_again(outputs: dict[str, str], tool_input: object) -> str:
@@ -272,9 +269,4 @@ def secrets_in(text: str) -> set[str]:
         with contextlib.suppress(ValueError):
             values.add(json.loads(double))
         found.update(value for value in values if is_secret_alone(name, value))
-    return _in_json(found)
-
-
-def _in_json(texts: Iterable[str]) -> set[str]:
-    """The texts, as they are and as they stand in JSON."""
-    return {form for text in texts if text for form in (text, json.dumps(text, ensure_ascii=False)[1:-1])}
+    return found

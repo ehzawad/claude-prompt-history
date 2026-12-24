@@ -164,7 +164,7 @@ def _written(write: Callable[..., story.Written], wanted: str) -> int:
         progress.show("Reading what is stored")
         done = write(before_call=before_call)
     calls.end()
-    if done.outcome is Outcome.CANCELLED:
+    if done.outcome is Outcome.CANCELLED and claude_cli.stopping():
         return INTERRUPTED
     if done.message:
         limited = process.after_the_limit() if done.outcome is Outcome.LIMIT else ""
@@ -176,7 +176,7 @@ def _written(write: Callable[..., story.Written], wanted: str) -> int:
         _browse(done.path)
     if done.outcome in (Outcome.LIMIT, Outcome.AUTH, Outcome.CONFIG):
         return NEEDS_USER
-    return OK if done.outcome is Outcome.OK else SOME_FAILED
+    return OK if done.outcome is Outcome.OK else INTERRUPTED if done.outcome is Outcome.CANCELLED else SOME_FAILED
 
 
 def delete(given: Namespace) -> int:
@@ -202,7 +202,9 @@ def switch_service(given: Namespace) -> int:
     if found:
         for problem in found:
             say(wrap(problem))
-        settings.load()  # says what the user has to repair, if it is that
+        if any(map(doctor.is_about_the_settings, found)):
+            return NEEDS_USER
+        settings.load()  # says what the user has to repair, if the daemon has not noticed it yet
         return SOME_FAILED
     if given.state == "on":
         say(wrap(f"The background service is on (process {now.pid}). It records sessions on this computer as they go quiet and starts "
@@ -225,6 +227,8 @@ def _say_summaries() -> None:
     say(wrap(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today."))
     for pause in state.pauses:
         say(wrap(f"They {doctor.waiting(pause)}"))
+    if lacking := doctor.lacking():
+        say(wrap(lacking))
 
 
 def configure(given: Namespace) -> int:
@@ -258,6 +262,8 @@ def configure(given: Namespace) -> int:
                  "(`chronicle config daily_cap N`)."))
         if not service.status().pid:
             say(wrap("The service is off now: `chronicle service on` turns it on."))
+        if lacking := doctor.lacking():
+            say(wrap(lacking))
     return OK
 
 

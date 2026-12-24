@@ -107,6 +107,16 @@ def test_the_user_is_told_that_the_disk_is_full(crowded, small_disk, left):
         done = person(*words)
         about_the_disk = any(text in said(done) for text in ("disk is full", "No space left on device", "0.0 GB free where Chronicle keeps"))
         assert (done.code, done.err) == (0, "") or is_quiet_failure(done) and about_the_disk, (words, done)
+        assert "[Errno" not in done.err, (words, done)
+
+
+def test_the_very_first_commands_on_a_full_disk(crowded, small_disk):
+    crowded.works("Plant beans")
+    fill(small_disk, 0)
+    for words in (("process", "--no-summaries"), ("config", "effort", "low")):
+        done = crowded(*words)
+        assert is_quiet_failure(done) and "the disk is full" in said(done) and "Make room, then try again." in said(done), done
+        assert "[Errno" not in done.err, done
 
 
 def test_looking_things_up_while_the_disk_is_nearly_full(crowded, small_disk):

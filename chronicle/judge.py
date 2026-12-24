@@ -192,7 +192,7 @@ def _look(value: str, sure: bool) -> int:
     value = value[:200]
     if len(value) < SHORTEST or value != value.strip() or _PLACEHOLDER.match(value) or _DATA.fullmatch(value):
         return NOTHING
-    if _CALL.fullmatch(value) or _names_secret(value.rstrip(":")) or value[-1] == "=" and _is_name(value.rstrip("=")):
+    if _CALL.fullmatch(value) or _names_secret(value.rstrip(":!")) or value[-1] == "=" and _is_name(value.rstrip("=")):
         return NOTHING
     if not sure:
         value = _OPERATORS.sub("", value)
@@ -264,10 +264,11 @@ def _is_path(value: str, sure: bool) -> bool:
     if _PATH_START.match(value) or "://" in value or _FILE.search(value):
         return True
     parts = value.strip("/").split("/")
+    if value.startswith("/") and _is_name(parts[0]):
+        return True
     if not sure:
         return len(parts) > 1 and all(part.isdigit() or _is_name(part) for part in parts)
-    return _is_name(parts[0]) and (value.startswith("/") or len(parts) > 2 and _is_name(parts[-1])
-                                   and _tells_of_secrets(value))
+    return len(parts) > 2 and _is_name(parts[0]) and _is_name(parts[-1]) and _tells_of_secrets(value)
 
 
 def _tells_of_secrets(value: str) -> bool:

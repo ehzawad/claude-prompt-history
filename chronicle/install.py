@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import belongings, daemon, db, doctor, install_hooks, library, links, locks, paths, service, settings, terminal
+from . import belongings, daemon, db, install_hooks, library, links, locks, paths, service, settings, terminal
 from .wording import many
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
@@ -135,7 +135,7 @@ def _check_data(undo: list[Callable[[], None]]) -> None:
     try:
         daemon.first_look()
     except settings.SettingsError as error:
-        raise InstallError(doctor.unusable(error)) from error
+        raise InstallError(str(error)) from error
     except (OSError, sqlite3.Error, db.NotUsable) as error:
         raise InstallError(library.said(error)) from error
     if not had_index:

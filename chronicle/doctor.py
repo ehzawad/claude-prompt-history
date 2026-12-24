@@ -54,7 +54,7 @@ def run(as_json: bool = False, verify: bool = False) -> int:
         except settings.SettingsError:
             pass  # the check of the settings says so
         except (OSError, sqlite3.Error, db.NotUsable, library.LibraryError) as error:
-            text = db.explain(error) if isinstance(error, sqlite3.Error) else str(error)
+            text = db.explain(error) if isinstance(error, sqlite3.Error) else library.said(error)
             if text not in (one.text for one in checks):
                 checks.append(Check(part.__name__.strip("_"), PROBLEM, text))
     checks = [Check(one.name, one.state, one_line(one.text)) for one in checks]
@@ -76,7 +76,7 @@ def _settings() -> Iterator[Check]:
     try:
         config = settings.load()
     except settings.SettingsError as error:
-        yield Check("settings", PROBLEM, f"{unusable(error)} Until then nothing is recorded in the background.")
+        yield Check("settings", PROBLEM, f"{error} Until then nothing is recorded in the background.")
         return
     changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
     yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
@@ -109,10 +109,13 @@ def _keeps_a_session(entry: str) -> bool:
                if session.id not in removed and library.is_changed(session, known.get(session.id)))
 
 
-def unusable(error: settings.SettingsError) -> str:
-    """What is wrong with the settings, and where they are."""
-    return f"{error}. Repair the file or delete it." if str(paths.config_file()) in str(error) else (
-        f"{error}. The wrong value is in {paths.config_file()}.")
+def is_about_the_settings(problem: str) -> bool:
+    """Whether what the service said is only that the settings, which are read here too, cannot be used."""
+    try:
+        settings.load()
+    except settings.SettingsError as error:
+        return one_line(str(error)) in problem
+    return False
 
 
 def _index() -> Iterator[Check]:
@@ -147,11 +150,16 @@ def _space() -> Iterator[Check]:
 
 def _service() -> Iterator[Check]:
     found, now = service.problems(), service.status()
+    if any(map(is_about_the_settings, found)):
+        yield Check("service", NOTE, f"on, process {now.pid}, and waits until the settings are repaired")
+        return
     yield from (Check("service", PROBLEM, text) for text in found)
     if not found:
         yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(
             "service", NOTE, f"off, but a daemon runs (process {now.pid})" if now.pid else
             "off: sessions are recorded only by `chronicle process --no-summaries`. `chronicle service on` turns it on.")
+    if text := lacking():
+        yield Check("service", PROBLEM, text)
 
 
 def _hooks() -> Iterator[Check]:
@@ -205,6 +213,28 @@ def _login(claude: str, missing: str, keys: bool) -> Check:
     return Check("login", OK, f"signed in ({method})")
 
 
+def lacking() -> str:
+    """What the background service cannot use for automatic summaries although this shell can, "" if there is nothing."""
+    config, given = settings.load(), service.given()
+    if not (config["summaries"] and given and claude_cli.find_claude()):
+        return ""
+    shell = {name: value for name, value in os.environ.items() if name not in _SECRETS} | given
+    claude = claude_cli.find_claude(shell)
+    if claude is None:
+        return ("The background service does not find `claude`, because it looks where the PATH led when the service was turned on. "
+                "`chronicle service on` tells it the PATH of now.")
+    keys = config["api_key_billing"]
+    only_here = [name for name in _SECRETS if name in claude_cli.environment(keys) and name not in claude_cli.environment(keys, shell)]
+    if not only_here:
+        return ""
+    login = claude_cli.login_in(claude_cli.about(claude, "auth", "status", api_key_billing=keys, shell=shell))
+    if login and claude_cli.is_usable(login, keys):
+        return ""
+    return (f"The background service is not signed in: it does not get the {only_here[0]} of this shell. Sign in with `claude auth login`, "
+            f"or put {only_here[0]} under `env` in {paths.claude_root() / 'settings.json'}.")
+
+
+_SECRETS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")  # which no service file holds
 _NO_LOGIN = {"third_party": "another provider", "api_key": "an API key", "api_key_helper": "the API key of a helper"}
 
 

@@ -64,7 +64,8 @@ def test_the_service_waits_for_repaired_settings(garden):
     file.write_text("{")
     cellar = garden.works("Something private", folder="/work/cellar")
     told = garden("service", "on")
-    assert told.code == 3 and "records nothing" in told.out and "service is on" not in told.out and str(file) in told.err
+    assert told.code == 3 and "records nothing" in told.out and "service is on" not in told.out
+    assert (told.out + told.err).count(str(file)) == 1
     garden.wait_for(lambda: "Nothing is captured until this is repaired: " in garden.log(), 10)
     assert not garden.is_stored(cellar)
     file.write_text('{"skip_projects": ["cellar"]}')

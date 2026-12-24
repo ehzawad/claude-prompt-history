@@ -79,7 +79,7 @@ class _Daemon:
     def look_first(self) -> None:
         """Say at once whether sessions can be recorded: whoever starts the daemon waits for it, and a first scan can take minutes."""
         self.lock.tell(locks.LOOKING)
-        self._note(_Child(first_look, self.lock).answer().get("trouble", ""))
+        self._note(_Child(_begin, self.lock).answer().get("trouble", ""))
 
     def start_what_is_due(self, now: float) -> None:
         if self.scan is None and now >= self.look_at:
@@ -155,7 +155,8 @@ def _look(active: list[str]) -> list:
     seen: list = [sources.fingerprint(session) for name in active for session in sources.discover(only=name)]
     for project in _entries(paths.claude_root() / "projects"):
         if project.is_dir(follow_symlinks=False):
-            seen.append((project.name, project.stat(follow_symlinks=False).st_mtime_ns))
+            with contextlib.suppress(FileNotFoundError):
+                seen.append((project.name, project.stat(follow_symlinks=False).st_mtime_ns))
             for entry in _entries(project.path):
                 if entry.name.endswith(".jsonl"):
                     with contextlib.suppress(FileNotFoundError):
@@ -193,6 +194,12 @@ def first_look() -> dict:
     return {}
 
 
+def _begin() -> dict:
+    first_look()
+    gate.set_up_anew()
+    return {}
+
+
 def _scan() -> dict:
     def tell(result: library.Result) -> None:
         _say(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else ""))
@@ -215,7 +222,8 @@ def _summarize_one(busy: list[str]) -> dict:
     if blocked := gate.blocked(automatic=True):
         return {"next": blocked.not_before or math.inf}
     outcome = library.summarize(paths.sessions_dir() / session.project / session.id, automatic=True)
-    _say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
+    if outcome.calls or not outcome.not_before:  # else the gate only said that it is too early to ask again, or too late
+        _say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
     return {"next": (outcome.not_before or math.inf) if outcome.stops_all else 0}
 
 
