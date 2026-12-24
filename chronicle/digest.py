@@ -184,7 +184,7 @@ class _Told:
         return f"[{name}]"
 
     def _turn(self, node: dict) -> None:
-        origin, text = node["origin"], _with_files(node)
+        origin, text = node["origin"], "\n".join(filter(None, (_text(node["body"]), _files(node["body"]))))
         self._commanded = origin == "command"
         if origin == "notification":
             self._notification(node, text)
@@ -284,7 +284,7 @@ class _Told:
             return f" → FAILED: {_line(said, self.level.error, tail=call['tool'] in _SHELL)}"
         if call["tool"] in _SILENT or not self.level.output:
             return ""
-        text = _line(said, self.level.output, tail=call["tool"] in _SHELL)
+        text = " ".join(filter(None, (_line(said, self.level.output, tail=call["tool"] in _SHELL), _files(dig(call, "result", "body")))))
         return f" → {text}" if text else ""
 
     def _run(self) -> None:
@@ -476,12 +476,11 @@ def _text(parts: Iterable[dict] | None) -> str:
     return "\n".join(string(part.get("text")) for part in parts or ())
 
 
-def _with_files(node: dict) -> str:
-    """The text of a turn, and what came with it."""
-    kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file"
-                    for part in node["body"] if "file" in part)
+def _files(parts: Iterable[dict]) -> str:
+    """What came with a text."""
+    kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file" for part in parts if "file" in part)
     came = ", ".join(f"{count} {kind}{'' if count == 1 else 's'}" for kind, count in kinds.items())
-    return "\n".join(filter(None, (_text(node["body"]), f"({came} came with this)" if came else "")))
+    return f"({came} came with this)" if came else ""
 
 
 def _quote(text: str, limit: int) -> str:
