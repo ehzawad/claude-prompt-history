@@ -1,5 +1,6 @@
 """`chronicle doctor`: one line for everything that can be wrong, and exit code 1 only when something is."""
 import json
+import os
 import re
 import sqlite3
 import time
@@ -47,6 +48,14 @@ def test_nothing_wrong(shell):
 def test_before_anything_was_recorded(tmp_path):
     checks = doctor(Shell(tmp_path))
     assert checks["index"].startswith("ok: 0 sessions recorded") and "Claude Code" in checks["sessions"]
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root may write everywhere")
+def test_a_home_that_cannot_be_made(shell):
+    closed = shell.root / "closed"
+    closed.mkdir(mode=0o500)
+    checks = doctor(shell, env={"CHRONICLE_HOME": str(closed / "chronicle")}, problems=["index"])
+    assert "Permission denied" in checks["index"] and "GB free" in checks["disk"]
 
 
 def test_what_skip_projects_leaves_out_is_said(shell):
@@ -198,6 +207,33 @@ def test_what_made_the_last_command_fail_is_told_without_automatic_summaries(she
     assert f"problem: Claude could not be used the last time: {says}" in told and told.endswith(". `chronicle process` tries again.\n")
     shell.claude.plan("ok")
     assert shell("process").code == 0 and "calls" not in doctor(shell)
+
+
+@pytest.mark.parametrize("words", [("story", "garden"), ("insight",)])
+@pytest.mark.parametrize("sessions", ["summarized", "deleted"])
+def test_what_doctor_advises_ends_the_problem_also_when_no_summary_is_missing(shell, words, sessions):
+    shell("process")
+    shell.claude.plan("signed_out")
+    assert shell(*words).code == 3
+    assert "`chronicle process` tries again." in doctor(shell, problems=["calls"])["calls"]
+    if sessions == "deleted":
+        found = [path.stem for path in shell.home.projects.glob("*/*.jsonl")]
+        assert shell("delete", *found, "--yes").code == 0
+    calls, tries = len(shell.claude.calls), "One short question finds out whether Claude can be used again."
+    assert tries in " ".join(shell("process", "--dry-run").out.split())
+    assert tries not in " ".join((shell("process", "--no-summaries").out + shell("process", "--no-summaries", "--dry-run").out).split())
+    assert len(shell.claude.calls) == calls
+    done = shell("process")
+    assert done.code == 3 and len(shell.claude.calls) == calls + 1 and "beans" not in str(shell.claude.calls[-1]).lower()
+    said = " ".join(done.out.split())
+    assert f"Claude could not be used the last time: Not logged in · Please run /login. {tries}" in said
+    assert said.endswith("Claude Code's sign-in does not work (Not logged in · Please run /login). Sign in with `claude auth login` "
+                         "(or renew CLAUDE_CODE_OAUTH_TOKEN if you use one).")
+    doctor(shell, problems=["calls"])
+    shell.claude.plan("ok")
+    done = shell("process")
+    assert done.code == 0 and done.out.endswith("\nClaude can be used again.\n") and "calls" not in doctor(shell)
+    assert "Claude" not in shell("process").out.replace("Claude Code", "") and len(shell.claude.calls) == calls + 2
 
 
 def test_a_model_that_was_corrected_is_no_problem_any_more(shell):

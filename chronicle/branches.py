@@ -20,16 +20,25 @@ def turns_above(links: dict[int, Link]) -> dict[int, int | None]:
     """For each row, by its place in the file, the nearest turn on the way up from it.
 
     A row that names none that is there goes on from the one before it. Rows that are no longer in the file
-    may go on from those that are, but not the other way round.
+    may go on from those that are, but not the other way round. What was typed while Claude worked hangs on the
+    result of one call, and the next reply maybe on that of another call of the same reply: it answers both.
     """
     above: dict[int, int | None] = {}
+    after: dict[int, str] = {}  # the reply that a row is part of or follows from
+    meanwhile: dict[tuple[str, bool], int] = {}  # what was typed last after a reply, by whether old rows count
     copies: dict[tuple[str, bool], int] = {}  # the last row with a uuid, by whether old ones count
     last: dict[bool, int] = {}
     for place, link in links.items():
         parent = copies.get((link.parent or "", link.old), last.get(link.old))
         above[place] = parent if parent is None or links[parent].turn else above[parent]
+        before = "" if parent is None or links[parent].prompt else after[parent]
+        after[place] = link.reply or before
+        if link.reply and before != link.reply:
+            above[place] = meanwhile.get((before, link.old), above[place])
         for old in {True, link.old}:
             copies[link.uuid, old] = last[old] = place
+            if before and link.turn and not link.prompt:
+                meanwhile[before, old] = place
     return above
 
 

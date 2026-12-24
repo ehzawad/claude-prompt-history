@@ -54,7 +54,7 @@ def main(argv: list[str]) -> int:
     try:
         install(new, with_service=not options.no_service)
     except (InstallError, service.ServiceError, OSError, subprocess.SubprocessError) as error:
-        _report(f"ERROR: {error}", error)
+        _report(f"ERROR: {paths.told(error)}", error)
         return 1
     except (Interrupted, KeyboardInterrupt) as error:
         _report("Interrupted.", error)
@@ -113,7 +113,7 @@ def install(new: Path, with_service: bool = True) -> None:
                 say(f"\n{note}")
         problems = _remove_old_runtimes(keep={new.name, old or ""}, keep_oldest_layout=upgrade_from_old)
     except OSError as error:
-        problems = [str(error)]
+        problems = [paths.told(error)]
     if problems:
         say(f"\nNot everything could be tidied up: {problems[0]}")
 
@@ -181,7 +181,7 @@ def _undo_on_error() -> Iterator[list[Callable[[], None]]]:
             try:
                 step()
             except Exception as error:
-                problems.append(str(error))
+                problems.append(paths.told(error))
         if undo:
             cause.add_note("\n".join(["The previous state could not be restored completely:", *problems])
                            if problems else "The installation was undone; everything is as it was before.")

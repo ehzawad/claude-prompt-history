@@ -124,6 +124,12 @@ def test_a_key_is_masked_by_its_form(rule, around):
     """expect(box.querySelector('[data-field="password"] input').type).toBe("password");\nfireEvent.change(bed, { target: { value: "oak_sh" } });""",
     """expect(box.querySelector('[data-field="password"]')).toBeNull()\n  fireEvent.change(bed, { target: { value: "oak_sh" } })""",
     """fireEvent.change(bed, { target: { value: "oak_sh" } });\nexpect(box.querySelector('[data-field="password"]')).toBeNull();""",
+    """expect(box.querySelector('[data-field="password"] input')).toBeNull();\nfireEvent.change(box.querySelector('input[name="bed"]')!, { target: { value: "oak_sh" } });""",
+    """expect(field.matches('[name="password"]')).toBe(true);\nbed.simulate("change", { target: { value: "oak_sh" } });""",
+    """const field = box.querySelector('[name="password"]');\nconst bed = box.querySelector('[name="bed"]');\nbed.focus();\nbed.value = "oak_sh";""",
+    """const input = box.querySelector('[name="password"]');\nfireEvent.input(beds[0], { target: { value: "oak_sh" } });\nconst row = { value: "oak_sh" };""",
+    """await page.focus('input[name="password"]');\nawait page.selectOption('#bed', { value: "oak_sh" });""",
+    """code = \"\"\"expect(box.querySelector('[data-field="password"]')).toBeNull();\nfireEvent.change(bed, { target: { value: "oak_sh" } });\"\"\"\nrun(code)""",
     "from beds import token\ns = s.replace('''    token''', '''\n    BusEventSink2,\n    HttpConnectors,\n''')"])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})
@@ -167,6 +173,17 @@ def test_a_secret_is_masked_by_its_place(text, secret, rule):
     '{"ParameterKey":"DbPassword","ParameterValue":"{}"}', '{"value":"{}","name":"API_KEY"}', '{"name":"API_KEY","meta":{"by":"dana"},"value":"{}"}',
     '{"name":"API_KEY","description":"Key of the shop (optional); set it","value":"{}"}',
     """fireEvent.change(\n  box.querySelector('input[name="password"]')!,\n  { target: { value: "{}" } }\n);""",
+    # The field that one statement of code finds gets its value in another
+    """const field = document.querySelector('input[name="password"]');\nfield.value = "{}";\nfield.form.submit();""",
+    """const input = box.querySelector('input[name="password"]')\nfireEvent.change(input, { target: { value: "{}" } })""",
+    """wrapper.find('input[name="password"]')\n  .simulate("change", { target: { value: "{}" } });""",
+    """const box = document.querySelector('input[type="password"]');\nbox.focus();\nbox.value = "{}";\nbox.dispatchEvent(new Event("input"));""",
+    """const row = box.querySelector('[data-field="password"]');\nconst input = row.querySelector("input");\nfireEvent.change(input, { target: { value: "{}" } });""",
+    """this.field = this.box.querySelector(\n  '[name="password"]'\n);\nthis.field.value = "{}";""",
+    """document.querySelector('input[type="password"]').focus();\ndocument.activeElement.value = "{}";""",
+    """expect(input.matches('[type="password"]')).toBe(true);\nfireEvent.change(input, { target: { value: "{}" } });""",
+    """field = driver.find_element(By.CSS_SELECTOR, 'input[name="password"]')\ndriver.execute_script("arguments[0].value = '{}'", field)""",
+    'param.name = "API_KEY";\nparam.check();\nparam.value = "{}";',
     "- name: API_KEY\n  description: of the shop\n  value: {}", 'name = "API_KEY"\nvalue = "{}"', '{"password": {"default": "{}"}}',
     'variable "db_password" {\n  type = string\n  default = "{}"\n}', "password:\n  value: {}",
     # Elements

@@ -701,6 +701,28 @@ def test_a_reply_that_was_made_again_twice_belongs_to_the_prompt_it_was_made_fro
         "Square.": ("Which shape?", "rewound"), "Green.": ("Which colour?", "rewound"), "Blue.": ("Which colour?", "live")}
 
 
+def test_a_reply_that_was_taken_back_answers_what_was_typed_during_parallel_calls(home, out):
+    main = home.session(requests=False).main
+    look = main.prompt("Look")
+    context = main.context[:]
+    main.reply("Looking.", beds := call("Bash", command="ls beds"), paint := call("Bash", command="ls paint"))
+    main.result(beds, "peas")
+    main.midturn("And the shed")
+    main.result(paint, "green")
+    main.reply("All of it, with the shed.", again := call("Bash", command="ls shed"))
+    main.result(again, "rake")
+    main.reply("A rake.")
+    for said_again in ("Only beds.", "Only paint."):
+        main.parent, main.context = look["uuid"], context[:]
+        main.reply(said_again)
+    main.parent = look["parentUuid"]
+    main.prompt("Paint")
+    main.reply("Painted.")
+    assert answers(derive(home, out)) == {
+        "Looking.": ("Look", "rewound"), "All of it, with the shed.": ("And the shed", "rewound"), "A rake.": ("And the shed", "rewound"),
+        "Only beds.": ("Look", "rewound"), "Only paint.": ("Look", "rewound"), "Painted.": ("Paint", "live")}
+
+
 def test_a_reply_that_left_the_transcript_belongs_to_the_prompt_it_was_made_from(home, out):
     main = home.session(requests=False).main
     colour = main.prompt("Which colour?")

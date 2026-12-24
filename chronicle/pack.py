@@ -80,6 +80,7 @@ class Packer:
 
     def __init__(self, files: Path, redactor: Redactor, emit: Callable[[dict], None]):
         self.values: set[str] = set()
+        self.counted: set[str] = set()  # stored strings whose masks the redactor has counted before
         self._files = files
         self._redactor = redactor
         self._emit = emit
@@ -173,8 +174,11 @@ class Packer:
         name = hashlib.sha256(text.encode()).hexdigest()
         known = self._known.get(name)
         if known is None:
+            counts = self._redactor.counts.copy()
             clean = self._redactor.text(text)
             known = self._known[name] = self.text(clean, name if clean is text else "")
+            if clean is not text and rows.encode(known).decode() in self.counted:
+                self._redactor.counts = counts
         return known
 
     def _embedded(self, key: str, text: str, holder: dict) -> dict | None:

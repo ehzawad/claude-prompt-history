@@ -144,7 +144,8 @@ def _sessions() -> Iterator[Check]:
 
 
 def _space() -> Iterator[Check]:
-    free = shutil.disk_usage(paths.home()).free
+    home = paths.home()
+    free = shutil.disk_usage(next(folder for folder in (home, *home.parents) if folder.exists())).free
     yield Check("disk", PROBLEM if free < LEAST_SPACE else OK, f"{free / 1e9:,.1f} GB free where Chronicle keeps its data")
 
 
@@ -252,7 +253,7 @@ def _calls() -> Iterator[Check]:
         if config["summaries"] or not pause.automatic_only:
             yield Check("calls", PROBLEM if pause.hint else NOTE,
                         f"{'automatic calls' if pause.automatic_only else 'calls'} to Claude {waiting(pause)}")
-        elif pause.hint:  # nothing waits, but whatever asks Claude next fails for the same reason
+        elif pause.hint:  # nothing waits, but whatever asks Claude next may fail for the same reason
             yield Check("calls", PROBLEM, f"Claude could not be used the last time: {pause.message.rstrip('.')}. {pause.hint} "
                                           "`chronicle process` tries again.")
 

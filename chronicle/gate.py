@@ -5,7 +5,6 @@ stops all of them, and an answer already paid for is not bought twice.
 """
 from __future__ import annotations
 
-import calendar
 import datetime
 import hashlib
 import itertools
@@ -13,7 +12,6 @@ import json
 import math
 import os
 import sqlite3
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -34,6 +32,7 @@ LONGEST_TROUBLE_PAUSE = 60 * 60     # short, and so long that a day without a ne
 RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
 GENERAL = 4                         # so many questions that fail one after the other are not to blame themselves
 POLL = 0.3                          # while somebody else asks the same thing
+LONGEST_CALL = TIME_LIMIT + 60      # with what comes before and after it, by the clock that stands still while the computer sleeps
 CLOCKS_DIFFER = 60                  # by no more, as long as they are right
 
 # What was noted at a time that is still to come was noted while the clock was ahead.
@@ -41,7 +40,7 @@ _BELIEVED = f"noted <= ? + {CLOCKS_DIFFER}"
 
 _GONE = "a session that this tells of was deleted meanwhile"
 
-# What finds out whether a login works again that failed before. It tells nothing of any session.
+# What finds out whether Claude can be used again after a call that failed. It tells nothing of any session.
 _TRY = "Answer with the word ready."
 _TRIED = {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"], "additionalProperties": False}
 
@@ -83,7 +82,7 @@ class Status:
 
 def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = None, automatic: bool = False,
         fresh: bool = False, gone: Callable[[], bool] = lambda: False, unwanted: Callable[[], str] = lambda: "",
-        before_call: Callable[[], None] = lambda: None, time_limit: float = TIME_LIMIT) -> Reply:
+        before_call: Callable[[], None] = lambda: None) -> Reply:
     """Claude's answer to `prompt`, matching `schema`, using the model and effort from the settings.
 
     `automatic` marks a call nobody asked for just now: it obeys the daily cap
@@ -102,7 +101,7 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
     """
     global _tried
     options = {"purpose": purpose, "session_id": session_id, "automatic": automatic, "fresh": fresh, "gone": gone,
-               "unwanted": unwanted, "before_call": before_call, "time_limit": time_limit}
+               "unwanted": unwanted, "before_call": before_call}
     reply = _ask(prompt, schema, **options)
     if automatic or reply.called or reply.outcome is not Outcome.LIMIT:
         return reply
@@ -114,14 +113,13 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
 
 
 def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, automatic: bool, fresh: bool,
-         gone: Callable[[], bool], unwanted: Callable[[], str], before_call: Callable[[], None], time_limit: float,
-         trial: Outcome | None = None) -> Reply:
+         gone: Callable[[], bool], unwanted: Callable[[], str], before_call: Callable[[], None], trial: Outcome | None = None) -> Reply:
     """`trial` is the kind of the pause that this call may ignore, to see whether what it waits for has come."""
     global _tried
     config = settings.load()
     if automatic and not trial and _try_the_login(config):
         _ask(_TRY, _TRIED, purpose="login", session_id=None, automatic=True, fresh=True, gone=gone, unwanted=unwanted,
-             before_call=before_call, time_limit=time_limit, trial=Outcome.AUTH)
+             before_call=before_call, trial=Outcome.AUTH)
     question = {
         "key": _key(prompt, schema, config["model"], config["effort"], session_id), "purpose": purpose, "session_id": session_id,
         "automatic": automatic, "asked_model": config["model"], "effort": config["effort"]}
@@ -132,7 +130,7 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
         if why := _GONE if gone() else unwanted():
             taken = _no_call(Outcome.CANCELLED, why)
         else:
-            taken = _reserve(question, time_limit, config, oldest, awaited, repeat=bool(reply or trial), trial=trial)
+            taken = _reserve(question, config, oldest, awaited, repeat=bool(reply or trial), trial=trial)
         if isinstance(taken, _Elsewhere):
             if stopping():
                 return _no_call(Outcome.CANCELLED, "stopped")
@@ -148,7 +146,7 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
                 before_call()
             result = replace(result, called=True)
             result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
-                                 api_key_billing=config["api_key_billing"], time_limit=time_limit)
+                                 api_key_billing=config["api_key_billing"])
             _tried = _tried or result.outcome is Outcome.LIMIT
             if result.outcome is Outcome.AUTH:
                 depends_on = _login(config)
@@ -169,6 +167,16 @@ def status() -> Status:
         return Status(_automatic_today(conn), config["daily_cap"],
                       [Pause(row["kind"], row["until"], bool(row["guessed"]), bool(row["automatic_only"]), row["message"], row["hint"])
                        for row in _pauses(conn, time.time(), True, config)])
+
+
+def failed() -> Pause | None:
+    """Why the next call may fail as the last one did: the user had to change something, and no call has worked since."""
+    return next((pause for pause in status().pauses if pause.hint), None)
+
+
+def try_again(before_call: Callable[[], None]) -> Reply:
+    """Find out whether Claude can be used again, for a user who changed something."""
+    return ask(_TRY, _TRIED, purpose="login", fresh=True, before_call=before_call)
 
 
 def blocked(automatic: bool = False) -> Reply | None:
@@ -199,7 +207,7 @@ def _key(prompt: str, schema: dict, model: str, effort: str, session_id: str | N
 
 # --- Before the call ---
 
-def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awaited: int | None, repeat: bool,
+def _reserve(question: dict, config: dict, oldest: float, awaited: int | None, repeat: bool,
              trial: Outcome | None) -> dict | Reply | _Elsewhere:
     """The new row in `calls`, or the reply that makes a call unnecessary or impossible.
 
@@ -223,8 +231,8 @@ def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awa
             return settled
         # A time, and not a count, because no other call may ever get the same id, even after the database was built again.
         last = conn.execute("SELECT max(id) FROM calls").fetchone()[0] or 0
-        row = question | {"id": max(time.time_ns(), last + 1), "day": _today(), "reserved_at": now, "deadline": now + time_limit + 60,
-                          "pid": os.getpid()}
+        row = question | {"id": max(time.time_ns(), last + 1), "day": _today(), "reserved_at": now,
+                          "deadline": time.monotonic() + LONGEST_CALL, "pid": os.getpid()}
         _write(conn, row)
         return row
 
@@ -235,21 +243,12 @@ def _write(conn: sqlite3.Connection, row: dict) -> None:
 
 
 def _settle_lost(conn: sqlite3.Connection, now: float) -> None:
-    """Close the calls whose process died before it could write a result. After a sleep a call may go on beyond its deadline."""
-    for row in conn.execute("SELECT id, pid, reserved_at, deadline FROM calls WHERE outcome IS NULL").fetchall():
-        if not locks.is_alive(row["pid"]) or now > row["deadline"] and not _was_there(row["pid"], row["reserved_at"]):
+    """Close the calls whose process died before it could write a result, or that Ctrl-Z holds up for too long."""
+    for row in conn.execute("SELECT id, pid, deadline FROM calls WHERE outcome IS NULL").fetchall():
+        left = row["deadline"] - time.monotonic()  # too much since the computer started again: that clock began anew
+        if not (0 <= left <= LONGEST_CALL and locks.is_alive(row["pid"])):
             conn.execute("UPDATE calls SET outcome = 'lost', ended_at = ?, message = 'Chronicle stopped during this call' "
                          "WHERE id = ?", (now, row["id"]))
-
-
-def _was_there(pid: int, at: float) -> bool:
-    """Whether the running process with this number began before that time, and is not a later one that got the same number."""
-    try:
-        begun = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], env=os.environ | {"LC_ALL": "C", "TZ": "UTC"},
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
-        return calendar.timegm(time.strptime(begun.strip(), "%a %b %d %H:%M:%S %Y")) <= at
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return False
 
 
 def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict, trial: Outcome | None) -> Reply | None:
@@ -355,12 +354,12 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
                     "cost_estimate": result.cost_estimate})
             else:
                 conn.execute("DELETE FROM calls WHERE id = ?", (row["id"],))
-            if result.outcome is Outcome.OK:
+            answered = result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer
+            if answered:  # so the login, the model and the network work
                 conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
             if result.in_plan:  # and the call began later than the one that was billed
                 conn.execute("DELETE FROM pauses WHERE kind = 'extra' AND noted <= ?", (row["reserved_at"],))
-            if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
-                # Claude answered, or named another time: what was known of the limit is out of date, and the login works.
+            if trial and (answered or result.resets_at):  # or Claude named another time: what was known of the limit is out of date
                 conn.execute("DELETE FROM pauses WHERE kind = ?", (trial,))
             conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND (until <= ? OR NOT {_BELIEVED})", (now, now))
             for pause in _pauses_after(conn, result, depends_on, now):

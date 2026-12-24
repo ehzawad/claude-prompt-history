@@ -33,7 +33,7 @@ def update(version: str | None = None) -> int:
     try:
         temporary = tempfile.TemporaryDirectory(prefix="chronicle-update-")
     except OSError as error:
-        say(f"Nothing was updated: there is no place for temporary files ({error}). Free some space, or set TMPDIR to the "
+        say(f"Nothing was updated: there is no place for temporary files ({error.strerror}). Free some space, or set TMPDIR to the "
             "whole path of a folder that you can write to.", sys.stderr)
         return 1
     with temporary as directory:
