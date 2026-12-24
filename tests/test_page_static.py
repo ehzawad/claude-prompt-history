@@ -430,7 +430,7 @@ def test_figures_that_nobody_recorded_are_left_out(home, out):
     main = home.session().main
     main.prompt("Plant")
     text = Static(render(derive(home, out), out)).text
-    assert not [name for name in ("Input tokens", "Output tokens", "Cost") if name in text]
+    assert not [name for name in ("Files changed", "+0 −0", "Commits", "Input tokens", "Output tokens", "Cost") if name in text]
 
 
 def test_text_from_the_session_never_becomes_markup(home, out):
