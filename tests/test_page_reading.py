@@ -188,10 +188,13 @@ def test_right_to_left_text_begins_at_the_right(home, made):
     lines = ".reply .text > div:not(.gap, .wide)"
     results, log = drive({"view": {"width": 1280}}, {"open": address}, *({"run": f"({order})({json.dumps(selector)}, {number})"} for selector, number in [
         (".said .text", 0), (lines, 0), (lines, 1), (lines, 2), ("nav li a", 0), (".reply .text th", 0), (lines, 3), (lines, 4)]),
-        {"run": "[...document.querySelectorAll('.reply .text th')].map(one => one.getBoundingClientRect().left)"})
+        {"run": "[...document.querySelectorAll('.reply .text th')].map(one => one.getBoundingClientRect().left)"},
+        # The number stands under its heading.
+        {"run": """["th", "tr:not(.sign) > td"].map(cells => { const range = new Range();
+            range.selectNodeContents(document.querySelectorAll(`.reply .text ${cells}`)[1].childNodes[1]); return Math.round(range.getClientRects()[0].right); })"""})
     assert results[2:8] == [["to the left", "at the right"]] * 6
     assert results[8:10] == [["to the right", "at the left"]] * 2
-    assert results[10][0] > results[10][1]
+    assert results[10][0] > results[10][1] and abs(results[11][0] - results[11][1]) < 6
     assert log == []
 
 

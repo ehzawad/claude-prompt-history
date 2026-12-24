@@ -97,7 +97,7 @@ p.when { margin-top: .5rem; }
 .wide { overflow-x: auto; }
 .wide > .quiet { margin-bottom: .75rem; }
 table { border-collapse: collapse; margin: .25rem 0 1rem; font-size: .875rem; line-height: 1.45; }
-th, td { padding: .35rem 1.25rem .35rem 0; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 4rem; overflow-wrap: break-word; }
+th, td { padding: .35rem 0; padding-inline-end: 1.25rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 4rem; overflow-wrap: break-word; }
 td:has(> .path) { min-width: 11rem; }
 .path { overflow-wrap: anywhere; }
 th { font-weight: 600; color: var(--soft); }
@@ -231,6 +231,7 @@ summary::-webkit-details-marker { display: none; }
 .rule { height: 0; margin: .8rem 0; border-top: 1px solid var(--line); }
 .url { color: var(--soft); font-size: .8125em; }
 .text .wide table { white-space: normal; margin: .5rem 0; }
+.text .wide:dir(rtl) :is(td, th) { text-align: right; }
 
 @media (max-width: 68rem) {
   .columns { display: block; max-width: 54rem; margin: 0 auto; }
