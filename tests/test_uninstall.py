@@ -2,11 +2,13 @@ import fcntl
 import json
 import os
 import signal
+import stat
 import subprocess
+import sys
 
 import pytest
 
-from chronicle import paths
+from chronicle import belongings, paths, uninstall as uninstalling
 from tests.support.computer import Computer, wait_for
 
 NEW_DATA = ["sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz", "stories/x/story.md",
@@ -109,7 +111,7 @@ def test_foreign_commands_and_unknown_service_stay(pc):
 
 
 def everything(pc: Computer) -> tuple:
-    return (pc.service_file().read_bytes(), pc.settings.read_text(), os.readlink(pc.command), os.readlink(pc.hook), pc.runtimes(), pc.hashes(),
+    return (pc.service_file().read_bytes(), pc.settings.exists() and pc.settings.read_text(), os.readlink(pc.command), os.readlink(pc.hook), pc.runtimes(), pc.hashes(),
             data_left(pc))
 
 
@@ -174,6 +176,59 @@ def test_a_folder_that_cannot_be_written_to_stops_everything(pc, closed):
     assert str(pc.hook) not in pc.settings.read_text() + work.read_text()
 
 
+@pytest.mark.parametrize("closed", ["sessions", "sessions/-work-demo", "sessions/-work-demo/11111111-1111-4111-8111-111111111111", "deleted",
+                                    "stories/x", "projects/tmp-demo/sessions", ".processed", "runtime/VERSION", "runtime/VERSION/_internal"])
+def test_a_folder_that_cannot_be_emptied_stops_everything(pc, closed):
+    install(pc)
+    folder = pc.chronicle / closed.replace("VERSION", next(name for name in pc.runtimes() if name.startswith("1.0.0")))
+    before, daemon = everything(pc), pc.holder()
+    folder.chmod(0o500)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("this user can write anything")
+        result = uninstall(pc, "--purge", answers="yes\nyes\n")
+    finally:
+        folder.chmod(0o700)
+    assert result.returncode == 1 and f"cannot write to {folder}: Permission denied" in result.stderr, result
+    assert "The program and its records are still here" in result.stderr and not {"Deleted:", "Removed:"} & set(result.stdout.split())
+    assert everything(pc) == before and pc.holder() == pc.service_pid() == daemon, "it was not even stopped"
+    assert uninstall(pc, "--purge", answers="yes\nyes\n").returncode == 0 and program_is_gone(pc) and not pc.chronicle.exists()
+
+
+def test_a_closed_folder_does_not_matter_when_nothing_in_it_goes(pc):
+    install(pc, old=False)
+    folder = pc.chronicle / "sessions/-work-demo"
+    folder.chmod(0o500)
+    try:
+        assert uninstall(pc).returncode == 0 and program_is_gone(pc) and data_left(pc)
+    finally:
+        folder.chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="files are locked like this on a Mac")
+def test_a_file_that_the_finder_locked_stops_everything(pc):
+    install(pc, old=False)
+    before, page = everything(pc), pc.chronicle / "stories/x/story.md"
+    os.chflags(page, stat.UF_IMMUTABLE)
+    try:
+        result = uninstall(pc, "--purge", answers="yes\n")
+    finally:
+        os.chflags(page, 0)
+    assert result.returncode == 1 and f"{page} is locked" in result.stderr and everything(pc) == before and pc.service_pid() == pc.holder() is not None
+
+
+def test_a_home_that_is_in_a_closed_folder_is_left_empty(pc):
+    install(pc, old=False)
+    pc.home.chmod(0o500)
+    try:
+        if os.access(pc.home, os.W_OK):
+            pytest.skip("this user can write anything")
+        result = uninstall(pc, "--purge", answers="yes\n")
+    finally:
+        pc.home.chmod(0o700)
+    assert result.returncode == 0 and program_is_gone(pc) and f"{pc.chronicle} is empty now.\n" in result.stdout, result
+
+
 def test_an_interrupted_uninstall_changes_nothing(pc):
     """Control-C while it waits for a daemon that is slow to stop."""
     install(pc)
@@ -207,15 +262,12 @@ def test_twice(pc):
     assert result.stdout == "Chronicle is not installed for this user.\n" and os.listdir(pc.chronicle) == ["mine"]
 
 
-def test_what_cannot_be_deleted_is_reported(pc):
-    install(pc, old=False)
-    locked = pc.chronicle / "sessions/-work-demo"
-    locked.chmod(0o500)
-    try:
-        if os.access(locked, os.W_OK):
-            pytest.skip("this user can write anything")
-        result = uninstall(pc, "--purge", answers="yes\n")
-        assert result.returncode == 1 and "cannot remove" in result.stderr
-        assert str(pc.chronicle / "sessions") not in result.stdout.split("Deleted:")[1].split("Still in")[0]
-    finally:
-        locked.chmod(0o700)
+def test_what_nobody_could_foresee_is_reported(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    marker = paths.deleted_dir() / "22222222-2222-4222-8222-222222222222"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    monkeypatch.setattr(belongings, "delete", lambda *_: [f"cannot remove file {number}" for number in range(8)])
+    assert uninstalling.uninstall(purge=True, ask=lambda _: True) == 1 and marker.exists()
+    said = capsys.readouterr()
+    assert "ERROR: cannot remove file 0\n" in said.err and "\nand 6 more" in said.err and "Deleted:" not in said.out

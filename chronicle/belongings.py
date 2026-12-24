@@ -10,10 +10,12 @@ folders to another disk and leave one.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -200,6 +202,64 @@ def _left(directory: Path) -> set[str]:
     return {name for name in os.listdir(directory) if name != ".DS_Store"}
 
 
+def obstacles(directory: Path, layout: Layout) -> list[str]:
+    """Why delete() would not finish, as far as that can be seen before it begins."""
+    try:
+        mine = ours(directory, layout, alone=True)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        return [_unread(error)]
+    found = _closed(directory) if mine else []
+    found += [why for item in directory.iterdir() if any(re.fullmatch(name, item.name) for name in layout) for why in _out_of_reach(item)]
+    for item, kind in mine:
+        found += _locked(item)
+        if isinstance(kind, dict):
+            found += obstacles(item, kind)
+            continue
+        target = item.resolve()
+        if kind == ALL:
+            for folder, folders, files in os.walk(target, onerror=lambda error: found.append(_unread(error))):
+                found += _closed(Path(folder)) if folders or files else []
+                found += [why for name in (*folders, *files) for why in _locked(Path(folder, name))]
+        if item.is_symlink() and (kind == ALL or _is_moved(item)):
+            found += _closed(target.parent) + _locked(target)
+    return found
+
+
+def _unread(error: OSError) -> str:
+    return f"cannot look into {error.filename}: {error.strerror}"
+
+
+def _out_of_reach(item: Path) -> list[str]:
+    """A link into a closed folder. One that leads nowhere is just deleted."""
+    try:
+        item.stat()
+    except PermissionError as error:
+        return [_unread(error)]
+    except OSError:
+        pass
+    return []
+
+
+def _closed(directory: Path) -> list[str]:
+    if os.access(directory, os.W_OK | os.X_OK):
+        return []
+    try:
+        paths.check_writable(directory)
+    except OSError as error:
+        return [str(error)]
+    return []
+
+
+def _locked(item: Path) -> list[str]:
+    """What the Finder of a Mac calls locked, and a few flags like that."""
+    with contextlib.suppress(FileNotFoundError):
+        if getattr(item.lstat(), "st_flags", 0) & (stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_APPEND):
+            return [f"{item} is locked"]
+    return []
+
+
 def delete(directory: Path, layout: Layout) -> list[str]:
     """Delete what the layout names in a directory, for whoever holds the home alone. Returns what did not work."""
     problems = []
@@ -229,9 +289,13 @@ def delete_item(item: Path, kind: Layout | str) -> list[str]:
     return problems
 
 
+def _is_moved(file: Path) -> bool:
+    """Whether a link leads to a file that was moved to have room. One to settings leads to the user's own collection of them."""
+    return file.is_symlink() and file.is_file() and file.name != paths.config_file().name
+
+
 def _delete_file(item: Path) -> None:
-    # Settings behind a link are in the user's own collection of settings; anything else was moved to have room.
-    if item.is_symlink() and item.is_file() and item.name != paths.config_file().name:
+    if _is_moved(item):
         item.resolve().unlink()
     item.unlink(missing_ok=True)
 

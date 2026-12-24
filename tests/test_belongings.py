@@ -216,3 +216,41 @@ def test_a_directory_that_cannot_be_read_is_reported(home):
         assert str(closed) in problem and paths.home().is_dir()
     finally:
         closed.chmod(0o700)
+
+
+def test_what_is_in_the_way_is_known_before(home, tmp_path):
+    session(home / "sessions/-work-garden")
+    session(tmp_path / "disk/shed")
+    (home / "sessions/-work-shed").symlink_to(tmp_path / "disk/shed")
+    write(home / "sessions/-work-garden/mine/notes.md", home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
+    write(tmp_path / "disk/database")
+    (home / "chronicle.db").symlink_to(tmp_path / "disk/database")
+    assert not [why for layout in (RECORDED, OLD, PROGRAM) for why in belongings.obstacles(home, layout)] and belongings.obstacles(home / "none", OLD) == []
+    if os.access("/", os.W_OK):
+        pytest.skip("this user can write anything")
+    for layout, name in ((RECORDED, ""), (RECORDED, "sessions"), (RECORDED, "sessions/-work-garden"), (RECORDED, f"sessions/-work-garden/{ID}/files"),
+                         (RECORDED, f"sessions/-work-garden/{ID}/pending/tmp/-work-garden"), (RECORDED, f"sessions/-work-shed/{ID}"),
+                         (RECORDED, "../disk"), (RECORDED, "../disk/shed"), (PROGRAM, "runtime"), (PROGRAM, "runtime/1.0.0-aB3xYz/_internal/lib")):
+        folder = home / name
+        for mode in (0o500, 0):
+            folder.chmod(mode)
+            found = belongings.obstacles(home, layout)
+            folder.chmod(0o700)
+            assert found and all(os.path.realpath(why.split(": ")[0].split(" ", 3)[-1]).startswith(str(folder.resolve())) for why in found), (name, mode, found)
+    (home / "sessions/-work-garden/mine").chmod(0o500)
+    assert belongings.obstacles(home, RECORDED) == [], "nothing in there goes"
+    (home / "sessions/-work-garden/mine").chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="files are locked like this on a Mac")
+def test_what_the_finder_locked_is_known_before(home):
+    session(home / "sessions/-work-garden")
+    write(home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
+    for layout, name in ((RECORDED, f"sessions/-work-garden/{ID}/summary.md"), (RECORDED, "sessions/-work-garden"),
+                         (PROGRAM, "runtime/1.0.0-aB3xYz/_internal/lib/library")):
+        os.chflags(home / name, stat.UF_IMMUTABLE)
+        try:
+            found = belongings.obstacles(home, layout)
+        finally:
+            os.chflags(home / name, 0)
+        assert f"{home / name} is locked" in found and belongings.obstacles(home, layout) == []
