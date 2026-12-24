@@ -121,7 +121,7 @@ def search(given: Namespace) -> int:
 # --- Working ---
 
 def record_and_summarize(given: Namespace) -> int:
-    limit = 0 if given.no_summaries else None if given.all else given.limit
+    limit = 0 if given.no_summaries else None if given.all else given.limit or process.NEWEST
     return process.run(process.Wanted(given.project, limit, given.force, given.failed), given.dry_run)
 
 

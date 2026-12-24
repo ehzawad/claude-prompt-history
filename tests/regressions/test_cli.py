@@ -571,8 +571,9 @@ def test_actions_that_exclude_each_other_are_refused(shell, words):
 
 def test_a_limit_together_with_all_does_not_pay_for_all(shell):
     recorded(shell, "/work/a", "/work/b", "/work/c")
-    shell("process", "--limit", 1, "--all")
-    assert len(shell.claude.calls) <= 1
+    for limit in (1, 10):  # 10 is what it is without the option
+        done = shell("process", "--limit", limit, "--all")
+        assert done.code == 2 and "not allowed with" in done.err and not shell.claude.calls
 
 
 @pytest.mark.parametrize("line, code, says", [

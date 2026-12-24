@@ -54,12 +54,14 @@ class Command:
     run: Callable[[argparse.Namespace], int]
     arguments: tuple[tuple[tuple[str, ...], dict], ...] = ()
     more: str = ""
+    either: tuple[str, ...] = ()  # options of which only one can be meant
 
     def parser(self, name: str) -> argparse.ArgumentParser:
         parser = _Parser(prog=f"chronicle {name}", description=self.help[:1].upper() + self.help[1:] + ".", epilog=wrap(self.more) or None,
                          formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False, color=False)
+        group = parser.add_mutually_exclusive_group()
         for names, options in self.arguments:
-            parser.add_argument(*names, **options)
+            (group if names[0] in self.either else parser).add_argument(*names, **options)
         return parser
 
 
@@ -69,19 +71,21 @@ _PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, hel
 COMMANDS = {
     "process": Command("Record", "record new and changed sessions, then summarize the newest", commands.record_and_summarize, (
         _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="summarize only sessions of this project"),
-        _argument("--limit", metavar="N", type=_count, default=process.NEWEST, help=f"summarize at most N sessions (default {process.NEWEST})"),
+        _argument("--limit", metavar="N", type=_count, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
         _argument("--failed", action="store_true", help="summarize only the sessions that Claude could not summarize before"),
         _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
         _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
-        "Recording works without Claude. Each summary is one call to Claude, paid by your plan."),
+        "Recording works without Claude. Each summary is one call to Claude, paid by your plan.",
+        either=("--limit", "--all")),
     "list": Command("Look", "list the recorded sessions, the newest first, and number them", commands.list_sessions, (
         _PROJECT,
         _argument("--limit", metavar="N", type=_count, help=f"how many (default {listing.LISTED})"),
         _argument("--all", action="store_true", help="all of them")),
         "Other commands take the numbers until the next list. The column Summary says yes, no, older (the session went on after "
-        "it), failed (`chronicle show ID` says why), - (nothing to summarize) or 0.12 (written by Chronicle 0.12)."),
+        "it), failed (`chronicle show ID` says why), - (nothing to summarize) or 0.12 (written by Chronicle 0.12).",
+        either=("--limit", "--all")),
     "show": Command("Look", "print the summary and the facts of a session", commands.show, (
         _ID, _argument("--diff", metavar="ID", nargs="?", const="", help="compare with another session; without ID the one before it"))),
     "open": Command("Look", "open the page with everything said and done in a session", commands.open_page, (_ID,)),
