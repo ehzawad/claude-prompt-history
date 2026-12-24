@@ -12,7 +12,7 @@ import re
 import time
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -66,6 +66,23 @@ class Event:
     old: bool = False  # no longer in its source, though the source is still there or was then
 
 
+@dataclass(frozen=True)
+class Proof:
+    """Whether a request was found to be what Claude Code sent."""
+    request: str
+    result: str  # "verified", "mismatch" or "unresolved"
+    why: str
+    sent: list[list[str] | None]  # for each message it added, the hashes of the rows that made it, or None
+
+
+def tally(proofs: Iterable[Proof]) -> dict[str, int]:
+    """How many requests have each result. One that several files of a session have counts once, as in the first."""
+    first: dict[str, str] = {}
+    for proof in proofs:
+        first.setdefault(proof.request, proof.result)
+    return dict(Counter(first.values()))
+
+
 @dataclass
 class Record:
     """A whole record in memory. Long strings are in place in the rows, each held once."""
@@ -73,9 +90,7 @@ class Record:
     header: dict
     sources: list[dict]
     events: list[Event]
-    proofs: dict[str, tuple[str, str]]  # request id -> (result, why)
-    # request id -> for each message it added, the rows of its source that made it, or None
-    sent: dict[str, list[list[int] | None]]
+    proofs: dict[tuple[int, str], Proof]  # by the source and the hash of the row of the request
     redactions: dict[str, int]
 
 
@@ -84,7 +99,7 @@ _KEYS = {  # what each kind of line has at least
     "source": ({"i", "path", "kind", "bytes", "sha256", "rows", "bad_rows", "state"},),
     "value": ({"id", "text"}, {"id", "file", "media", "bytes"}),
     "event": ({"s", "n", "h", "row"},),
-    "proof": ({"request", "result", "why"},),
+    "proof": ({"s", "h", "request", "result", "why", "sent"},),
     "end": ({"events", "values", "redactions"},),
 }
 
@@ -114,7 +129,7 @@ def is_cut(source: dict) -> bool:
 
 def load(path: Path) -> Record:
     """Read a record. Raises Damaged, or FileNotFoundError when there is none."""
-    record = Record(Path(path), {}, [], [], {}, {}, {})
+    record = Record(Path(path), {}, [], [], {}, {})
     values: dict[str, str | File] = {}
     try:
         for item in read(record.path):
@@ -127,8 +142,7 @@ def load(path: Path) -> Record:
                 text = item.get("text")
                 values[item["id"]] = File(item["file"], item["media"], item["bytes"]) if text is None else text
             elif kind == "proof":
-                record.proofs[item["request"]] = item["result"], item["why"]
-                record.sent[item["request"]] = item.get("sent", [])
+                record.proofs[item["s"], item["h"]] = Proof(item["request"], item["result"], item["why"], item["sent"])
             elif kind == "source":
                 record.sources.append(item)
             elif kind == "header":
@@ -486,19 +500,22 @@ class _Capture:
                              lambda item: self.out.write(rows.encode(item)))
         self.lines: list[dict] = []
         self.events = self.old = 0
-        self.proofs: dict[str, dict] = {}
-        self.gone: set[str] = set()  # requests of sources that are no longer there
+        self.proofs: dict[tuple[int, str], dict] = {}
+        places: dict[int, int] = {}  # of the sources in the last record -> in this one
         moved = self._move_values()
         for part in self.parts:
             line = self._read(part, len(self.lines), moved)
             if line:
+                if part.before:
+                    places[part.before["i"]] = len(self.lines)
                 self.lines.append(line)
-        if self.old:
+        if self.old:  # requests that are no longer in their source, or whose messages are not
             for item in self.previous.proofs():
-                if item["request"] not in self.gone:
-                    # Its row numbers are those of an earlier state of the source.
-                    item.pop("sent", None)
-                self.proofs.setdefault(item["request"], item)
+                if item["s"] in places:
+                    key = places[item["s"]], item["h"]
+                    now = self.proofs.get(key)
+                    if not now or now["result"] == "unresolved" != item["result"]:
+                        self.proofs[key] = {**item, "s": key[0]}
         for proof in self.proofs.values():
             self.out.write(rows.encode(proof))
 
@@ -530,8 +547,8 @@ class _Capture:
             "written", digest.hexdigest(), capture_number, still_open, sum(line["rows"] for line in self.lines
                                                                           if line["state"] != "gone"),
             self.events, self.old, len(self.packer.values), counts,
-            dict(Counter(proof["result"] for proof in self.proofs.values())), tuple(self.lines),
-            (*self.problems, *self.unread))
+            tally(Proof(item["request"], item["result"], item["why"], item["sent"]) for item in self.proofs.values()),
+            tuple(self.lines), (*self.problems, *self.unread))
 
     def close(self) -> None:
         if self.out:
@@ -596,8 +613,6 @@ class _Capture:
         if part.file is None:
             for _, item in part.kept:
                 self._write_old(index, item, moved, gone="gone" in item or "old" not in item)
-                if isinstance(item["row"], dict) and item["row"].get("type") == "api-request":
-                    self.gone.add(str(item["row"].get("id")))
             return {**part.before, "i": index, "state": "gone"}
         try:
             handle = sources.open_file(part.file)
@@ -612,10 +627,11 @@ class _Capture:
         for item in kept[0]:
             self._write_old(index, item, moved)
         with handle:
-            read_rows = self._transcript if part.file.kind in sources.ROW_KINDS else self._whole
             digest = hashlib.sha256()
             bad, count, size = [], 0, 0
-            for count, size, h, data, reason in read_rows(part.file, handle, digest):
+            found = self._transcript(part.file, handle, digest, index) if part.file.kind in sources.ROW_KINDS \
+                else self._whole(part.file, handle, digest)
+            for count, size, h, data, reason in found:
                 self._write_event(index, count, h, data)
                 if reason:
                     bad.append([count, reason])
@@ -625,25 +641,24 @@ class _Capture:
                 "sha256": digest.hexdigest(), "rows": count, "bad_rows": bad,
                 "state": "rewritten" if part.kept else "present"}
 
-    def _transcript(self, file: sources.SourceFile, handle, digest) -> Iterator[tuple]:
+    def _transcript(self, file: sources.SourceFile, handle, digest, index: int) -> Iterator[tuple]:
         with sources.open_file(file) as again:
             def read_row(offset: int) -> dict:
                 again.seek(offset)
                 return rows.parse(again.readline().removesuffix(b"\n"))[0]
 
             prover = Prover(read_row) if file.kind in _PROVEN_KINDS else None
-            numbers: dict[int, int] = {}
+            hashes: dict[int, str] = {}  # of the rows, which hold for them also when the file is rewritten
             for number, (start, end, line) in enumerate(rows.lines(handle, file.size, digest), 1):
-                row, reason = rows.parse(line)
+                (row, reason), h = rows.parse(line), _short_hash(line)
                 if prover and isinstance(row, dict):
-                    numbers[start] = number
-                    proof = prover.row(row, start, len(line))
-                    if proof:
-                        sent = [place and [numbers[offset] for offset in place] for place in prover.sent(row)]
-                        self.proofs[proof[0]] = {"k": "proof", "request": proof[0], "result": proof[1],
-                                                 "why": proof[2], "sent": sent}
+                    hashes[start] = h
+                    if proof := prover.row(row, start, len(line)):
+                        self.proofs[index, h] = {
+                            "k": "proof", "s": index, "h": h, "request": proof[0], "result": proof[1], "why": proof[2],
+                            "sent": [place and [hashes[offset] for offset in place] for place in prover.sent(row)]}
                 data, reason = self._pack(row, line, reason)
-                yield number, end, _short_hash(line), data, reason
+                yield number, end, h, data, reason
 
     def _whole(self, file: sources.SourceFile, handle, digest) -> Iterator[tuple]:
         """A file that is one row: a JSON document, a text or a binary."""

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
 from .branches import Link, rewound
-from .record import Event, File, Record, is_cut
+from .record import Event, File, Proof, Record, is_cut
 from .texts import Search, Texts
 
 # Claude Code says in the first line of a result that it saved the output, and in the last that it saved a file it
@@ -81,18 +81,18 @@ class Transcript:
         self.model_calls: list[dict] = []  # requests of Claude Code's own, such as for a compaction
         self._turn: dict | None = None
         self._repl: Call | None = None
-        self._shown: dict[int, list[dict]] = {}
+        self._shown: dict[int, list[dict]] = {}  # position of a row -> what it became
         self._by_uuid: dict[str, list[dict]] = {}
         self._texts = Texts()
-        self._asked: list[tuple[Event, str, list[dict]]] = []  # requests, their branches and what they added
+        self._asked: list[tuple[Event, str, Proof, list[dict]]] = []  # requests, their branches, proofs and what they added
         self._lengths: dict[str, int] = {}
         self._events = shared.events.get(source, [])
         self._survey()
         for event in self._events:
             self._read(event)
         # Rows that belong to a request may stand behind it.
-        for event, branch, added in self._asked:
-            added += self._added(event, branch)
+        for event, branch, proof, added in self._asked:
+            added += self._added(event, branch, proof)
         shared.uuids |= self._own_uuids
         shared.messages |= {message for message, old in self._replies if not old}
 
@@ -102,7 +102,7 @@ class Transcript:
         self._replies: dict[tuple[str, bool], list[Event]] = defaultdict(list)
         self._requests: dict[str, Event] = {}
         self._started: dict[str, float | None] = {}
-        self._numbered: dict[int, Event] = {}
+        self._places: dict[str, list[int]] = defaultdict(list)  # hash of a row -> its positions
         self._repeats: dict[int, str] = {}  # position -> uuid written before
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
@@ -110,8 +110,7 @@ class Transcript:
         links, linked = [], []
         for position, event in enumerate(self._events):
             row = event.row
-            if not event.old:
-                self._numbered[event.n] = event
+            self._places[event.h].append(position)
             if not isinstance(row, dict):
                 continue
             uuid = string(row.get("uuid"))
@@ -165,7 +164,7 @@ class Transcript:
         if position in self._repeats:
             count["written again after a compaction"] += 1
             first = self._by_uuid.get(self._repeats[position], [])
-            self._shown[event.n] = first
+            self._shown[position] = first
             return
         kind = row.get("type") if isinstance(row, dict) else None
         if isinstance(row, dict) and self._branch(event) != "inherited" and (at := seconds(row.get("timestamp"))):
@@ -194,8 +193,7 @@ class Transcript:
 
     def _show(self, event: Event, *nodes: dict) -> None:
         """Remember which nodes a row became, for the requests that sent it."""
-        if self._numbered.get(event.n) is event:
-            self._shown.setdefault(event.n, []).extend(nodes)
+        self._shown.setdefault(self._position[id(event)], []).extend(nodes)
         uuid = string(event.row.get("uuid")) if isinstance(event.row, dict) else ""
         if uuid:
             self._by_uuid.setdefault(uuid, []).extend(nodes)
@@ -294,19 +292,20 @@ class Transcript:
     def _request(self, event: Event | None, branch: str) -> dict:
         if event is None:
             return {"status": "not recorded"}
-        row, record = event.row, self.shared.record
+        row = event.row
         name, base, tail = string(row.get("id")), string(row.get("base")), row.get("tail")
         keep = row.get("keep") if isinstance(row.get("keep"), int) else 0
-        status, why = record.proofs.get(name, ("unresolved", "the request was not checked"))
+        proof = self.shared.record.proofs.get((self.source, event.h)) \
+            or Proof(name, "unresolved", "the request was not checked", [])
         self._lengths[name] = keep + (len(tail) if isinstance(tail, list) else 0)
         removed = 0 if not base else self._lengths[base] - keep if base in self._lengths else None
         added: list[dict] = []
-        self._asked.append((event, branch, added))
-        return {"status": status, "shape": self.shared.shapes.get(string(row.get("shapeHash"))),
+        self._asked.append((event, branch, proof, added))
+        return {"status": proof.result, "shape": self.shared.shapes.get(string(row.get("shapeHash"))),
                 "params": clean(row.get("params")), "added": added, "removed": removed, "reset": not base,
-                **({"why": why} if why else {})}
+                **({"why": proof.why} if proof.why else {})}
 
-    def _added(self, request: Event, branch: str) -> list[dict]:
+    def _added(self, request: Event, branch: str, proof: Proof) -> list[dict]:
         """The messages a request added, as references to the nodes that show them where there are any."""
         name, asked = string(request.row.get("id")), self._position[id(request)]
         # A restart writes some of its rows only after the request.
@@ -314,16 +313,23 @@ class Transcript:
         # The messages a compaction kept follow its summary, but their rows stand before it.
         compacted = max((position for position in self._compactions if position < asked), default=-1)
         messages: list[list[dict]] = []  # the last one first
-        for place in reversed(self.shared.record.sent.get(name, ())):
-            first = self._numbered.get(place[0]) if place else None
-            if first and dig(first.row, "type") == "api-request-blob":
-                messages.append(self._blob(first.row.get("message"), texts))
+        for hashes in reversed(proof.sent):
+            places = [place for h in hashes or () if (place := self._place(h, asked)) is not None]
+            first = self._events[places[0]].row if places else None
+            if dig(first, "type") == "api-request-blob":
+                messages.append(self._blob(first.get("message"), texts))
                 continue
-            nodes = {id(node): node for number in place or () for node in self._shown.get(number, ())}
+            nodes = {id(node): node for place in places for node in self._shown.get(place, ())}
             messages.append([{"ref": node} for node in nodes.values()])
-            if first and _is_reply(first.row) and self._position[id(first)] > compacted:
-                texts.before = self._position[id(first)]
+            if _is_reply(first) and places[0] > compacted:
+                texts.before = places[0]
         return [part for message in reversed(messages) for part in message]
+
+    def _place(self, h: str, asked: int) -> int | None:
+        """Where the row with this hash stands that the request at `asked` sent: of equal ones the last before it."""
+        is_old = self._events[asked].old
+        return max(self._places.get(h, ()), default=None, key=lambda place: (
+            self._events[place].old == is_old, place < asked, place if place < asked else -place))
 
     def _blob(self, message: object, texts: Search) -> list[dict]:
         """A message that was sent in a form no transcript row has."""

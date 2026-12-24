@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from . import agents as links
 from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
-from .record import Event, File, Record
+from .record import Event, File, Record, tally
 from .speaker import as_typed
 from .transcript import Shared, Transcript, copied_from
 
@@ -145,7 +145,7 @@ def derive(record: Record) -> Session:
         string(header.get("session")), string(header.get("project")), header.get("capture", 0), header.get("at"),
         bool(header.get("open")), threads, agents, workflows,
         list(shared.shapes.values()), _state(record, events, kinds), {}, dict(sorted(shared.rows.items())),
-        dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources,
+        tally(record.proofs.values()), record.redactions, record.sources,
         [string(name) for name in header.get("earlier", ())], [string(file) for file in header.get("unread", ())])
     everything = [one for group in (*transcripts.values(), own) for one in group] + shared.mains
     session.state.worked_ms = sum(one.worked_ms for one in shared.mains)

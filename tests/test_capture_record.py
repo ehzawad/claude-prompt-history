@@ -80,7 +80,7 @@ def test_every_row_of_every_file_comes_back(home, out, requests):
         ("bridgeSessionId", label), ("ownerAccountUuid", label), ("ownerOrganizationUuid", label),
         ("credential", label), ("preCompactOrganizations", label), *([("account", label)] if requests else [])}
     assert set(result.proofs) == ({"verified"} if requests else set())
-    assert {proof[0] for proof in stored.proofs.values()} == set(result.proofs)
+    assert {proof.result for proof in stored.proofs.values()} == set(result.proofs)
 
 
 def test_the_header_and_the_result_describe_the_record(home, out):
