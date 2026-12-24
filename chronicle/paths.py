@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import errno
 import os
 import re
 import secrets
 import string
 import sys
+import tempfile
 import unicodedata
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -280,13 +282,28 @@ def private(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+_FULL = {errno.ENOSPC, errno.EDQUOT}
+
+
+def told(error: Exception, folder: Path | None = None) -> str:
+    """The words of an error for the user. On a full disk they say what to do, and not the name of a temporary file.
+
+    `folder`, or else the home, is where something was written, for an error that does not say so."""
+    if not isinstance(error, OSError) or error.errno not in _FULL:
+        return str(error)
+    name = error.filename2 or error.filename  # of a link the first is what it leads to
+    folder = Path(name).parent if isinstance(name, str) else folder or home()
+    return f"the disk is full, so nothing can be stored in {folder} ({error.strerror}). Make room, then try again."
+
+
 def check_writable(directory: Path) -> None:
-    """Raises an error that names the directory when no file can be made in it."""
-    temp = temp_name(directory / "look")
+    """Raises an error that names the directory when nothing can be stored in it."""
     try:
-        os.close(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        temp.unlink()
+        with tempfile.TemporaryFile(dir=directory) as out:
+            out.write(b"x" * 4096)  # an empty file has a place on a full disk
     except OSError as error:
+        if error.errno in _FULL:
+            raise OSError(error.errno, error.strerror, str(directory / "x")) from error
         raise OSError(f"cannot write to {directory}: {error.strerror}") from error
 
 

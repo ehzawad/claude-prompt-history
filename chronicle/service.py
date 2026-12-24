@@ -154,7 +154,7 @@ def turn_off() -> bool:
         file.unlink()
         _manager().forget()
     except OSError as error:
-        raise ServiceError(f"cannot remove {file}: {error}") from error
+        raise ServiceError(f"cannot remove {file}: {paths.told(error)}") from error
     return True
 
 
@@ -173,7 +173,7 @@ def write_file(keep_environment: bool = False) -> Path:
         paths.make_dir(file.parent)
         paths.write_atomic(file, content)
     except OSError as error:
-        raise ServiceError(f"cannot write {file}: {error}") from error
+        raise ServiceError(f"cannot write {file}: {paths.told(error, file.parent)}") from error
     return file
 
 
@@ -332,7 +332,10 @@ def _new_log_lines(log: Path, begin: int) -> str:
             text = file.read().decode("utf-8", "replace").strip()
     except OSError:
         text = ""
-    return f" From {log}:\n" + "\n".join(text.splitlines()[-15:]) if text else f" {log} says nothing about it."
+    if text:
+        return f" From {log}:\n" + "\n".join(text.splitlines()[-15:])
+    paths.check_writable(log.parent)  # on a full disk the daemon cannot say so
+    return f" {log} says nothing about it."
 
 
 def _wait(condition, seconds: float) -> bool:

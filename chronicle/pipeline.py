@@ -7,7 +7,6 @@ from functools import partial
 from pathlib import Path
 
 from . import facts, model, page, paths, projects, record
-from .agents import IDLE_SECONDS
 from .sources import Session, been_in
 
 
@@ -49,7 +48,7 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     detail = directory / paths.DETAIL_NAME
     shown = partial(page.sources, detail)
     result = record.capture(session, directory, shown=shown)
-    if result.status == "unchanged" and _ran_out(session, detail):
+    if result.status == "unchanged" and ran_out(detail):
         result = record.capture(session, directory, force=True, shown=shown)
     if result.status == "written" and check or result.status == "unchanged" and (
             check or not page.is_current(detail, record.sha256(directory))):
@@ -65,10 +64,9 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     return Captured(result.status, directory, digest, result, derived, counted)
 
 
-def _ran_out(session: Session, detail: Path) -> bool:
+def ran_out(detail: Path) -> bool:
     """Whether the page shows an agent or workflow as running that has written nothing for too long since.
 
     Only a new capture time turns it into an interrupted one.
     """
-    limit = session.last_write_ns / 1e9 + IDLE_SECONDS
-    return page.shows_running(detail) and detail.stat().st_mtime < limit <= time.time()
+    return 0 < page.running_until(detail) <= time.time()

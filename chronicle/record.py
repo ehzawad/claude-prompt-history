@@ -35,6 +35,7 @@ _REFERENCE = re.compile(r'\{"\$v":"([0-9a-f]{64})"\}')
 _ASIDE = "damaged-"  # how the names of files begin that were set aside
 _MADE = (paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME)  # what is written only after a record
 _MASKED = re.compile(r"\[redacted:([a-z-]+)\]")
+_MASKED_STRING = re.compile(r'"(?:[^"\\]|\\.)*\[redacted:(?:[^"\\]|\\.)*"')  # in JSON
 
 # How a transcript of one of 0.12.x's own summary calls begins.
 _OLD_CALL = "You are writing a high-fidelity engineering chronicle"
@@ -401,6 +402,14 @@ def _is_own(session: sources.Session) -> bool:
     return False
 
 
+@dataclass
+class _Masked:
+    """What is masked in the last record."""
+    rows: dict[tuple[int, str], dict] = field(default_factory=dict)  # by the number of their source and the hash of the row
+    strings: set[str] = field(default_factory=set)  # as they are stored in rows
+    counts: dict[str, int] | None = None  # as the record gives them, unless it is damaged
+
+
 class _Previous:
     """What the last capture stored. A damaged record gives what can still be read.
 
@@ -448,9 +457,8 @@ class _Previous:
                 found[item["s"]].append(item)
         return found
 
-    def masked(self) -> dict[tuple[int, str], dict]:
-        """The events in which something is masked, by the number of their source and the hash of the row."""
-        found: dict[tuple[int, str], dict] = {}
+    def masked(self) -> _Masked:
+        found = _Masked()
         values: set[str] = set()
         for item in self._items():
             if item["k"] == "value":
@@ -458,8 +466,14 @@ class _Previous:
                     values.add(item["id"])
             elif item["k"] == "event":
                 text = rows.encode(item["row"]).decode()
-                if "[redacted:" in text or not values.isdisjoint(_REFERENCE.findall(text)):
-                    found[item["s"], item["h"]] = item
+                strings = [match[0] for match in _REFERENCE.finditer(text) if match[1] in values]
+                if "[redacted:" in text:
+                    strings += _MASKED_STRING.findall(text)
+                if strings:
+                    found.rows[item["s"], item["h"]] = item
+                    found.strings.update(strings)
+            elif item["k"] == "end":
+                found.counts = item["redactions"]
         return found
 
     def values(self, wanted: set[str]) -> Iterator[dict]:
@@ -549,6 +563,8 @@ class _Capture:
         self.lines: list[dict] = []
         self.events = self.old = 0
         self.masked = self._masked_before()
+        self.redactor.counts.update(self.masked.counts)
+        self.packer.counted = self.masked.strings if self.masked.counts is not None else set()
         self.proofs: dict[tuple[int, str], dict] = {}
         places: dict[int, int] = {}  # of the sources in the last record -> in this one
         moved = self._move_values()
@@ -637,24 +653,29 @@ class _Capture:
         self.unread.append(_said(part.file, error))
         part.file = None
 
-    def _masked_before(self) -> dict[tuple[int, str], dict]:
-        """The rows of the last record in which something is masked, by source and hash. They stay as they are.
+    def _masked_before(self) -> _Masked:
+        """The rows of the last record in which something is masked stay as they are, and so do their numbers.
 
         What told that it is a secret may be gone: such rows are needed only when a source lost something.
         """
         if not self.from_record or self.previous.header.get("redaction") != redact.VERSION:
-            return {}
+            return _Masked()
         return self.previous.masked()
+
+    def _count(self, text: str) -> None:
+        """Count what is masked in a text of the last record, unless that record gave the numbers."""
+        if self.masked.counts is None:
+            self.redactor.counts.update(_MASKED.findall(text))
 
     def _move_values(self) -> dict[str, dict | str]:
         """Store the values that rows of the last record refer to; returns old id -> new reference."""
         kept = [item for part in self.parts for _, item in part.kept]
-        wanted = {name for item in (*kept, *self.masked.values())
+        wanted = {name for item in (*kept, *self.masked.rows.values())
                   for name in _REFERENCE.findall(rows.encode(item["row"]).decode())}
         moved: dict[str, dict | str] = {}
         for item in self.previous.values(wanted):
             if "text" in item:
-                self.redactor.counts.update(_MASKED.findall(item["text"]))
+                self._count(item["text"])
                 moved[item["id"]] = self.packer.text(self.redactor.text(item["text"]))
             else:
                 self.packer.known_file(item)
@@ -669,7 +690,7 @@ class _Capture:
     def _as_before(self, item: dict, moved: dict) -> bytes:
         """The row of a stored event."""
         text = rows.encode(item["row"]).decode()
-        self.redactor.counts.update(_MASKED.findall(text))
+        self._count(text)
         lost = {"$omitted": "lost with a damaged record", "bytes": 0}
         text = _REFERENCE.sub(lambda match: rows.encode(moved.get(match[1], lost)).decode(), text)
         return self.packer.finish(json.loads(text))
@@ -699,7 +720,7 @@ class _Capture:
             found = self._transcript(part.file, handle, digest, index) if part.file.kind in sources.ROW_KINDS \
                 else self._whole(part.file, handle, digest)
             for count, size, h, pack in found:
-                if before := self.masked.get((part.before["i"], h)) if part.before else None:
+                if before := self.masked.rows.get((part.before["i"], h)) if part.before else None:
                     data, reason = self._as_before(before, moved), dict(part.before["bad_rows"]).get(before["n"])
                 else:
                     data, reason = pack()
