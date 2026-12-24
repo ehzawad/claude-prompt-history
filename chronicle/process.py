@@ -69,7 +69,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:
-        _preview(found, due, most, config)
+        _preview(found, due, most, config, wanted.force)
         _say_not_recorded(left_out)
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         return OK
@@ -383,10 +383,10 @@ def _foreseen(due: list[sources.Session], wanted: Wanted, config: dict) -> tuple
     return min((0 if wanted.failed else len(changed)) + len(choice.now), wanted.limit or math.inf), choice
 
 
-def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict) -> None:
+def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict, force: bool) -> None:
     known = {session.id: session for session in library.index(db.list_sessions)}
-    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be recorded"
-             + (":" if due else ".")))
+    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be "
+             + ("looked into, changed or not" if force else "recorded") + (":" if due else ".")))
     for session in due:
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "

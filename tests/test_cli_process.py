@@ -130,6 +130,8 @@ def test_dry_run_changes_nothing(shell):
     assert not (shell.chronicle / "sessions").exists() and not shell.claude.calls
     shell("process")
     assert shell("process", "--dry-run").out.endswith("0 sessions would be recorded.\nNo summary would be written.\n")
+    forced = said(shell("process", "--force", "--no-summaries", "--dry-run"))
+    assert "4 sessions would be looked into, changed or not:" in forced and "recorded" not in forced
 
 
 def test_what_goes_on_waits_unless_forced(shell):
