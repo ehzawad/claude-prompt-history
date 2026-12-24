@@ -221,6 +221,36 @@ def test_config_dir_and_default_are_both_cleaned(home, file, monkeypatch):
     assert list(json.loads((home / "work/settings.json").read_text())["hooks"]) == ["SessionStart"]
 
 
+def test_every_directory_that_got_the_hook_is_remembered(home, file, monkeypatch):
+    """Two accounts have a directory each, and the next command comes from a shell that knows only one of them."""
+    settings.save("session_titles", True)
+    install_hooks.sync(here=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "work"))
+    install_hooks.sync(here=True)
+    both = [file, home / "work/settings.json"]
+    before = [place.read_text() for place in both]
+    assert all("SessionStart" in text for text in before)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "third"))
+    assert install_hooks.sync() == 0 and [place.read_text() for place in both] == before and not (home / "third").exists()
+    assert not [problem for problem in install_hooks.problems() if "outdated" in problem]
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    assert install_hooks.count() == 2
+    settings.save("session_titles", False)
+    assert install_hooks.sync() == 2 and [json.loads(place.read_text()) for place in both] == [{}, {}]
+    assert not paths.hooked_file().exists()
+
+
+def test_a_directory_that_is_gone_does_not_come_back(home, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "work"))
+    settings.save("session_titles", True)
+    install_hooks.sync(here=True)
+    (home / "work/settings.json").unlink()
+    (home / "work").rmdir()
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    install_hooks.sync()
+    assert install_hooks.count() == install_hooks.remove() == 0 and install_hooks.problems() == [] and not (home / "work").exists()
+
+
 def give_the_command_to(home):
     paths.make_dir(home / "runtime/current")
     paths.make_dir(links.command().parent)

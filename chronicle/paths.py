@@ -43,6 +43,11 @@ def config_file() -> Path:
     return home() / "config.json"
 
 
+def hooked_file() -> Path:
+    """Holds the settings files of Claude Code that have Chronicle's hook."""
+    return home() / "hooked.json"
+
+
 def database() -> Path:
     return home() / "chronicle.db"
 

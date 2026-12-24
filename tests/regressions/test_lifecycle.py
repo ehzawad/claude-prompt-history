@@ -640,19 +640,19 @@ def test_a_program_whose_hook_cannot_be_taken_out_stays(account):
     assert person.computer.run(person.computer.hook, input="{}").returncode == 0
 
 
-def test_uninstall_finds_the_hook_in_another_config_directory(account):
-    """The service file knows the directory; the shell that uninstalls does not have to."""
+@pytest.mark.parametrize("options", [[], ["--no-service"]])
+def test_uninstall_finds_the_hook_in_another_config_directory(account, options):
+    """The shell that uninstalls does not have to know the directory, and there need not be a service that does."""
     person = account()
     work = person.computer.home / "work-claude"
     work.mkdir()
     person.release()
-    ok(person.runs_installer(CLAUDE_CONFIG_DIR=str(work)))
+    ok(person.runs_installer(*options, CLAUDE_CONFIG_DIR=str(work)))
     ok(person("config", "session_titles", "on", env={"CLAUDE_CONFIG_DIR": str(work)}))
     hook = str(person.computer.hook)
     assert hook in (work / "settings.json").read_text()
-    done = person("uninstall")
-    left = hook in (work / "settings.json").read_text() and not person.computer.hook.exists()
-    assert not left or str(work) in done.out + done.err, "a hook is left that starts a program which is gone, and nobody says so"
+    ok(person("uninstall"))
+    assert json.loads((work / "settings.json").read_text()) == {}, "a hook is left that starts a program which is gone"
 
 
 def old_events(person: Account) -> list[str]:

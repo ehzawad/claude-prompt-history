@@ -23,22 +23,49 @@ class HooksError(RuntimeError):
     """settings.json was left as it is; the message says why."""
 
 
+def _here() -> Path:
+    return paths.claude_root() / "settings.json"
+
+
 def settings_files() -> list[Path]:
     """Where entries may be. 0.12.x used ~/.claude even when CLAUDE_CONFIG_DIR was set."""
-    files = [paths.claude_root() / "settings.json", Path.home() / ".claude/settings.json"]
-    return list({os.path.realpath(file): file for file in reversed(files)}.values())
+    return _different([Path.home() / ".claude/settings.json", _here(), *_hooked()])
 
 
-def sync() -> int:
-    """Make the entries match the setting. Returns how many outdated entries were removed."""
+def _different(files: list[Path]) -> list[Path]:
+    """Each file once, whatever links lead to it."""
+    return list({os.path.realpath(file): file for file in files}.values())
+
+
+def _hooked() -> list[Path]:
+    """The files that sync() put the hook into: the next command may come from a shell with another CLAUDE_CONFIG_DIR."""
+    try:
+        return [Path(file) for file in json.loads(paths.hooked_file().read_bytes())]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _wanted_in() -> list[Path]:
+    """The files that should have the hook while the setting is on."""
+    return _hooked() or [_here()]
+
+
+def sync(here: bool = False) -> int:
+    """Make the entries match the setting: in the files that have the hook, and with `here` also in the
+    settings that this shell uses. Returns how many outdated entries were removed."""
     wanted = settings.load()["session_titles"]
     if wanted and links.is_of_others(links.hook()):
         raise HooksError(f"{links.whose(links.hook())}, and there is only one such command for each user.")
-    current = os.path.realpath(paths.claude_root() / "settings.json")
+    hooked = _different([*_wanted_in(), *([_here()] if here else [])]) if wanted else []
+    if hooked:
+        paths.make_dir(paths.home())
+        paths.write_atomic(paths.hooked_file(), json.dumps([str(file) for file in hooked], indent=2) + "\n")
     removed = 0
     for file in settings_files():
-        add = wanted and os.path.realpath(file) == current
-        removed += _edit(file, lambda hooks: _replace(hooks, [_entry_group()] if add else []))
+        if file == _here() or file.parent.is_dir():  # a directory of Claude Code that is gone does not come back
+            removed += _edit(file, lambda hooks: _replace(hooks, [_entry_group()] if file in hooked else []))
+    if not wanted:
+        paths.hooked_file().unlink(missing_ok=True)
     return removed
 
 
@@ -59,7 +86,7 @@ def problems() -> list[str]:
         return []  # reported by whoever checks the settings
     if wanted and links.is_of_others(links.hook()):
         return [f"session_titles is on, but {links.whose(links.hook())}, so the titles of this one are not shown."]
-    current = os.path.realpath(paths.claude_root() / "settings.json")
+    hooked = _wanted_in() if wanted else []
     found = []
     for file in settings_files():
         try:
@@ -69,7 +96,7 @@ def problems() -> list[str]:
             found.append(str(error))
             continue
         ours = _ours(hooks)
-        here = wanted and os.path.realpath(file) == current
+        here = file in hooked and file.parent.is_dir()
         if here and content.get("disableAllHooks"):
             found.append(f"session_titles is on, but {file} turns all hooks off (disableAllHooks).")
         if ours != ([(EVENT, _entry())] if here else []):

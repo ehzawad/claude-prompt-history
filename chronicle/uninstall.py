@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import install_hooks, links, locks, paths, service
 
-DATA = ["sessions", "stories", "deleted", "config.json", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm",
+DATA = ["sessions", "stories", "deleted", "config.json", "hooked.json", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm",
         "chronicle.damaged", "daemon.log", "daemon.pid", "chronicle.lock"]
 OLD_DATA = ["projects", ".processed", ".failed", "events.jsonl", "events.offset", "processing.lock",
             "hook-errors.log"]
