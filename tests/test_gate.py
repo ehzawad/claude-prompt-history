@@ -53,7 +53,7 @@ def pauses():
 def pass_time(seconds):
     """Move everything written down into the past."""
     with db.connect() as conn:
-        conn.execute("UPDATE pauses SET until = until - ?", (seconds,))
+        conn.execute("UPDATE pauses SET noted = noted - ?, until = until - ?", (seconds, seconds))
         conn.execute("UPDATE calls SET ended_at = ended_at - ?, deadline = deadline - ?", (seconds, seconds))
 
 
@@ -265,6 +265,53 @@ def test_what_was_noted_while_the_clock_was_ahead_stops_nothing(fake, mode, kind
     assert auto().outcome is Outcome.OK
     assert auto("Another.").called and set(pauses()) == {"transient"} and pauses()["transient"].until < time.time() + HOUR
     assert not auto("A third.").called
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """How many seconds the clock of this computer is ahead. Claude's is always right."""
+    state, real = {"ahead": 0}, time.time
+    monkeypatch.setattr(gate.time, "time", lambda: real() + state["ahead"])
+    return state
+
+
+@pytest.mark.parametrize("ahead", [HOUR / 2, 6 * HOUR, 48 * HOUR])
+def test_a_limit_met_while_the_clock_was_ahead_lasts_until_it_ends_once_the_clock_is_right(fake, clock, ahead):
+    clock["ahead"] = ahead
+    fake.plan("limit")
+    assert auto().outcome is Outcome.LIMIT
+    clock["ahead"] = 0
+    if pauses():
+        assert pauses()["limit"].until < time.time() + RESETS_IN + 30
+    assert auto("Another.").outcome is Outcome.LIMIT
+    assert abs(pauses()["limit"].until - time.time() - RESETS_IN) < 30
+    fake.plan("ok")
+    pass_time(RESETS_IN + 60)
+    assert auto("Another.").outcome is Outcome.OK and not pauses()
+
+
+@pytest.mark.parametrize("mode, kind", [("limit", "limit"), ("extra_usage", "extra"), ("bad_model", "config"), ("offline", "transient")])
+def test_no_pause_that_was_noted_while_the_clock_was_ahead_comes_back(fake, clock, mode, kind):
+    clock["ahead"] = 48 * HOUR
+    fake.plan(mode)
+    auto()
+    assert list(pauses()) == [kind]
+    clock["ahead"] = 0
+    assert not pauses() and gate.blocked(automatic=True) is None
+    fake.plan("ok")
+    assert auto("Another.").outcome is Outcome.OK
+    clock["ahead"] = 48 * HOUR + 60
+    assert not pauses()
+
+
+def test_a_limit_costs_few_calls_while_the_clock_is_ahead(fake, clock):
+    """By this clock it ended hours ago, whenever it is asked."""
+    fake.plan("limit")
+    clock["ahead"] = 6 * HOUR
+    for _ in range(48):  # every minute
+        auto()
+        clock["ahead"] += 60
+    assert len(fake.calls) == 1
 
 
 def test_a_claude_that_did_not_start_made_no_call(fake):

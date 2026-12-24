@@ -95,6 +95,7 @@ CREATE INDEX calls_by_day ON calls (day);
 CREATE TABLE pauses (
   kind TEXT PRIMARY KEY,
   automatic_only INTEGER NOT NULL,
+  noted REAL NOT NULL,            -- when, by a clock that may have been wrong
   until REAL NOT NULL,
   settings TEXT NOT NULL,         -- applies only to calls with these settings, '' to all; for auth the login that failed
   message TEXT NOT NULL,
@@ -335,8 +336,8 @@ def _create(replacing: int | None = None) -> None:
 
 def _expect_rebuild(conn: sqlite3.Connection) -> None:
     set_meta(conn, "rebuild", "1")
-    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, '', ?, '')",
-                 (tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
+    conn.execute("INSERT INTO pauses VALUES ('rebuilt', 1, ?, ?, '', ?, '')",
+                 (time.time(), tomorrow(), "the index was rebuilt and today's calls are no longer known; automatic calls wait until tomorrow"))
 
 
 def tomorrow() -> float:
