@@ -301,7 +301,7 @@ def test_a_failure_is_forgotten_when_nothing_can_be_tried_again(home, ends):
     library.scan(only=other.id)
     assert set(library.index(db.asides)) == {session.id}
     library.scan()
-    assert library.index(db.asides) == {}
+    assert not any(aside.tries for aside in library.index(db.asides).values())
 
 
 def test_a_failure_is_remembered_while_it_may_come_back_or_the_record_is_damaged(home):
@@ -394,7 +394,7 @@ def test_a_session_made_by_chronicle_itself_is_never_looked_at_again(home, monke
     session.main.reply("Done.")
     for waiting in (False, True):
         scan = library.scan(wait_for_quiet=waiting)
-        assert scan.results == [] and scan.look_again < math.inf  # only until it is quiet
+        assert scan.results == [] and scan.look_again == math.inf
 
 
 def test_unusable_settings_are_raised(home):

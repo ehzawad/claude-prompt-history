@@ -14,7 +14,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 
-from . import __version__, claude_cli, db, gate, install_hooks, library, page, paths, process, record, service, settings, sources
+from . import __version__, claude_cli, db, gate, install_hooks, library, naming, page, paths, process, record, service, settings, sources
 from .bodies import seconds
 from .listing import when
 from .story import many
@@ -72,17 +72,20 @@ def _settings() -> Iterator[Check]:
         return
     changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
     yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
-    if idle := leaving_out_nothing(config["skip_projects"]):
-        yield Check("settings", NOTE, idle)
+    if config["skip_projects"]:
+        yield from (Check("settings", state, text) for state, text in zip((OK, NOTE), left_out(config["skip_projects"])) if text)
 
 
-def leaving_out_nothing(skipped: list[str]) -> str:
-    """What to say about the entries of `skip_projects` that fit no project, "" if there are none."""
-    projects = sources.projects()
-    idle = [entry for entry in skipped if not any(settings.leaves_out([entry], project) for project in projects)]
-    if not projects or not idle:
-        return ""
-    return f"Nothing is left out for {', '.join(idle)} in skip_projects: no project of Claude Code has such a name."
+def left_out(skipped: list[str]) -> tuple[str, str]:
+    """Which projects the entries of skip_projects leave out, and which entries fit none. "" where there is nothing to say."""
+    known = naming.every_project().values()
+    if not known:
+        return "", ""
+    names = [one.called for one in known if one.is_left_out(skipped)]
+    idle = [entry for entry in skipped if not any(one.is_left_out([entry]) for one in known)]
+    more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
+    return (f"Left out by skip_projects: {len(names):,} of {many(len(known), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
+            f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
 
 
 def unusable(error: settings.SettingsError) -> str:

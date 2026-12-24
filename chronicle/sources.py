@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import paths, rows
+from . import paths, projects, rows
 
 STASH_NAME = "pending"
 
@@ -95,11 +95,6 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
     return sessions
 
 
-def projects() -> list[str]:
-    """The names of Claude Code's projects."""
-    return [entry.name for entry in _entries(paths.claude_root() / "projects") if entry.is_dir(follow_symlinks=False)]
-
-
 def refresh(session: Session) -> Session:
     """The same session as it is on disk now."""
     now = discover(session.root, session.tasks, only=session.id)
@@ -113,26 +108,33 @@ def fingerprint(session: Session) -> str:
 
 
 def been_in(session: Session) -> Iterator[str]:
-    """The projects that the session belonged to, the present one first. `/cd` takes along what was said in one before.
+    """The places that the session was in, see projects.places. `/cd` takes along what was said in one before."""
+    return projects.places((session.project, *map(_project, session.files)), _folders(session))
 
-    A folder inside an earlier one is no other project: Claude's own commands go there and come back.
-    """
-    yield from (session.project, *map(_project, session.files))
+
+def folder(session: Session) -> str:
+    """The folder that the session's project is named after, or else the first that it ran in."""
+    first = ""
+    for place in _folders(session):
+        if named := projects.folder_of(session.project, [place]):
+            return named
+        first = first or place
+    return first
+
+
+def _folders(session: Session) -> Iterator[str]:
+    """The folders that the session ran in, in their order. Reads no more of the transcript than is asked for."""
     for file in session.mains:
-        places: list[str] = []
         same = b""
         with contextlib.suppress(OSError), open_file(file) as transcript:
             for line in transcript:
                 if b'"cwd"' not in line or same and same in line:
                     continue
                 row, _ = rows.parse(line)
-                folder = row.get("cwd") if isinstance(row, dict) else None
-                if not isinstance(folder, str):
-                    continue
-                same = b'"cwd":' + json.dumps(folder, ensure_ascii=False).encode("utf-8", "replace")
-                if not any(f"{folder}/".startswith(f"{place.rstrip('/')}/") for place in places):
-                    places.append(folder)
-                    yield paths.project_of(folder)
+                place = row.get("cwd") if isinstance(row, dict) else None
+                if isinstance(place, str) and place:
+                    same = b'"cwd":' + json.dumps(place, ensure_ascii=False).encode("utf-8", "replace")
+                    yield place
 
 
 def open_file(file: SourceFile):

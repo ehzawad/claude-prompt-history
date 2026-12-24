@@ -115,7 +115,7 @@ def test_gives_up_after_a_few_failures_in_a_row(shell):
 def test_dry_run_changes_nothing(shell):
     done = shell("process", "--dry-run")
     assert done.code == 0 and "Claude Code has 4 sessions here. 4 sessions would be recorded:" in done.out
-    assert len(re.findall(r"^  [0-9a-f]{8}  .{12}  -work-\w+ \(new\)$", done.out, re.M)) == 4
+    assert len(re.findall(r"^  [0-9a-f]{8}  .{12}  (garden|api|shed|empty) \(new\)$", done.out, re.M)) == 4
     assert "Then up to 4 summaries would be written with Claude (sonnet, effort medium), one call each" in said(done)
     assert not (shell.chronicle / "sessions").exists() and not shell.claude.calls
     shell("process")

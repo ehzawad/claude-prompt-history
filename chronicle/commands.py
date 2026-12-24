@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import (claude_cli, db, doctor, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service,
-               settings, sources, story)
+               settings, story)
 from .claude_cli import Outcome
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, is_terminal, say, warn, wrap
 
@@ -26,9 +26,14 @@ def list_sessions(given: Namespace) -> int:
 
 
 def _nothing_yet() -> str:
-    there = len(process.discover())
-    if not there:
+    found = process.discover()
+    if not found:
         return wrap(f"Nothing is recorded yet, and Claude Code has no sessions in {paths.claude_root() / 'projects'}.")
+    waiting, left_out = process.look(found, settings.load())
+    there = len(waiting)
+    if not there:
+        return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {story.many(len(found), 'session')} here"
+                    + (f"; the setting skip_projects leaves out {left_out:,}." if left_out else "."))
     if service.status().pid:
         return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here, and the background service is "
                     "recording them. Look again in a minute.")
@@ -99,6 +104,7 @@ def record_and_summarize(given: Namespace) -> int:
 
 def write_story(given: Namespace) -> int:
     project = naming.project(naming.HERE if given.project is None else given.project)
+    _say_left_out(project)
     told = legacy.sessions(project) or any(one.summary.state in ("ok", "stale") for one in library.index(db.list_sessions, project))
     return _written(lambda: story.write(project), f"the story of {project}: one call, more for a long history" if told else "")
 
@@ -108,7 +114,16 @@ def write_insight(given: Namespace) -> int:
         say(_nothing_yet())
         return OK
     project = naming.project(given.project) if given.project is not None else None
+    _say_left_out(project)
     return _written(lambda: insight.write(project), "observations on the charts: one call")
+
+
+def _say_left_out(project: str | None) -> None:
+    config = settings.load()
+    if project:
+        process.say_if_left_out(project, config)
+    if count := sum(library.is_left_out(one, config, named=project) for one in library.index(db.list_sessions, project)):
+        say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 
 def _written(write: Callable[[], story.Written], wanted: str) -> int:
@@ -203,10 +218,8 @@ def configure(given: Namespace) -> int:
         except install_hooks.HooksError as error:
             raise install_hooks.HooksError(f"the setting is saved, but Claude Code's own settings could not be changed: {error}") from error
         say(wrap(f"Claude Code sessions that start from now on {'get' if value else 'no longer get'} the titles of earlier ones."))
-    if given.key == "skip_projects" and value and (projects := sources.projects()):
-        count = sum(settings.leaves_out(value, project) for project in projects)
-        say(wrap(f"This leaves out {count:,} of the {story.many(len(projects), 'project')} that Claude Code has now. "
-                 + doctor.leaving_out_nothing(value)))
+    if given.key == "skip_projects" and (effect := " ".join(filter(None, doctor.left_out(value)))):
+        say(wrap(effect))
     if given.key == "summaries" and value:
         cap = settings.load()["daily_cap"]
         say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {cap} Claude calls a day "

@@ -22,11 +22,11 @@ from pathlib import Path
 from string import Template
 from urllib.parse import quote
 
-from . import charts, db, legacy, library, paths
+from . import charts, db, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .story import Written, ask, data_line, many, project_name
+from .story import Written, ask, data_line, many
 
 TOKENS = {"input_tokens": "In", "output_tokens": "Out", "cache_creation_input_tokens": "Cache written",
           "cache_read_input_tokens": "Cache read"}
@@ -93,9 +93,10 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             active[name][local.date()] += count
             prompts[name] += [local] * count if kind == "prompt" else []
     found = []
+    config = settings.load()
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and not library.is_left_out(stored, config, named=project) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
@@ -129,7 +130,7 @@ class Use:
         self.projects: dict[str, list[Session]] = defaultdict(list)
         for session in sessions:
             self.projects[session.project].append(session)
-        names = {name: project_name((one.directory for one in found), name) for name, found in self.projects.items()}
+        names = {name: projects.called(name, (one.directory for one in found)) for name, found in self.projects.items()}
         twice = Counter(names.values())
         self.names = {project: name if twice[name] == 1 else project for project, name in names.items()}
         self.tools = self._tools()

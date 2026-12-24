@@ -50,11 +50,11 @@ def test_before_anything_was_recorded(tmp_path):
 
 def test_what_skip_projects_leaves_out_is_said(shell):
     said = " ".join(shell("config", "skip_projects", "gradn, API").out.split())
-    assert said == ("skip_projects = gradn, API This leaves out 1 of the 2 projects that Claude Code has now. Nothing is left out for "
-                    "gradn in skip_projects: no project of Claude Code has such a name.")
+    assert said == ("skip_projects = gradn, API Left out by skip_projects: 1 of 2 projects (api). Nothing is left out for gradn in "
+                    "skip_projects: no project fits.")
     assert "note: Nothing is left out for gradn in skip_projects" in doctor(shell)["settings"]
-    assert shell("config", "skip_projects", "garden").out.endswith("This leaves out 1 of the 2 projects that Claude Code has now.\n")
-    assert "note: " not in doctor(shell)["settings"]
+    assert shell("config", "skip_projects", "garden").out.endswith("Left out by skip_projects: 1 of 2 projects (garden).\n")
+    assert "note: " not in doctor(shell)["settings"] and "1 of 2 projects (garden)" in doctor(shell)["settings"]
 
 
 def test_claude_is_a_problem_only_for_automatic_summaries(shell):

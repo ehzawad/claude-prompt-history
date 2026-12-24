@@ -12,14 +12,13 @@ import os
 import re
 import shlex
 import time
-from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, gate, legacy, library, paths
+from . import db, gate, legacy, library, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .digest import REQUESTS
@@ -115,12 +114,6 @@ def ask[Read](prompt: str, schema: dict, purpose: str, read: Callable[[dict], Re
     return None, replace(reply, outcome=Outcome.TRANSIENT, message="the answer did not refer to what it was given")
 
 
-def project_name(directories: Iterable[str], project: str) -> str:
-    """What a person calls the project: the last part of the directory most sessions ran in."""
-    names = Counter(filter(None, (Path(place).name for place in directories)))
-    return names.most_common(1)[0][0] if names else project
-
-
 def day(at: str | float | None) -> str:
     """The local date of a transcript time, "" when unknown."""
     moment = seconds(at) if isinstance(at, str) else at
@@ -146,11 +139,14 @@ _NOTES = {
 
 def _sessions(project: str) -> list[Session]:
     """The sessions in which something happened, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
-    found = {stored.id: _stored(stored, project)
-             for stored in library.index(db.list_sessions, project) if not _is_empty(stored)}
+    config, known = settings.load(), library.index(db.list_sessions, project)
+    left_out = [stored.id for stored in known if library.is_left_out(stored, config, named=project)]
+    found = {stored.id: _stored(stored, project) for stored in known if not _is_empty(stored) and stored.id not in left_out}
     masked = Redactor()  # 0.12 did not mask anything
     for old in legacy.sessions(project, covered=True):
         same = next((session for name, session in found.items() if name.startswith(old.id)), None)
+        if any(name.startswith(old.id) for name in left_out):
+            continue
         if same and same.notes:
             continue
         notes = _each_text(legacy.digest(old), masked.text)
@@ -403,7 +399,7 @@ def _keep(path: Path) -> bool:
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
-    name = project_name((session.directory for session in sessions), project)
+    name = projects.called(project, (session.directory for session in sessions))
     dates = [day(session.at) for session in sessions if session.at]
     span = f", {_period(dates[0], dates[-1])}" if dates else ""
     if story:

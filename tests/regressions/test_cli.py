@@ -177,12 +177,24 @@ def test_a_slash_after_the_name_as_the_shell_completes_it_changes_nothing(shell)
 
 def test_the_project_that_was_found_is_named_and_not_what_was_typed(shell):
     recorded(shell, "/work/api-server")
-    shell.session("/work/api", "Not recorded yet")
     row, = rows(shell("list", "--project", "api"))
     assert " api-server " in row
     assert "-work-api-server" in said(shell("story", "api"))
-    waiting = shell("process", "--project", "api")
-    assert waiting.code == 2 and "fits 2 projects" in waiting.err and not shell.claude.calls
+
+
+def test_a_name_means_the_same_project_in_every_command_before_and_after_it_is_recorded(shell):
+    recorded(shell, "/work/api-server")
+    shell.session("/work/api", "Not recorded yet")
+    for words in (["list", "--project", "api"], ["search", "work", "--project", "api"], ["story", "api"], ["insight", "api"]):
+        done = shell(*words)
+        assert done.code == 2 and "no session of api is recorded yet. Claude Code has 1 session there: `chronicle process" in said(done), words
+    row, = rows(shell("list", "--project", "ap"))  # a part of both, of which only one has something to list
+    assert " api-server " in row
+    unclear = shell("process", "--project", "ap")
+    assert unclear.code == 2 and "fits 2 projects" in unclear.err and not shell.claude.calls
+    assert "summary ok: -work-api/" in shell("process", "--project", "api").out and len(shell.claude.calls) == 1
+    row, = rows(shell("list", "--project", "api"))
+    assert " api " in row
 
 
 ODD = {"decomposed": unicodedata.normalize("NFD", "café-app"), "emoji": "\N{ROCKET}-rocket", "long": f"{'a' * 120}/{'b' * 120}",
@@ -403,6 +415,49 @@ def test_a_number_that_no_session_has_is_refused(shell, words):
     recorded(shell, str(here))
     shell("process")
     rows(shell("list"))
+@pytest.mark.parametrize("name", ["家", "é", "仕事", "家計簿", "C#", "R&D", "my_api"])
+def test_only_the_project_that_is_meant_is_left_out(shell, name):
+    others = ("/work/garden", "/work/garden/.claude/worktrees/beds", "/work/notes - old/x", "/work/cellar")
+    for number, folder in enumerate((f"/work/{name}", *others)):
+        shell.session(folder, f"Work in {folder}", hours=30 - number)
+    said_first = said(shell("config", "skip_projects", name))
+    assert said_first == f"skip_projects = {name} Left out by skip_projects: 1 of 5 projects ({name})."
+    done = shell("process", "--no-summaries")
+    assert "Recorded 4 sessions: 4 new." in done.out and "Not recorded: 1 session that the setting skip_projects leaves out." in done.out
+    again = shell("process", "--no-summaries")
+    assert "every session is recorded already (4)" in again.out and "Not recorded: 1 session" in again.out
+    assert f"ok settings Left out by skip_projects: 1 of 5 projects ({name})." in said(shell("doctor"))
+    assert not any(name in row for row in rows(shell("list")))
+    here = shell("list", "--project", name)
+    assert here.code == 2 and f"nothing of {name} is recorded, because the setting skip_projects leaves it out." in said(here)
+
+
+def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell):
+    recorded(shell, "/work/private-notes", "/work/shop")
+    moved = shell.session("/work/shop", "Dear diary, before the shop")
+    moved.main.path.write_text(moved.main.path.read_text().replace('"cwd":"/work/shop"', '"cwd":"/work/private-notes"', 1))
+    shell("process", "--no-summaries")
+    shell("config", "skip_projects", "private-notes")
+    preview = shell("process", "--dry-run")
+    assert "Then up to 1 summary would be written" in said(preview) and "Skipped 2 sessions that the setting skip_projects keeps from Claude." in said(preview)
+    assert "Skipped 2 sessions that the setting skip_projects keeps from Claude." in said(shell("process"))
+    assert "The setting skip_projects keeps this session from Claude" in said(shell("show", "dear diary"))
+    assert "Without 1 session that the setting skip_projects keeps from Claude." in said(shell("story", "shop"))
+    assert "Without 2 sessions that the setting skip_projects keeps from Claude." in said(shell("insight"))
+    assert len(shell.claude.calls) >= 3
+    assert not [one for one in shell.claude.calls if "private-notes" in one["prompt"] or "diary" in one["prompt"]]
+    assert len(rows(shell("list"))) == 3  # it stays recorded, and is seen by its owner
+
+
+def test_a_project_that_is_left_out_goes_to_claude_when_its_owner_names_it(shell):
+    recorded(shell, "/work/private-notes", "/work/shop")
+    shell("config", "skip_projects", "private-notes")
+    done = shell("process", "--project", "private-notes")
+    assert "skip_projects leaves out private-notes, so nothing new of it is recorded" in said(done) and "Wrote 1 summary" in done.out
+    assert "skip_projects leaves out private-notes" in said(shell("story", "private-notes")) and len(shell.claude.calls) > 1
+    assert "skip_projects" not in said(shell("story", "shop"))
+
+
     paid = len(shell.claude.calls)
     done = shell(*words, cwd=here)
     assert (done.code, done.out) == (2, "") and len(shell.claude.calls) == paid

@@ -1,0 +1,88 @@
+"""How a person names a project, tried on the rule alone: what a word or a path means, and what a project is called."""
+import unicodedata
+
+import pytest
+
+from chronicle import paths, projects
+from chronicle.projects import NO, PART, WHOLE
+
+SRC = "/home/dana/src"
+FOLDERS = [f"{SRC}/garden", f"{SRC}/garden/.claude/worktrees/beds", "/home/dana/notes - old/x", f"{SRC}/cellar", f"{SRC}/api"]
+
+
+def left_out(entry, *folders):
+    """Which of these folders an entry leaves out."""
+    return [folder for folder in folders if projects.leaves_out([entry], projects.places([paths.project_of(folder)], [folder]))]
+
+
+@pytest.fixture(autouse=True)
+def home(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/dana")
+
+
+@pytest.mark.parametrize("name", ["家", "é", "仕事", "家計簿", "сад", "C#", "R&D", "x_y", "🚀", "my_api", "secret notes"])
+def test_a_name_with_other_letters_leaves_out_its_folder_and_no_other(name):
+    meant = f"{SRC}/{name}"
+    for entry in (name, f"{name}/", f"~/src/{name}", meant, f"src/{name}", unicodedata.normalize("NFD", name), name.upper()):
+        assert left_out(entry, meant, *FOLDERS) == [meant], entry
+
+
+@pytest.mark.parametrize("entry, folder, expected", [
+    ("notes", "/work/secret-notes", True), ("secret-notes", "/work/secret notes", True), ("private_notes", "/work/private-notes", False),
+    ("-work-a", "/work/api", True), ("Cellar", "/work/cellar", True), ("work-alpha", "/work/alpha", True), ("garden", "/work/api", False),
+    ("/work/api", "/work/api/deep", True), ("/work/api", "/work/api-gateway", False), ("/work/shop-web", "/work/shop/web", False),
+    ("~/api", "/home/dana/api", True), ("~", "/home/dana/api", True), ("~", "/home/dan", False),
+    ("/work/" + "a" * 220, "/work/" + "a" * 220, True), ("/work/" + "a" * 220, "/work/" + "a" * 221, False),
+    ("/with\0nothing", "/work/api", False), ("/lone\ud800", "/work/api", False), ("x" * 5000, "/work/api", False),
+    *((nothing, folder, False) for nothing in ("", " ", ".", "..", "-", "--", "/", "//", "_", "…", "~nobody") for folder in ("/work/.api_x-y", "/"))])
+def test_what_an_entry_leaves_out(entry, folder, expected):
+    assert bool(left_out(entry, folder)) == expected
+
+
+def test_a_folder_behind_a_link_is_left_out(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    real = str((tmp_path / "real").resolve())
+    assert left_out(str(tmp_path / "link"), real, f"{real}/deep", f"{real}er") == [real, f"{real}/deep"]
+
+
+def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():
+    for entry, expected in (("/work/my_api", True), ("my-api", True), ("my_api", False), ("家", False)):
+        assert projects.leaves_out([entry], ["-work-my-api"]) == expected, entry
+
+
+def test_an_entry_that_looks_at_nothing_asks_for_no_place():
+    def reading():
+        raise AssertionError("read")
+        yield
+    assert not projects.leaves_out([], reading()) and not projects.leaves_out(["", "-"], reading())
+
+
+@pytest.mark.parametrize("text, folder, expected", [
+    ("api", "/work/api", WHOLE), ("API", "/work/api", WHOLE), ("-work-api", "/work/api", WHOLE), ("ap", "/work/api", PART), ("work", "/work/api", PART),
+    ("work-api", "/work/api", PART), ("my-api", "/work/my api", PART), ("家計簿", "/work/家計簿", WHOLE), ("計", "/work/家計簿", PART),
+    ("cafe\u0301", "/work/caf\u00e9", WHOLE), ("caf\u00e9", "/work/cafe\u0301", WHOLE), ("🚀", "/work/🚀", WHOLE), ("家", "/work/🚀", NO),
+    ("north…-api", "/work/northwind-billing-api", WHOLE), ("north…-web", "/work/northwind-billing-api", NO), ("_", "/work/_", WHOLE),
+    *((nothing, "/work/my_api", NO) for nothing in ("-", "--", "_", " ", ".", "...", "…"))])
+def test_how_well_a_word_fits(text, folder, expected):
+    assert projects.fits(text, paths.project_of(folder), [folder]) == expected
+
+
+@pytest.mark.parametrize("project, folders, name", [
+    ("-work-my-api", ["/work/my_api"], "my_api"), ("-work-my-api", ["", "/work/my_api/deep"], "my_api"), ("-work-beta", ["/work/alpha", "/work/beta"], "beta"),
+    ("-work-shop-web", ["/work/shop-web", "/work/shop/web", "/work/shop/web"], "web"), ("-", ["/"], "/"), ("-work-api", [], "-work-api"),
+    ("-work-api", ["/other/place"], "place"), ("tenant-a", ["/srv/jobs/17"], "tenant-a"),
+    (paths.project_of("/w/" + "a" * 220) + "-1x2y3z", ["/w/" + "a" * 220], "a" * 220)])
+def test_what_a_project_is_called(project, folders, name):
+    assert projects.called(project, folders) == name
+
+
+@pytest.mark.parametrize("config, name, expected", [
+    ("/srv/tenant-a", "work", "work"), ("/srv/tenant-a", "a" * 64, "a" * 64), (None, "work", ""), ("/srv/tenant-a", "", ""),
+    ("/srv/tenant-a", "a" * 65, ""), ("/srv/tenant-a", "my work", ""), ("/srv/tenant-a", "家", ""), ("/srv/tenant-a", "CON", ""), ("/srv/tenant-a", "work\n", "")])
+def test_the_name_chosen_for_every_project_is_read_as_claude_code_does(monkeypatch, config, name, expected):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    if config:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", config)
+    monkeypatch.setenv("CLAUDE_CODE_PROJECT_DIR_NAME", name)
+    assert paths.chosen_project() == expected
