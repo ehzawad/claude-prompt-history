@@ -536,7 +536,7 @@ def test_sessions_of_the_same_minute_stand_in_order(shell):
 
 @pytest.mark.parametrize("words", [["show", "0"], ["show", "99"], ["show", "-1"], ["open", "0"], ["delete", "0", "--yes"], ["delete", "-1", "--yes"],
                                    ["show", "1", "--diff", "0"], ["rewind", "0"], ["rewind", "--diff", "0"], ["rewind", "--delete", "0"],
-                                   ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"]], ids=" ".join)
+                                   ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"], ["rewind", "--summary", "2"], ["rewind", "--since", "2"]], ids=" ".join)
 def test_a_number_that_no_session_has_is_refused(shell, words):
     here = shell.root / "here"
     here.mkdir()

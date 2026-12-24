@@ -496,9 +496,9 @@ def test_what_0_12_wrote_stands_in_until_there_is_a_new_summary(shell):
 @pytest.mark.parametrize("old, new", [
     ("query projects", "list"), ("query timeline --limit 2", "list --limit 2"), ("query sessions garden", "list --project garden"),
     ("query show garden", "list --project garden"), ("query garden", "list --project garden"), ("query search beans", "search beans"),
-    ("rewind", "list --project"), ("rewind --project garden", "list --project garden"), ("rewind --since 7", "list --project"),
+    ("rewind", "list --project"), ("rewind --project garden", "list --project garden"), ("rewind --since 3", "list --project"),
     ("rewind 2", "show 2"), ("rewind --diff 2", "show 2 --diff"), ("rewind --delete 2", "delete 2"),
-    ("rewind --prune", "delete --prune --empty"), ("rewind --summary 5", "story"),
+    ("rewind --prune", "delete --prune --empty"), ("rewind --summary 3", "story"),
     ("uninstall-daemon", "service off"), ("daemon --stop", "service off"), ("daemon --status", "service status"),
     ("install-hooks", "config session_titles on"),
 ])

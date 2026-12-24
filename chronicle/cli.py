@@ -137,8 +137,8 @@ _OLD_NAMES = {
 }
 
 
-def _renamed(words: list[str]) -> list[str]:
-    """The command line in today's words."""
+def _renamed(words: list[str]) -> tuple[list[str], str]:
+    """The command line in today's words, and the number in it that today's command has no use for."""
     for old, new in _OLD_NAMES.items():
         pattern = old.split()
         begin = words[:len(pattern)]
@@ -146,8 +146,8 @@ def _renamed(words: list[str]) -> list[str]:
             number = next((given for known, given in zip(pattern, begin) if known == "N"), "")
             now = [number if word == "N" else word for word in new.split()]
             warn(f"`{' '.join(['chronicle', *begin])}` is now `{' '.join(['chronicle', *now])}`.")
-            return now + words[len(pattern):]
-    return words
+            return now + words[len(pattern):], "" if "N" in new.split() else number
+    return words, ""
 
 
 def _with_dashes(words: list[str], command: Command, parser: argparse.ArgumentParser) -> list[str]:
@@ -195,7 +195,7 @@ def main(words: list[str]) -> int:
 
 def _run(words: list[str]) -> int:
     try:
-        words = _renamed(words)
+        words, number = _renamed(words)
         if not words or words[0] in ("-h", "--help") or words == ["help"]:
             say(_help())
             return OK
@@ -217,6 +217,8 @@ def _run(words: list[str]) -> int:
                 return SOME_FAILED
             if name not in _WITHOUT_INDEX:
                 _fill_index()
+            if number:
+                naming.session(number)  # an old command with a number that no session has did nothing either
             return COMMANDS[name].run(given)
     except SystemExit as end:  # argparse
         return end.code
