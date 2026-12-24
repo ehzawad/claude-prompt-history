@@ -253,6 +253,10 @@ class _Told:
         elif string(dig(call, "permission", "denial")).startswith("user"):
             refused = f"USER REFUSED this call: {self._what(call, self.level.call)}"
             self._say(call["id"], refused, output(call), self.level.prompt)
+        elif dig(call, "result", "notes", "userModified"):
+            written = "\n".join(change["text"] for change in call["result"].get("changes", ()))
+            self._say(call["id"], f"USER CHANGED this before accepting it: {self._what(call, self.level.call)}. What was written instead",
+                      written or output(call), self.level.prompt)
         elif self.level.run:
             self._calls.append((step, call))
         else:

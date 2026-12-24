@@ -412,6 +412,7 @@ function result(call) {
 const REMARKS = {
   hiddenRunFailure: what => `a run failed although the exit code does not say so (${what})`,
   bashEditDiff: () => "which files this command changed is not known",
+  userModified: () => "the user changed this before accepting it",
 };
 
 // What Claude Code recorded beside the result: its remarks, and the changes in files that the call does not show.

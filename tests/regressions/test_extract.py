@@ -473,18 +473,21 @@ def test_the_answer_of_a_tool_that_runs_at_the_server_is_kept(main, tell, kind, 
     assert words in told.digest and "advisor_result" not in told.digest
 
 
-def test_a_change_that_the_user_corrected_shows_what_was_written(main, tell):
+@pytest.mark.parametrize("proposed", ["RETRIES = 10", "RETRIES = 5\nWAIT = 10"], ids=["another_value", "a_line_taken_out"])
+def test_a_change_that_the_user_corrected_shows_what_was_written(main, tell, proposed):
     path = "/work/garden/retry.py"
     main.prompt("Raise the retries")
-    made, = main.reply(call("Edit", file_path=path, old_string="RETRIES = 3", new_string="RETRIES = 10"))
+    made, = main.reply(call("Edit", file_path=path, old_string="RETRIES = 3", new_string=proposed))
     main.result(made, "The user modified your proposed changes before accepting them.", structured={
         "filePath": path, "oldString": "RETRIES = 3", "newString": "RETRIES = 5", "originalFile": "RETRIES = 3\n", "replaceAll": False,
         "userModified": True, "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
                                                    "lines": ["-RETRIES = 3", "+RETRIES = 5"]}]})
     main.reply("Raised.")
     told = tell()
-    assert "RETRIES = 5" in told.page
-    assert "RETRIES = 5" in told.digest
+    edit, = calls(told.session)
+    assert edit["result"]["changes"][0]["text"].endswith("-RETRIES = 3\n+RETRIES = 5")
+    assert "+RETRIES = 5" in told.page
+    assert re.search(r"USER CHANGED this .*retry\.py.*:\n\| @@.*\n\| -RETRIES = 3\n\| \+RETRIES = 5\n\[", told.digest)
 
 
 def test_the_first_line_keeps_its_indentation(main, tell):

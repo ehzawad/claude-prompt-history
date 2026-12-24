@@ -289,7 +289,7 @@ def test_what_claude_code_noted_beside_a_result_is_shown_and_found(home, made):
     main.prompt("Rake")
     main.reminder("Skills:\n- rake: Rake…", "skill_listing", contentWithoutServedSkills="- rake: Rake slowly")
     raked, = main.reply(call("Bash", command="./rake"))
-    main.result(raked, "", structured={"exitMeaning": "no_match", "hiddenRunFailure": "tests", "bashEditDiff": {
+    main.result(raked, "", structured={"exitMeaning": "no_match", "hiddenRunFailure": "tests", "userModified": True, "bashEditDiff": {
         "changedFiles": ["/bed", "/far"], "files": [{"filePath": "/bed", "hunks": [
             {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": [f"-dry {HOSTILE}", "+wet row"]}]}]}})
     session, address = made()
@@ -303,7 +303,7 @@ def test_what_claude_code_noted_beside_a_result_is_shown_and_found(home, made):
         {"press": "Escape"}, *search("Rake slowly"), {"click": "#found a"}, {"until": shown(skills["id"], "Rake slowly")})
     assert results[4] == "1 result" and results[7] == ["wet row"]
     assert all(said in results[8] for said in (
-        "Claude Code noted: no_match; a run failed although the exit code does not say so (tests)", "File changed: /bed",
+        "Claude Code noted: no_match; a run failed although the exit code does not say so (tests); the user changed this before accepting it", "File changed: /bed",
         "File changed: /far, without its lines", "@@ -1,1 +1,1 @@", f"dry {HOSTILE}"))
     assert results[9] == ["place", "DEL", "INS"]
     assert log == []
