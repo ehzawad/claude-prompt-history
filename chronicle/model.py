@@ -64,7 +64,6 @@ class State:
     started: str | None = None
     ended: str | None = None
     directories: list[str] = field(default_factory=list)  # each once, in the order in which the session came there
-    last_directory: str = ""  # where it ended, which may be one of the first
     branches: list[str] = field(default_factory=list)
     versions: list[str] = field(default_factory=list)
     cost: dict = field(default_factory=dict)  # Claude Code's own estimate
@@ -372,7 +371,6 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state.other_titles = [title for title in titles if title not in ("", state.title)]
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
     seen["gitBranch"].pop("HEAD", None)  # which only says that there was no branch, or no repository
-    state.last_directory = next((row["cwd"] for row in reversed(own) if string(row.get("cwd"))), "")
     state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
     state.pull_requests = list(pulls.values())
     return state

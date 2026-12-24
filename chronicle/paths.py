@@ -9,6 +9,7 @@ import contextlib
 import os
 import re
 import secrets
+import string
 import sys
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -33,7 +34,7 @@ FILES_NAME = "files"
 CALL_DIR_PREFIX, CALL_DIR_SUFFIX = "chronicle-call-", ".tmp"
 CALL_PROJECT = re.compile(rf".*-{CALL_DIR_PREFIX}[a-z0-9-]{{8}}-tmp")
 
-PROJECT_LENGTH = 200  # Claude Code cuts longer names of projects and appends a hash
+PROJECT_LENGTH = 200  # Claude Code cuts longer names of projects and appends a hash of the folder
 _CHOSEN = re.compile(r"(?!(?:con|prn|aux|nul|(?:com|lpt)[0-9])$)[a-z0-9_-]{1,64}", re.I | re.A)  # it ignores other names
 
 
@@ -168,10 +169,23 @@ def claude_root() -> Path:
 
 
 def project_of(folder: str) -> str:
-    """The name that Claude Code gives the project of a folder, of a long one without the hash at its end."""
+    """The name that Claude Code gives the project of a folder."""
+    folder = unicodedata.normalize("NFC", folder)
     # It counts as JavaScript does, where a character beyond U+FFFF is two.
-    dashes = re.sub("[^a-zA-Z0-9]", lambda other: "--" if other[0] > "\uffff" else "-", unicodedata.normalize("NFC", folder))
-    return dashes[:PROJECT_LENGTH]
+    dashes = re.sub("[^a-zA-Z0-9]", lambda other: "--" if other[0] > "\uffff" else "-", folder)
+    return dashes if len(dashes) <= PROJECT_LENGTH else f"{dashes[:PROJECT_LENGTH]}-{_hash(folder)}"
+
+
+def _hash(folder: str) -> str:
+    """As in the Agent SDK, which looks for the same names. Older versions of Claude Code took another one."""
+    units, value, digits = memoryview(folder.encode("utf-16-le", "surrogatepass")).cast("H"), 0, ""
+    for unit in units:
+        value = (value * 31 + unit) % (1 << 32)
+    value = min(value, (1 << 32) - value)  # without the sign that the number has in JavaScript
+    while value or not digits:
+        value, digit = divmod(value, 36)
+        digits = (string.digits + string.ascii_lowercase)[digit] + digits
+    return digits
 
 
 def chosen_project() -> str:

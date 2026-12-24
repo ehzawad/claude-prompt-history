@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 import unicodedata
-import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -72,10 +71,16 @@ def digest(shell, monkeypatch) -> dict:
 
 
 def claude_codes_name(folder: str) -> str:
-    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with some hash."""
-    units = unicodedata.normalize("NFC", folder).encode("utf-16-le")
-    name = re.sub("[^a-zA-Z0-9]", "-", "".join(chr(int.from_bytes(units[at:at + 2], "little")) for at in range(0, len(units), 2)))
-    return name if len(name) <= 200 else f"{name[:200]}-{zlib.crc32(folder.encode()):x}"
+    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with a hash."""
+    written = unicodedata.normalize("NFC", folder).encode("utf-16-le")
+    units = [int.from_bytes(written[at:at + 2], "little") for at in range(0, len(written), 2)]
+    name = re.sub("[^a-zA-Z0-9]", "-", "".join(map(chr, units)))
+    signed = (sum(unit * 31 ** place for place, unit in enumerate(reversed(units))) + 2 ** 31) % 2 ** 32 - 2 ** 31
+    return name if len(name) <= 200 else f"{name[:200]}-{in_base_36(abs(signed))}"
+
+
+def in_base_36(number: int) -> str:
+    return (in_base_36(number // 36) if number >= 36 else "") + "0123456789abcdefghijklmnopqrstuvwxyz"[number % 36]
 
 
 def works_in(shell, folder: Path, prompt: str = "Which seeds do we have?") -> None:
@@ -278,8 +283,9 @@ def test_projects_with_long_names_are_told_apart_by_their_other_sessions(shell):
 @pytest.mark.parametrize("shop", ["shop", ODD["long"]], ids=["short", "long"])
 @pytest.mark.parametrize("sessions", [
     {"": ["", "deep", ""], "deep": ["deep", "deep/src", "deep"]}, {"": ["", "deep"], "deep": ["deep", "deep/src"]}, {"one": ["two", "one"], "two": ["one", "two"]},
-    {"": ["", "src", ""], "deep": ["", "deep"]}, {"": ["", "deep", ""], "deep": ["", "deep"]}, {"one": ["one", "two"], "two": ["two"]}],
-    ids=["and back", "stayed inside", "crossed", "one moved in", "both in both", "ended in a folder that was added"])
+    {"": ["", "src", ""], "deep": ["", "deep"]}, {"": ["", "deep", ""], "deep": ["", "deep"]}, {"one": ["one", "two"], "two": ["two"]},
+    {"one": ["", "one"], "one/deep": ["one", "one/deep"]}, {"one": ["one", "two"], "two": ["two", "two/src"]}],
+    ids=["and back", "stayed inside", "crossed", "one moved in", "both in both", "ended in a folder that was added", "each moved in", "added and inside"])
 def test_each_folder_has_the_sessions_that_claude_code_keeps_there(shell, shop, sessions):
     shop = shell.root / shop
     for home, folders in sessions.items():
@@ -290,6 +296,22 @@ def test_each_folder_has_the_sessions_that_claude_code_keeps_there(shell, shop, 
                 done = shell("process", "--force", "--project", *words, cwd=cwd)
                 assert re.findall(r"summary ok: (\S+)/", done.out) == [claude_codes_name(str(folder))], (folder.name, words, done.err)
                 assert len(rows(shell("list", "--project", *words, cwd=cwd))) == 1
+
+
+def test_where_the_hash_of_a_long_name_is_unknown_the_user_is_asked_and_no_other_folder_is_taken(shell):
+    shop = shell.root / ODD["long"]
+    moves(shell, shop, shop / "one")
+    moves(shell, shop / "one", shop / "one/deep")
+    for number, project in enumerate(sorted((shell.home.root / "projects").iterdir())):
+        project.rename(project.with_name(f"{project.name[:200]}-{number}3x2p5kd0r7qw"))  # an older version took another hash
+    for _ in range(2):  # before and after they are recorded
+        for words, cwd in (([], shop / "one"), ([shop / "one"], shell.root), (["one"], shell.root)):
+            done = shell("process", "--project", *words, cwd=cwd)
+            assert done.code == 2 and "fits 2 projects" in done.err and not shell.claude.calls, words
+        shell("process", "--no-summaries")
+    names = re.findall(r"^  (-\S+)  ", done.err, re.M)
+    assert len(names) == 2 and all(len(rows(shell("list", "--project", name))) == 1 for name in names)
+    assert len(rows(shell("list", "--project", cwd=shop / "one/deep"))) == 1
 
 
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
