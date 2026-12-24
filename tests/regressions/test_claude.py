@@ -3,6 +3,7 @@
 A test that needs another `claude` than tests/support/fake_claude.py makes it here with `says` or `with_settings`.
 """
 import contextlib
+import errno
 import html
 import json
 import os
@@ -158,43 +159,79 @@ def test_doctor_warns_when_the_calls_would_not_use_the_login_to_claude(shell, me
     """`claude auth status` says "loggedIn" for these too. A call that would bill the key of a helper is refused."""
     (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "authMethod": method}))
     login, = (check for check in json.loads(shell("doctor", "--json").out)["checks"] if check["name"] == "login")
-    assert login["state"] != "ok", login
+    assert login["state"] == "note" and "`claude auth login`" in login["text"], login
 
 
-def with_settings(shell, **variables):
-    """Puts `env` into the user's settings.json, and has the pretend `claude` apply it as Claude Code does at its start:
-    over what the shell exported, and below what --settings says."""
-    (shell.home.root / "settings.json").write_text(json.dumps({"env": variables}))
+def test_doctor_accepts_an_api_key_that_the_user_agreed_to(shell):
+    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "authMethod": "api_key"}))
+    shell("config", "api_key_billing", "on")
+    assert re.search(r"^ok +login +signed in \(api_key\)$", shell("doctor").out, re.M)
+
+
+def with_settings(shell, **settings):
+    """Writes the user's settings.json, and has the pretend `claude` apply its `env` as Claude Code does at its start: over
+    what the shell exported and below what --settings says, unless --setting-sources leaves the user's settings out."""
+    (shell.home.root / "settings.json").write_text(json.dumps(settings))
     inner = shell.claude.command.rename(shell.claude.state / "inner")
     shell.claude.command.write_text(f"""#!{sys.executable} -I
 import json, os, sys
 from pathlib import Path
-given = [json.loads(Path(os.environ["CLAUDE_CONFIG_DIR"], "settings.json").read_text())]
-if "--settings" in sys.argv:
-    value = sys.argv[sys.argv.index("--settings") + 1]
-    given.append(json.loads(value if value.lstrip().startswith("{{") else Path(value).read_text()))
-for one in given:
+def given(name, default):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+found = []
+if "user" in given("--setting-sources", "user,project,local").split(","):
+    found.append(json.loads(Path(os.environ["CLAUDE_CONFIG_DIR"], "settings.json").read_text()))
+found.append(json.loads(given("--settings", "{{}}")))
+for one in found:
     os.environ.update(one.get("env", {{}}))
+    if "apiKeyHelper" in one:
+        os.environ["USED_HELPER"] = one["apiKeyHelper"]
 os.execv({str(inner)!r}, [{str(inner)!r}, *sys.argv[1:]])
 """)
     shell.claude.command.chmod(0o755)
 
 
-def test_a_gateway_in_the_users_claude_settings_is_not_used_in_silence(shell):
+def test_a_gateway_in_the_users_claude_settings_is_not_used(shell):
+    """Summaries go to Claude itself with the user's own login. doctor names what is set and not used."""
     shell.session("/work/garden")
-    with_settings(shell, ANTHROPIC_BASE_URL="https://gateway.example.test", ANTHROPIC_AUTH_TOKEN="invented")
-    said = "".join(done.out + done.err for done in (shell("process"), shell("doctor")))
-    sent_there = [one for one in shell.claude.calls if one["env"].get("ANTHROPIC_BASE_URL")]
-    assert not sent_there or "ANTHROPIC_BASE_URL" in said or "gateway.example.test" in said, said
+    with_settings(shell, env={"ANTHROPIC_BASE_URL": "https://gateway.example.test", "ANTHROPIC_AUTH_TOKEN": "invented"},
+                  apiKeyHelper="print-a-key")
+    assert shell("process").code == 0
+    sent, = shell.claude.calls
+    assert not sent["env"].keys() & {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "USED_HELPER"}
+    assert "Summaries cannot use a gateway" in " ".join(shell("doctor").out.split())
 
 
-def test_the_chosen_effort_is_not_changed_in_silence_by_the_users_claude_settings(shell):
+def test_what_the_users_claude_settings_say_about_the_way_to_claude_holds_for_the_calls_too(shell):
+    """Their `env` goes before what the shell exported. A key is used only when the user agreed."""
     shell.session("/work/garden")
-    with_settings(shell, CLAUDE_CODE_EFFORT_LEVEL="max")
+    with_settings(shell, env={"HTTPS_PROXY": "http://proxy.example.test", "CLAUDE_CODE_OAUTH_TOKEN": "invented", "ANTHROPIC_API_KEY": "key",
+                              "DISABLE_TELEMETRY": "1", "LANG": 5}, apiKeyHelper="print-a-key")
+    shell.env["HTTPS_PROXY"] = "http://old.example.test"
+    assert shell("process").code == 0
+    shell("config", "api_key_billing", "on")
+    assert shell("process", "--force").code == 0
+    plan, billed = (one["env"] for one in shell.claude.calls)
+    for env in (plan, billed):
+        assert (env["HTTPS_PROXY"], env["CLAUDE_CODE_OAUTH_TOKEN"], env["DISABLE_TELEMETRY"]) == ("http://proxy.example.test", "invented", "1")
+    assert not plan.keys() & {"ANTHROPIC_API_KEY", "USED_HELPER"}
+    assert (billed["ANTHROPIC_API_KEY"], billed["USED_HELPER"]) == ("key", "print-a-key")
+
+
+@pytest.mark.parametrize("content", ["", "not json", "[1]", '{"env": [1]}'])
+def test_claude_settings_that_nobody_can_read_do_not_stop_the_calls(home, capture, fake, content):
+    sessions.small(home)
+    (home.root / "settings.json").write_text(content)
+    assert summary.write(*capture()).state == "ok"
+
+
+def test_the_chosen_effort_is_not_changed_by_the_users_claude_settings(shell):
+    shell.session("/work/garden")
+    with_settings(shell, env={"CLAUDE_CODE_EFFORT_LEVEL": "max"})
     shell("config", "effort", "low")
-    said = "".join(done.out + done.err for done in (shell("process"), shell("doctor")))
-    more = [one for one in shell.claude.calls if one["env"].get("CLAUDE_CODE_EFFORT_LEVEL", "low") != "low"]
-    assert not more or "CLAUDE_CODE_EFFORT_LEVEL" in said, said
+    assert shell("process").code == 0
+    sent, = shell.claude.calls
+    assert "CLAUDE_CODE_EFFORT_LEVEL" not in sent["env"] and sent["args"][sent["args"].index("--effort") + 1] == "low"
 
 
 def test_a_word_in_a_session_does_not_make_claude_think_harder_about_the_summary(home, capture, fake):
@@ -204,8 +241,7 @@ def test_a_word_in_a_session_does_not_make_claude_think_harder_about_the_summary
     session.main.reply("Along the fence.")
     summary.write(*capture())
     sent, = fake.calls
-    assert "Along the fence." in sent["prompt"]
-    assert sent["env"].get("CLAUDE_CODE_DISABLE_ULTRATHINK") == "1" or "ultrathink" not in sent["prompt"].lower()
+    assert "ultrathink about" in sent["prompt"] and sent["env"]["CLAUDE_CODE_DISABLE_ULTRATHINK"] == "1"
 
 
 # --- Starting and stopping ---
@@ -238,6 +274,16 @@ def test_a_claude_that_cannot_run_is_something_for_the_user_to_repair(fake, cont
     result = call()
     assert (result.outcome, result.spent) == (Outcome.CONFIG, False), result.message
     assert str(fake.command) in result.message and "claude --version" in result.hint
+
+
+@pytest.mark.parametrize("number", [errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENOSPC, errno.ETXTBSY], ids=errno.errorcode.get)
+def test_a_computer_that_is_short_of_something_needs_no_repair_of_claude(fake, monkeypatch, number):
+    def start(*given, **options):
+        raise OSError(number, os.strerror(number))
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    result = call()
+    assert (result.outcome, result.spent, result.hint) == (Outcome.TRANSIENT, False, "")
 
 
 def test_every_command_says_so_when_claude_cannot_run(shell):
@@ -417,6 +463,22 @@ DOCUMENTED = [  # in the words of Claude Code's documentation, some cut short; t
     ("API Error: 429 Too many tokens, please wait before trying again.", 429, {Outcome.TRANSIENT}),
     ("API Error: 504 context deadline exceeded", 504, {Outcome.TRANSIENT}),
     ("API Error: 429 Number of input tokens has exceeded your per-minute rate limit", 429, {Outcome.TRANSIENT})]
+PASSING = [  # without a status, with nothing sent or read
+    "Unable to connect to API (ECONNREFUSED)", "No internet route — check your connection or VPN (EHOSTUNREACH)", "Request timed out",
+    "Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel", "Connection dropped (ECONNRESET)",
+    "Stream idle timeout - no chunks received", "Server error mid-response. The response above may be incomplete.",
+    "Your computer went to sleep mid-response", "Opus is experiencing high load", "Server is temporarily limiting requests",
+    "Request rejected (429)", "502 Bad Gateway", "API returned an empty or malformed response",
+    "Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh. This is usually transient; "
+    "retry in a minute, and if it persists close other Claude Code processes or sign in again"]
+TO_REPAIR = [
+    "Usage credits ran out before the response was finished.", "In order to access this model, your organization or workspace must have "
+    "data retention enabled", "Access to this model requires data sharing to be enabled", "SSL certificate verification failed",
+    "Not supported in this version of Claude Code", "Your apiKeyHelper script is failing", "Claude Code can't use your Claude subscription",
+    "401 Invalid authentication credentials", "Your Claude session has expired. Sign in again to continue (claude auth login).",
+    "Could not refresh your login: the disk that holds the Claude Code config directory (~/.claude by default), or your disk quota on it, "
+    "is full · Delete files you no longer need on that disk, then try again"]
+UNEXPLAINED = ["Extra inputs are not permitted", "This request holds restricted animals. Ask the garden office for help."]
 
 
 @pytest.mark.parametrize("text, status, outcomes", DOCUMENTED, ids=[text.removeprefix("API Error: ")[:40] for text, *_ in DOCUMENTED])
@@ -424,6 +486,17 @@ def test_the_words_of_a_failure_tell_a_passing_one_from_one_that_needs_the_user(
     says(fake, ended(text, is_error=True, api_error_status=status, stop_reason="stop_sequence", terminal_reason="api_error"), code=1)
     result = call()
     assert result.outcome in outcomes and result.message == text
+
+
+@pytest.mark.parametrize("texts, outcomes, spent", [(PASSING, {Outcome.TRANSIENT}, False), (TO_REPAIR, SETUP, False),
+                                                    (UNEXPLAINED, {Outcome.TRANSIENT}, True)], ids=["passing", "to repair", "unexplained"])
+def test_the_words_alone_tell_it_when_there_is_no_status(texts, outcomes, spent):
+    """Only what may be about the question itself counts as read, so that it is not asked for ever."""
+    for text in texts:
+        events = claude_cli._Events(-1)
+        events.take(json.dumps(ended(f"API Error: {text}", is_error=True, terminal_reason="api_error")).encode())
+        result = claude_cli.classify(events, 1, "", SCHEMA)
+        assert result.outcome in outcomes and result.spent == spent and bool(result.hint) == (outcomes == SETUP), text
 
 
 @pytest.mark.parametrize("status", [None, 400, 403])

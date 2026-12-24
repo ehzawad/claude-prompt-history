@@ -346,6 +346,37 @@ def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outc
     assert gate.status().automatic_today == 1  # a call that never reached the model is not counted
 
 
+@pytest.mark.parametrize("mode", ["crash", "invalid"])
+def test_when_every_question_fails_automatic_calls_stop_and_say_what_to_do(fake, mode):
+    """Whatever it is, it is not about one question."""
+    fake.plan(mode)
+    for number in range(gate.GENERAL):
+        assert auto(f"Question {number}.").called
+    before = len(fake.calls)
+    reply = auto("One more.")
+    assert not reply.called and "claude -p hello" in reply.hint and reply.not_before > time.time() + 5 * HOUR
+    fake.plan("offline")
+    assert ask("By hand.").called and "claude -p hello" in pauses()["transient"].hint, "the longer pause stays as it was"
+    fake.plan(mode)
+    pass_time(7 * HOUR)
+    assert auto("One more.").called and not auto("Yet another.").called
+    assert len(fake.calls) <= before + 3
+    fake.plan("ok")
+    assert ask("Asked for.").outcome is Outcome.OK
+    assert auto("Yet another.").called
+
+
+def test_failures_of_single_questions_or_of_the_network_do_not_stop_the_others(fake):
+    fake.plan("crash", "crash", "crash", "ok", "crash", "offline")
+    for number in range(5):
+        assert auto(f"Question {number}.").called
+    for number in range(gate.GENERAL):
+        ask(f"Offline {number}.")
+    assert pauses()["transient"].until < time.time() + HOUR
+    pass_time(HOUR)
+    assert auto("One more.").called
+
+
 def test_changing_the_model_lifts_the_pause_it_caused(fake):
     fake.plan("bad_model", "ok")
     auto()
