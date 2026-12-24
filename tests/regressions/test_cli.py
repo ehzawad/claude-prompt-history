@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -71,17 +72,17 @@ def digest(shell, monkeypatch) -> dict:
 
 
 def claude_codes_name(folder: str) -> str:
-    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with a hash."""
+    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with some hash."""
     units = unicodedata.normalize("NFC", folder).encode("utf-16-le")
     name = re.sub("[^a-zA-Z0-9]", "-", "".join(chr(int.from_bytes(units[at:at + 2], "little")) for at in range(0, len(units), 2)))
-    return name if len(name) <= 200 else name[:200] + "-1x2y3z"
+    return name if len(name) <= 200 else f"{name[:200]}-{zlib.crc32(folder.encode()):x}"
 
 
-def works_in(shell, folder: Path) -> None:
+def works_in(shell, folder: Path, prompt: str = "Which seeds do we have?") -> None:
     """Make the folder, and a session in it as Claude Code stores it."""
     folder.mkdir(parents=True, exist_ok=True)
     session = shell.home.session(project=claude_codes_name(str(folder)))
-    session.main.prompt("Which seeds do we have?")
+    session.main.prompt(prompt)
     session.main.reply("Beans and peas.")
     shell.settle(session, unicodedata.normalize("NFC", str(folder)))
 
@@ -216,6 +217,24 @@ def test_a_folder_with_an_unusual_name_can_be_chosen_for_its_first_recording(she
     shell.session("/work/shop")
     done = shell("process", "--project", cwd=shell.root / name)
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out, done.err
+
+
+def test_folders_whose_long_names_begin_alike_are_not_taken_for_each_other(shell):
+    one, two = (shell.root / ODD["long"] / name for name in ("one", "two"))
+    works_in(shell, one, "Dig the first bed")
+    (two / "deep").mkdir(parents=True)
+    (one / "deep").mkdir()
+    shell("process", "--no-summaries")
+    for words, cwd in ((["list", "--project"], two), (["list", "--project", two], None), (["process", "--project"], two / "deep"), (["story"], two)):
+        done = shell(*words, cwd=cwd or shell.root)
+        assert (done.code, done.out) == (2, "") and "no session of " in done.err, words
+    assert not shell.claude.calls
+    works_in(shell, two, "Dig the second bed")
+    assert "summary ok" in shell("process", "--project", cwd=two / "deep").out and len(shell.claude.calls) == 1
+    for folder, title in ((one, "Dig the first bed"), (two, "Dig the second bed")):
+        for words, cwd in ((["list", "--project"], folder), (["list", "--project"], folder / "deep"), (["list", "--project", folder], None)):
+            row, = rows(shell(*words, cwd=cwd or shell.root))
+            assert title in row or "invented" in row, words
 
 
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):

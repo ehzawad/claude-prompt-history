@@ -129,10 +129,9 @@ def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Proj
     for place in (folder, *folder.parents):
         if place in (Path.home(), Path("/")) and place != folder:
             break
-        spellings = projects.spelled(str(place))
-        names = set(map(paths.project_of, spellings))
-        if found := ([one for name, one in sorted(known.items()) if name[:paths.PROJECT_LENGTH] in names]
-                     or [one for _, one in sorted(known.items()) if spellings.intersection(one.folders)]):
+        spellings, every = projects.spelled(str(place)), [one for _, one in sorted(known.items())]
+        if found := ([one for one in every if any(projects.is_named_after(spelling, one.name, one.folders) for spelling in spellings)]
+                     or [one for one in every if spellings.intersection(one.folders)]):
             return found
     return []
 
