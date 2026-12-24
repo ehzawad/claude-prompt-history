@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, naming, paths, process, record, removing,
+from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, locks, naming, paths, process, record, removing,
                service, settings, uninstall, update)
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
 
@@ -122,6 +122,7 @@ COMMANDS = {
     "daemon": Command("", "do what the background service does, in this terminal", lambda _: daemon.run()),
 }
 _WITHOUT_INDEX = {"config", "service", "doctor", "update", "uninstall", "daemon"}
+_WITHOUT_HOME_LOCK = {"uninstall", "daemon"}  # the first takes it alone, and stops the second
 
 # How commands of 0.12 are typed, and what they are now. N is a number, kept where the new command has it.
 _OLD_NAMES = {
@@ -203,9 +204,15 @@ def _run(words: list[str]) -> int:
         if name not in COMMANDS:
             return _unknown(name)
         given = COMMANDS[name].parser(name).parse_args(_with_dashes(rest, COMMANDS[name]))
-        if name not in _WITHOUT_INDEX:
-            _fill_index()
-        return COMMANDS[name].run(given)
+        if name in _WITHOUT_HOME_LOCK or name in _WITHOUT_INDEX and not paths.home().is_dir():
+            return COMMANDS[name].run(given)
+        with locks.home_lock() as free:
+            if not free:
+                warn("`chronicle uninstall` is at work in another terminal. Nothing was done.")
+                return SOME_FAILED
+            if name not in _WITHOUT_INDEX:
+                _fill_index()
+            return COMMANDS[name].run(given)
     except SystemExit as end:  # argparse
         return end.code
     except KeyboardInterrupt:

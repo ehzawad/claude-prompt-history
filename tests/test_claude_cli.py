@@ -196,7 +196,7 @@ def test_api_key_only_when_allowed(fake, monkeypatch):
 def test_a_key_that_claude_would_bill_is_noticed(fake, mode):
     fake.plan(mode)
     result = call()
-    assert result.outcome is Outcome.CONFIG and "api_key_billing" in result.hint and result.answer is None
+    assert result.outcome is Outcome.AUTH and "api_key_billing" in result.hint and result.answer is None
     assert call(api_key_billing=True).outcome is Outcome.OK
 
 
@@ -223,10 +223,10 @@ def test_paths_ids_and_code_count_for_more_than_prose():
 
 
 def test_long_prompts_are_not_sent(fake):
-    assert call("a" * 530_000).outcome is Outcome.TOO_LONG
+    assert call("a" * 460_000).outcome is Outcome.TOO_LONG
     assert call("\u4f60" * 160_000).outcome is Outcome.TOO_LONG
     assert fake.calls == []
-    assert call("a" * 520_000).outcome is Outcome.OK
+    assert call("a" * 450_000).outcome is Outcome.OK
 
 
 # --- finding claude ---

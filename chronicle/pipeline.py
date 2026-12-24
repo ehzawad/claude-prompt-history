@@ -1,7 +1,6 @@
 """One session from Claude Code's files to a stored record and its page."""
 from __future__ import annotations
 
-import hashlib
 import time
 from dataclasses import dataclass
 from functools import partial
@@ -52,22 +51,17 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     if result.status == "unchanged" and _ran_out(session, detail):
         result = record.capture(session, directory, force=True, shown=shown)
     if result.status == "written" and check or result.status == "unchanged" and (
-            check or not page.is_current(detail, _sha256(directory))):
+            check or not page.is_current(detail, record.sha256(directory))):
         result = record.repair(session, directory, result, shown)
     if result.status == "damaged" or not (directory / paths.RECORD_NAME).exists():
         return Captured(result.status, directory, result=result)
-    digest = _sha256(directory)
+    digest = record.sha256(directory)
     if page.is_current(detail, digest, every_byte=check):
         return Captured(result.status, directory, digest, result)
     derived = model.derive(record.load(directory / paths.RECORD_NAME))
     counted = facts.compute(derived)
     page.write(derived, counted, digest, detail)
     return Captured(result.status, directory, digest, result, derived, counted)
-
-
-def _sha256(directory: Path) -> str:
-    with open(directory / paths.RECORD_NAME, "rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def _ran_out(session: Session, detail: Path) -> bool:

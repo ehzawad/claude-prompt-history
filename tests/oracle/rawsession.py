@@ -516,8 +516,9 @@ def finish(source: Source) -> None:
 def mark_rewound(rows: list[Row]) -> None:
     """Label rows the user went back from.
 
-    Off the path from the last row there are also results of parallel calls, which are live. A side path was
-    rewound only when it, or the later live row that replaced it, starts with a prompt.
+    Off the path to the end there are also results of parallel calls, which are live. A side path was rewound
+    only when it, or the later live row that replaced it, starts with a prompt, or when it holds a reply that
+    the live path does not have.
     """
     copies: dict[str, list[int]] = defaultdict(list)
     for position, row in enumerate(rows):
@@ -539,11 +540,16 @@ def mark_rewound(rows: list[Row]) -> None:
     linked = [position for position, row in enumerate(rows) if row.uuid]
     if not linked:
         return
-    path = set(way_to(tip_of(rows, linked, way_to)))
+    path = set(way_to(tip_of(rows, linked, above, way_to)))
     on_path = {rows[position].uuid for position in path}
     live_children: dict[int | None, list[int]] = defaultdict(list)
     for position in path:
         live_children[above(position)].append(position)
+    kept = {rows[position].message for position in path}
+    with_reply: set[int | None] = set()
+    for position in reversed(linked):
+        if position in with_reply or is_reply(rows[position]) and rows[position].message not in kept:
+            with_reply |= {position, above(position)}
     gone: set[int] = set()
     for position in linked:
         if rows[position].uuid in on_path:
@@ -553,31 +559,49 @@ def mark_rewound(rows: list[Row]) -> None:
             gone.add(position)
         elif parent is None or rows[parent].uuid in on_path:
             replaced_by = [child for child in live_children[parent] if child > position]
-            if replaced_by and any(rows[p].want == "turn" for p in (position, *replaced_by)):
+            if replaced_by and (any(rows[p].want == "turn" for p in (position, *replaced_by))
+                                or parent is not None and position in with_reply):
                 gone.add(position)
     for position in gone:
         if rows[position].branch == "live":
             rows[position].branch = "rewound"
 
 
-def tip_of(rows: list[Row], linked: list[int], way_to) -> int:
-    """Where the conversation stands: the last row after the last prompt.
+def is_prompt(row: Row) -> bool:
+    return row.type == "user" and row.want == "turn" and not row.may_be_notice
 
-    A row that Claude Code writes late may point to an earlier place, but only a prompt leaves a branch. Which prompt
-    is the last one says the last-prompt row by the row it was written for, and without one the order of the file.
+
+def is_reply(row: Row) -> bool:
+    return row.message is not None and not row.may_be_notice
+
+
+def tip_of(rows: list[Row], linked: list[int], above, way_to) -> int:
+    """Where the conversation stands: the last row after the last reply to the last prompt.
+
+    A row that Claude Code writes late may point to an earlier place, but only a prompt or a reply leaves a branch.
+    Which prompt is the last one says the last-prompt row by the row it was written for, and without one the order of
+    the file.
     """
-    def is_prompt(position: int) -> bool:
-        return rows[position].type == "user" and rows[position].want == "turn" and not rows[position].may_be_notice
-
-    prompt = next(filter(is_prompt, reversed(linked)), None)
+    prompt = next((position for position in reversed(linked) if is_prompt(rows[position])), None)
     noted = next((position for position in range(len(rows) - 1, prompt or 0, -1) if rows[position].type == "last-prompt"
                   and rows[position].text), None)
     if noted is not None:
         leaf = next((position for position in linked if rows[position].uuid == rows[noted].text), None)
-        prompt = next(filter(is_prompt, way_to(leaf)), prompt)
+        prompt = next((position for position in way_to(leaf) if is_prompt(rows[position])), prompt)
     if prompt is None:
         return linked[-1]
-    return next(position for position in reversed(linked) if prompt in way_to(position))
+    after = below(prompt, linked, above)
+    reply = next((position for position in reversed(after) if is_reply(rows[position])), prompt)
+    return below(reply, after, above)[-1]
+
+
+def below(top: int, linked: list[int], above) -> list[int]:
+    """`top` and all that follows from it, in the order of the file."""
+    found = {top}
+    for position in linked:
+        if above(position) in found:
+            found.add(position)
+    return sorted(found)
 
 
 def known_by_name(name: str, path: Path) -> Source:

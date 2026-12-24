@@ -45,6 +45,7 @@ def compute(session: Session) -> dict:
     return {
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
+        "unread": session.unread,
         "captured": session.captured_at, "directories": _directories(session), "git_branches": state.branches,
         "versions": state.versions, "permission_modes": state.permission_modes, "origins": state.origins,
         "prompts": sum(turns[origin] for origin in PROMPTS), "turns": dict(turns.most_common()),

@@ -2,6 +2,9 @@ name: CI
 
 # Everything a release has to pass. release.yml runs this file for a tag and
 # then publishes the very files it built and tested.
+#
+# What a test needs and a computer may lack, such as Chrome, is here: with CI
+# set, a test that finds it missing fails instead of being skipped.
 on:
   pull_request:
   push:
@@ -31,10 +34,13 @@ jobs:
           python-version: "3.14"
           cache: pip
           cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
       - run: python -m pip install -e ".[dev]"
       - name: Check the shell scripts
         if: runner.os == 'Linux'
-        run: shellcheck install.sh packaging/build.sh
+        run: shellcheck install.sh packaging/*.sh
       - name: Full test suite
         run: python -m pytest -n auto
 
@@ -75,7 +81,7 @@ jobs:
       matrix:
         os: [macos-15, macos-latest, ubuntu-22.04, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CHRONICLE_TEST_RELEASE: ${{ github.workspace }}/release
       CHRONICLE_TEST_OLD_RELEASE: ${{ github.workspace }}/old-release
@@ -84,7 +90,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - run: python -m pip install pytest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: python -m pip install pytest pytest-xdist
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
@@ -99,6 +108,8 @@ jobs:
             --header "Accept: application/vnd.github.raw" >old-release/install.sh
       - name: In an empty home
         run: python -m pytest -v tests/test_install_frozen.py
+      - name: What people do with it, from the first install to the last
+        run: python -m pytest -n auto tests/scenarios
       - name: With the real service manager
         env:
           CHRONICLE_TEST_REAL_SERVICE: "1"

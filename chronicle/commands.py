@@ -4,6 +4,7 @@ from __future__ import annotations
 import webbrowser
 from argparse import Namespace
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from . import (claude_cli, db, doctor, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service,
@@ -51,7 +52,7 @@ def show(given: Namespace) -> int:
         first, second = (session, other) if other else (listing.before(session), session)
         say(listing.compared(first, second))
     elif isinstance(session, legacy.Old):
-        say(f"Written by Chronicle 0.12: {session.path}\n\n{legacy.text(session).strip()}")
+        say(listing.told_by_0_12(session))
     else:
         say(listing.told(session, process.why_none(session)))
     return OK
@@ -107,8 +108,7 @@ def record_and_summarize(given: Namespace) -> int:
 def write_story(given: Namespace) -> int:
     project = naming.project(naming.HERE if given.project is None else given.project)
     _say_left_out(project)
-    told = legacy.sessions(project) or any(one.summary.state in ("ok", "stale") for one in library.index(db.list_sessions, project))
-    return _written(lambda: story.write(project), f"the story of {project}: one call, more for a long history" if told else "")
+    return _written(partial(story.write, project), f"the story of {project}: one call, more for a long history")
 
 
 def write_insight(given: Namespace) -> int:
@@ -117,7 +117,7 @@ def write_insight(given: Namespace) -> int:
         return OK
     project = naming.project(given.project) if given.project is not None else None
     _say_left_out(project)
-    return _written(lambda: insight.write(project), "observations on the charts: one call")
+    return _written(partial(insight.write, project), "observations on the charts: one call")
 
 
 def _say_left_out(project: str | None) -> None:
@@ -126,15 +126,18 @@ def _say_left_out(project: str | None) -> None:
         say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 
-def _written(write: Callable[[], story.Written], wanted: str) -> int:
+def _written(write: Callable[..., story.Written], wanted: str) -> int:
     config = settings.load()
-    if wanted:  # else there is nothing yet that Claude could be asked about
-        say(wrap(f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}."))
-        process.say_usage()
     with claude_cli.stop_on_signals(), Progress() as progress:
-        progress.show("Waiting for Claude")
-        done = write()
-    process.say_usage(only_extra=True)
+        calls = process.Calls(progress, f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}.")
+
+        def before_call() -> None:
+            calls.begin()
+            progress.show("Waiting for Claude")
+
+        progress.show("Reading what is stored")
+        done = write(before_call=before_call)
+    calls.end()
     if done.outcome is Outcome.CANCELLED:
         return INTERRUPTED
     if done.message:
@@ -160,25 +163,25 @@ def delete(given: Namespace) -> int:
 # --- Setting up ---
 
 def switch_service(given: Namespace) -> int:
-    if given.state == "on":
-        try:
-            pid = service.turn_on()
-        except service.ManagerUnavailable as error:
-            raise service.ServiceError(f"{error}. `chronicle process` records sessions without the service") from error
-        say(wrap(f"The background service is on (process {pid}). It records sessions on this computer as they go quiet and starts "
-                 "again when you log in."))
-        _say_summaries()
-        return OK
     if given.state == "off":
-        say("The background service is off. `chronicle process` records sessions." if service.turn_off() else
+        say("The background service is off. `chronicle process --no-summaries` records sessions." if service.turn_off() else
             "The background service was not on.")
         return OK
+    if given.state == "on":
+        try:
+            service.turn_on()
+        except service.ManagerUnavailable as error:
+            raise service.ServiceError(f"{error}. `chronicle process --no-summaries` records sessions without the service") from error
     now, found = service.status(), service.problems()
     if found:
         for problem in found:
             say(wrap(problem))
+        settings.load()  # says what the user has to repair, if it is that
         return SOME_FAILED
-    if now.pid:
+    if given.state == "on":
+        say(wrap(f"The background service is on (process {now.pid}). It records sessions on this computer as they go quiet and starts "
+                 "again when you log in."))
+    elif now.pid:
         say(f"The background service is on (process {now.pid})." if now.installed else f"The service is off, but a daemon runs (process {now.pid}).")
         say(f"What it does is in {paths.daemon_log()}")
     else:
@@ -194,7 +197,7 @@ def _say_summaries() -> None:
     state = gate.status()
     say(f"Automatic summaries are on: {state.automatic_today} of at most {state.daily_cap} Claude calls made today.")
     for pause in state.pauses:
-        say(wrap(f"They wait until {listing.when(pause.until).strip()}: {pause.message.rstrip('.')}. {pause.hint}"))
+        say(wrap(f"They {doctor.waiting(pause)}"))
 
 
 def configure(given: Namespace) -> int:

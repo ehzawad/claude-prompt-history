@@ -238,6 +238,7 @@ def test_broken_bytes_in_one_transcript_do_not_hold_up_the_others(home, broken):
         file.write(broken + b"\n")
     hurt.main.prompt("What came after it?")
     age(home, HOUR)
+    settings.save("summaries", True)
     library.scan(wait_for_quiet=True)
     assert {row.id: row.prompts for row in rows()} == {hurt.id: 2, whole.id: 1}
     for session in (hurt, whole):
@@ -354,6 +355,7 @@ NOTES = {
 def test_what_claude_code_notes_after_the_last_reply_buys_no_second_summary(home, fake, kind):
     session = told(home)
     library.scan()
+    settings.save("summaries", True)
     assert summarize(session, automatic=True).state == "ok"
     NOTES[kind](session)
     age(home, QUIET, session)
@@ -370,7 +372,6 @@ def test_words_that_come_while_claude_summarizes_are_in_the_next_summary(shell):
     session.main.reply("Onions too.")
     assert running.wait(30) == 0
     shell.settle(session)
-    assert "older" in shell("list").out or "Recorded 1 session" in shell("process", "--no-summaries").out
     shell("process")
     assert [asked_for(shell.claude, text) for text in ("Which seeds", "And onions?")] == [2, 1]
     assert " yes " in shell("list").out and "Every session has its summary" in shell("process").out
@@ -568,6 +569,7 @@ def test_a_forced_summary_that_fails_leaves_the_session_as_it_was(shell):
 
 def test_after_a_try_by_hand_failures_count_from_the_beginning(home, fake):
     session = told(home)
+    settings.save("summaries", True)
     library.scan()
 
     def later():
@@ -744,19 +746,22 @@ def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place):
 
 
 @pytest.mark.parametrize("name", ["story.md", "summary.md"])
-def test_words_a_user_added_to_a_page_do_not_vanish_unannounced(shell, name):
+def test_words_a_user_added_to_a_page_stay(shell, name):
     session = shell.session("/work/garden")
     shell("process")
     shell("story", "/work/garden")
     page, = shell.chronicle.rglob(name)
-    page.write_text(page.read_text() + "\nMy own note: buy more string.\n")
     before = page.read_text()
+    page.write_text(before + "\nMy own note: buy more string.\n")
     session.main.prompt("And onions?")
     session.main.reply("Onions too.")
     shell.settle(session)
-    said = "".join(shell(*words).out for words in (("process",), ("story", "/work/garden")))
-    kept = any("buy more string" in path.read_text(errors="replace") for path in page.parent.iterdir() if path.is_file())
-    assert kept or re.search("by hand|your own (notes|words)|written (again|anew)", before + said)
+    shell("process")
+    shell("story", "/work/garden")
+    told, _, below = page.read_text().partition("\n*Chronicle writes everything above this line again. What you write below it stays.*\n")
+    assert below == "\nMy own note: buy more string.\n" and told not in before
+    said = " ".join(shell("delete", session.id, input="n\n").out.split())
+    assert (f"What you wrote below the summary of {session.id[:8]} is deleted too" in said) == (name == "summary.md")
 
 
 def test_the_lock_files_of_an_editor(shell):
@@ -942,12 +947,12 @@ def test_a_call_that_another_process_did_not_finish_is_made_again(shell):
     other = shell.start("process", stdout=subprocess.DEVNULL)
     until(lambda: shell.claude.calls)
     beside = shell.start("process", stdout=subprocess.DEVNULL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
+    with pytest.raises(subprocess.TimeoutExpired):
         beside.wait(3)
+    assert len(shell.claude.calls) == 1, "the second waits for the answer of the first"
     kill(other.pid, shell.claude.calls[0]["pid"])
     other.wait()
-    beside.wait(30)
-    assert " yes " in shell("list").out or "Wrote 1 summary" in shell("process").out
+    assert beside.wait(30) == 0 and len(shell.claude.calls) == 2 and " yes " in shell("list").out
 
 
 @from_source

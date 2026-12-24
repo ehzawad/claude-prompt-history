@@ -73,7 +73,10 @@ clean_up() {
     [ -z "$DOWNLOAD" ] || rm -rf "$DOWNLOAD"
     if [ -n "$NEW" ] && [ "$(readlink "$(dirname "$NEW")/current" || true)" != "$(basename "$NEW")" ]; then
         rm -rf "$NEW"
-        rmdir "$CHRONICLE_HOME/runtime" "$CHRONICLE_HOME" 2>/dev/null || true
+        if rmdir "$CHRONICLE_HOME/runtime" 2>/dev/null; then
+            rm -f "$CHRONICLE_HOME/commands.lock"
+            rmdir "$CHRONICLE_HOME" 2>/dev/null || true
+        fi
     fi
 }
 

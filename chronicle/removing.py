@@ -2,19 +2,26 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 
-from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, sources
+from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, remains, sources
 from .story import many
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
 
 
 def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     """Delete the named sessions, or all in which nothing was asked or done, once the user agrees."""
+    kept: dict[str, str] = {}
+
+    def stays(one: str) -> bool:
+        if all_empty and (why := remains.why_not_empty(one)):
+            kept[one] = why
+        return one in kept
+
     if all_empty:
-        chosen = [one for one in library.index(db.list_sessions) if not listing.has_content(one)]
+        chosen = [one for one in library.index(db.list_sessions) if not listing.has_content(one) and not stays(one.id)]
     else:
         chosen = list({one.id: one for one in map(_recorded, ids)}.values())
+    _say_kept(kept)
     if not chosen:
         say("No recorded session is empty.")
         return OK
@@ -22,23 +29,21 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     for one in chosen:
         begin = f"  {one.id[:8]}  {listing.when(one.ended_at):12}  {_size(one):>8}  "
         say(begin + cut(f"{listing.folder(one)}: {one.title or 'without a title'}", width() - len(begin)))
-    lost = [one.id[:8] for one in chosen if not sources.discover(only=one.id)]
-    say(wrap("Claude Code's own transcripts stay as they are. As long as they exist, `chronicle restore ID` can record a session "
-             "again."))
-    if lost:
-        say(wrap(f"No transcript is left of {', '.join(lost)}: deleting {'it' if len(lost) == 1 else 'them'} cannot be undone."))
+    _say_what_is_lost(chosen)
     agreed = sure or ask("Delete?")
     if not agreed:
         say(wrap("Nothing was deleted." + (" There was nobody to ask; `--yes` deletes without asking." if agreed is None else "")))
         return OK if agreed is False else USAGE
-    old = {one.id: one.path for one in legacy.sessions(covered=True)}
+    old = legacy.by_id()
     process.say_if_waiting()
     begun: list[db.Stored] = []
+    kept.clear()
     with claude_cli.stop_on_signals():
-        problems = library.remove(_until_stopped(chosen, begun))
+        problems = library.remove(_until_stopped(chosen, begun), unless=stays)
+    _say_kept(kept)
     for session_id, why in problems.items():
         warn(f"{session_id} is not deleted completely: {why}")
-    if gone := [one for one in begun if one.id not in problems]:
+    if gone := [one for one in begun if one.id not in problems and one.id not in kept]:
         say(f"Deleted {many(len(gone), 'session')}.")
         for path in _still_told(gone, old):
             say(wrap(f"Still tells of what you deleted: {path}"))
@@ -46,6 +51,25 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
         say(f"Stopped. Not deleted: {many(len(chosen) - len(begun), 'session')}.")
         return INTERRUPTED
     return SOME_FAILED if problems else OK
+
+
+def _say_kept(kept: dict[str, str]) -> None:
+    for session_id, why in kept.items():
+        say(wrap(f"Kept {session_id[:8]}, although it looks empty: {why}."))
+
+
+def _say_what_is_lost(chosen: list[db.Stored]) -> None:
+    """What `restore` brings back and what not."""
+    say(wrap("Claude Code's own transcripts stay as they are. Chronicle records nothing more of a deleted session, even if it goes on, "
+             "until you type `chronicle restore ID`."
+             + (" Its summary does not come back then." if any(one.summary.state in ("ok", "stale") for one in chosen) else "")))
+    only_here = {one.id[:8]: remains.only_here(one) for one in chosen}
+    if lost := [name for name, much in only_here.items() if much == "all"]:
+        say(wrap(f"No transcript is left of {', '.join(lost)}: deleting {'it' if len(lost) == 1 else 'them'} cannot be undone."))
+    if lost := [name for name, much in only_here.items() if much == "some"]:
+        say(wrap(f"Claude Code no longer has everything of {', '.join(lost)}: what only Chronicle still holds is lost for good."))
+    if noted := [one.id[:8] for one in chosen if remains.notes(one)]:
+        say(wrap(f"What you wrote below the summary of {', '.join(noted)} is deleted too, and nothing brings it back."))
 
 
 def _until_stopped(chosen: list[db.Stored], begun: list[db.Stored]) -> Iterator[str]:
@@ -70,7 +94,7 @@ def _size(session: db.Stored) -> str:
     return f"{size / 1e6:,.1f} MB" if size >= 100_000 else f"{size / 1e3:,.1f} kB"
 
 
-def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
+def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[str]:
     """What was written from several sessions, or by 0.12, and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
@@ -80,8 +104,8 @@ def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
             project = "" if path == paths.insight_page() else f" {path.parent.name}"
             yield f"{path} Delete this file, or write it again with `chronicle {command}{project}`."
     for one in gone:
-        if path := old.get(one.id) or old.get(one.id[:8]):
-            yield f"{path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
+        if one.id in old:
+            yield f"{old[one.id].path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
 
 
 def restore(text: str | None) -> int:

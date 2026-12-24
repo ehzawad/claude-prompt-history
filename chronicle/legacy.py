@@ -8,14 +8,15 @@ about the session, then a log of every turn, then the prompts.
 """
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import db, paths, projects
+from . import db, deletions, paths, projects
 
-KIND = "0.12"  # of a hit in these files, next to the kinds of db.Entry
+KIND = "0.12"  # the label of all that comes from these files
 
 _FILE = re.compile(r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_([0-9a-f]{8})(?:_(.*))?\.md")
 _ABOUT = re.compile(r"\*\*Session\*\*: .*? \| \*\*Date\*\*: (.*?) \| \*\*Branch\*\*: .* \| \*\*Turns\*\*: (\d+)")
@@ -25,12 +26,21 @@ _SECTION = re.compile(
     r"^## (Summary|What happened|Key decisions|Problems solved|Developer reasoning|Follow-ups & clarifications"
     r"|Technical details|Architecture|Planning|Open questions|Cross-references|Notable activity|Other|Files changed)$", re.M)
 _LABEL = re.compile(r"^\*\*([A-Z][\w ]*)\*\*:[ ]?", re.M)
+_DECISION = re.compile(r"^### (.*)$", re.M)
+_POINT = re.compile(r"^-() ", re.M)  # it has no name
+_CODE_BLOCK = re.compile(r"^((?:\*\*[^*\n]+\*\*: |- )?)( *(`{3,}|~{3,})[^`\n]*\n.*?^ *\3[`~]* *$)", re.M | re.S)
+_TAG = re.compile(r"&lt;(?=!--)|&lt;/?(?:details|summary)\b.*?&gt;", re.I)  # all of which 0.12 made entities in what Claude wrote
+_IN_LOG = re.compile(r"^(`{4,})\n.*?^\1$|&(?:lt|gt|amp);", re.M | re.S)  # there it did so everywhere but in blocks of code
+_STATUS = re.compile(  # Claude chose the word, so one that is not here stays as it was written
+    r" _((?:(?:not(?: yet)?|partly|partially|to be|in|under) )?(?:abandoned|accepted|adopted|approved|cancell?ed|chosen|completed|confirmed"
+    r"|considered|decided|deferred|discussion|done|dropped|final|implemented|open|pending|planned|postponed|progress|proposed|reconsidered"
+    r"|rejected|replaced|reversed|reverted|revised|superseded|tentative))_$", re.I)
 
 
 @dataclass(frozen=True)
 class Old:
     """One session as 0.12 stored it."""
-    id: str          # only its first 8 characters when 0.12 did not note the rest
+    id: str          # only its first 8 characters when neither 0.12 nor 1.0 knows the rest
     project: str     # as Claude Code and `sessions/` name it
     title: str
     started: str     # ISO 8601 UTC, "" when unknown
@@ -41,11 +51,10 @@ class Old:
 
 def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
     """Newest first. Without those that 1.0 holds itself, unless `covered`; never one the user deleted."""
-    hidden = {marker.name for marker in paths.deleted_dir().glob("*")}
-    if not covered:
-        hidden |= {record.parent.name for record in paths.sessions_dir().glob(f"*/*/{paths.RECORD_NAME}")}
+    held = {record.parent.name for record in paths.sessions_dir().glob(f"*/*/{paths.RECORD_NAME}")}
+    hidden = deletions.ids() | (set() if covered else held)
     hidden |= {name[:8] for name in hidden}  # for entries whose whole id is not known
-    whole = _whole_ids()
+    whole = {name[:8]: name for name in held} | _whole_ids()
     found = []
     for path in paths.legacy_projects_dir().glob("*/sessions/*.md"):
         name = _FILE.fullmatch(path.name)
@@ -55,9 +64,15 @@ def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
     return sorted((old for old in found if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
 
 
+def by_id() -> dict[str, Old]:
+    """All of them, also those that 1.0 holds, to stand in where 1.0 has no summary of its own."""
+    return {old.id: old for old in reversed(sessions(covered=True))}
+
+
 def find(text: str) -> list[Old]:
-    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title."""
-    prefix, words, known = text.strip().lower(), text.casefold().split(), sessions()
+    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title. Also what
+    1.0 holds, perhaps under another title."""
+    prefix, words, known = text.strip().lower(), text.casefold().split(), sessions(covered=True)
     if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
         by_id = [old for old in known if old.id.startswith(prefix) or prefix.startswith(old.id)]
         if by_id:
@@ -65,13 +80,13 @@ def find(text: str) -> list[Old]:
     return [old for old in known if words and all(word in old.title.casefold() for word in words)]
 
 
-def search(text: str, project: str | None = None) -> list[db.Hit]:
-    """Sessions whose file holds every word of `text`, newest first. "Quoted words" stay together."""
-    terms = [quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text)]
+def search(wanted: str, project: str | None = None) -> list[db.Hit]:
+    """Sessions whose file holds every word of `wanted`, newest first, also those that 1.0 holds. "Quoted words" stay together."""
+    terms = [quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', wanted)]
     patterns = [re.compile(re.escape(term), re.I) for term in terms]
     hits = []
-    for old in sessions(project) if patterns else ():
-        content = _read(old.path)
+    for old in sessions(project, covered=True) if patterns else ():
+        content = text(old)
         places = [pattern.search(content) for pattern in patterns]
         if all(places):
             count = sum(1 for _ in patterns[0].finditer(content))
@@ -80,13 +95,20 @@ def search(text: str, project: str | None = None) -> list[db.Hit]:
 
 
 def text(old: Old) -> str:
-    """The whole file."""
-    return _read(old.path)
+    """The whole file, without the entities that 0.12 put into it."""
+    content = _read(old.path)
+    log = found.start() if (found := _WRITTEN_PART.search(content)) else len(content)
+    return _plain(content[:log]) + _IN_LOG.sub(lambda one: one[0] if one[1] else html.unescape(one[0]), content[log:])
+
+
+def written(old: Old) -> str:
+    """What Claude wrote, without the log and the prompts behind it."""
+    return _plain(_WRITTEN_PART.split(_read(old.path), 1)[0]).strip()
 
 
 def digest(old: Old) -> dict:
     """What Claude wrote about the session, under the names summary.json uses."""
-    parts = _sections(_plain(_WRITTEN_PART.split(_read(old.path), 1)[0]))
+    parts = _sections(written(old))
     return {
         "title": old.title, "outcome": " ".join(parts.get("Summary", "").split()),
         "what_happened": [*_paragraphs(parts.get("What happened", "")),
@@ -136,8 +158,8 @@ def _read(path: Path) -> str:
 
 
 def _plain(text: str) -> str:
-    """0.12 wrote some tags of a summary as entities."""
-    return text.replace("&lt;", "<").replace("&gt;", ">")
+    """What Claude wrote, in which 0.12 made entities of some tags."""
+    return _TAG.sub(lambda tag: tag[0].replace("&lt;", "<").replace("&gt;", ">"), text)
 
 
 def _around(content: str, found: re.Match, width: int = 60) -> str:
@@ -147,12 +169,16 @@ def _around(content: str, found: re.Match, width: int = 60) -> str:
 
 # --- What Claude wrote ---
 
+def _parts(mark: re.Pattern, content: str) -> list[tuple[str, str]]:
+    """What each mark names, with the text up to the next one. In a block of code nothing is a mark."""
+    hidden = _CODE_BLOCK.sub(lambda block: block[1] + re.sub(r"\S", "x", block[2]), content)
+    marks = list(mark.finditer(hidden))
+    ends = [*(later.start() for later in marks[1:]), len(content)]
+    return [(content[slice(*one.span(1))].strip(), content[one.end():end].strip()) for one, end in zip(marks, ends)]
+
+
 def _sections(written: str) -> dict[str, str]:
-    _, *parts = _SECTION.split(written)
-    named: dict[str, str] = {}
-    for name, content in zip(parts[::2], parts[1::2]):
-        named.setdefault(name, content.strip())
-    return named
+    return dict(reversed(_parts(_SECTION, written)))  # of two with one name the first counts
 
 
 def _paragraphs(content: str) -> list[str]:
@@ -160,19 +186,16 @@ def _paragraphs(content: str) -> list[str]:
 
 
 def _points(content: str) -> list[str]:
-    return [line[2:].strip() for line in content.splitlines() if line.startswith("- ") and line[2:].strip()]
+    return [" ".join(point.split()) for _, point in _parts(_POINT, content) if point]
 
 
 def _labelled(content: str) -> dict[str, str]:
     """The texts behind `**Label**:`, each up to the next label."""
-    _, *parts = _LABEL.split(content)
-    return {name: text.strip() for name, text in zip(parts[::2], parts[1::2])}
+    return dict(_parts(_LABEL, content))
 
 
 def _decisions(content: str) -> Iterator[dict]:
-    for block in re.split(r"^### ", content, flags=re.M)[1:]:
-        what, _, rest = block.partition("\n")
+    for what, rest in _parts(_DECISION, content):
         named = _labelled(rest)
-        yield {"what": re.sub(r" _([^_]+)_$", r" (\1)", what.strip()),  # a status such as "deferred"
-               "why": " ".join(named.get("Rationale", "").split()) or None,
+        yield {"what": _STATUS.sub(r" (\1)", what), "why": " ".join(named.get("Rationale", "").split()) or None,
                "alternatives": _points(named.get("Alternatives considered", ""))}

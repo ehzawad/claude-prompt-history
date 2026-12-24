@@ -44,7 +44,7 @@ def test_progress_is_one_line_that_goes_away(shell):
     assert done.lines == [
         "Recording 3 sessions that are new or changed, then writing up to 3 summaries,", "one Claude call each.",
         "Recorded 3 sessions: 3 new.",
-        "Writing 3 summaries with Claude (sonnet, effort medium): 3 Claude calls, more", "only if a session is too long to be read at once.",
+        "Writing 3 summaries with Claude (sonnet, effort medium), one call each, more", "only if a session is too long to be read at once.",
         "Wrote 3 summaries with 3 Claude calls.", ""]
 
 
@@ -138,7 +138,7 @@ def test_ctrl_c_while_recording(shell):
 def test_ctrl_c_during_summaries(shell):
     shell.claude.plan("ok", "ok", "hangs")
     began = time.monotonic()
-    done = shell.terminal("process", interrupt=lambda out: "2 of 3 done" in out)
+    done = shell.terminal("process", interrupt=lambda out: "Summaries: 2 of 3 done" in out)
     assert interrupted(done) and time.monotonic() - began < 15
     assert "Wrote 2 summaries with 3 Claude calls." in done.out
     assert "Not begun or not finished: 1 summary. The same command goes on from there." in done.out
@@ -221,9 +221,11 @@ def test_ctrl_c_as_the_program_loads(shell):
         time.sleep(delay)
         process.send_signal(signal.SIGINT)
         _, err = process.communicate(timeout=20)
-        codes.add(process.returncode)
+        # While Python itself starts, before any line of Chronicle, it ends by the signal or with this error.
+        if process.returncode != -signal.SIGINT and b"Fatal Python error: init_import_site" not in err:
+            codes.add(process.returncode)
         assert b"chronicle/cli.py" not in err
-    assert codes <= {0, 130, -signal.SIGINT}  # the last while Python itself starts
+    assert codes <= {0, 130}
 
 
 def test_sigterm_ends_process_like_ctrl_c(shell):

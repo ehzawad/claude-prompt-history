@@ -28,7 +28,8 @@ def garden(shell):
     shell.menu = shell.session("/work/tea-house", MENU, "好的。", hours=30)
     shell.uploader = shell.session("/work/api", "Fix the retry loop in the uploader", "Three attempts now.", hours=20)
     shell.empty = shell.home.session(project="-work-empty")
-    shell.empty.bookkeeping()
+    shell.empty.main.linked("user", message={"role": "user", "content": "<command-name>/exit</command-name>"})
+    shell.empty.title("Plant the garden")
     shell.settle(shell.empty, "/work/empty", 10)
     assert shell("process", "--no-summaries").code == 0
     assert shell("list").code == 0
@@ -162,6 +163,8 @@ def test_show_prints_facts_and_later_the_summary(garden):
     assert before.code == 0 and "Fix the retry loop in the uploader" in before.out
     assert "There is no summary yet. Write one with `chronicle process --project=-work-api --limit 1`." in " ".join(before.out.split())
     assert re.search(r"^Folder +/work/api$", before.out, re.M) and garden.uploader.id in before.out
+    way_in = re.search(r"in the detail page, which `chronicle (open \S+)` opens", " ".join(before.out.split()))[1]
+    assert f"/{garden.uploader.id}/detail.html" in garden(*way_in.split()).out
     garden("process")
     after = garden("show", garden.uploader.id[:8])
     assert "An invented sentence." in after.out and "WHAT HAPPENED" in after.out
@@ -273,6 +276,19 @@ def test_story_and_insight_without_an_answer(garden, words, mode, code, says):
     done = garden(*words)
     assert done.code == code and says in " ".join(done.out.split()) and done.err == ""
     assert Path(done.lines[-2].removeprefix("What there is without that: ")).stat().st_size > 400
+
+
+@pytest.mark.parametrize("words", [("story", "api"), ("insight",)])
+def test_a_stored_answer_is_used_without_announcing_a_call(garden, words):
+    garden("process")
+    label = garden.uploader.id[:8]
+    garden.claude.answer = {"overview": "An uploader.", "chapters": [{"title": "Retries", "paragraphs": [{"text": "It tried.", "sessions": [label]}]}],
+                            "turning_points": [], "still_open": []} if words[0] == "story" else {
+        "observations": [{"title": "Little", "text": "You wrote little.", "figures": ["f1"]}]}
+    first, calls = garden(*words), len(garden.claude.calls)
+    assert "Asking Claude (sonnet, effort medium) for" in " ".join(first.out.split())
+    again = garden(*words)
+    assert "Asking Claude" not in again.out and "Wrote " in again.out and len(garden.claude.calls) == calls
 
 
 def test_story_without_summaries_does_not_claim_to_ask_claude(garden):
@@ -390,7 +406,7 @@ def test_service(shell):
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")
-    assert done.code == 1 and "`chronicle process` records sessions without the service" in done.err
+    assert done.code == 1 and "`chronicle process --no-summaries` records sessions without the service" in done.err
     (shell.manager / "no-manager").unlink()
     (shell.manager / "reject").touch()
     assert shell("service", "on").code == 1
@@ -405,7 +421,7 @@ def test_update_and_uninstall_from_source(garden):
     assert garden("uninstall").code == 0 and (garden.chronicle / "sessions").exists()
     old = old_session(garden)
     kept = garden("uninstall", "--purge", input="yes\nno\n")
-    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Records written by Chronicle 0.12" in kept.out
+    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Written by Chronicle 0.12" in kept.out
     assert not (garden.chronicle / "sessions").exists() and old.exists()
 
 
@@ -427,6 +443,36 @@ def test_sessions_of_0_12_can_be_read_and_nothing_else(garden):
         assert done.code == code and says in done.err, words
     assert "0.12" in garden("list", "--project", "shed").out
     assert {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in before} == before
+
+
+def test_what_0_12_wrote_stands_in_until_there_is_a_new_summary(shell):
+    session = shell.session("/work/shed", "Investigate the onion beds")
+    kept = old_session(shell, letter="0c", title="The onion story", text="## Summary\n\nIndigo was the reason for the delay.")
+    kept = kept.rename(kept.with_name(f"2026-01-01_1000_{session.id[:8]}.md"))
+    shell("process", "--no-summaries")
+    row, = [line for line in shell("list").lines if "onion beds" in line]
+    assert " 0.12 " in row and "The onion story" not in shell("list").out
+    shown = shell("show", "onion story").out
+    assert f"Written by Chronicle 0.12: {kept}" in shown and "Indigo was the reason" in shown
+    assert "written no summary of it yet. Write one with `chronicle process" in " ".join(shown.split()) and f"Session  {session.id}" in shown
+    shell.session("/work/shed", "Dig a bed", hours=50)
+    shell("process", "--no-summaries")
+    compared = shell("show", "dig a bed", "--diff", "onion beds").out
+    assert "\nTHE SECOND SESSION, WRITTEN BY CHRONICLE 0.12\nIndigo was the reason for the delay.\n" in compared
+    found = shell("search", "Indigo").out
+    assert re.search(r"^  0\.12 +.*Indigo was the reason", found, re.M) and "\n1 session." in found
+    assert "\n1 session." in shell("search", "onion").out  # which both hold
+
+    label = session.id[:8]
+    shell.claude.answer = {"overview": "Onions.", "chapters": [{"title": "Onions", "paragraphs": [{"text": "Late.", "sessions": [label]}]}],
+                           "turning_points": [], "still_open": []}
+    told = shell("story", "shed")
+    assert "Asking Claude" in told.out and "Indigo was the reason" in shell.claude.calls[-1]["prompt"]
+
+    (shell.claude.state / "answer").unlink()
+    assert shell("process").code == 0
+    assert "yes" in shell("list").out and "Indigo" not in shell("show", 1).out
+    assert "Nothing found" in shell("search", "Indigo").out and kept.exists()
 
 
 @pytest.mark.parametrize("old, new", [
