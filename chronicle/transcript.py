@@ -17,10 +17,10 @@ from .branches import Link, rewound
 from .record import Event, File, Proof, Record, is_cut
 from .texts import Search, Texts
 
-# Claude Code says in the first line of a result that it saved the output, and in the last that it saved a file it
-# fetched. The same words anywhere else are only a quotation.
-_SAVED = re.compile(r"\A(?:<persisted-output>\n(?:<[\w-]+/>\n)?|Error: result \()[^\n]*saved to:? [^\n]*/tool-results/([^/\s]+)"
-                    r"|\[Binary content [^]\n]*saved to [^]\n]*/tool-results/([^/\s]+)\]\s*\Z")
+# Claude Code says in the first line of a result that it saved the output, and WebFetch in the last one that it saved
+# what is no text. The same words anywhere else are only a quotation.
+_SAVED = re.compile(r"(?:<persisted-output>\n(?:<[\w-]+/>\n)?|Error: result \()[^\n]*saved to:? [^\n]*/tool-results/([^/\s]+)")
+_FETCHED = re.compile(r"^\[Binary content [^]\n]*saved to [^]\n]*/tool-results/([^/\s]+)\]\s*\Z", re.M)
 # What the end of a result says about a command that goes on. In agents of a workflow nothing else does.
 _IN_BACKGROUND = re.compile(r"^Command [^\n]{0,200}?\bbackground(?:ed)?\b[^\n]{0,30}?\bID: (\w+)", re.M)
 _MONITOR = re.compile(r"^Monitor started \(task (\w+)", re.M)
@@ -507,8 +507,9 @@ class Transcript:
         text, details = plain(call.given), call.details
         name = string(details.get("persistedOutputPath")).rpartition("/")[2]
         # Beside the output of a shell command Claude Code always notes that file.
-        if not name and "stdout" not in details and (said := _SAVED.search(text)):
-            name = (said[1] or said[2]).rstrip(".")
+        if not name and "stdout" not in details and (
+                said := _SAVED.match(text) or call.block["tool"] == "WebFetch" and _FETCHED.search(text)):
+            name = said[1].rstrip(".")
         command, watches = dig(call.block["input"], "command"), call.block["tool"] == "Monitor"
         task = details.get("taskId" if watches else "backgroundTaskId")
         if not details and command:

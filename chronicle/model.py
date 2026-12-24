@@ -236,25 +236,30 @@ def _undelivered(record: Record, events: dict[int, list[Event]]) -> set[tuple[in
     waiting: dict[str, dict[str, list[tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
     delivered: Counter = Counter()
     said: list[str] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for source, rows in events.items():
         for position, event in enumerate(rows):
             row = event.row
             kind = dig(row, "type")
-            name = string(dig(row, "uuid")) or event.h
-            if name in seen:
+            if kind == "queue-operation":
+                content = row.get("content")
+            elif kind == "user":
+                content = dig(row, "message", "content")
+            elif dig(row, "attachment", "type") == "queued_command":
+                content = row["attachment"].get("prompt")
+            else:
                 continue
-            if kind == "queue-operation" and (text := plain(row.get("content")).strip()):
-                seen.add(name)
+            text = plain(content).strip()
+            version = string(row.get("uuid")) or event.h, text  # a row may stand here again, also with another text
+            if not text or version in seen or any(block.get("type") == "tool_result" for block in blocks(content)):
+                continue
+            seen.add(version)
+            if kind == "queue-operation":
                 waiting[text][string(row.get("operation"))].append((source, position))
-            elif kind == "user" or dig(row, "attachment", "type") == "queued_command":
-                seen.add(name)
-                content = dig(row, "message", "content") if kind == "user" else row["attachment"].get("prompt")
-                if any(block.get("type") == "tool_result" for block in blocks(content)):
-                    continue
-                for text in {plain(content).strip(), as_typed(content)} - {None}:
-                    delivered[text] += 1
-                    said.append(f"\n{text}\n")
+                continue
+            for said_so in {text, as_typed(content)} - {None}:
+                delivered[said_so] += 1
+                said.append(f"\n{said_so}\n")
     lost = set()
     for text, places in waiting.items():
         entries, line = max(places.values(), key=len), f"\n{text}\n"

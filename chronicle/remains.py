@@ -56,7 +56,7 @@ def _was_typed_last(row: dict | str) -> bool:
 
 def notes(session: db.Stored) -> str:
     """What the user wrote below the summary."""
-    return paths.notes_below(paths.session_dir(session.id, session.project) / paths.SUMMARY_NAME).strip()
+    return paths.page_and_notes(paths.session_dir(session.id, session.project) / paths.SUMMARY_NAME)[1].strip()
 
 
 def only_here(session: db.Stored) -> str:

@@ -83,7 +83,7 @@ class Nodes(Beside):
         """Copies in a fork share their uuid with the parent, so only a row's first home fixes its id."""
         if row.branch not in ("live", "rewound") or not full:
             return
-        rest = name.removeprefix(prefix)
+        rest = name.removeprefix(prefix).split("-in-")[0]  # so ends the second of two parts of a reply
         part_of_it = full.startswith(rest) if start else full.endswith(rest)
         if not name.startswith(prefix) or len(rest) < 4 or not part_of_it:
             self.fault("unstable-id", name)
@@ -107,13 +107,13 @@ class Nodes(Beside):
             return
         source, position = answers[0]
         message = source.rows[position].message
-        parts = self.steps.get((source.name, message)) or [position]
+        parts = self.parts_of(source, position)
         calls = {call for p in parts for call in source.rows[p].ids}
         request_id = next((source.rows[p].request for p in parts if source.rows[p].request), None)
         for s, p in rows:
             row = s.rows[p] if s.rows else None
             same = s is source and row is not None and (
-                row.want == "step" and row.message == message or row.want == "request" and row.text == request_id
+                p in parts or row.message == message and row.first != p or row.want == "request" and row.text == request_id
                 or row.want in ("started", "result", "answer") and set(row.ids) & calls
                 or row.inside in calls)
             if not same:
@@ -402,20 +402,20 @@ class Nodes(Beside):
         details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
         self.check_beside(block, shown, details, bool(given.get("is_error")), where)
         live = node.get("branch") == "live" and source.rows[answered].branch == "live"
-        self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, live)
+        place = self.file_beside(plain(given.get("content")), details, source.worked.names.get(call, ""))
+        self.check_saved(shown.get("saved"), *place, details, where, live)
 
-    def file_beside(self, text: str, details: dict) -> tuple[str | None, list[str], Source | None]:
+    def file_beside(self, text: str, details: dict, tool: str) -> tuple[str | None, list[str], Source | None]:
         """(file in tool-results, paths where the output may be, the file with the output)"""
-        kept, task = written_beside(text, details)
+        kept, task = written_beside(text, details, tool)
         names = [f"{folder}/tool-results/{kept}" for folder in self.session.folders if kept]
         names += [f"tmp/{folder}/tasks/{task}.output" for folder in self.session.folders if task]
         present = self.session.sources
         side = next((present[key] for name in names for key in (name, f"{name}#old") if key in present), None)
         return kept, names, side
 
-    def check_saved(self, saved, text: str, answer: dict, where: str, live: bool) -> None:
-        details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
-        kept, names, side = self.file_beside(text, details)
+    def check_saved(self, saved, kept: str | None, names: list[str], side: Source | None, details: dict, where: str,
+                    live: bool) -> None:
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")
         saved = saved if isinstance(saved, dict) else {}
@@ -453,7 +453,7 @@ class Nodes(Beside):
                 self.hide(spans, where)
         elif not any(s is side for s, _ in self.referenced(name) or []):
             self.fault("saved-output", where, why="points to something else")
-        elif saved.get("bytes") not in (len(data), len(clean("".join(self.bodies.get(name, []))).encode())):
+        elif saved.get("bytes") not in (len(data) if side.held is None else side.limit, len(clean("".join(self.bodies.get(name, []))).encode())):
             self.fault("saved-output", where, why="wrong size")
         else:
             self.expected_side.setdefault(side.name, where)

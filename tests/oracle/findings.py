@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from rawsession import Source
-from textmatch import too_much
+from textmatch import Span, too_much
 
 # The fields of everything in a page, those that may be left out with a question mark.
 FIELDS = {
@@ -38,7 +38,6 @@ OPEN = {
     "commit_only_in_a_saved_output": "git's line stands in a file beside the result, and may be read there or not",
     "pull_request_with_the_number_of_another": "a result named only the number, which two of them have",
     "push_only_in_a_saved_output": "as for a commit",
-    "reply_on_two_branches": "its rows went on from two places, and the page has one step for it",
     "several_pushes_to_a_branch_in_one_row": "one call pushed it more than once",
     "start_of_an_agent_not_known": "its notes name no call",
     "tag_or_deletion_listed_as_a_push": "git reports it in the same form",
@@ -49,7 +48,7 @@ class Findings:
     """Faults fail the check. Allowed differences and gaps are named and counted, and a gap nobody named is a fault."""
 
     def __init__(self) -> None:
-        self.secrets = ""
+        self.secrets: set[str] = set()
         self.faults: list[dict] = []
         self.allowed: Counter = Counter()
         self.gaps: Counter = Counter()
@@ -69,16 +68,16 @@ class Findings:
             self.fault("cannot-be-compared", where, item=name)
 
     def hide(self, spans, where) -> None:
-        for rule, text, named in spans:
-            self.judge_mask(rule, text, named, where)
-            tally = self.masks[rule]
+        for span in spans:
+            self.judge_mask(span, where)
+            tally = self.masks[span.rule]
             tally["times"] += 1
-            tally["characters"] += len(text)
-            tally["longest"] = max(tally["longest"], len(text))
+            tally["characters"] += len(span.text)
+            tally["longest"] = max(tally["longest"], len(span.text))
 
-    def judge_mask(self, rule: str, text: str, named: bool, where) -> None:
-        if too_much(text, named, self.secrets):
-            self.fault("over-redaction", where, rule=rule, characters=len(text), words=len(text.split()))
+    def judge_mask(self, span: Span, where) -> None:
+        if too_much(span, self.secrets):
+            self.fault("over-redaction", where, rule=span.rule, characters=len(span.text), words=len(span.text.split()))
 
     def check_fields(self, kind: str, shown: dict, where: str) -> None:
         """A field nobody named may hold text that nothing here compares, and one that is gone says nothing."""

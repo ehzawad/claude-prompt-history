@@ -969,7 +969,8 @@ async function openAll() {
       if (!isOpen || elements.length > most) return;
       openAround(one);
       await folds.get(one).open();
-      if (one.matches(".work")) await open(one.querySelectorAll(":scope > .inside > .part"));
+      // Parts of a long run and calls that code made are there only now.
+      await open(one.querySelectorAll(":scope > .inside > .part, :scope > .inside > .nested > .call"));
       if (performance.now() - rested < 100) continue;
       await new Promise(later => setTimeout(later));
       rested = performance.now();

@@ -150,9 +150,17 @@ def test_what_a_command_of_the_user_tells_claude_is_told_and_what_claude_code_ad
     meta("[Image: original 3000x2000, displayed at 1500x1000.]")
     meta("<system-reminder>\nThe shed is open.\n</system-reminder>")
     main.reply("Weeded.")
+    main.command("/plan", "south")
+    meta("<local-command-caveat>Caveat: what follows was printed by a command.</local-command-caveat>")
+    meta("<command-message>plan</command-message>\n<command-name>/plan</command-name>\n<skill-format>true</skill-format>")
+    meta("<objective>\nPlan the south bed\n</objective>\nPull weeds first")
+    main.reply("Planned.")
+    meta("<b>Stop hook</b>: the plan has no date")
     text = build().text
-    in_order(text, "| /weed north", "WHAT THAT COMMAND TELLS CLAUDE:\n| Pull every weed in the north bed", "| Weeded.")
-    assert not re.search("How to use a hoe|3000x2000|The shed is open", text)
+    in_order(text, "| /weed north", "WHAT THAT COMMAND TELLS CLAUDE:\n| Pull every weed in the north bed", "| Weeded.", "| /plan south",
+             "WHAT THAT COMMAND TELLS CLAUDE:\n| <objective>\n| Plan the south bed\n| </objective>\n| Pull weeds first\n", "| Planned.",
+             "CLAUDE CODE told Claude:\n| <b>Stop hook</b>: the plan has no date")
+    assert not re.search("How to use a hoe|3000x2000|The shed is open|Caveat|skill-format", text)
 
 
 def test_what_the_user_ran_attached_and_changed_is_told(home, build):
@@ -230,7 +238,12 @@ def test_no_value_of_a_row_can_pass_for_a_label(home, tmp_path):
                     for key, item in value.items()}
         return [forged(item, name) for item in value] if isinstance(value, list) else value
 
-    sessions.everything(home)
+    main = sessions.everything(home).main
+    main.prompt("Commit it")
+    made, = main.reply(call("Bash", command="git commit --quiet && git push --quiet"))
+    main.result(made, "", structured={"stdout": "", "stderr": "", "gitOperation": {
+        "commit": {"sha": "abcdef1234", "kind": "committed"}, "push": {"branch": "main"},
+        "pr": {"number": 7, "url": "https://git.example/garden/7", "action": "created"}}})
     session, = home.root.glob("projects/*/*.jsonl")
     files = [session, *session.with_suffix("").rglob("*.json*")]
     texts = {file: file.read_text().strip() for file in files}
@@ -509,6 +522,42 @@ def test_a_row_that_was_rewritten_later_is_told_as_it_is_now(home, build):
     main.path.write_bytes(main.path.read_bytes().replace(b"one old", b"two new"))
     told = build().text
     assert "Bash: ls → two new tulip" in told and "| I counted two new rose." in told and "one old" not in told
+
+
+def test_what_an_agent_wrote_is_told_as_its_transcript_has_it_now(home, build):
+    """Nothing but its own transcript says what it reported: no result, no notification."""
+    session = home.session()
+    session.main.prompt("Count flowers")
+    count, weed = session.main.reply(call("Agent", description="Count", prompt="Count"), call("Agent", description="Weed", prompt="Weed"))
+    counting, weeding = session.agent(count), session.agent(weed)
+    counting.reply("I counted one old rose.")
+    handed, = weeding.reply(call("SubagentHandback", message="I pulled one old weed."))
+    weeding.result(handed, "Handed back")
+    _, sowing = session.workflow("sow", ["beans", "peas"], status=None).agents
+    sowing.reply("I sowed one old bean.")
+    session.main.reply("Started.")
+    assert build().text.count("one old") == 3
+    for words, now in ((b"one old", b"two new"), (b"two new", b"ten good")):
+        for agent in (counting, weeding, sowing):
+            agent.path.write_bytes(agent.path.read_bytes().replace(words, now))
+        told = build().text
+        assert told.count(now.decode()) == 3 and words.decode() not in told
+    counting.path.unlink()
+    assert "| I counted ten good rose." in build().text
+
+
+def test_a_message_that_was_rewritten_later_is_told_once(home, build):
+    main = home.session().main
+    main.prompt("Plant beans")
+    main.reply("I begin.", stop="tool_use")
+    main.midturn("Use one old rake")
+    main.queued("And one old hoe")
+    main.reply("Planted.")
+    assert build().text.count("one old rake") == 1
+    main.path.write_bytes(main.path.read_bytes().replace(b"one old", b"two new"))
+    told = build().text
+    assert told.count("two new rake") == 1 and "one old rake" not in told and told.count("two new hoe") == 1
+    assert "whether Claude ever saw it (no longer in the transcript):\n| And one old hoe" in told
 
 
 def test_every_call_of_the_main_thread_has_its_line(home, tmp_path):

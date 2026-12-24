@@ -104,7 +104,7 @@ def write(project: str, before_call: Callable[[], None] = lambda: None) -> Writt
         if not sessions:
             return Written(None, message=f"there is no session of {project} with anything in it to write about")
         outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
-        said = [f"Claude did not write the text: {reply.message}"] if reply and not story else []
+        said = [f"Claude did not write the text: {reply.message.rstrip('.')}"] if reply and not story else []
         if not story and _keep(path):
             return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
         message = ". ".join((*said, *_missing(project, sessions)))
@@ -432,16 +432,13 @@ def _begin(passage: Passage) -> str:
 
 # --- The file ---
 
-_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"'})
+_IN_QUOTES = str.maketrans({"\\": "\\\\", '"': '\\"', "&": "\\&"})
 
 
 def _keep(path: Path) -> bool:
     """Whether a story by Claude is there that names no session the user deleted since."""
-    try:
-        text = paths.read_edited(path).partition(paths.WRITTEN_AGAIN)[0]
-    except FileNotFoundError:
-        return False
-    return BY_CLAUDE.strip() in text.splitlines() and not any(gone in text for gone in deletions.ids())
+    page, _ = paths.page_and_notes(path)
+    return BY_CLAUDE.strip() in page.splitlines() and not any(gone in page for gone in deletions.ids())
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:

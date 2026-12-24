@@ -30,7 +30,7 @@ def lines_of(value) -> list[str]:
 def still_says(shown: str, line: str) -> bool:
     """Whether a masked line is that line: a secret is one word, and more than that may not be most of the line."""
     spans = hidden(shown, line)
-    return masks_a_part(shown, line) or spans is not None and all(len(text.split()) == 1 for _, text, _ in spans)
+    return masks_a_part(shown, line) or spans is not None and all(len(span.text.split()) == 1 for span in spans)
 
 
 class Beside(Requested):
