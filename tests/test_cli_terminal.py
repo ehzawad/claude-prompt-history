@@ -44,7 +44,7 @@ def test_progress_is_one_line_that_goes_away(shell):
     assert done.lines == [
         "Recording 3 sessions that are new or changed, then writing up to 3 summaries,", "one Claude call each.",
         "Recorded 3 sessions: 3 new.",
-        "Writing 3 summaries with Claude (sonnet, effort medium): 3 Claude calls, more", "only if a session is too long to be read at once.",
+        "Writing 3 summaries with Claude (sonnet, effort medium), one call each, more", "only if a session is too long to be read at once.",
         "Wrote 3 summaries with 3 Claude calls.", ""]
 
 

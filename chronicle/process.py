@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -22,6 +23,7 @@ NEWEST = 10  # sessions summarized when the user names no number
 AT_ONCE = 2  # calls to Claude
 GIVE_UP = 4  # after so many failures in a row, for example without a network
 _LONG = ", more only if a session is too long to be read at once"
+_EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
 
 
 @dataclass(frozen=True)
@@ -203,28 +205,59 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
     if not claude_cli.find_claude():
         _say_no_claude(len(choice.now))
         return NEEDS_USER
-    say(wrap(f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}): "
-             f"{_calls(len(choice.now))}{_LONG}."))
-    known = say_usage()
-    outcomes = _ask_for_all(choice.now, wanted.force)
+    with Progress() as progress:
+        calls = Calls(progress, f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}), "
+                                f"one call each{_LONG}.")
+        outcomes = _ask_for_all(choice.now, wanted.force, progress, calls)
     code = _report(choice, outcomes, wanted)
-    if not known:
-        say_usage(only_extra=True)
+    calls.end()
     return code
 
 
-def _ask_for_all(sessions: list[db.Stored], fresh: bool) -> dict[str, summary.Outcome]:
+class Calls:
+    """Tells the user that Claude is asked, once and right before the first call, and not when every answer is there already."""
+
+    def __init__(self, progress: Progress, text: str):
+        self._progress, self._text = progress, text
+        self._lock = threading.Lock()  # summaries are asked for in several threads
+        self._begun = self._extra = False
+
+    def begin(self) -> None:
+        with self._lock:
+            if self._begun:
+                return
+            self._begun = True
+            pauses = {pause.kind: pause for pause in gate.status().pauses}
+            said = [self._text]
+            if "extra" in pauses:
+                self._extra = True
+                said.append(_EXTRA)
+            if "limit" in pauses:
+                said.append(f"The usage limit of your plan was reached before and ends {when(pauses['limit'].until).strip()}. One call "
+                            "is tried all the same, in case that has changed.")
+            try:
+                self._progress.say("\n".join(map(wrap, said)))
+            except BrokenPipeError:
+                claude_cli.stop()  # whoever read this has left
+
+    def end(self) -> None:
+        """Say so if calls began to cost extra meanwhile."""
+        if self._begun and not self._extra and any(pause.kind == "extra" for pause in gate.status().pauses):
+            say(wrap(_EXTRA))
+
+
+def _ask_for_all(sessions: list[db.Stored], fresh: bool, progress: Progress, calls: Calls) -> dict[str, summary.Outcome]:
     """How the summary of each session went, without those that were not begun because no call can work now."""
     outcomes: dict[str, summary.Outcome] = {}
     waiting = iter(sessions)
     running: dict[Future, db.Stored] = {}
     hopeless, failures = False, 0
-    with Progress() as progress, ThreadPoolExecutor(AT_ONCE) as pool:
+    with ThreadPoolExecutor(AT_ONCE) as pool:
         try:
             while True:
                 while len(running) < AT_ONCE and not hopeless and (session := next(waiting, None)):
                     directory = paths.sessions_dir() / session.project / session.id
-                    running[pool.submit(library.summarize, directory, fresh=fresh)] = session
+                    running[pool.submit(library.summarize, directory, fresh=fresh, before_call=calls.begin)] = session
                 if not running:
                     return outcomes
                 progress.show(f"Summaries: {len(outcomes)} of {len(sessions)} done",
@@ -246,7 +279,9 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
     states = Counter(outcome.state for outcome in outcomes.values())
     stopped = next((outcome for outcome in outcomes.values() if outcome.stops_all), None)
     left = len(choice.now) - sum(not outcome.stops_all for outcome in outcomes.values())
-    say(f"Wrote {_count(states['ok']) if states['ok'] else 'no summary'} with {_calls(sum(one.calls for one in outcomes.values()))}"
+    calls, wrote = sum(one.calls for one in outcomes.values()), states["ok"]
+    say(f"Wrote {_count(wrote) if wrote else 'no summary'}"
+        + (f" with {many(calls, 'Claude call')}" if calls else ", without a new Claude call" if wrote else "")
         + (f"; {states['current']:,} needed no change" if states["current"] else "") + ".")
     failed: dict[str, list[db.Stored]] = defaultdict(list)
     for session in choice.now:
@@ -283,19 +318,6 @@ def after_the_limit() -> str:
     return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
 
 
-def say_usage(only_extra: bool = False) -> bool:
-    """What a call costs or meets now, before one that the user asked for, and `only_extra` afterwards if this did not say
-    before that calls cost extra: True if it did."""
-    pauses = gate.status().pauses
-    for pause in pauses:
-        if pause.kind == "extra":
-            say(wrap("Note: the usage of your plan is used up, so calls are billed as extra usage now."))
-        elif pause.kind == "limit" and not only_extra:
-            say(wrap(f"The usage limit of your plan was reached before and ends {when(pause.until).strip()}. One call is tried "
-                     "all the same, in case that has changed."))
-    return any(pause.kind == "extra" for pause in pauses)
-
-
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
     command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + (" --failed" if wanted.failed else "")
     for count, why in (
@@ -321,10 +343,6 @@ def _count(summaries: int) -> str:
 
 def _missing(count: int) -> str:
     return f"{_count(count)} could not be written"
-
-
-def _calls(count: int) -> str:
-    return many(count, "Claude call")
 
 
 def why_none(session: db.Stored) -> str:

@@ -142,6 +142,8 @@ class Progress:
 
     def __init__(self) -> None:
         self._done, self._now, self._since = "", "", time.monotonic()
+        self._shown = ""
+        self._writing = threading.Lock()
         self._over = threading.Event()
         self._thread = threading.Thread(target=self._draw, daemon=True) if is_terminal() else None
 
@@ -158,17 +160,25 @@ class Progress:
     def show(self, done: str, now: str = "") -> None:
         self._done, self._now = done, now
 
+    def say(self, text: str) -> None:
+        """Print something that stays, above the line."""
+        with self._writing:
+            if self._shown:
+                self._write("\r\x1b[K")
+            say(text)
+            self._shown = ""
+
     def _draw(self) -> None:
-        shown = ""
         while not self._over.wait(0.1):
             passed = int(time.monotonic() - self._since)
             text = ", ".join(filter(None, (self._done, f"{passed} s" if passed >= 2 else "", self._now)))
             if claude_cli.stopping():
                 text = "Stopping. Ctrl-C again does not wait for what is being stored."
             line = cut(text, width() - 1)
-            if line != shown:
-                self._write(f"\r{line}\x1b[K")
-                shown = line
+            with self._writing:
+                if line != self._shown:
+                    self._write(f"\r{line}\x1b[K")
+                    self._shown = line
         self._write("\r\x1b[K")
 
     @staticmethod

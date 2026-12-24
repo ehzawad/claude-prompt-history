@@ -481,7 +481,8 @@ def said(error: Exception) -> str:
 
 # --- Summaries ---
 
-def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) -> summary.Outcome:
+def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False,
+              before_call: Callable[[], None] = lambda: None) -> summary.Outcome:
     """summary.write, with the index told how it went. Takes minutes; several threads may do it at the same time.
 
     An error that concerns only this session comes back as an outcome with the state "failed".
@@ -497,7 +498,7 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
         return "its project was left out" if stored and is_left_out(stored, config) else ""
 
     try:
-        outcome = summary.write(directory, automatic=automatic, fresh=fresh, unwanted=unwanted)
+        outcome = summary.write(directory, automatic=automatic, fresh=fresh, unwanted=unwanted, before_call=before_call)
     except (sqlite3.Error, db.DatabaseTooNew, settings.SettingsError):
         raise
     except Exception as error:

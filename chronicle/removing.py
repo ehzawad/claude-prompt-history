@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 
 from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, remains, sources
 from .story import many
@@ -35,7 +34,7 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     if not agreed:
         say(wrap("Nothing was deleted." + (" There was nobody to ask; `--yes` deletes without asking." if agreed is None else "")))
         return OK if agreed is False else USAGE
-    old = {one.id: one.path for one in legacy.sessions(covered=True)}
+    old = legacy.by_id()
     process.say_if_waiting()
     begun: list[db.Stored] = []
     kept.clear()
@@ -95,7 +94,7 @@ def _size(session: db.Stored) -> str:
     return f"{size / 1e6:,.1f} MB" if size >= 100_000 else f"{size / 1e3:,.1f} kB"
 
 
-def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
+def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[str]:
     """What was written from several sessions, or by 0.12, and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
@@ -105,8 +104,8 @@ def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
             project = "" if path == paths.insight_page() else f" {path.parent.name}"
             yield f"{path} Delete this file, or write it again with `chronicle {command}{project}`."
     for one in gone:
-        if path := old.get(one.id) or old.get(one.id[:8]):
-            yield f"{path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
+        if one.id in old:
+            yield f"{old[one.id].path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
 
 
 def restore(text: str | None) -> int:

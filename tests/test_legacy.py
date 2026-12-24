@@ -45,7 +45,7 @@ def test_what_1_0_holds_is_not_shown_twice(garden):
         assert len(legacy.sessions()) == 3 - (session == short)  # a directory without a record holds nothing yet
         (directory / paths.RECORD_NAME).write_text("invented")
     assert [old.id for old in legacy.sessions()] == [other]
-    assert [old.id for old in legacy.sessions(covered=True)] == [other, short[:8], whole]
+    assert [old.id for old in legacy.sessions(covered=True)] == [other, short, whole]
 
 
 def test_another_session_with_the_same_first_letters_stays(garden):

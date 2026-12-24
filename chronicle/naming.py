@@ -29,11 +29,11 @@ def session(text: str) -> db.Stored | legacy.Old:
     try:
         return library.resolve(text)
     except library.NotFound:
-        old = legacy.find(text)
-        if len(old) > 1:
-            raise library.Ambiguous(text, old) from None
-        if old:
-            return old[0]
+        found = [library.index(db.get_session, old.id) or old for old in legacy.find(text)]
+        if len(found) > 1:
+            raise library.Ambiguous(text, found) from None
+        if found:
+            return found[0]
         if not library.index(db.list_sessions):
             raise library.NotFound("nothing is recorded yet. See `chronicle list`") from None
         raise library.NotFound(f"no recorded session fits {text!r}. `chronicle list` shows them, `chronicle search` finds words "
