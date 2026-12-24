@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import takewhile
 
 from . import noted, speaker
 from .bodies import blocks, body, clean, dig, dump, fields, plain, seconds, string, unwrapped
@@ -107,6 +108,7 @@ class Transcript:
         self._gone: set[int] = set()
         self._own_uuids: set[str] = set()
         self._results: set[str] = set()  # calls whose result is in the file as it is now
+        self._copied = copied_rows(self._events, self.shared.record)
         seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
         links, linked, replies, leaf = [], [], [], None
         for position, event in enumerate(self._events):
@@ -160,7 +162,7 @@ class Transcript:
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
-        if copied_from(row, self.shared.record, self.in_agent):
+        if copied_from(row, self.shared.record, self.in_agent) or not row.get("uuid") and self._position[id(event)] < self._copied:
             return "inherited"
         if event.old:
             return "old"
@@ -549,6 +551,12 @@ def copied_from(row: object, record: Record, of_agent: bool = False) -> str:
     """The other session that a row was copied from, or "". /branch names it, and the rows of agents name the one they belong to."""
     other = string(dig(row, "forkedFrom", "sessionId")) or string(of_agent and dig(row, "sessionId"))
     return other if other != record.header.get("session") else ""
+
+
+def copied_rows(events: list[Event], record: Record) -> int:
+    """How many rows at its beginning a branch has from /branch. Those without a uuid, which have no mark, came with the others."""
+    linked = ((number, event.row) for number, event in enumerate(events, 1) if dig(event.row, "uuid"))
+    return max((number for number, _ in takewhile(lambda one: copied_from(one[1], record), linked)), default=0)
 
 
 def _says(row: dict) -> tuple:

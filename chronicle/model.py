@@ -37,7 +37,7 @@ from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record, tally
 from .speaker import as_typed
-from .transcript import Shared, Transcript, copied_from
+from .transcript import Shared, Transcript, copied_from, copied_rows
 
 MAIN, FILES, MODEL_CALLS = "main", "files", "model-calls"
 
@@ -329,15 +329,17 @@ def _file_node(record: Record, shared: Shared, index: int, event: Event, kind: s
 
 
 def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list[int]]) -> State:
-    state, last, times, titles = State(), {}, [], {}
+    state, last, titles = State(), {}, {}
     seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}, "permissionMode": {}}
     pulls: dict[str, dict] = {}
-    rows = [event.row for index in kinds["main"] for event in events[index] if isinstance(event.row, dict)]
-    own = [row for row in rows if not copied_from(row, record)]
+    mains = [events[index] for index in kinds["main"]]
+    rows = [event.row for part in mains for event in part if isinstance(event.row, dict)]
     state.origins = {other: "branch" for row in rows if (other := copied_from(row, record))}
-    for row in own if any(seconds(row.get("timestamp")) for row in own) else rows:
-        if at := seconds(row.get("timestamp")):
-            times.append(at)
+    times = [at for part in mains for event in part[copied_rows(part, record):] if (at := seconds(dig(event.row, "timestamp")))
+             and not copied_from(event.row, record)]
+    own = [row for row in rows if not copied_from(row, record)] if times else rows
+    times = times or [at for row in rows if (at := seconds(row.get("timestamp")))]
+    for row in own:
         for name, values in seen.items():
             if string(row.get(name)):
                 values[row[name]] = None
