@@ -150,20 +150,22 @@ def _renamed(words: list[str]) -> list[str]:
     return words
 
 
-def _with_dashes(words: list[str], command: Command) -> list[str]:
+def _with_dashes(words: list[str], command: Command, parser: argparse.ArgumentParser) -> list[str]:
     """Names of projects begin with dashes, two for a folder like /.config, and argparse would take them for options."""
     if "--" in words:
         return words
     known = {"-h", "--help", *(name for names, _ in command.arguments for name in names if name.startswith("-"))}
-    takes_project = any(names == ("project",) for names, _ in command.arguments)
+    takes_project, takes_text = (any(names == (one,) for names, _ in command.arguments) for one in ("project", "text"))
     options, names = [], []
     for word in words:
         if not re.match("-.", word) or word.partition("=")[0] in known:
             options.append(word)
         elif options and options[-1] == "--project":
             options[-1] += f"={word}"
-        elif takes_project or re.match(r"-[^-].", word):
+        elif takes_project or re.match(r"-[^-]" if takes_text else r"-[^-].", word):
             names.append(word)
+        elif takes_text:
+            parser.error(f"there is no option {word}. To look for it, type `{parser.prog} -- {word}`")
         else:
             options.append(word)
     return [*options, "--", *names] if names else options
@@ -205,7 +207,8 @@ def _run(words: list[str]) -> int:
         name, *rest = words
         if name not in COMMANDS:
             return _unknown(name)
-        given = COMMANDS[name].parser(name).parse_args(_with_dashes(rest, COMMANDS[name]))
+        parser = COMMANDS[name].parser(name)
+        given = parser.parse_args(_with_dashes(rest, COMMANDS[name], parser))
         if name in _WITHOUT_HOME_LOCK or name in _WITHOUT_INDEX and not paths.home().is_dir():
             return COMMANDS[name].run(given)
         with locks.home_lock() as free:
