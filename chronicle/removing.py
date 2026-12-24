@@ -29,7 +29,7 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     say(f"This deletes what Chronicle keeps of {many(len(chosen), 'session')}:")
     for one in chosen:
         begin = f"  {one.id[:8]}  {listing.when(one.ended_at):12}  {_size(one):>8}  "
-        say(begin + cut(f"{listing.folder(one)}: {one.title or 'without a title'}", width() - len(begin)))
+        say(begin + cut(f"{listing.folder(one)}: {one.called}", width() - len(begin)))
     linked = {one.id: _behind_links(one) for one in chosen}
     _say_what_is_lost(chosen, linked)
     agreed = sure or ask("Delete?")
@@ -136,7 +136,7 @@ def restore(text: str | None) -> int:
             if claude_cli.stopping():
                 return INTERRUPTED
             raise
-    say(f"Recorded again: {session.id[:8]}  " + cut(f"{listing.folder(session)}: {session.title}", width() - 26))
+    say(f"Recorded again: {session.id[:8]}  " + cut(f"{listing.folder(session)}: {session.called}", width() - 26))
     return OK
 
 

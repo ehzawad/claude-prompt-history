@@ -156,6 +156,11 @@ class Session:
     record_sha256: str = ""
     look_at: float = 0.0  # when to capture it again though no file changes, 0 for never
 
+    @property
+    def called(self) -> str:
+        """The title, or what stands in for it everywhere when nobody said a word that could be one."""
+        return self.title.strip() or f"Session {self.id[:8]}"
+
 
 @dataclass
 class Summary:
@@ -537,7 +542,7 @@ def find_sessions(conn: sqlite3.Connection, text: str) -> list[Stored]:
         if rows:
             return [_stored(row) for row in rows]
     words = text.split()
-    return [s for s in list_sessions(conn) if words and holds(s.title, words)]
+    return [s for s in list_sessions(conn) if words and holds(s.called, words)]
 
 
 def forget_session(conn: sqlite3.Connection, session_id: str) -> None:

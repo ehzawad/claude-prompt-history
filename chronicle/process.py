@@ -270,7 +270,7 @@ def _ask_for_all(sessions: list[db.Stored], fresh: bool, progress: Progress, cal
                 if not running:
                     return outcomes
                 progress.show(f"Summaries: {len(outcomes)} of {len(sessions)} done",
-                              "now " + "; ".join(f"{folder(one)}: {one.title}" for one in running.values()))
+                              "now " + "; ".join(f"{folder(one)}: {one.called}" for one in running.values()))
                 for future in wait(running, timeout=0.2, return_when=FIRST_COMPLETED).done:
                     session = running.pop(future)
                     outcome = outcomes[session.id] = future.result()
@@ -300,7 +300,7 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
     for why, sessions in failed.items():
         say(wrap(f"{_missing(len(sessions))}: {why}"))
         for session in sessions:
-            say(f"  {session.id[:8]}  " + cut(f"{folder(session)}: {session.title}", width() - 12))
+            say(f"  {session.id[:8]}  " + cut(f"{folder(session)}: {session.called}", width() - 12))
     if stopped and not claude_cli.stopping():
         say(wrap(_why_stopped(stopped)))
     if left:
@@ -383,7 +383,7 @@ def _preview(found: list[sources.Session], due: list[sources.Session], most: int
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "
         name = projects.called(session.project, [sources.folder(session)])
-        say(begin + cut(f"{folder(stored)}: {stored.title}" if stored else f"{name} (new)", width() - len(begin)))
+        say(begin + cut(f"{folder(stored)}: {stored.called}" if stored else f"{name} (new)", width() - len(begin)))
     if most and not claude_cli.find_claude():
         _say_no_claude(most)
         return

@@ -141,7 +141,8 @@ def _old(path: Path, name: re.Match, known_id: str) -> Old:
     directory = head[3].removeprefix(_DIRECTORY) if head[3].startswith(_DIRECTORY) else ""
     return Old(
         id=known_id, project=_project(path.parent.parent.name, directory),
-        title=_plain(head[0].removeprefix("# ")) if head[0].startswith("# ") else (name[3] or "").replace("-", " "),
+        title=(_plain(head[0].removeprefix("# ")) if head[0].startswith("# ") else (name[3] or "").replace("-", " ")).strip()
+        or f"Session {known_id[:8]}",
         started=about[1].replace(" ", "T") + "Z" if dated else from_name,
         directory=directory,
         turns=int(about[2]) if about else 0, path=path)

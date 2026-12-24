@@ -64,7 +64,7 @@ def _row(session: Any, stands_in: bool = False) -> _Row:
         state = "-"
     elif session.summary.note and session.summary.retry_at and state != "yes":  # 0: Claude could not be used, whatever the session
         state = "failed"
-    return _Row(session.id, session.ended_at, folder(session), state, session.title or f"Session {session.id[:8]}")
+    return _Row(session.id, session.ended_at, folder(session), state, session.called)
 
 
 def sessions(project: str | None, limit: int | None) -> tuple[int, set[str]]:
@@ -124,7 +124,7 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
         at = session.ended_at if isinstance(session, db.Stored) else first.at
         begin = f"{session_id[:8]}  {when(at):12}  "
         name = folder(session) if session else first.project  # deleted just now
-        say(("\n" if number else "") + begin + cut(f"{name}: {first.title or 'without a title'}", width() - len(begin)))
+        say(("\n" if number else "") + begin + cut(f"{name}: {first.title or f'Session {session_id[:8]}'}", width() - len(begin)))
         shown = [*(hit for hit in group if hit.kind != legacy.KIND)][:3] + [hit for hit in group if hit.kind == legacy.KIND]
         for hit in shown:
             say(wrap(hit.snippet, f"  {hit.kind:9} "))
@@ -234,7 +234,7 @@ def compared(first: db.Stored, second: db.Stored) -> str:
     both = (first, second)
     room = (min(width(), 120) - 17) // 2 - 2
     lines = ["".join(pad(cut(cell, room), room + 2) for cell in cells).rstrip()
-             for cells in (tuple(folder(one) for one in both), tuple(one.title for one in both))]
+             for cells in (tuple(folder(one) for one in both), tuple(one.called for one in both))]
     text = [f"{'':17}{lines[0]}", f"{'':17}{lines[1]}", ""]
     for name, *values in zip(_COMPARED, *(_figures(one) for one in both)):
         if any(values):

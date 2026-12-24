@@ -1,0 +1,58 @@
+"""What the commands found, said or advised wrongly in earlier versions, tried again."""
+import re
+import shlex
+import subprocess
+
+import pytest
+
+from chronicle import paths
+from chronicle.cli import COMMANDS
+from tests.support.sessions import call, everything, image
+from tests.support.shell import PROGRAM, Shell, from_source
+
+
+@pytest.fixture
+def shell(tmp_path):
+    shell = Shell(tmp_path)
+    yield shell
+    shell.shut_down()
+
+
+def said(done) -> str:
+    return " ".join((done.out + done.err).split())
+
+
+def rows(done) -> list[str]:
+    """The sessions of a list."""
+    assert done.code == 0, done.err
+    return [line for line in done.lines if re.match(r" *\d+  ", line)]
+
+
+def three(shell, *names: str):
+    """A finished session in each of these folders, the first one the newest."""
+    return [shell.session(f"/work/{name}", f"Work on the {name}", hours=10 + place) for place, name in enumerate(names or ("beds", "shed", "roof"))]
+
+
+def by_0_12(shell, title: str, text: str = "Nothing else.", letters: str = "0c0c0c0c", key: str = "work-garden", day: str = "2026-01-02"):
+    """A file as Chronicle 0.12 left it."""
+    file = shell.chronicle / "projects" / key / "sessions" / f"{day}_1000_{letters}_{title.lower().replace(' ', '-')}.md"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"# {title}\n\n**Session**: {letters} | **Date**: {day} 10:00:00 | **Branch**: main | **Turns**: 2\n"
+                    f"**Project**: /work/garden\n\n## Summary\n\n{text}\n")
+    return file
+
+
+def test_a_session_without_words_in_its_first_prompt_has_one_name(shell):
+    session = shell.home.session()
+    session.main.prompt([image()])
+    session.main.reply("A gate.")
+    shell.settle(session)
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    name = f"Session {session.id[:8]}"
+    shell("list")
+    shell.claude.plan("refusal")
+    for words in (["list"], ["show", 2], ["search", "gate"], ["process", "--session", session.id], ["process", "--force", "--dry-run"],
+                  ["show", 1, "--diff", 2], ["show", name], ["delete", session.id, "--yes"], ["restore", session.id]):
+        done = shell(*words)
+        assert name in done.out and "without a title" not in done.out, words

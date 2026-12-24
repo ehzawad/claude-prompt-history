@@ -111,7 +111,7 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
             page = paths.sessions_dir() / stored.project / stored.id / paths.DETAIL_NAME
             found.append(Session(
-                stored.id, stored.project, stored.cwd, " ".join(stored.title.split())[:200] or f"Session {stored.id[:8]}",
+                stored.id, stored.project, stored.cwd, " ".join(stored.called.split())[:200],
                 quote(os.path.relpath(page, base)), stored.facts, begun, asked, active[stored.id] or Counter([begun.date()])))
     return sorted(found, key=lambda session: (session.begun, session.id))
 
