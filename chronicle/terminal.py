@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import unicodedata
+from typing import TextIO
 
 from . import claude_cli
 
@@ -117,15 +118,26 @@ def replace_what_the_locale_lacks() -> None:
             stream.reconfigure(errors="replace")
 
 
-def say(text: str = "") -> None:
-    print(clean(text), flush=True)
+def fitted(text: str, stream: TextIO | None, first: str = "") -> str:
+    """The text with `first` before each line. In a terminal the lines fit; elsewhere a program may look for a whole sentence."""
+    in_terminal = stream is not None and stream.isatty()
+    return "\n".join(_fitted(line, first) if in_terminal else first + line for line in clean(text).split("\n"))
+
+
+def _fitted(line: str, first: str) -> str:
+    if line.startswith(" ") or "  " in line:  # a table, or a command that somebody wants to copy
+        return first + line
+    point = "- " if line.startswith("- ") else ""
+    return wrap(line.removeprefix(point), first + point)
+
+
+def say(text: str = "", stream: TextIO | None = None) -> None:
+    stream = stream or sys.stdout
+    print(fitted(text, stream), file=stream, flush=True)
 
 
 def warn(text: str) -> None:
-    lines = clean(f"chronicle: {text}").split("\n")
-    if sys.stderr and sys.stderr.isatty():  # elsewhere a program may look for the whole sentence
-        lines = [line if line.startswith(" ") else wrap(line) for line in lines]
-    print("\n".join(lines), file=sys.stderr, flush=True)
+    say(f"chronicle: {text}", sys.stderr)
 
 
 def ask(question: str) -> bool | None:

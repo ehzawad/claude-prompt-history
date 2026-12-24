@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import signal
 import sqlite3
 import stat
@@ -55,6 +56,19 @@ def alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     return True
+
+
+_IN_A_TERMINAL = "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_what_the_installer_says_fits_the_terminal_and_its_command_stays_in_one_line(computers, platform):
+    pc = computers(platform)
+    pc.release("1.0.0")
+    lines = ok(pc.run(sys.executable, "-c", _IN_A_TERMINAL, "/bin/bash", REPO / "install.sh", COLUMNS="60")).splitlines()
+    command, = (line for line in lines if "printf" in line)
+    assert command.endswith("/.zshrc\"") and "Automatic summaries are off. `chronicle config summaries on`" in lines
+    assert all(len(line) <= 60 or re.fullmatch(r"(.*  )?/\S+", line) for line in lines if line != command), lines
 
 
 # --- Clean install ---

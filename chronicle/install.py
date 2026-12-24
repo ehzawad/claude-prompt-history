@@ -95,14 +95,14 @@ def install(new: Path, with_service: bool = True) -> None:
         _check_command()
         service_note = _set_up_service(wanted, had_service, foreign_service, before)
         if before.by_hand and locks.running_daemon() is None:
-            service_note += f"\n           The daemon that ran without it (process {before.pid}) was stopped"
+            service_note += f". The daemon that ran without it (process {before.pid}) was stopped"
         _ignore_signals()
 
     # The new version is in use now, so nothing below may fail the installation.
     say(f"\nChronicle {chronicle.__version__} is installed.")
     say(f"  command  {links.command()}")
     say(f"  data     {home}")
-    say(f"  service  {service_note}")
+    say(terminal.fitted(service_note, sys.stdout, "  service  "))
     try:
         for note in [_clean_hooks(), *_hints(upgrade_from_old)]:
             if note:
@@ -116,7 +116,7 @@ def install(new: Path, with_service: bool = True) -> None:
 
 def say(text: str, file=None) -> None:
     with contextlib.suppress(OSError):  # the terminal may be gone
-        print(text, file=file, flush=True)
+        terminal.say(text, file)
 
 
 def _report(message: str, error: BaseException) -> None:

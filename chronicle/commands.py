@@ -58,9 +58,9 @@ def _nothing_yet() -> str:
     if service.status().pid:
         return wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here. The background service "
                     "records them within a minute, or `chronicle process --no-summaries` does so now.")
-    return wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here:") + (
-        "\n  chronicle process                  records them and summarizes the newest"
-        "\n  chronicle process --no-summaries   only records them, without using Claude")
+    return "\n".join((wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here:"),
+                      wrap("`chronicle process` records them and summarizes the newest.", "  "),
+                      wrap("`chronicle process --no-summaries` only records them, without using Claude.", "  ")))
 
 
 def show(given: Namespace) -> int:
