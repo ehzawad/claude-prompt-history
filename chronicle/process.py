@@ -50,7 +50,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     found = discover()
     if wanted.project is not None:
         wanted = replace(wanted, project=naming.project(wanted.project, to_record=True))
-        for_claude = with_named(wanted.project, config)
+        for_claude = with_named(wanted.project, config) if wanted.limit != 0 else config
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:
@@ -111,8 +111,8 @@ def with_named(project: str | None, config: dict) -> dict:
     """The settings for a command in which the user named this project, after saying so where they are others."""
     wanted = library.with_named(config, project)
     if wanted != config:
-        say(wrap(f"The setting skip_projects leaves out {naming.every_project()[project].called}, so nothing new of it is recorded. "
-                 "What is recorded goes to Claude now, because you named it."))
+        say(wrap(f"The setting skip_projects leaves out {naming.every_project()[project].called}. Nothing new of it is recorded, but "
+                 "what is recorded may go to Claude, because you named it."))
     return wanted
 
 

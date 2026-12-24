@@ -113,8 +113,8 @@ def project(text: str, to_record: bool = False) -> str:
         return choice[0].name
     if choice:
         raise _ambiguous(str(folder or text), choice)
-    if found and recorded:
-        raise library.NotFound(_why_not(found) + _names(recorded))
+    if found:
+        raise library.NotFound(_why_not(found) + (_names(recorded) if recorded else ""))
     raise library.NotFound((f"no session of {folder} is recorded" if folder else f"no project fits {text!r}") + _names(recorded))
 
 
