@@ -192,8 +192,8 @@ def test_search_finds_what_claude_was_sent_around_a_message(home, made):
         {"run": "[...CSS.highlights.get('found')].map(String)"},
         {"press": "Escape"}, *search("neighbour in the garden"),
         {"click": "#found a"}, {"until": shown(peer["id"], "Your neighbour in the garden wrote: Hurry")},
-        {"press": "Escape"}, *search("In short rows"))
-    assert results[4] == results[11] == "1 result"
+        {"press": "Escape"}, *search("garden wrote: Hurry"), {"press": "Escape"}, *search("In short rows"))
+    assert results[4] == results[11] == results[17] == "1 result"
     assert results[7] == ["sent a message while you were working"]
     assert results[-1] == "1 result"  # the words of the prompt itself count once
     assert log == []

@@ -874,8 +874,7 @@ function* spoken(node) {
   const texts = parts => (parts ?? []).filter(part => isText(part.text)).flatMap(({text}) => isNews(text) ? [text, unescaped(text)] : [text]);
   if (node.t === "turn") {
     yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
-    // The words of the body are in there again.
-    yield [node.id, ["as sent"], texts(node.sent).map(text => texts(node.body).reduce((rest, said) => rest.replace(said, () => "…"), text)), "sent"];
+    yield [node.id, ["as sent"], texts(node.sent), "sent"];
   } else if (node.t === "notice") {
     yield [node.id, node.kind === "API error" ? ["error"] : ["note"], [...texts(node.body), kindOf(node)]];
     yield [node.id, ["note"], texts(node.unsent), "unsent"];
@@ -899,8 +898,11 @@ async function* hitsIn(script, query) {
   for (const line of text.split("\n")) {
     if (query && !query.raw.test(line)) continue;
     const node = JSON.parse(line);
+    let hit = null;
     for (const [id, kinds, texts, part, call] of spoken(node)) {
-      const hit = match(texts, kinds, query, ["reply", "thinking"].includes(kinds[0]));
+      // What was sent holds the words of the message again.
+      if (hit && part === "sent") continue;
+      hit = match(texts, kinds, query, ["reply", "thinking"].includes(kinds[0]));
       if (hit) yield {...hit, id, kinds, part, at: node.at, thread: script.dataset.thread, name: call ? toolName(call.tool) : null};
     }
   }
