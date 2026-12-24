@@ -402,7 +402,7 @@ class Nodes(Beside):
         details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
         self.check_beside(block, shown, details, bool(given.get("is_error")), where)
         live = node.get("branch") == "live" and source.rows[answered].branch == "live"
-        self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, live)
+        self.check_saved(shown.get("saved"), plain(given.get("content")), answer, where, str(node.get("thread")), live)
 
     def file_beside(self, text: str, details: dict) -> tuple[str | None, list[str], Source | None]:
         """(file in tool-results, paths where the output may be, the file with the output)"""
@@ -413,7 +413,7 @@ class Nodes(Beside):
         side = next((present[key] for name in names for key in (name, f"{name}#old") if key in present), None)
         return kept, names, side
 
-    def check_saved(self, saved, text: str, answer: dict, where: str, live: bool) -> None:
+    def check_saved(self, saved, text: str, answer: dict, where: str, thread: str, live: bool) -> None:
         details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
         kept, names, side = self.file_beside(text, details)
         if saved is not None and not isinstance(saved, dict):
@@ -456,7 +456,7 @@ class Nodes(Beside):
         elif saved.get("bytes") not in (len(data) if side.held is None else side.limit, len(clean("".join(self.bodies.get(name, []))).encode())):
             self.fault("saved-output", where, why="wrong size")
         else:
-            self.expected_side.setdefault(side.name, where)
+            self.expected_side[side.name].setdefault(thread, where)
 
     def check_notice(self, node: dict) -> None:
         where = str(node.get("id"))
@@ -465,7 +465,10 @@ class Nodes(Beside):
         texts, raw = [], []
         for source, position in rows:
             if source.kind == "side":
-                self.claims.setdefault((source.name, 0, ""), where)
+                if self.claims.setdefault((source.name, 0, ""), where) != where:
+                    self.fault("counted-twice", where, first=self.claims[source.name, 0, ""])
+                if node.get("branch") != ("old" if source.old else "live"):
+                    self.fault("wrong-branch", where, shown=node.get("branch"))
                 raw.append(self.fields(source) or self.source_text(source))
                 texts.append(self.file_parts(source, node.get("body") or []))
                 continue
@@ -493,6 +496,9 @@ class Nodes(Beside):
                 self.fault("queue-label", where)
             texts.append(self.notice_parts(row, value, node.get("body"), where))
         self.at_right_time(node, rows)
+        for source, position in rows[:1]:
+            if source.kind != "side":
+                self.in_order(node, source, position)
         repeated = [part for index, part in enumerate(texts) if part not in texts[:index]]
         self.check_body(node.get("body"), [part for parts in repeated for part in parts], raw, where, "notice")
         self.check_stored(node, raw, where)

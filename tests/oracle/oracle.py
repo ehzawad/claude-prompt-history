@@ -63,9 +63,17 @@ class Oracle(Outline):
         for key in COUNTERS:
             if totals[key] != self.totals[key]:
                 self.fault("wrong-total", "live steps", counter=key, source=totals[key], page=self.totals[key])
-        for name, where in self.expected_side.items():
+        for name, calls in self.expected_side.items():
             if (name, 0, "") not in self.claims:
-                self.fault("saved-output", where, why="no node holds the text it points to")
+                self.fault("saved-output", next(iter(calls.values())), why="no node holds the text it points to")
+        for (name, _, _), node in self.claims.items():
+            if self.session.sources[name].kind in ("side", "calls", "journal"):
+                # An output of its own stands beside a call that names it, and any other file apart from what was said.
+                thread, calls = str(self.nodes[node][3]), self.expected_side.get(name)
+                if thread not in calls if calls else thread in self.thread_of.values():
+                    self.fault("wrong-thread", node, thread=thread, source=name)
+        for name in self.shapes.keys() - {shape for shape, _, _ in self.shape_match}:
+            self.fault("shape-of-no-request", name)
         self.finish_queue()
         self.check_silent()
         self.check_fields_of_files()

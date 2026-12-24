@@ -401,9 +401,11 @@ class Builder(Stated):
 
     def build(self) -> None:
         for source in sorted(self.session.transcripts, key=lambda s: (s.agent or "", s.name)):
+            begin = len(self.nodes)
             self.transcript(source)
             self.queue(source)
             self.unanswered(source)
+            self.nodes[begin:] = sorted(self.nodes[begin:], key=lambda node: node["src"][0][1] if "src" in node else 0)
         for source in self.session.sources.values():
             if source.kind == "calls":
                 for p in range(len(source.rows)):
