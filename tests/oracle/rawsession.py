@@ -566,19 +566,26 @@ def mark_rewound(rows: list[Row]) -> None:
 
     Off the path to the end there are also results of parallel calls, which are live. A side path was rewound
     only when it, or the later live row that replaced it, starts with a prompt, or when it holds a reply that
-    the live path does not have.
+    the live path does not have. A row that names one that is not there goes on from the row before it, and is live
+    with all that follows from it. So is what was typed while Claude worked: it was sent, wherever its row hangs.
     """
     copies: dict[str, list[int]] = defaultdict(list)
     for position, row in enumerate(rows):
         if row.uuid:
             copies[row.uuid].append(position)
 
-    def above(position: int) -> int | None:
+    linked = [position for position, row in enumerate(rows) if row.uuid]
+
+    def named(position: int) -> int | None:
         places = copies.get(rows[position].parent or rows[position].logical or "", [])
         earlier = bisect.bisect_left(places, position)
         return places[earlier - 1] if earlier else None
 
-    linked = [position for position, row in enumerate(rows) if row.uuid]
+    adrift = {position for position in linked[1:] if (rows[position].parent or rows[position].logical) and named(position) is None}
+
+    def above(position: int) -> int | None:
+        return linked[bisect.bisect_left(linked, position) - 1] if position in adrift else named(position)
+
     if not linked:
         return
     path, position = set(), tip_of(rows, linked, above)
@@ -593,19 +600,18 @@ def mark_rewound(rows: list[Row]) -> None:
     with_reply: set[int | None] = set()
     for position in reversed(linked):
         if position in with_reply or is_reply(rows[position]) and rows[position].message not in kept:
-            with_reply |= {position, above(position)}
+            with_reply |= {position, named(position)}
     gone: set[int] = set()
+    loose: set[int] = set()  # what follows from a row that is adrift and not on the path
     for position in linked:
         if rows[position].uuid in on_path:
             continue
         parent = above(position)
-        if parent in gone:
+        if position in adrift or parent in loose:
+            loose.add(position)
+        elif parent in gone or is_prompt(rows[position]) or parent is not None and position in with_reply or \
+                any(is_prompt(rows[child]) for child in live_children[parent] if child > position):
             gone.add(position)
-        elif parent is None or rows[parent].uuid in on_path:
-            replaced_by = [child for child in live_children[parent] if child > position]
-            if is_prompt(rows[position]) or parent is not None and position in with_reply or \
-                    replaced_by and any(rows[p].want == "turn" for p in (position, *replaced_by)):
-                gone.add(position)
     for position in gone:
         if rows[position].branch == "live":
             rows[position].branch = "rewound"
@@ -629,7 +635,8 @@ def tip_of(rows: list[Row], linked: list[int], above) -> int:
     start = next((position if row.uuid else places[row.text] for position, row in reversed(list(enumerate(rows)))
                   if is_prompt(row) or is_reply(row) or row.type == "last-prompt" and row.text in places), linked[-1])
     after = below(start, linked, above)
-    return below(next((position for position in reversed(after) if is_reply(rows[position])), start), after, above)[-1]
+    last = next((position for position in reversed(after) if is_prompt(rows[position]) or is_reply(rows[position])), start)
+    return below(last, after, above)[-1]
 
 
 def below(top: int, linked: list[int], above) -> list[int]:

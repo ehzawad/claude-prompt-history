@@ -520,6 +520,43 @@ def test_a_late_row_of_an_earlier_branch_takes_nothing_along(home, out, kind):
                      "Paint it green": "live", "Green.": "live", "Late words": "rewound"}
 
 
+@pytest.mark.parametrize("noted", [True, False])
+def test_a_branch_that_was_left_for_an_earlier_one_is_rewound(home, out, noted):
+    main = home.session().main
+    main.prompt("One")
+    main.reply("First.")
+    first = main.parent, main.context[:]
+    main.prompt("Two")
+    main.reply("Second.")
+    second = main.parent, main.context[:]
+    main.parent, main.context = first
+    main.prompt("Aside")
+    main.reply("Beside it.")
+    main.parent, main.context = second
+    main.prompt("Back")
+    main.reply("Here again.")
+    if noted:
+        main.note("last-prompt", lastPrompt="Back", leafUuid=main.parent)
+    session = derive(home, out)
+    assert branches(session) == {"One": "live", "First.": "live", "Two": "live", "Second.": "live", "Aside": "rewound",
+                                 "Beside it.": "rewound", "Back": "live", "Here again.": "live"}
+    assert facts.compute(session)["prompts"] == 3
+
+
+def test_what_was_typed_while_claude_worked_was_sent_wherever_its_row_hangs(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    first, second = main.reply(call("Bash", command="a"), call("Bash", command="b"))
+    main.result(first, "a")
+    beside = main.parent
+    main.result(second, "b")
+    last = main.parent
+    main.linked("attachment", parent=beside, attachment={"type": "queued_command", "prompt": "And c", "commandMode": "prompt"})
+    main.parent = last
+    main.reply("Done.")
+    assert branches(derive(home, out))["And c"] == "live"
+
+
 def test_a_reply_that_was_made_again_counts_once(home, out):
     main = home.session().main
     question = main.prompt("Plan")
@@ -593,17 +630,28 @@ def test_file_order_wins_over_parents_and_times(home, out):
     ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "a", False, "m")], set()),
     ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "b", False), Link("d", "a", False, "n"),
       Link("e", "c", False)], {1, 2, 4}),
+    # The user took the first branch up again, so the second one was left.
+    ([Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "b", True)], {2}),
+    ([Link("a", None, True), Link("b", "a", False), Link("c", "b", True), Link("d", "a", False, "m")], {2}),
+    # Nobody knows where a branch began that names a lost row, and it says nothing about the others.
+    ([Link("a", None, True), Link("b", "gone", True), Link("c", "b", False, "m"), Link("d", "a", True)], set()),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "a", False), Link("d", "gone", False)], set()),
 ])
 def test_rewound_links(links, expected):
     assert rewound(links) == expected
 
 
 @pytest.mark.parametrize("noted, expected", [
-    ((4, "c"), {1, 3}), ((4, "d"), set()), ((4, "nobody"), set()), ((3, "c"), set()), ((4, "a"), set()), ((0, "a"), set()),
+    (None, {2}), ((4, "c"), {1, 3}), ((4, "d"), {2}), ((4, "nobody"), {2}), ((3, "c"), {2}), ((4, "a"), {2}), ((0, "a"), {2}),
 ])
 def test_the_leaf_that_claude_code_noted_says_which_branch_is_live(noted, expected):
     links = [Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "b", True)]
     assert rewound(links, noted) == expected
+
+
+def test_what_follows_the_leaf_that_was_noted_too_early_is_live():
+    links = [Link("a", None, True), Link("b", "a", False, "m"), Link("c", "b", False), Link("d", "c", False, "n"), Link("e", "a", True)]
+    assert rewound(links, (5, "b")) == rewound(links, (5, "d")) == {4}
 
 
 def test_rows_written_again_after_a_compaction_appear_once(home, out):

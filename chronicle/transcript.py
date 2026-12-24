@@ -120,7 +120,7 @@ class Transcript:
                 self._results.update(string(block.get("tool_use_id")) for block in _results(row))
             if uuid and not event.old:
                 parent = row.get("parentUuid") or row.get("logicalParentUuid")
-                links.append(Link(uuid, string(parent), self._starts_turn(row), _message_id(row)))
+                links.append(Link(uuid, string(parent), self._is_prompt(row), _message_id(row)))
                 linked.append(position)
             elif row.get("type") == "last-prompt" and not event.old and row.get("leafUuid"):
                 leaf = len(links), string(row["leafUuid"])
@@ -156,8 +156,9 @@ class Transcript:
         """What the rows of one step have in common. Its rows on an abandoned branch are a step of their own."""
         return event.row["message"]["id"], event.old, self._position[id(event)] in self._gone
 
-    def _starts_turn(self, row: dict) -> bool:
-        return not _is_reply(row) and not _results(row) and speaker.read(row, self.in_agent).what == "turn"
+    def _is_prompt(self, row: dict) -> bool:
+        return row.get("type") != "attachment" and not _is_reply(row) and not _results(row) \
+            and speaker.read(row, self.in_agent).what == "turn"
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
