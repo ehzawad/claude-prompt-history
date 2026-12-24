@@ -621,6 +621,20 @@ def test_a_number_that_no_session_has_is_refused(shell, words):
     assert len(rows(shell("list"))) == 1
 
 
+@pytest.mark.parametrize("words", [["rewind", "--summary"], ["rewind", "--since"], ["rewind"], ["rewind", "--diff"], ["rewind", "--delete"]], ids=" ".join)
+def test_the_number_of_an_old_command_is_not_looked_for_in_titles(shell, words):
+    here = shell.root / "here"
+    here.mkdir()
+    recorded(shell, str(here), "/work/shop")
+    shell.session(str(here), "Goals for 2031")
+    shell("process")
+    rows(shell("list"))
+    paid = len(shell.claude.calls)
+    done = shell(*words, "2031", cwd=here)
+    assert (done.code, done.out) == (2, "") and "number 2031 is not in the last list" in done.err and len(shell.claude.calls) == paid
+    assert shell("show", "2031").code == 0  # today's commands do look there
+
+
 @pytest.mark.parametrize("words", [["list", "--limit", "-1"], ["list", "--limit", "-10"], ["process", "--limit", "-1"],
                                    ["query", "timeline", "--limit", "-1"]], ids=" ".join)
 def test_a_negative_limit_is_refused(shell, words):
