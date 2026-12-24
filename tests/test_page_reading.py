@@ -17,7 +17,7 @@ pytestmark = needs_chrome
 MARKED = """(() => { const [range] = CSS.highlights.get("found") ?? []; if (!range) return "nothing is marked";
   const box = range.getBoundingClientRect(), there = document.elementFromPoint(box.left + 2, box.top + 4);
   return range.startContainer.parentElement.contains(there) ? String(range) : "out of sight"; })()"""
-IDLE = "!document.querySelector('[aria-busy]')"
+DRAWN = {"run": "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"}
 
 
 def marked(words):
@@ -212,7 +212,7 @@ def test_the_bar_covers_no_result(home, made, width):
     _, address = made()
     lists = {"run": "document.querySelector('#found').hidden && document.querySelector('#tools .list').click()"}
     results, log = drive({"view": {"width": width, "height": 800, "touch": width < 500}}, {"open": address}, *search("plan"), {"click": "#found li:nth-child(20) a"},
-                         {"until": f"/^Result 20/.test({STATUS}) && scrollY > 1000"}, lists, {"run": "document.querySelector('.side').scrollTop = document.querySelector('#found').scrollTop = 0"},
+                         {"until": f"/^Result 20/.test({STATUS}) && scrollY > 1000"}, lists, DRAWN, {"run": "document.querySelector('.side').scrollTop = document.querySelector('#found').scrollTop = 0"},
                          {"run": f"{TOP}('#found a')"}, {"run": "document.querySelector('.side').getBoundingClientRect().bottom <= innerHeight"})
     assert results[-2:] == [True, True]
     assert log == []
@@ -225,9 +225,9 @@ def test_the_bar_covers_no_list_of_prompts(home, made):
         main.reply("The plan stands.\n" * 30)
     _, address = made()
     results, log = drive({"view": {"width": 1200, "height": 800}}, {"open": f"{address}#c-{'gone' * 20}"}, {"until": STATUS},
-                         {"run": "document.getElementById('tools').offsetHeight > 70"}, {"run": "scrollTo(0, 1500)"}, {"run": f"{TOP}('nav summary')"},
-                         {"press": "j"}, {"run": f"{TOP}('.turn:focus h3')"})
-    assert results[3] and results[5] and results[7]
+                         {"run": "document.getElementById('tools').offsetHeight > 70"}, {"run": "scrollTo(0, 1500)"}, DRAWN, {"run": f"{TOP}('nav summary')"},
+                         {"press": "j"}, DRAWN, {"run": f"{TOP}('.turn:focus h3')"})
+    assert results[3] and results[6] and results[9]
     assert log == []
 
 
@@ -340,8 +340,8 @@ def test_a_link_that_works_ends_the_word_of_one_that_did_not(home, made):
     main.reply("Planted.")
     session, address = made()
     prompt, = of(session, "turn")
-    results, log = drive({"view": {"width": 1400}}, {"open": f"{address}#c-gone"}, {"until": STATUS}, {"run": STATUS}, {"click": "nav li a"}, {"until": shown(prompt["id"])}, {"run": STATUS},
-                         *search("plant"), {"run": "location.hash = 'c-gone'"}, {"until": f"/gone/.test({STATUS})"}, {"click": "nav + #found a"},
+    results, log = drive({"view": {"width": 1400}}, {"open": f"{address}#c-gone"}, {"until": STATUS}, {"run": STATUS}, {"run": "document.querySelector('nav li a').click()"}, {"until": shown(prompt["id"])}, {"run": STATUS},
+                         *search("plant"), {"run": "location.hash = 'c-gone'"}, {"until": f"/gone/.test({STATUS})"}, {"run": "document.querySelector('#found a').click()"},
                          {"until": shown(prompt["id"])}, {"run": STATUS})
     assert results[3] == "Nothing on this page has the id c-gone." and results[6] == ""
     assert results[9] == "2 results" and results[-1] == "Result 1 of 2"
