@@ -45,6 +45,7 @@ def run() -> int:
         _own_log()
         _say(f"Started, process {os.getpid()}.")
         try:
+            daemon.look_first()
             while not claude_cli.stopping():
                 if not lock.still_valid():
                     _say(f"Stopped: {paths.daemon_pid()} was removed or replaced.")
@@ -72,13 +73,18 @@ class _Daemon:
     busy: list[str] = field(default_factory=list)
     trouble: str = ""  # said last; it is not said again
 
+    def look_first(self) -> None:
+        """Say at once whether sessions can be recorded: whoever starts the daemon waits for it, and a first scan can take minutes."""
+        self.lock.tell(locks.LOOKING)
+        self._note(_Child(first_look, self.lock).answer().get("trouble", ""))
+
     def start_what_is_due(self, now: float) -> None:
         if self.scan is None and now >= self.look_at:
             self.look_at = now + LOOK_SECONDS
             try:
                 settings.load()
             except settings.SettingsError as error:
-                self._note(f"Nothing is captured until this is repaired: {error}")
+                self._note(_unusable(error))
                 self.scan_at = 0
                 return
             seen = _look(self.active)
@@ -129,6 +135,7 @@ class _Daemon:
         elif self.trouble and not trouble:
             _say("Working again.")
         self.trouble = trouble
+        self.lock.tell(one_line(trouble) or locks.WORKING)
 
 
 def _wants_summaries() -> bool:
@@ -160,12 +167,28 @@ def _entries(directory: os.PathLike | str) -> list[os.DirEntry]:
         return []
 
 
+def _unusable(error: settings.SettingsError) -> str:
+    return f"Nothing is captured until this is repaired: {error}"
+
+
 # --- What the children do ---
+
+def first_look() -> dict:
+    """Open everything that recording needs. Raises what is in the way."""
+    settings.load()
+    if paths.database().exists():
+        with db.connect():
+            pass
+    with contextlib.suppress(FileNotFoundError), os.scandir(paths.claude_root() / "projects") as projects:  # Claude Code makes it later
+        next(projects, None)
+    return {}
+
 
 def _scan() -> dict:
     def tell(result: library.Result) -> None:
         _say(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else ""))
 
+    first_look()  # a folder that cannot be opened looks to the scan like an empty one
     done = library.scan(wait_for_quiet=True, on_result=tell)
     return {"active": done.active, "busy": done.busy, "look_again": done.look_again, "captured": bool(done.results)}
 
@@ -223,6 +246,8 @@ def _be_child(work: Callable[[], dict], lock: locks.DaemonLock, writer: int) -> 
         lock.release()  # or a new daemon could not start while a child outlives this one
         try:
             answer = work()
+        except settings.SettingsError as error:
+            answer = {"trouble": _unusable(error)}
         except (KeyboardInterrupt, Exception) as error:
             answer = {"trouble": f"The daemon cannot work now: {library.said(error)}"}
         os.write(writer, json.dumps(answer).encode())

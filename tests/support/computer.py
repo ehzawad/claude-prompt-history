@@ -185,6 +185,8 @@ if os.path.basename(sys.argv[0]) != "chronicle-hook":
         lock = DaemonLock.acquire()
         if lock is None:
             sys.exit("another daemon is running")
+        if DAEMON == "trouble":
+            lock.tell("The daemon cannot work now: no access to the sessions")
         (paths.home() / "daemon-env.json").write_text(json.dumps({"version": VERSION, **os.environ}))
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         end = time.monotonic() + 120
@@ -413,8 +415,8 @@ WantedBy=default.target
     def holder(self) -> int | None:
         """The process id in daemon.pid."""
         try:
-            return int((self.chronicle / "daemon.pid").read_text())
-        except (OSError, ValueError):
+            return int((self.chronicle / "daemon.pid").read_text().splitlines()[0])
+        except (OSError, ValueError, IndexError):
             return None
 
     def shut_down(self) -> None:

@@ -28,7 +28,8 @@ def garden(shell):
     shell.menu = shell.session("/work/tea-house", MENU, "好的。", hours=30)
     shell.uploader = shell.session("/work/api", "Fix the retry loop in the uploader", "Three attempts now.", hours=20)
     shell.empty = shell.home.session(project="-work-empty")
-    shell.empty.bookkeeping()
+    shell.empty.main.linked("user", message={"role": "user", "content": "<command-name>/exit</command-name>"})
+    shell.empty.title("Plant the garden")
     shell.settle(shell.empty, "/work/empty", 10)
     assert shell("process", "--no-summaries").code == 0
     assert shell("list").code == 0
@@ -390,7 +391,7 @@ def test_service(shell):
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")
-    assert done.code == 1 and "`chronicle process` records sessions without the service" in done.err
+    assert done.code == 1 and "`chronicle process --no-summaries` records sessions without the service" in done.err
     (shell.manager / "no-manager").unlink()
     (shell.manager / "reject").touch()
     assert shell("service", "on").code == 1
@@ -405,7 +406,7 @@ def test_update_and_uninstall_from_source(garden):
     assert garden("uninstall").code == 0 and (garden.chronicle / "sessions").exists()
     old = old_session(garden)
     kept = garden("uninstall", "--purge", input="yes\nno\n")
-    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Records written by Chronicle 0.12" in kept.out
+    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Written by Chronicle 0.12" in kept.out
     assert not (garden.chronicle / "sessions").exists() and old.exists()
 
 

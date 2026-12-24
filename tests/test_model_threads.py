@@ -332,6 +332,23 @@ def test_calls_made_by_code_are_inside_the_repl_call(home, out):
     assert [(one["tool"], said(one)) for one in outer["calls"]] == [("Read", "one row"), ("Read", "two rows")]
 
 
+@pytest.mark.parametrize("ended", ["by its result", "by the next prompt"])
+def test_a_call_after_the_code_ended_is_a_step_of_its_own(home, out, ended):
+    main = home.session().main
+    main.prompt("Count")
+    repl, = main.reply(call("REPL", code="read(bed)"))
+    if ended == "by its result":
+        main.result(repl, "1 row")
+    else:
+        main.prompt("Stop that")
+    later, = main.reply(sessions.Call("Read", {"file_path": "south"}, id="repl_7"))
+    main.result(later, "two rows")
+    session = derive(home, out)
+    first, second = of(session, "step")
+    assert "calls" not in first["blocks"][0] and second["usage"]
+    assert [(one["tool"], said(one)) for one in second["blocks"]] == [("Read", "two rows")]
+
+
 def test_a_result_of_code_without_its_call_stays_a_notice(home, out):
     main = home.session().main
     main.prompt("Count")
@@ -461,6 +478,70 @@ def test_a_rewound_branch_is_kept_and_labelled(home, out):
         ("Planned.", "live"), ("Red.", "rewound"), ("Green.", "live")]
 
 
+def branches(session):
+    return {said(one): one["branch"] for one in session.nodes if one["t"] != "shape"}
+
+
+@pytest.mark.parametrize("kind", ["a remark", "a notification that Claude Code noted no answer to"])
+def test_a_late_row_of_an_earlier_branch_takes_nothing_along(home, out, kind):
+    main = home.session().main
+    main.prompt("Plan")
+    main.reply("Planned.")
+    dead = main.prompt("Paint it red")
+    main.reply("Red.")
+    red = main.parent
+    main.rewind(dead)
+    main.prompt("Paint it green")
+    main.reply("Green.")
+    green = main.parent
+    if kind == "a remark":
+        main.linked("system", subtype="informational", content="Late words", parent=red)
+    else:
+        main.linked("user", parent=red, message={"role": "user", "content": "Late words"}, origin={"kind": "task-notification"})
+        main.note("last-prompt", lastPrompt="Paint it green", leafUuid=green)
+    found = branches(derive(home, out))
+    assert found == {"Plan": "live", "Planned.": "live", "Paint it red": "rewound", "Red.": "rewound",
+                     "Paint it green": "live", "Green.": "live", "Late words": "rewound"}
+
+
+def test_a_reply_that_was_made_again_counts_once(home, out):
+    main = home.session().main
+    question = main.prompt("Plan")
+    context = main.context[:]
+    main.result(main.reply(call("Bash", command="first"))[0], "tulips")
+    main.parent, main.context = question["uuid"], context
+    main.reply("Second plan.")
+    session = derive(home, out)
+    first, second = of(session, "step")
+    assert (first["branch"], first["blocks"][0]["input"]["command"], second["branch"]) == ("rewound", "first", "live")
+    assert facts.compute(session)["steps"] == 1
+
+
+def test_an_error_before_the_reply_is_no_reply_that_was_made_again(home, out):
+    main = home.session().main
+    question = main.prompt("Plan")
+    main.linked("assistant", isApiErrorMessage=True, message={
+        "model": "<synthetic>", "id": "e1", "role": "assistant", "content": [text("Overloaded")]})
+    main.parent = question["uuid"]
+    main.reply("Planned.")
+    assert branches(derive(home, out)) == {"Plan": "live", "Overloaded": "live", "Planned.": "live"}
+
+
+def test_parts_of_a_reply_on_two_branches_are_told_apart(home, out):
+    """The user may go back to a prompt, and Claude Code may write a part of a kept reply again behind the new one."""
+    main = home.session().main
+    main.prompt("Plan")
+    dead = main.prompt("Paint")
+    main.reply("Red.", "Blue.")
+    first, second = main.rows[-2:]
+    main.rewind(dead)
+    main.prompt("Paint again")
+    main.linked("assistant", **{key: second[key] for key in ("message", "requestId", "requestRef")})
+    session = derive(home, out)
+    assert [(said(step), step["branch"]) for step in of(session, "step")] == [("Red.\nBlue.", "rewound"), ("Blue.", "live")]
+    assert first["message"]["id"] == second["message"]["id"] and facts.compute(session)["steps"] == 1
+
+
 def test_parallel_results_are_no_branches(home, out):
     main = home.session().main
     main.prompt("Look")
@@ -491,9 +572,22 @@ def test_file_order_wins_over_parents_and_times(home, out):
     ([Link("a", None, True), Link("a", None, True), Link("b", "a", False)], set()),
     ([Link("a", None, True), Link("b", "torn", True)], set()),
     ([Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "torn", False)], {1}),
+    ([Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "b", False)], {1, 3}),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "a", False, "n")], {1}),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "a", False, "m")], set()),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "b", False), Link("d", "a", False, "n"),
+      Link("e", "c", False)], {1, 2, 4}),
 ])
 def test_rewound_links(links, expected):
     assert rewound(links) == expected
+
+
+@pytest.mark.parametrize("noted, expected", [
+    ((4, "c"), {1, 3}), ((4, "d"), set()), ((4, "nobody"), set()), ((3, "c"), set()), ((4, "a"), set()), ((0, "a"), set()),
+])
+def test_the_leaf_that_claude_code_noted_says_which_branch_is_live(noted, expected):
+    links = [Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "b", True)]
+    assert rewound(links, noted) == expected
 
 
 def test_rows_written_again_after_a_compaction_appear_once(home, out):
@@ -527,6 +621,42 @@ def test_rows_that_left_the_transcript_are_old(home, out):
         ("Plant", "live"), ("Planted.", "old"), ("Water", "live"), ("Watered.", "live")}
     planted, = of(session, "step", branch="old")
     assert planted["id"] == of(before, "step")[0]["id"]
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_result_that_was_rewritten_is_the_one_that_is_there_now(home, out, times):
+    main = home.session().main
+    main.prompt("List the beds")
+    made, = main.reply(call("Bash", command="ls"))
+    main.result(made, "tulip 0")
+    main.reply("Tulips.")
+    derive(home, out)
+    for time in range(times):
+        main.path.write_bytes(main.path.read_bytes().replace(b"tulip %d" % time, b"tulip %d" % (time + 1)))
+        session = derive(home, out)
+    shown, = calls(session)
+    assert said(shown) == f"tulip {times}"
+    earlier = of(session, "notice", kind="another result")
+    assert [(said(one), one["branch"]) for one in earlier] == [(f"tulip {time}", "old") for time in range(times)]
+
+
+def test_every_version_of_a_reply_that_was_rewritten_is_shown(home, out):
+    main = home.session().main
+    main.prompt("List the beds")
+    main.result(main.reply(text("version 0"), call("Bash", command="ls 0"))[0], "tulips")
+    derive(home, out)
+    for time in range(2):
+        written = main.path.read_bytes()
+        for word in (b"version %d", b"ls %d"):
+            written = written.replace(word % time, word % (time + 1))
+        main.path.write_bytes(written)
+        session = derive(home, out)
+    live, = of(session, "step", branch="live")
+    old, = of(session, "step", branch="old")
+    assert [block["text"] for block in live["blocks"] if block["t"] == "text"] == ["version 2"]
+    assert [block["text"] for block in old["blocks"] if block["t"] == "text"] == ["version 0", "version 1"]
+    assert [one["input"]["command"] for one in (*old["blocks"], *live["blocks"]) if one["t"] == "call"] == ["ls 0", "ls 1", "ls 2"]
+    assert said(next(block for block in live["blocks"] if block["t"] == "call")) == "tulips"
 
 
 def test_a_vanished_transcript_counts_as_it_did(home, out):

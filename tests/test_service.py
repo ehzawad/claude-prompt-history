@@ -48,14 +48,14 @@ def pc(request, tmp_path, monkeypatch):
 
 
 def test_on_and_off(pc):
-    assert service.status() == service.Status(pc.service_file(), False, None, False, None)
+    assert service.status() == service.Status(pc.service_file(), False, None, False, None, "")
     assert service.problems() == []
     pid = service.turn_on()
     assert pid == locks.running_daemon() == pc.service_pid()
-    assert service.status() == service.Status(pc.service_file(), True, pc.chronicle, True, pid)
+    assert service.status() == service.Status(pc.service_file(), True, pc.chronicle, True, pid, "")
     assert service.problems() == [] and service.is_ours()
     assert service.turn_off() is True
-    assert service.status() == service.Status(pc.service_file(), False, None, False, None)
+    assert service.status() == service.Status(pc.service_file(), False, None, False, None, "")
     assert not list(pc.home.rglob("*chronicle-daemon*"))
     assert service.turn_off() is False
 
