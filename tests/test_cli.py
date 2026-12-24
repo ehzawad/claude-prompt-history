@@ -287,7 +287,7 @@ def test_story_and_insight(garden):
 
 @pytest.mark.parametrize("mode, code, says", [
     ("signed_out", 3, "Sign in with `claude auth login`"), ("limit", 3, "Try again after"), ("offline", 1, "Unable to connect"),
-    ("crash", 1, "internal trouble")])
+    ("crash", 1, "internal trouble"), ("quiet_refusal", 1, ": Claude refused without saying why.")])
 @pytest.mark.parametrize("words", [("story", "api"), ("insight",)])
 def test_story_and_insight_without_an_answer(garden, words, mode, code, says):
     garden("process")

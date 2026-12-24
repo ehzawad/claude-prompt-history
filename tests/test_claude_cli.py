@@ -70,7 +70,7 @@ def test_failures(fake, mode, outcome):
     result = call()
     assert result.outcome is outcome
     assert result.answer is None and not result.bad_answer
-    assert result.message or outcome is Outcome.REFUSED
+    assert result.message
     assert bool(result.hint) == (outcome in (Outcome.AUTH, Outcome.CONFIG))
 
 
@@ -108,6 +108,14 @@ def test_the_reason_is_kept(fake):
     assert call().message == "Not logged in · Please run /login"
     fake.plan("crash")
     assert call().message == "internal trouble"
+
+
+@pytest.mark.parametrize("mode, says", [
+    ("quiet_refusal", "Claude refused without saying why"), ("schema_enforcement", "Claude's answer did not fit the form"),
+    ("quiet_failure", "Claude Code failed without saying why")])
+def test_a_failure_without_words_gets_some(fake, mode, says):
+    fake.plan(mode)
+    assert call().message == says
 
 
 def test_limit_says_when_it_ends(fake):

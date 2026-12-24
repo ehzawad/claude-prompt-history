@@ -385,11 +385,11 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
             return Result(Outcome.CANCELLED, message="claude was stopped")
         return _failure(events, stderr or f"claude ended without a result (exit code {exit_code})")
 
-    text = str(result.get("result") or "")
+    text = str(result.get("result") or "").strip()
     if result.get("is_error") or result.get("subtype") != "success":
         errors = result.get("errors")
         reason = text or "; ".join(map(str, errors if isinstance(errors, list) else [])) or stderr
-        return _failure(events, reason or str(result.get("subtype")))
+        return _failure(events, reason or _without_words(events))
 
     # A cut-off reply can still count as a success: some text, then the error.
     # A good structured result is JSON, which may well quote such an error.
@@ -397,7 +397,7 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     if cut_off:
         return _failure(events, cut_off[0])
     if result.get("stop_reason") in ("refusal", "schema_enforcement_failed"):
-        return _failure(events, text)
+        return _failure(events, text or _without_words(events))
     answer = result.get("structured_output")
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
@@ -421,6 +421,12 @@ def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
     limited = outcome is Outcome.LIMIT or bool(events.limit)
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
                   resets_at=_resets_at(events) if limited else None, **told)
+
+
+def _without_words(events: _Events) -> str:
+    if events.result.get("stop_reason") == "refusal":
+        return "Claude refused without saying why"
+    return "Claude's answer did not fit the form" if _broke_the_schema(events) else "Claude Code failed without saying why"
 
 
 def _broke_the_schema(events: _Events) -> bool:
