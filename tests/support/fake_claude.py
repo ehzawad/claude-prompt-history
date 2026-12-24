@@ -29,7 +29,7 @@ MODEL = "claude-example-5"
 _COMMAND = """#!/bin/sh
 case "$1" in
     --version) echo "2.1.357 (Claude Code)"; exit ;;
-    auth) cat {login}; grep -q '"loggedIn": true' {login}; exit ;;
+    auth) echo >> {looks}; cat {login}; grep -q '"loggedIn": true' {login}; exit ;;
 esac
 exec {call} "$@"
 """
@@ -42,6 +42,7 @@ class FakeClaude:
         self.bin.mkdir(parents=True)
         self.command = self.bin / "claude"
         self.command.write_text(_COMMAND.format(login=shlex.quote(str(self.state / "auth")),
+                                                looks=shlex.quote(str(self.state / "looks")),
                                                 call=shlex.join([sys.executable, "-I", __file__, str(self.state)])))
         self.command.chmod(0o755)
         self.plan("ok")
@@ -54,6 +55,11 @@ class FakeClaude:
     def signed_in(self, yes: bool = True, **more: object) -> None:
         """What `claude auth status` says, whatever becomes of a call."""
         self.state.joinpath("auth").write_text(json.dumps({"loggedIn": yes} | ({"authMethod": "claude.ai"} if yes else {}) | more))
+
+    @property
+    def looks(self) -> int:
+        """How often `claude auth status` was asked."""
+        return (self.state / "looks").stat().st_size
 
     @property
     def answer(self) -> object:

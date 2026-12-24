@@ -192,6 +192,12 @@ def login_in(answer: subprocess.CompletedProcess | None) -> dict | None:
     return state if isinstance(state, dict) else None
 
 
+def is_usable(login: dict, api_key_billing: bool) -> bool:
+    """Whether a call may use what login_in() found, and not another provider or a key that would be billed."""
+    return bool(login.get("loggedIn")) and login.get("authMethod") not in (
+        "third_party", *(() if api_key_billing else ("api_key", "api_key_helper")))
+
+
 # --- The call ---
 
 # Trouble of the computer that ends by itself. Every other error at the start is about the program, and systems have

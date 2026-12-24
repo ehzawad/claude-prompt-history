@@ -184,7 +184,7 @@ def _login(claude: str, missing: str, keys: bool) -> Check:
     if not state.get("loggedIn"):
         return Check("login", missing, f"Claude Code is not signed in, which summaries need. {claude_cli.SIGN_IN}")
     method = state.get("authMethod", "unknown method")
-    if method in ("third_party", *(() if keys else ("api_key", "api_key_helper"))):
+    if not claude_cli.is_usable(state, keys):
         return Check("login", NOTE, f"Claude Code uses {_NO_LOGIN[method]} here, and summaries do not. They need a login, which `claude "
                                     "auth login` makes" + ("." if keys else ", or `chronicle config api_key_billing on`, which bills an API key."))
     ends = seconds(state.get("loginExpiresAt"))
@@ -214,7 +214,7 @@ def _calls() -> Iterator[Check]:
 
 def waiting(pause: gate.Pause) -> str:
     """How long calls wait, why, and what to do."""
-    end = ("you have signed in again, or `chronicle process` works" if pause.kind == Outcome.AUTH else when(pause.until).strip())
+    end = "Claude accepts your login again (`chronicle process` tries at once)" if pause.kind == Outcome.AUTH else when(pause.until).strip()
     return f"wait until {end}: {pause.message.rstrip('.')}. {pause.hint}"
 
 
