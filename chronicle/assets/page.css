@@ -4,7 +4,7 @@
   --add: #e4f3e8; --remove: #fbe7e6; --mark: #ffe58a;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-  --bar: 3.4rem;
+  --bar: 3.4rem;  /* the height of the bar, which page.js corrects when it needs more rows */
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -47,7 +47,7 @@ a time { color: inherit; white-space: nowrap; }
 /* The bar */
 #tools {
   position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
-  min-height: var(--bar); padding: .5rem max(1rem, 50vw - 36rem); background: var(--paper); border-bottom: 1px solid var(--line); font-size: .875rem;
+  min-height: 3.4rem; padding: .5rem max(1rem, 50vw - 36rem); background: var(--paper); border-bottom: 1px solid var(--line); font-size: .875rem;
 }
 #tools form { display: flex; flex: 0 1 17rem; gap: .5rem; }
 #tools input[type=search] { flex: 1; min-width: 0; height: 2.25rem; padding: 0 .75rem; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; font-size: max(1rem, 16px); }
@@ -235,7 +235,7 @@ summary::-webkit-details-marker { display: none; }
 @media (max-width: 68rem) {
   .columns { display: block; max-width: 54rem; margin: 0 auto; }
   .side { position: static; max-height: none; padding: 1rem 0 0; }
-  .finding .side { position: sticky; top: calc(var(--bar) + 2.5rem); z-index: 1; max-height: 65vh; padding: 0; background: var(--paper); }
+  .finding .side { position: sticky; top: var(--bar); z-index: 1; max-height: min(65vh, 100vh - var(--bar)); padding: 0; background: var(--paper); }
   #found { padding: .5rem 0; border-bottom: 1px solid var(--line); }
   #tools .list { display: block; }
   .keys { display: none; }

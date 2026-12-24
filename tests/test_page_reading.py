@@ -193,3 +193,36 @@ def test_right_to_left_text_begins_at_the_right(home, made):
     assert results[7:9] == [["to the right", "at the left"]] * 2
     assert results[9][0] > results[9][1]
     assert log == []
+
+
+# The words at the top of an area, unless something lies over them.
+TOP = """(selector => { const one = document.querySelector(selector), box = one.getBoundingClientRect();
+  return one.contains(document.elementFromPoint(box.left + 12, box.top + 12)) && one.contains(document.elementFromPoint(box.left + 12, box.bottom - 4)); })"""
+
+
+@pytest.mark.parametrize("width", [320, 390, 1000, 1090, 1280])
+def test_the_bar_covers_no_result(home, made, width):
+    main = home.session().main
+    for number in range(40):
+        main.prompt(f"Plan number {number}")
+        main.reply("The plan stands.\n" * 5)
+    _, address = made()
+    lists = {"run": "document.querySelector('#found').hidden && document.querySelector('#tools .list').click()"}
+    results, log = drive({"view": {"width": width, "height": 800, "touch": width < 500}}, {"open": address}, *search("plan"), {"click": "#found li:nth-child(20) a"},
+                         {"until": f"/^Result 20/.test({STATUS}) && scrollY > 1000"}, lists, {"run": "document.querySelector('.side').scrollTop = document.querySelector('#found').scrollTop = 0"},
+                         {"run": f"{TOP}('#found a')"}, {"run": "document.querySelector('.side').getBoundingClientRect().bottom <= innerHeight"})
+    assert results[-2:] == [True, True]
+    assert log == []
+
+
+def test_the_bar_covers_no_list_of_prompts(home, made):
+    main = home.session().main
+    for number in range(9):
+        main.prompt(f"Plan number {number}")
+        main.reply("The plan stands.\n" * 30)
+    _, address = made()
+    results, log = drive({"view": {"width": 1200, "height": 800}}, {"open": f"{address}#c-{'gone' * 20}"}, {"until": STATUS},
+                         {"run": "document.getElementById('tools').offsetHeight > 70"}, {"run": "scrollTo(0, 1500)"}, {"run": f"{TOP}('nav summary')"},
+                         {"press": "j"}, {"run": f"{TOP}('.turn:focus h3')"})
+    assert results[3] and results[5] and results[7]
+    assert log == []

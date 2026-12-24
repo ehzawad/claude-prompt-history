@@ -1023,6 +1023,7 @@ function buildBar() {
   bar.append(h("form", {onsubmit: event => { event.preventDefault(); runSearch(); }}, tools.query, h("button", {}, "Search")), tools.kinds,
     h("div", {class: "answer"}, tools.progress, tools.said, tools.cancel, tools.steps), tools.all);
   bar.hidden = false;
+  new ResizeObserver(() => document.documentElement.style.setProperty("--bar", `${barHeight()}px`)).observe(bar, {box: "border-box"});
 }
 
 const OPEN_ALL = "Open all steps and calls";
