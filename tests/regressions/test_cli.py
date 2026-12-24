@@ -488,7 +488,8 @@ def test_no_call_is_announced_where_everything_is_left_out(shell):
     recorded(shell, "/work/private-notes")
     shell("config", "skip_projects", "private-notes")
     done = shell("insight")
-    assert done.code == 0 and "Without 1 session that the setting skip_projects keeps from Claude." in said(done)
+    assert done.code == 0 and done.out.replace("\n", " ") == ("Without 1 session that the setting skip_projects keeps from Claude. "
+                                                              "There is no session with anything in it to write about. ")
     assert "Asking Claude" not in done.out and not shell.claude.calls
 
 
