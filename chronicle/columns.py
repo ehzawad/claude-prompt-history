@@ -10,8 +10,8 @@ from .syntax import CLOSE, QUOTED
 
 _INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}})?\)\s{{0,20}}values(?=\s{{0,20}}\()")
 _STRING = r"'(?:[^'\\]|\\.)*'"
-_CELL = re.compile(rf"(?:{_STRING}|\((?:{_STRING}|[^()'])*\)|[^,'()])+")
-_ROW = re.compile(rf",?\s{{0,20}}\(((?:{_CELL.pattern}|,)*)\)")
+_CELL = re.compile(rf"(?:{_STRING}|\((?:{_STRING}|[^()'])*+\)|[^,'()])++")
+_ROW = re.compile(rf",?\s{{0,20}}\(((?:{_CELL.pattern}|,)*+)\)")
 _HEAD = re.compile(r"[ \"'`*\\]*(?:[|\u2502,;\t\n]| {2})")
 _RULE = re.compile(r"[\s|+:=\u2500-\u257f-]+")
 _TITLE = re.compile(r"[ \"'`*\\]*[A-Za-z_][\w -]*[ \"'`*\\]*$")

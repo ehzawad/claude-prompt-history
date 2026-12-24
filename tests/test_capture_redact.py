@@ -221,7 +221,9 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
     "-----BEGIN PRIVATE KEY-----\n" + "A: b\n" * 50_000, "${PASSWORD:-" * 30_000, "password" + "\\t" * 150_000,
     "identified with " * 30_000, "token = a || " * 30_000, "\\n" * 200_000, "%26" * 100_000, "\x1b[3" * 100_000, "https%3A%2F%2F" * 30_000,
     "PASS: a\n" * 50_000, "password = a\n" * 30_000, "echo a | docker login --password-stdin " * 10_000, " -uuuuuuuu" * 40_000, 'set_password("a","b",' * 20_000,
-    "-Dpassword=a " * 30_000, "password:\n  a: b\n" * 20_000, '{"value":"a","httpOnly":true}' * 10_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000])
+    "-Dpassword=a " * 30_000, "password:\n  a: b\n" * 20_000, '{"value":"a","httpOnly":true}' * 10_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000,
+    # Short, but there are more ways to read them than time to try each
+    "insert into a (password) values (" + "f(a)," * 40 + "x", "insert into a (password) values (" + "a" * 60 + ";"])
 def test_no_input_is_slow(text):
     started = time.process_time()
     redact(text)
