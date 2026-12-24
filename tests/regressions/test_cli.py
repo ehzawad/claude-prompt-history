@@ -17,7 +17,7 @@ import pytest
 from chronicle import hook, legacy
 from tests.support import notes
 from tests.support.sessions import Home, call
-from tests.support.shell import PROGRAM, REPO, Shell
+from tests.support.shell import PROGRAM, REPO, Shell, from_source
 
 WRITTEN = {"title": "Rotate the keys", "outcome": "The keys were rotated.\n\nThe migration was rolled back.",
            "what_happened": ["One key was replaced."], "decisions": [], "open_items": ["Who rotates\nthe other keys?", "Which region is next?"]}
@@ -421,6 +421,27 @@ def test_a_deleted_current_folder_is_explained(shell):
         assert (done.returncode, done.stdout) == (2, ""), command
         assert done.stderr == "chronicle: the current folder was deleted, so nothing tells which project or folder is meant. Name it, or go to another folder\n"
     assert not shell.claude.calls and shell("config", "skip_projects").out == "\n"
+
+
+@from_source
+def test_only_a_deleted_current_folder_is_called_deleted(shell):
+    """Python says without the name of a file, too, that it finds no folder for temporary files."""
+    recorded(shell, "/work/shop")
+    installed = [sys.executable, "-c", "import sys; sys.frozen = True; from chronicle.__main__ import main; sys.exit(main())"]
+
+    def run(before: str, program: list[str], *words: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", f"{before} {shlex.join([*program, *words])}"], cwd=shell.root, capture_output=True, text=True,
+                              env=shell.env | {"CHRONICLE_BASE_URL": "file:///nowhere"}, timeout=60)
+
+    deleted, no_space = "mkdir gone; cd gone; rmdir ../gone;", "ulimit -f 0;"  # not a byte can be written to any file
+    for before in (no_space, deleted + no_space, deleted + "TMPDIR=here"):
+        done = run(before, installed, "update")
+        assert (done.returncode, done.stdout) == (1, ""), before
+        assert done.stderr.startswith("Nothing was updated: there is no place for temporary files (") and "TMPDIR" in done.stderr, before
+        assert "folder was deleted" not in done.stderr and ("No usable temporary directory found" in done.stderr) == (no_space in before)
+    for command, code in (("list --project shop", 2), ("doctor", 1)):  # and it is also asked for when Claude Code's own folder is given from there
+        done = run(deleted + "CLAUDE_CONFIG_DIR=here", PROGRAM, *command.split())
+        assert done.returncode == code and "the current folder was deleted" in " ".join((done.stdout + done.stderr).split()), command
 
 
 # --- Projects that wait, are left out or cannot be summarized ---

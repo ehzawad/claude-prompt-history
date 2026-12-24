@@ -144,9 +144,13 @@ args = sys.argv[1:]
 url = args[-1]
 with (state / "calls.log").open("a") as log:
     log.write("curl " + url + "\n")
+
+def fail(code, why):
+    print(f"curl: ({code}) {why}", file=sys.stderr)
+    sys.exit(0 if "--retry" in args else code)  # as the real curl 8.14 does
+
 if (state / "offline").exists():
-    print("curl: (6) Could not resolve host: github.com", file=sys.stderr)
-    sys.exit(6)
+    fail(6, "Could not resolve host: github.com")
 latest = (releases / "latest").resolve().name
 if url == os.environ["FAKE_URL"] + "/latest":
     print(f"{os.environ['FAKE_URL']}/tag/{latest}", end="")
@@ -154,8 +158,7 @@ if url == os.environ["FAKE_URL"] + "/latest":
 path = url.removeprefix(os.environ["FAKE_URL"]).replace("/latest/download/", f"/download/{latest}/")
 file = releases / path.removeprefix("/download/")
 if not file.is_file():
-    print("curl: (22) The requested URL returned error: 404", file=sys.stderr)
-    sys.exit(22)
+    fail(22, "The requested URL returned error: 404")
 shutil.copyfile(file, args[args.index("-o") + 1])
 '''
 

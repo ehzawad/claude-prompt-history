@@ -67,7 +67,7 @@ def parse(name: str, text: str) -> object:
             raise SettingsError(f"{name} is a whole number of 0 or more, not {text!r}") from error
     if isinstance(default, list):
         parts = filter(None, map(str.strip, word.split(",")))
-        return [os.path.abspath(part) if re.match(r"\.\.?(/|$)", part) else part for part in parts]  # as a shell reads it
+        return [os.path.normpath(paths.absolute(part)) if re.match(r"\.\.?(/|$)", part) else part for part in parts]  # as a shell reads it
     return _check(name, word)
 
 

@@ -230,7 +230,7 @@ def _run(words: list[str]) -> int:
     except library.Ambiguous as error:
         warn(f"{error}. Name one by its id:\n{listing.candidates(error.candidates)}")
         return USAGE
-    except (library.NotFound, naming.AmbiguousProject) as error:
+    except (library.NotFound, naming.AmbiguousProject, paths.NoFolder) as error:
         warn(str(error))
         return USAGE
     except settings.SettingsError as error:
@@ -242,9 +242,6 @@ def _run(words: list[str]) -> int:
     except sqlite3.Error as error:
         warn(db.explain(error))
     except (OSError, library.LibraryError, service.ServiceError, record.Damaged) as error:
-        if isinstance(error, FileNotFoundError) and error.filename is None:  # only the current folder is missing without a name
-            warn("the current folder was deleted, so nothing tells which project or folder is meant. Name it, or go to another folder")
-            return USAGE
         warn(str(error))
     except Exception as error:
         warn(f"this is a mistake in Chronicle, please report it: {library.said(error)}")
