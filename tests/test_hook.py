@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from chronicle import db, hook, paths, settings
+from chronicle import db, hook, links, paths, settings
 from chronicle.db import Session
 
 ROOT = str(paths.__file__).rsplit("/", 2)[0]
@@ -30,11 +30,11 @@ def fill(titles, project="-work-demo"):
                                           title=title, ended_at=f"2026-01-{number + 1:02}T10:00:00Z", facts={"steps": 1}), [])
 
 
-def run(stdin=None, name="chronicle-hook", **options):
-    code = f"import sys; sys.argv[0] = '/x/{name}'; from chronicle._entrypoint import main; sys.exit(main())"
+def run(stdin=None, argv=["/x/chronicle", *links.TITLES], **options):
+    code = f"import sys; sys.argv = {argv}; from chronicle._entrypoint import main; sys.exit(main())"
     data = json.dumps(EVENT) if stdin is None else stdin
-    return subprocess.run([sys.executable, "-c", code], input=data, env=os.environ | {"PYTHONPATH": ROOT},
-                          text=True, **{"capture_output": True, "timeout": 30} | options)
+    return subprocess.run([sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": ROOT}, text=True,
+                          **{"input": data, "capture_output": True, "timeout": 30} | options)
 
 
 def test_silent_until_turned_on(home):
@@ -88,7 +88,7 @@ def test_damaged_files_never_fail(home):
     settings.save("session_titles", True)
     paths.database().write_bytes(b"not a database, but long enough to look like a file" * 100)
     result = run()
-    assert result.returncode == 0 and result.stdout == "" and "chronicle-hook:" in result.stderr
+    assert result.returncode == 0 and result.stdout == "" and "chronicle session-titles:" in result.stderr
     paths.config_file().write_text("{")
     assert run().returncode == 0
 
@@ -120,9 +120,28 @@ def test_closed_output_never_fails():
     assert result.returncode == 0
 
 
-def test_the_name_decides_what_runs():
-    assert run(name="chronicle-hook").returncode == 0
-    assert run(name="chronicle-hook", timeout=30).stdout == ""
+@pytest.mark.parametrize("name", ["chronicle-hook", "chronicle"], ids=["", "the system does not pass on the name"])
+def test_entries_of_0_12_do_nothing(home, name):
+    """Their command is chronicle-hook, without arguments."""
+    fill(["Rename a function"])
+    settings.save("session_titles", True)
+    for event in ("SessionStart", "Stop", "UserPromptSubmit", "SessionEnd"):
+        result = run(json.dumps(EVENT | {"hook_event_name": event, "prompt": "x" * 200_000}), [f"/x/{name}"])
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("stdin", ["", "hello", '{"a": 1}'])
+def test_the_command_alone_still_says_how_it_is_used(stdin):
+    assert "usage: chronicle" in (said := run(stdin, ["/x/chronicle"])).stdout + said.stderr
+
+
+def test_the_command_alone_waits_for_nobody():
+    """As over ssh, where standard input is open and nobody types."""
+    reader, writer = os.pipe()
+    started = time.monotonic()
+    result = run(argv=["/x/chronicle"], input=None, stdin=reader)
+    os.close(writer), os.close(reader)
+    assert "usage: chronicle" in result.stdout + result.stderr and time.monotonic() - started < 10
 
 
 @pytest.mark.parametrize("place, given, expected", [

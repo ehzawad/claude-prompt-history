@@ -386,9 +386,9 @@ def test_config(shell):
 def test_session_titles_change_the_hooks_of_claude_code(shell):
     file = shell.home.root / "settings.json"
     assert "Claude Code sessions that start from now on get" in shell("config", "session_titles", "on").out
-    assert "chronicle-hook" in file.read_text()
+    assert "session-titles" in file.read_text()
     assert "no longer get" in shell("config", "session_titles", "off").out
-    assert "chronicle-hook" not in file.read_text()
+    assert "session-titles" not in file.read_text()
     file.write_text("{oops")
     failed = shell("config", "session_titles", "on")
     assert failed.code == 3 and "the setting is saved, but Claude Code's own settings could not be changed: " in failed.err

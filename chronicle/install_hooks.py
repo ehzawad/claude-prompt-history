@@ -55,8 +55,8 @@ def sync(here: bool = False) -> int:
     """Make the entries match the setting: in the files that have the hook, and with `here` also in the
     settings that this shell uses. Returns how many outdated entries were removed."""
     wanted = settings.load()["session_titles"]
-    if wanted and links.is_of_others(links.hook()):
-        raise HooksError(f"{links.whose(links.hook())}, and there is only one such command for each user.")
+    if wanted and links.is_of_others(links.command()):
+        raise HooksError(f"{links.whose(links.command())}, and there is only one such command for each user.")
     hooked = _different([*_wanted_in(), *([_here()] if here else [])]) if wanted else []
     if hooked:
         paths.make_dir(paths.home())
@@ -96,8 +96,8 @@ def problems() -> list[str]:
         wanted = settings.load()["session_titles"]
     except settings.SettingsError:
         return []  # reported by whoever checks the settings
-    if wanted and links.is_of_others(links.hook()):
-        return [f"session_titles is on, but {links.whose(links.hook())}, so the titles of this one are not shown."]
+    if wanted and links.is_of_others(links.command()):
+        return [f"session_titles is on, but {links.whose(links.command())}, so the titles of this one are not shown."]
     hooked = _wanted_in() if wanted else []
     found = []
     for file in settings_files():
@@ -114,14 +114,14 @@ def problems() -> list[str]:
         if ours != ([(EVENT, _entry())] if here else []):
             found.append(f"{file} has outdated Chronicle hooks. Run `chronicle config session_titles "
                          f"{'on' if wanted else 'off'}`.")
-        elif here and not os.access(links.hook(), os.X_OK):
-            found.append(f"{links.hook()} is missing, so session titles are not shown. Run the installer again.")
+        elif here and not os.access(links.command(), os.X_OK):
+            found.append(f"{links.command()} is missing, so session titles are not shown. Run the installer again.")
     return found
 
 
 def _entry() -> dict:
     # `args` makes Claude Code start the program directly, without a shell or its PATH.
-    return {"type": "command", "command": str(links.hook()), "args": [], "timeout": 5}
+    return {"type": "command", "command": str(links.command()), "args": links.TITLES, "timeout": 5}
 
 
 def _entry_group() -> dict:
@@ -132,6 +132,8 @@ def _is_ours(entry: object) -> bool:
     if not isinstance(entry, dict) or entry.get("type", "command") != "command":
         return False
     command = entry.get("command")
+    if command == str(links.command()) and entry.get("args") == links.TITLES:
+        return not links.is_of_others(links.command())
     if command == str(paths.runtime_dir() / "chronicle-hook"):
         return True
     if links.is_of_others(links.hook()):

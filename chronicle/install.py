@@ -3,7 +3,7 @@
     <home>/runtime/<version>-<random>/chronicle    each installed version
     <home>/runtime/current    -> <version>-<random>
     ~/.local/bin/chronicle    -> <home>/runtime/current/chronicle
-    ~/.local/bin/chronicle-hook -> chronicle
+    ~/.local/bin/chronicle-hook -> chronicle       for entries of 0.12 in Claude Code's settings
 
 Everything that can be refused is checked first. After that every step has an
 undo, and an error, a daemon that does not start or a signal runs the undos.

@@ -100,9 +100,15 @@ def test_install_record_uninstall(pc):
     wait_for(recorded(pc.home).exists, 90)
     assert "Add a retry to the uploader" in recorded(pc.home).read_text()
 
+    ok(pc.run(pc.command, "config", "session_titles", "on"))
+    event = json.dumps({"hook_event_name": "SessionStart", "cwd": "/work/demo", "transcript_path": str(pc.home / ".claude/projects/-work-demo/x.jsonl")})
+    entry, = json.loads(pc.settings.read_text())["hooks"]["SessionStart"][0]["hooks"]
     started = time.monotonic()
-    result = pc.run(pc.hook, input='{"hook_event_name": "Stop"}')
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "") and time.monotonic() - started < 5
+    assert "Add a retry to the uploader" in ok(pc.run(entry["command"], *entry["args"], input=event)) and time.monotonic() - started < 5
+    for name in (pc.hook, pc.command):  # some systems do not pass on the name that a program was started by
+        result = pc.run("/bin/bash", "-c", 'exec -a "$0" "$1"', name, pc.hook, input=event)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), "entries of 0.12 do nothing"
+    assert "usage: chronicle" in pc.run(pc.command, input="").stdout
     assert "latest version" in ok(pc.run(pc.command, "update"))
 
     ok(pc.run(pc.command, "uninstall", "--purge", input="yes\n"))

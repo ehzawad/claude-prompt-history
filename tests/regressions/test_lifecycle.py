@@ -84,6 +84,11 @@ class Account(Person):
     def daemon_runs(self) -> bool:
         return self.computer.holder() == self.computer.service_pid() is not None and alive(self.computer.holder())
 
+    def starts_a_session(self, event: str, **env: str) -> subprocess.CompletedProcess:
+        """Claude Code runs the hook that is in its settings."""
+        entry, = json.loads(self.computer.settings.read_text())["hooks"]["SessionStart"][0]["hooks"]
+        return self.computer.run(entry["command"], *entry["args"], input=event, **env)
+
     def said_by_doctor(self, **options) -> tuple[Done, dict[str, str]]:
         """What `doctor --json` printed, and what its checks said by their names."""
         done = self("doctor", "--json", **options)
@@ -633,7 +638,7 @@ def test_settings_with_a_byte_order_mark_are_edited_like_others(account):
     ok(person.runs_installer("--no-service"))
     assert person("doctor").code == 0
     assert person("config", "session_titles", "on").code == 0
-    assert str(person.computer.hook) in person.computer.settings.read_text("utf-8")
+    assert "session-titles" in person.computer.settings.read_text("utf-8")
     ok(person("uninstall"))
     assert json.loads(person.computer.settings.read_text("utf-8-sig")) == {"model": "x"} and not person.command.exists()
 
@@ -661,7 +666,7 @@ def test_a_program_whose_hook_cannot_be_taken_out_stays(account):
         pytest.skip("this user can write anything")
     done = person("uninstall")
     assert done.code == 1 and "is read-only" in done.err and "still here" in done.err and "Removed" not in done.out
-    assert person.computer.run(person.computer.hook, input="{}").returncode == 0
+    assert person.starts_a_session("{}").returncode == 0
 
 
 @pytest.mark.parametrize("options", [[], ["--no-service"]])
@@ -673,8 +678,7 @@ def test_uninstall_finds_the_hook_in_another_config_directory(account, options):
     person.release()
     ok(person.runs_installer(*options, CLAUDE_CONFIG_DIR=str(work)))
     ok(person("config", "session_titles", "on", env={"CLAUDE_CONFIG_DIR": str(work)}))
-    hook = str(person.computer.hook)
-    assert hook in (work / "settings.json").read_text()
+    assert "session-titles" in (work / "settings.json").read_text()
     ok(person("uninstall"))
     assert json.loads((work / "settings.json").read_text()) == {}, "a hook is left that starts a program which is gone"
 
@@ -717,7 +721,7 @@ def test_the_hook_reads_and_writes_utf_8_in_every_locale(account):
     ok(person("process", "--no-summaries"))
     said = set()
     for locale in ("de_DE.ISO8859-1", "en_US.UTF-8", "C"):
-        done = person.computer.run(person.computer.hook, input=old_events(person)[0], LC_ALL=locale, LANG=locale)
+        done = person.starts_a_session(old_events(person)[0], LC_ALL=locale, LANG=locale)
         said.add(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"].splitlines()[-1])
     assert said == {"- Größe der Datei prüfen — 日本語"}
 
@@ -734,12 +738,12 @@ def test_doctor_tells_why_the_hook_shows_no_titles(account):
     database.chmod(0)
     if writable(database):
         pytest.skip("this user can write anything")
-    done = person.computer.run(person.computer.hook, input=old_events(person)[0])
+    done = person.starts_a_session(old_events(person)[0])
     assert done.returncode == 0 and done.stdout == ""
     done, checks = person.said_by_doctor()
     database.chmod(0o600)
     assert done.code == 1 and str(database) in checks["index"]
-    assert "Plant beans" in person.computer.run(person.computer.hook, input=old_events(person)[0]).stdout
+    assert "Plant beans" in person.starts_a_session(old_events(person)[0]).stdout
 
 
 # --- What can be typed ---

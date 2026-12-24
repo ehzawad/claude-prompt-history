@@ -1014,7 +1014,7 @@ def test_two_accounts_are_read_from_their_own_folders(shell):
     assert f"1 session of Claude Code in {other.root}/projects" in said(shell("doctor", env=account))
     assert "Recorded 1 session: 1 new." in shell("process", "--no-summaries", env=account).out
     assert shell("config", "session_titles", "on", env=account).code == 0
-    assert "chronicle-hook" in (other.root / "settings.json").read_text() and not (shell.home.root / "settings.json").exists()
+    assert "session-titles" in (other.root / "settings.json").read_text() and not (shell.home.root / "settings.json").exists()
 
 
 def test_a_relative_home_does_not_give_each_folder_its_own_chronicle(shell):
