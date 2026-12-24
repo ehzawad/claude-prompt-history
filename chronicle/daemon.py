@@ -155,7 +155,8 @@ def _look(active: list[str]) -> list:
     seen: list = [sources.fingerprint(session) for name in active for session in sources.discover(only=name)]
     for project in _entries(paths.claude_root() / "projects"):
         if project.is_dir(follow_symlinks=False):
-            seen.append((project.name, project.stat(follow_symlinks=False).st_mtime_ns))
+            with contextlib.suppress(FileNotFoundError):
+                seen.append((project.name, project.stat(follow_symlinks=False).st_mtime_ns))
             for entry in _entries(project.path):
                 if entry.name.endswith(".jsonl"):
                     with contextlib.suppress(FileNotFoundError):

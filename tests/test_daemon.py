@@ -512,6 +512,22 @@ def test_a_signal_during_a_claude_call_ends_it(home, start, fake, mode):
     until(lambda: rows()[0].summary.state == "ok")
 
 
+def test_a_folder_that_vanishes_during_a_look_is_passed_over(home, monkeypatch):
+    session = sessions.small(home)
+    (home.projects / "-work-gone").mkdir()
+    listed = daemon._entries
+
+    def entries(directory):
+        found = listed(directory)
+        if Path(directory) == home.projects:
+            (home.projects / "-work-gone").rmdir()
+        return found
+
+    monkeypatch.setattr(daemon, "_entries", entries)
+    names = [one[0] for one in daemon._look([])]
+    assert session.main.path.name in names and "-work-gone" not in names
+
+
 def test_a_look_sees_what_changes(home):
     session = sessions.small(home)
     before = daemon._look([])
