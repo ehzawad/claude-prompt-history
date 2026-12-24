@@ -138,7 +138,8 @@ def test_a_decision_links_to_what_shows_it(home, capture, fake):
 @pytest.mark.parametrize("alternatives, shown", [
     (["Wait."], "Instead of: Wait."), (["Wait.", "Dig twice."], "Instead of: Wait.; Dig twice."), (["Why not wait?"], "Instead of: Why not wait?"),
     (["Rows (long ones.)", "Say \"no.\""], "Instead of: Rows (long ones.); Say \"no.\""), (["Wait"], "Instead of: Wait."),
-    (["待つ。"], "Instead of: 待つ。"), (["Dig", "Wait.»"], "Instead of: Dig; Wait.»"), (["Wait *here.*"], r"Instead of: Wait \*here.\*")])
+    (["待つ。"], "Instead of: 待つ。"), (["待つ", "数据库改用 SQLite"], "Instead of: 待つ; 数据库改用 SQLite。"),
+    (["Dig", "Wait.»"], "Instead of: Dig; Wait.»"), (["Wait *here.*"], r"Instead of: Wait \*here.\*")])
 def test_a_sentence_ends_once(home, capture, fake, alternatives, shown):
     sessions.small(home)
     fake.answer = ANSWER | {"decisions": [{"what": "Dig now!", "why": "It rains (a lot).", "alternatives": alternatives, "evidence": []}]}
