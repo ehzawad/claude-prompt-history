@@ -364,6 +364,17 @@ def test_a_title_of_several_words_needs_quotes_and_the_help_says_so(shell):
     assert "quotes" not in said(shell("show", session.id, "--fast"))
 
 
+@pytest.mark.parametrize("line, is_cut", [
+    ("list garden", False), ("list garden --project", False), ("process garden", False), ("process garden work", False),
+    ("process --limit 3 garden", False), ("show 3 --fast beds --diff", False), ("restore Garden work", False), ("open 1 2", False), ("show 0a1b2c3d 4e5f6a7b", False),
+    ("search peas --project shop --full beans", False), ("list --project my shop", True), ("list --project=my shop", True),
+    ("search peas --full --project my shop", True), ("insight my shop", True), ("show Shed - roof", True), ("show 3 beds", True),
+    ("show Chapter 2", True)])
+def test_only_a_name_that_was_cut_at_a_space_is_said_to_need_quotes(shell, line, is_cut):
+    done = shell(*shlex.split(line))
+    assert done.code == 2 and "unrecognized arguments: " in done.err and ("needs quotes" in done.err) == is_cut, done.err
+
+
 def fits(done, width: int) -> bool:
     """Whether every line fits, but for those with a path, which stays whole."""
     return all(len(line) <= width or "/" in line for line in done.lines)
