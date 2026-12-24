@@ -28,7 +28,8 @@ def files(directory):
 
 def session(directory):
     return write(*(directory / ID / name for name in (
-        "record.jsonl.gz", "damaged-0a1b2c3d-record.jsonl.gz", "detail.html", "summary.md", "summary.json", f"files/{'a' * 64}.png",
+        "record.jsonl.gz", "damaged-0a1b2c3d-record.jsonl.gz", "damaged-0a1b2c3d-detail.html", "damaged-0a1b2c3d-summary.md",
+        "damaged-0a1b2c3d-summary.json", "detail.html", "summary.md", "summary.json", f"files/{'a' * 64}.png",
         "pending/tmp/-work-garden/x/tasks/b1.output", ".detail.html.4711.0a1b2c3d.tmp")))
 
 
@@ -117,6 +118,16 @@ def test_what_old_versions_wrote(home):
     write(home / "events.offset", home / "events.tmp", text="84")
     assert belongings.found(RECORDED) == [] and len(belongings.found(OLD)) == 9
     assert belongings.delete(home, OLD) == [] and list(home.iterdir()) == []
+
+
+def test_a_project_of_which_0_12_deleted_the_last_session(home):
+    folder = home / "projects/work-garden"
+    write(folder / "chronicle.md", text="# Chronicle: garden\n\n| Date | Session | Decisions | Summary |\n<!-- /timeline -->\n\n<!-- details -->\n")
+    write(folder / "story.md", folder / "insight.html", text="# Written by Claude")
+    (folder / "sessions").mkdir()
+    write(home / "projects/shop/sessions/yoga.md", home / "projects/shop/chronicle.md", home / "projects/shop/story.md", text="# Mine")
+    assert belongings.found(OLD) == [folder]
+    assert belongings.delete(home, OLD) == [] and not folder.exists() and len(files(home)) == 3
 
 
 @pytest.mark.parametrize("content, whose", [

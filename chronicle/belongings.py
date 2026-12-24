@@ -58,8 +58,10 @@ def _of_session(sign: str | re.Pattern) -> If:
     return If(lambda file: any(file.parent.glob(f"*{paths.RECORD_NAME}")) or _holds(sign)(file))
 
 
+_KEPT = paths.RECORD_NAME, paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME
 _SESSION: Layout = {
-    rf"(damaged-[0-9a-f]{{8}}-)?{re.escape(paths.RECORD_NAME)}": FILE,
+    re.escape(paths.RECORD_NAME): FILE,
+    rf"damaged-[0-9a-f]{{8}}-({'|'.join(map(re.escape, _KEPT))})": FILE,
     re.escape(paths.DETAIL_NAME): _of_session('<meta name="chronicle-record" '),
     re.escape(paths.SUMMARY_NAME): _of_session(paths.END_OF_PAGE),
     re.escape(paths.SUMMARY_DATA_NAME): _of_session('"record_sha256"'),
@@ -88,14 +90,17 @@ RECORDED: Layout = {
 _OLD_SESSIONS: Layout = {r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_[^_]{1,8}(_.*)?\.md(\.tmp)?": If(_holds(r"\*\*Session\*\*: "))}
 
 
-def _is_beside_old_sessions(file: Path) -> bool:
-    """Claude wrote all of these pages, so nothing in them tells that it was for Chronicle."""
-    folder = file.parent / "sessions"
-    return folder.is_dir() and has_ours(folder, _OLD_SESSIONS)
+def _is_old_project(folder: Path) -> bool:
+    """Claude wrote the story and the insight page, so nothing in them tells that it was for Chronicle. What lies beside
+    them does: a session, or the list of all, which stays when the last session is deleted."""
+    stored = folder / "sessions"
+    return _holds("<!-- (/timeline|details) -->")(folder / "chronicle.md") or stored.is_dir() and has_ours(stored, _OLD_SESSIONS)
+
 
 
 OLD: Layout = {
-    "projects": {_PROJECT: {r"(chronicle|story)\.md(\.tmp)?|insight\.html": If(_is_beside_old_sessions), "sessions": _OLD_SESSIONS}},
+    "projects": {_PROJECT: If(_is_old_project, {
+        r"(chronicle|story)\.md(\.tmp)?|insight\.html": FILE, "sessions": If(Path.is_dir, _OLD_SESSIONS)})},
     r"\.processed": {r"[0-9a-f]{16}(\.attempts)?": FILE},
     r"\.failed": {r"[0-9a-f]{16}\.json": FILE},
     r"config\.(json|tmp)": If(_is_settings(old=True)),
@@ -128,11 +133,11 @@ def ours(directory: Path, layout: Layout, alone: bool = False) -> list[tuple[Pat
     for item in sorted(directory.iterdir()):
         name = next((name for name in layout if re.fullmatch(name, item.name)), "")
         kind = FILE if alone and paths.TEMP.fullmatch(item.name) else layout.get(name)
-        if isinstance(kind, If):
+        if is_known := isinstance(kind, If):
             kind = kind.kind if kind.is_ours(item) else None
         if kind is None or item.is_dir() != (kind != FILE) and not (kind == FILE and item.is_symlink()):
             continue
-        if isinstance(kind, str) or name not in _SHARED or has_ours(item, kind, alone):
+        if isinstance(kind, str) or is_known or name not in _SHARED or has_ours(item, kind, alone):
             mine.append((item, kind))
     return mine
 
