@@ -191,12 +191,14 @@ class Before:
     file: bytes | None   # None: the account has no service, or one that is not of this home
     running: bool        # by the service manager
     by_hand: bool        # a daemon that the service manager did not start, or cannot start again from here
+    pid: int | None
 
 
 def remember() -> Before:
     now = status()
     ours = is_ours()
-    return Before(now.file.read_bytes() if ours else None, bool(ours and now.loaded), now.pid is not None and not (ours and now.loaded))
+    running = bool(ours and now.loaded)
+    return Before(now.file.read_bytes() if ours else None, running, now.pid is not None and not running, now.pid)
 
 
 def put_back(before: Before) -> None:

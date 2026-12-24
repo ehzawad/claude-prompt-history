@@ -77,9 +77,9 @@ def _is_open_as(fd: int, path: Path) -> bool:
         return False
 
 
-def directory_lock(directory: Path, shared: bool = False):
-    """A short lock on a directory itself, for creating or replacing files in it."""
-    return _flock(directory, os.O_RDONLY, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+def directory_lock(directory: Path, shared: bool = False, wait: bool = True):
+    """A lock on a directory itself, for creating or replacing files in it. Yields False if `wait` is off and it is taken."""
+    return _flock(directory, os.O_RDONLY, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))
 
 
 class DaemonLock:

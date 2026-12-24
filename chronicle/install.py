@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fcntl
 import importlib
 import os
 import pkgutil
@@ -28,7 +27,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import belongings, install_hooks, links, paths, service, settings, terminal
+from . import belongings, install_hooks, links, locks, paths, service, settings, terminal
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -76,16 +75,16 @@ def install(new: Path, with_service: bool = True) -> None:
     os.chmod(home, 0o700)
 
     with _only_installer(), _undo_on_error() as undo:
-        saved = service.service_file().read_bytes() if had_service else None
-        was_running = service.status().loaded
-        if had_service or wanted:
-            undo.append(lambda: _restore_service(saved, was_running))
+        before = service.remember()
+        undo.append(lambda: service.put_back(before))  # runs last, when the old program is in its place again
         service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
         _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
         _switch(links.hook(), "chronicle", undo)
         _check_command()
         service_note = _set_up_service(wanted, had_service, foreign_service)
+        if before.by_hand and locks.running_daemon() is None:
+            service_note += f"\n           The daemon that ran without it (process {before.pid}) was stopped"
         _ignore_signals()
 
     # The new version is in use now, so nothing below may fail the installation.
@@ -137,15 +136,10 @@ def check_links() -> None:
 
 @contextlib.contextmanager
 def _only_installer() -> Iterator[None]:
-    fd = os.open(paths.runtime_dir(), os.O_RDONLY)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise InstallError("Another installation is running. Try again when it is done.") from None
+    with locks.home_lock() as stays, locks.directory_lock(paths.runtime_dir(), wait=False) as alone:
+        if not (stays and alone):
+            raise InstallError(f"{'Another installation is' if stays else '`chronicle uninstall` is'} running. Try again when it is done.")
         yield
-    finally:
-        os.close(fd)
 
 
 # --- Steps and undos ---
@@ -227,17 +221,6 @@ def _automatic_summaries() -> bool:
     with contextlib.suppress(settings.SettingsError):
         return settings.load()["summaries"]
     return False
-
-
-def _restore_service(saved: bytes | None, was_running: bool) -> None:
-    if saved is None:
-        if service.is_ours():
-            service.turn_off()
-        return
-    service.stop()
-    paths.write_atomic(service.service_file(), saved)
-    if was_running:
-        service.start()
 
 
 # --- Afterwards ---

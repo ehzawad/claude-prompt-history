@@ -248,8 +248,21 @@ def test_daemon_that_no_service_manager_started_is_replaced(computers, options):
     pc.old_install(service=False)
     stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
     wait_for(lambda: pc.holder() == stray.pid)
-    ok(pc.install(*options))
+    said = ok(pc.install(*options))
     assert stray.wait(5) == 0 and (options or pc.holder() == pc.service_pid() != stray.pid)
+    assert (f"(process {stray.pid}) was stopped" in said) == bool(options)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_daemon_that_no_service_manager_started_runs_again_after_a_failed_upgrade(computers, platform):
+    pc = computers(platform)
+    pc.old_install(service=False)
+    stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
+    wait_for(lambda: pc.holder() == stray.pid)
+    pc.release("1.0.0", daemon="crash")
+    assert "everything is as it was before" in failed(pc.install())
+    assert stray.wait(5) == 0 and pc.holder() and alive(pc.holder()) and pc.service_pid() is None and not pc.service_file().exists()
+    assert "/runtime/chronicle daemon" in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pc.holder())], capture_output=True, text=True).stdout
 
 
 @pytest.mark.parametrize("spoil", ["invalid", "read-only"])
