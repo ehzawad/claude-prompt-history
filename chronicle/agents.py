@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import zip_longest
 
-from .bodies import body, clean, dig, dump, fields, iso, plain, seconds, string
+from .bodies import body, clean, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .transcript import Call, Transcript
 
 IDLE_SECONDS = 30 * 60  # an open run counts as interrupted when nothing was written for so long
@@ -141,15 +141,15 @@ def _find_calls(threads: dict[str, list[Transcript]]) -> _Calls:
         for call in (call for one in transcripts for calls in one.calls.values() for call in calls):
             block, details = call.block, call.details
             found.by_id[block["tool_use_id"]].append((thread, call))
-            if woken := string(details.get("resumedAgentId")):
+            if woken := plain_id(details.get("resumedAgentId")):
                 block["agent"] = f"a-{woken}"
                 if call.step["branch"] != "inherited":
                     found.woken[woken].append(call)
-            elif block["tool"] in ("Agent", "Task") and (name := details.get("agentId") or details.get("taskId")):
-                found.agents[string(name)].append((thread, call))
+            elif block["tool"] in ("Agent", "Task") and (name := plain_id(details.get("agentId") or details.get("taskId"))):
+                found.agents[name].append((thread, call))
             elif block["tool"] == "TaskStop" and call.answered and not block["result"]["error"]:
                 found.stopped[string(dig(block["input"], "task_id"))] = call
-            run = string(details.get("runId"))
+            run = plain_id(details.get("runId"))
             if not run and block["tool"] == "Workflow" and call.answered:
                 run = next(iter(_RUN_ID.findall(plain(call.given))), "")
             if run:
@@ -228,7 +228,7 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         recorded=f"a-{name}" in threads)
     own = threads.get(agent.id, [])
 
-    parent = f"a-{meta['parentAgentId']}" if meta.get("parentAgentId") else "main"
+    parent = f"a-{plain_id(meta['parentAgentId'])}" if meta.get("parentAgentId") else "main"
     launches = calls.by_id.get(string(meta.get("toolUseId"))) or calls.agents.get(name, [])
     for _, call in launches:
         call.block["agent"] = agent.id
