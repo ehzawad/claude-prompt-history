@@ -557,7 +557,10 @@ def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
                                   "timestamp": session.now(), "cwd": "/work/orchard", **({"origin": {"kind": "human"}} if role == "user" else {})}) + "\n")
     assert shell("process", "--no-summaries").code == 0
     assert "orchard" in shell("list").out
-    assert "orchard" in shell("show", "beans").out.partition("Session  ")[0]
+    shown = shell("show", "beans").out.partition("Session  ")[0]
+    assert "/work/orchard and 1 more" in shown
+    page_text, = shell.chronicle.glob("sessions/*/*/detail.html")
+    assert "<code>/work/orchard</code> and 1 more" in page_text.read_text()
     shell("story", "orchard")
     story = (shell.chronicle / "stories/-work-orchard/story.md").read_text()
     assert "orchard" in story.splitlines()[0]
