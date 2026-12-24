@@ -339,3 +339,11 @@ def test_a_question_that_nobody_can_read_or_answer_is_a_no(shell, closing):
     assert done.returncode == 2 and b"mistake" not in done.stderr and len(rows(shell("list"))) == 1
     if ">&-" not in closing.split():
         assert "Nothing was deleted. There was nobody to ask; `--yes` deletes without asking." in " ".join(done.stdout.decode().split())
+
+
+@pytest.mark.parametrize("typed, meant", [
+    ("install", ""), ("undelete", "restore"), ("remove", "delete"), ("lst", "list"), ("serch", "search"), ("stop", "service off"),
+    ("start", "service on"), ("unrelated", "")])
+def test_an_unknown_command_is_not_answered_with_another_one_that_does_the_opposite(shell, typed, meant):
+    done = shell(typed)
+    assert done.code == 2 and re.findall("Did you mean `chronicle ([^`]+)`", done.err) == ([meant] if meant else [])

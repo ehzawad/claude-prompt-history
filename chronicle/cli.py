@@ -248,9 +248,14 @@ def _run(words: list[str]) -> int:
     return SOME_FAILED
 
 
+# What is spelled like another command that does something else, or even the opposite.
+_MEANT = {"undelete": "restore", "remove": "delete", "start": "service on", "stop": "service off"}
+
+
 def _unknown(name: str) -> int:
-    near = difflib.get_close_matches(name, COMMANDS, 1)
-    warn(f"there is no command {name!r}." + (f" Did you mean `chronicle {near[0]}`?" if near else "") + " `chronicle -h` lists them all.")
+    alike = [known for known in COMMANDS if known[0] == name[:1]]  # `install` is not `uninstall`
+    near = _MEANT.get(name) or next(iter(difflib.get_close_matches(name, alike, 1)), "")
+    warn(f"there is no command {name!r}." + (f" Did you mean `chronicle {near}`?" if near else "") + " `chronicle -h` lists them all.")
     return USAGE
 
 
