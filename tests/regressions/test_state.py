@@ -770,6 +770,25 @@ def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place, 
     assert written.path and link.is_symlink() and ("The story of garden" if link.suffix == ".md" else "Prompts") in vault.read_text()
 
 
+def test_a_summary_that_is_a_link_stays_one_and_deleting_names_the_file_behind_it(shell):
+    session = shell.session("/work/garden")
+    shell("process")
+    page, = shell.chronicle.rglob("summary.md")
+    vault = shell.root / "vault.md"
+    page.rename(vault)
+    page.symlink_to(vault)
+    before = vault.read_text()
+    vault.write_text(before + "\nMy own note.\n")
+    session.main.prompt("And onions?")
+    session.main.reply("Onions too.")
+    shell.settle(session)
+    shell("process")
+    assert page.is_symlink() and vault.read_text().endswith("\nMy own note.\n") and before not in vault.read_text()
+    said = " ".join(shell("delete", session.id, "--yes").out.split())
+    assert "What you wrote" not in said and vault.read_text().endswith("\nMy own note.\n")
+    assert f"Still tells of what you deleted: {vault.resolve()} Chronicle only had a link to it. Delete it yourself." in said
+
+
 @pytest.mark.parametrize("name", ["story.md", "summary.md"])
 def test_words_a_user_added_to_a_page_stay(shell, name):
     session = shell.session("/work/garden")
