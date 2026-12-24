@@ -465,7 +465,6 @@ def test_a_new_way_of_masking_reaches_a_session_without_source(home, monkeypatch
     monkeypatch.setattr(redact, "VERSION", redact.VERSION + 1)
     monkeypatch.setattr(redact, "_spans", lambda text, *_: iter([
         (at, at + 8, "named-secret") for at in [text.find("marigold")] if at >= 0]))
-    (stored(session.id) / paths.DETAIL_NAME).unlink()  # as after an upgrade
     assert statuses(library.scan()) == ["updated"]
     record_now = record.load(stored(session.id) / paths.RECORD_NAME)
     assert (record_now.header["redaction"], record_now.redactions) == (redact.VERSION, {"named-secret": 1})
