@@ -355,7 +355,8 @@ class _Told:
         saved = dig(last, "result", "saved")
         if last is None or dig(last, "result", "error") or saved and saved["file"] not in self._saved:
             return ""
-        line = self._output(last).rstrip().rpartition("\n")[2]
+        output = self._output(last)
+        line = _clean(output[_past_code(output, max(len(output) - 2000, 0)):]).rstrip().rpartition("\n")[2]
         return f". Last output: {_line(line, 200)}" if len(line) <= self.level.call and re.search(r"[^\W\d_]{2}", line) else ""
 
     def _run(self) -> None:

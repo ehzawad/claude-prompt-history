@@ -655,7 +655,7 @@ def test_a_run_of_calls_keeps_its_first_and_last_failure_and_its_result(home, bu
         main.result(made, output, error=number < 3)
     main.reply("They pass.")
     single, = main.reply(call("Bash", command="make sure"))
-    main.result(single, "All is sure.\n")
+    main.result(single, " ".join(f"\x1b[1m\x1b[38;2;10;200;30m{word}\x1b[0m" for word in ("All", "is", "sure.")) + "\n\x1b[0m\n")
     seen, = main.reply("One more look.", call("Read", file_path="/work/garden/log.md"))
     main.result(seen, "Nothing new")
     told = build().text
