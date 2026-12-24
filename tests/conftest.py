@@ -3,6 +3,7 @@ import signal
 
 import pytest
 
+signal.signal(signal.SIGINT, signal.default_int_handler)  # what a job in the background ignores, all that the tests start would ignore too
 LIMIT = 300  # seconds, several times what the slowest test takes on a busy computer
 
 
@@ -11,7 +12,7 @@ def _limited():
         raise TimeoutError(f"this test took more than {LIMIT} seconds")
 
     before = signal.signal(signal.SIGALRM, end)
-    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT, 10)  # and again, because leaving `with Popen()` waits as well
     try:
         return (yield)
     finally:
