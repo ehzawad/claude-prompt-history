@@ -41,7 +41,7 @@ def test_records_everything_then_summarizes_and_says_so(shell):
 
 def test_the_newest_first_up_to_the_limit(shell):
     done = shell("process", "--limit", 1)
-    assert "then writing up to 1 summary, one Claude call each." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
+    assert "then writing up to 1 summary, one Claude call." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
     assert "summary ok: -work-shed/" in done.out
     assert "Skipped 2 sessions without an up-to-date summary, to stay within the limit of 1. `chronicle process --all` summarizes them too" in said(done)
     assert "to stay within the limit of 1. `chronicle process --all` summarizes it too, one Claude call" in said(shell("process", "--limit", 1))
@@ -174,7 +174,7 @@ def test_a_named_session_of_a_project_that_is_left_out(shell):
 def test_force_looks_into_everything_again(shell):
     shell("process")
     done = shell("process", "--force", "--limit", 1)
-    assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call each. "
+    assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call. "
                                  "Nothing new: every session is recorded already (4). Writing 1 summary")
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
     assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes them again too, one Claude call" in said(done)

@@ -556,7 +556,7 @@ def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):
     for one, says in ((new, "is not recorded yet. `chronicle process --no-summaries` records what is new"),
                       (secret, "is not recorded, because the setting skip_projects leaves it out"),
                       (first, f"was deleted. `chronicle restore {first.id[:8]}` records it again")):
-        for words in (["show"], ["open"], ["process", "--session"], ["delete", "--yes"]):
+        for words in (["show"], ["open"], ["delete", "--yes"], *([] if one is new else [["process", "--session"]])):  # which records it
             done = shell(*words, one.id[:8].upper())
             assert done.code == 2 and f"chronicle: session {one.id[:8]} {says}\n" == done.err, words
 

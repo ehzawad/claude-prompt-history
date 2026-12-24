@@ -94,3 +94,15 @@ def test_a_home_can_change_between_both_programs(garden, tmp_path):
     assert files(person.chronicle) == before
     for session in person.home.projects.glob("*/*.jsonl"):
         assert (person.stored(session.stem) / "detail.html").exists()
+
+
+def test_folders_and_words_are_utf_8_in_every_locale(person, tmp_path):
+    env, folder = {"LC_ALL": "en_US.ISO8859-1"}, tmp_path / "сад"
+    if sys.platform != "darwin":  # where few computers have this one
+        subprocess.run(["localedef", "-i", "en_US", "-f", "ISO-8859-1", tmp_path / env["LC_ALL"]], check=True)
+        env["LOCPATH"] = str(tmp_path)
+    folder.mkdir()
+    person.works("Посади бобы", folder=str(folder))
+    assert person("process", "--no-summaries", env=env).code == 0
+    for words in (["list", "--project"], ["list", "--project", folder], ["search", "бобы"]):
+        assert "Посади бобы" in person(*words, cwd=folder, env=env).out, words

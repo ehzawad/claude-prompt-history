@@ -311,7 +311,8 @@ def test_a_passing_error_of_the_database_costs_seconds(home, start):
                     "        raise sqlite3.OperationalError('disk I/O error')\n    return real()\n"
                     "daemon.db.connect = connect")
     until(captured(1))
-    assert "disk I/O error" in running.said() and "Working again" in running.said()
+    until(lambda: "Working again" in running.said())  # which it says after the capture
+    assert "disk I/O error" in running.said()
 
 
 def test_the_wait_grows_while_nothing_works():

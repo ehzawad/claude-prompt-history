@@ -100,7 +100,10 @@ def leaves_out(entries: Iterable[str], places: Iterable[tuple[str, bool]], from_
 
 
 def _means(entry: str, place: str) -> bool:
-    """A path means the folder with all that is in it, a word every folder with this word in its path."""
+    """A path means the folder with all that is in it, a word every folder with this word in its path.
+
+    Nothing tells which folder the hash in a long name is of, so such a name counts for all that it may stand for.
+    """
     if "/" not in entry:
         return fits(entry, paths.project_of(place)[:paths.PROJECT_LENGTH], [place]) != NO
     if not entry.startswith("/"):
@@ -110,7 +113,8 @@ def _means(entry: str, place: str) -> bool:
         return True
     if place.startswith("/"):
         return any(_is_inside(_plain(place), _plain(folder)) for folder in spellings)
-    return place in map(paths.project_of, spellings)
+    cut = paths.PROJECT_LENGTH + 1
+    return any(place[:cut] == paths.project_of(folder)[:cut] for folder in spellings)
 
 
 def spelled(folder: str) -> set[str]:

@@ -130,11 +130,16 @@ def warn(text: str) -> None:
 
 def ask(question: str) -> bool | None:
     """Whether the user typed yes; None when there is nobody to ask."""
+    if not (sys.stdin and sys.stdout and sys.stderr):  # input() needs all three
+        return None
     try:
         return input(f"{question} Type yes to confirm: ").strip().lower() == "yes"
     except EOFError:
         say()
         return None
+    except KeyboardInterrupt:
+        say()
+        raise
 
 
 class Progress:

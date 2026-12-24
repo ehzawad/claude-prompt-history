@@ -158,6 +158,11 @@ class Session:
     record_sha256: str = ""
     look_at: float = 0.0  # when to capture it again though no file changes, 0 for never
 
+    @property
+    def called(self) -> str:
+        """The title, or what stands in for it everywhere when nobody said a word that could be one."""
+        return self.title.strip() or f"Session {self.id[:8]}"
+
 
 @dataclass
 class Summary:
@@ -175,8 +180,8 @@ class Summary:
 
     @property
     def given_up(self) -> bool:
-        """Whether Claude could not write it and is asked again only when somebody says so."""
-        return bool(self.note) and self.retry_at == math.inf
+        """Whether Claude is asked again only when somebody says so."""
+        return self.failed and self.retry_at == math.inf
 
 
 @dataclass
@@ -575,9 +580,8 @@ def _clean(text: str) -> str:
 
 # --- Search ---
 
-def search(conn: sqlite3.Connection, text: str, project: str | None = None,
-           limit: int = 50, per_session: int = 5) -> list[Hit]:
-    """Entries that hold every word of `text`, newest session first. "Quoted words" stay together."""
+def search(conn: sqlite3.Connection, text: str, project: str | None = None, per_session: int = 5) -> list[Hit]:
+    """Entries that hold every word of `text`, the first few of every session, newest session first. "Quoted words" stay together."""
     wanted = terms(text)
     if not wanted:
         return []
@@ -598,9 +602,17 @@ def search(conn: sqlite3.Connection, text: str, project: str | None = None,
         "SELECT * FROM (SELECT e.*, s.project, s.title, s.ended_at, count(*) OVER session AS in_session, "
         "row_number() OVER (session ORDER BY e.id) AS place FROM entries e JOIN sessions s ON s.id = e.session_id "
         f"WHERE {' AND '.join(where)} WINDOW session AS (PARTITION BY s.id)) "
-        "WHERE place <= ? ORDER BY ended_at DESC, session_id, id LIMIT ?", [*values, per_session, limit])
+        "WHERE place <= ? ORDER BY ended_at DESC, session_id, id", [*values, per_session])
     return [Hit(row["session_id"], row["project"], row["title"], row["kind"], row["ref"], row["at"],
                 snippet(row["text"], wanted[0]), row["in_session"]) for row in rows]
+
+
+def entries(conn: sqlite3.Connection, session_id: str, kinds: Iterable[str]) -> list[Entry]:
+    """The searchable texts of these kinds that a session has."""
+    kinds = list(kinds)
+    rows = conn.execute(f"SELECT kind, text, ref, at FROM entries WHERE session_id = ? AND kind IN ({', '.join('?' * len(kinds))}) "
+                        "ORDER BY id", [session_id, *kinds])
+    return [Entry(*row) for row in rows]
 
 
 def terms(text: str) -> list[str]:
@@ -610,7 +622,8 @@ def terms(text: str) -> list[str]:
 
 def plain(text: str) -> str:
     """Text as it is searched: accents written the one way, and one space for any number of spaces and line breaks."""
-    return " ".join(_clean(text).split())
+    text = _clean(text).replace("\0", " ")  # behind it older versions of SQLite, such as that of the Linux release, index nothing
+    return " ".join(text.split())
 
 
 def folded(text: str) -> str:

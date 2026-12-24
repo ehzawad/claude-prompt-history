@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import chain
 
 from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
@@ -68,7 +69,7 @@ def _row(session: Any, stands_in: bool = False) -> _Row:
         state = "-"
     elif session.summary.failed and state != "yes":
         state = "failed"
-    return _Row(session.id, session.ended_at, folder(session), state, session.title or f"Session {session.id[:8]}")
+    return _Row(session.id, session.ended_at, folder(session), state, session.called)
 
 
 def sessions(project: str | None, limit: int | None) -> tuple[int, set[str]]:
@@ -113,10 +114,10 @@ def _short(name: str, room: int) -> str:
 
 # --- search ---
 
-def hits(text: str, project: str | None, everywhere: bool) -> int:
-    """Print the sessions in which the text was found. Returns how many there are."""
+def hits(text: str, project: str | None, everywhere: bool) -> tuple[int, int]:
+    """Print the sessions in which the text was found. Returns how many there are, and how many of them only 0.12 stored."""
     found: dict[str, list[db.Hit]] = {}
-    for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, limit=200, per_session=3):
+    for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, per_session=3):
         found.setdefault(hit.session_id, []).append(hit)
     old = legacy.by_id()
     stored = {one.id: one for one in library.index(db.list_sessions)}
@@ -128,17 +129,20 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
         at = session.ended_at if isinstance(session, db.Stored) else first.at
         begin = f"{session_id[:8]}  {when(at):12}  "
         name = folder(session) if session else first.project  # deleted just now
-        say(("\n" if number else "") + begin + cut(f"{name}: {first.title or 'without a title'}", width() - len(begin)))
+        say(("\n" if number else "") + begin + cut(f"{name}: {session.called if isinstance(session, db.Stored) else first.title}", width() - len(begin)))
         shown = [*(hit for hit in group if hit.kind != legacy.KIND)][:3] + [hit for hit in group if hit.kind == legacy.KIND]
         for hit in shown:
             say(wrap(hit.snippet, f"  {hit.kind:9} "))
         if (more := sum({hit.kind == legacy.KIND: hit.in_session for hit in group}.values()) - len(shown)) > 0:
             say(f"  {'':9} and {more:,} more")
-    return len(found)
+    return len(found), len(found.keys() - stored.keys())
+
+
+_NO_NODES = ("title", "file", "summary")  # what the index holds of a session that no node of it says
 
 
 def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
-    """Like db.search, but in everything that a record holds, which has to be read for this."""
+    """Like db.search, but also in everything that a record holds, which has to be read for this."""
     terms = db.terms(text)
     stored = library.index(db.list_sessions, project)
     with Progress() as progress:
@@ -148,8 +152,9 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
                 nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id))
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
-                continue
-            texts = ((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node))
+                nodes = []
+            texts = chain(((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node)),
+                          ((one.kind, one.ref, one.at, one.text) for one in library.index(db.entries, session.id, _NO_NODES)))
             found = [text for text in texts if db.holds(text[-1], terms)]
             yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
@@ -163,9 +168,10 @@ def _texts(node: dict) -> Iterator[tuple[str, str]]:
         said = "\n".join(string(part.get("text")) for part in node.get("body", ()))
         yield ("message" if node["t"] == "turn" else "notice"), as_typed(said) or said
         return
+    yield "reply", "\n".join(string(block.get("text")) for block in node["blocks"] if block["t"] == "text")  # as the index has it
     for block in node["blocks"]:
-        if block["t"] != "call":
-            yield ("reply" if block["t"] == "text" else "thinking"), string(block.get("text"))
+        if block["t"] not in ("text", "call"):
+            yield "thinking", string(block.get("text"))
     for call in model.every_call(node):
         yield "call", " ".join((string(call["tool"]), *_strings(call["input"])))
         yield ("error" if dig(call, "result", "error") else "output"), output(call)
@@ -192,7 +198,8 @@ def told(session: db.Stored, why_none: str) -> str:
         text = f"{_by_0_12(old)}\n\n{legacy.written(old)}\n\n{plain(text)}"
     else:
         text = plain(text)
-    return f"{text}\n\nSession  {session.id}\nPage     {directory / paths.DETAIL_NAME}"
+    title = [wrap(session.called, "Title    ")] if written or old else []  # what the other commands call it, where that is not its heading
+    return "\n".join((f"{text}\n", *title, f"Session  {session.id}", f"Page     {directory / paths.DETAIL_NAME}"))
 
 
 def told_by_0_12(old: legacy.Old) -> str:
@@ -238,7 +245,7 @@ def compared(first: db.Stored, second: db.Stored) -> str:
     both = (first, second)
     room = (min(width(), 120) - 17) // 2 - 2
     lines = ["".join(pad(cut(cell, room), room + 2) for cell in cells).rstrip()
-             for cells in (tuple(folder(one) for one in both), tuple(one.title for one in both))]
+             for cells in (tuple(folder(one) for one in both), tuple(one.called for one in both))]
     text = [f"{'':17}{lines[0]}", f"{'':17}{lines[1]}", ""]
     for name, *values in zip(_COMPARED, *(_figures(one) for one in both)):
         if any(values):

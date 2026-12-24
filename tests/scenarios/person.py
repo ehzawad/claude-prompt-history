@@ -16,8 +16,8 @@ import hashlib
 import json
 import os
 import re
-import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -36,6 +36,16 @@ RELEASE = os.environ.get("CHRONICLE_TEST_RELEASE")
 OLD_RELEASE = os.environ.get("CHRONICLE_TEST_OLD_RELEASE")
 PLATFORM = "darwin" if sys.platform == "darwin" else "linux"
 VERSION = chronicle.__version__
+
+# On Linux a process begins with the memory that the one which started it had at most, so a small one stands between.
+_MEASURE = """
+import json, os, sys, time
+begun = time.monotonic()
+pid = os.posix_spawn(sys.argv[2], sys.argv[2:], os.environ)
+_, status, used = os.wait4(pid, 0)
+with open(sys.argv[1], "w") as file:
+    json.dump([os.waitstatus_to_exitcode(status), time.monotonic() - begun, used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)], file)
+"""
 
 # The program of a release that is made from this source code. `CHANGE` is what is different in it.
 _PROGRAM = """
@@ -131,16 +141,17 @@ class Person(Shell):
 
     def measured(self, *words: object, patience: float = 600) -> Measured:
         """Run a command and say how long it took and how much memory it had at most. `.out` also holds the errors."""
-        with open(self.root / "measured", "w+b") as output:
-            begun = time.monotonic()
-            process = self.start(*words, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
-            while not (ended := os.wait4(process.pid, os.WNOHANG))[0]:
-                if time.monotonic() - begun > patience:
-                    process.kill()
-                time.sleep(0.01)
-            process.returncode = os.waitstatus_to_exitcode(ended[1])
-            output.seek(0)
-            return Measured(process.returncode, output.read().decode(), "", time.monotonic() - begun, _megabytes(ended[2]))
+        used = self.root / "measured"
+        used.unlink(missing_ok=True)
+        process = subprocess.Popen([sys.executable, "-I", "-S", "-c", _MEASURE, used, self.command, *map(str, words)], cwd=self.root, env=self.env,
+                                   start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            output, _ = process.communicate(timeout=patience)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+        code, seconds, megabytes = json.loads(used.read_text())
+        return Measured(code, output.decode(), "", seconds, megabytes)
 
     # --- Claude Code ---
 
@@ -231,7 +242,3 @@ class Person(Shell):
 class Measured(Done):
     seconds: float = 0.0
     megabytes: float = 0.0
-
-
-def _megabytes(usage: resource.struct_rusage) -> float:
-    return usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)

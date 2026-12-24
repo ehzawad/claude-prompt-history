@@ -34,7 +34,7 @@ from tests.support.sessions import Home, Session
 REPO = Path(__file__).resolve().parents[2]
 PACKED = os.environ.get("CHRONICLE_TEST_PROGRAM")
 from_source = pytest.mark.skipif(bool(PACKED), reason="a packed program does this only where it was installed")
-PROGRAM = [PACKED] if PACKED else [sys.executable, "-m", "chronicle"]
+PROGRAM = [PACKED] if PACKED else [sys.executable, "-X", "utf8", "-m", "chronicle"]  # as packaging/build.sh packs it
 
 
 @dataclass(frozen=True)
