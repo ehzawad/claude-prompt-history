@@ -26,8 +26,13 @@ def undo(session_id: str) -> None:
         paths.sync_dir(marker.parent)
 
 
+def ids() -> set[str]:
+    """The sessions that are deleted and were not restored."""
+    return {marker.name for marker in paths.deleted_dir().glob("*") if paths.is_session_id(marker.name)}
+
+
 def known() -> dict[str, str]:
-    """All of them until now, for `any_since`. Look before reading anything."""
+    """All that was deleted or restored until now, for `any_since`. Look before reading anything."""
     found = {}
     for marker in paths.deleted_dir().glob("*"):
         with contextlib.suppress(FileNotFoundError):

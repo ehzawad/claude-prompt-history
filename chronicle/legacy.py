@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import db, paths, projects
+from . import db, deletions, paths, projects
 
 KIND = "0.12"  # of a hit in these files, next to the kinds of db.Entry
 
@@ -41,7 +41,7 @@ class Old:
 
 def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
     """Newest first. Without those that 1.0 holds itself, unless `covered`; never one the user deleted."""
-    hidden = {marker.name for marker in paths.deleted_dir().glob("*")}
+    hidden = deletions.ids()
     if not covered:
         hidden |= {record.parent.name for record in paths.sessions_dir().glob(f"*/*/{paths.RECORD_NAME}")}
     hidden |= {name[:8] for name in hidden}  # for entries whose whole id is not known

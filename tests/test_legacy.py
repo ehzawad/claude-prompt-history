@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from chronicle import legacy, paths
+from chronicle import deletions, legacy, paths
 from tests.support.notes import Project, tree
 
 GARDEN = "-home-kim-garden"
@@ -57,10 +57,18 @@ def test_another_session_with_the_same_first_letters_stays(garden):
 
 def test_what_the_user_deleted_is_never_shown(garden):
     gone, stays = garden.add_old(1), garden.add_old(2)
-    paths.make_dir(paths.deleted_dir())
-    paths.deleted_marker(gone).touch()
+    deletions.mark(gone)
     assert [old.id for old in legacy.sessions(covered=True)] == [old.id for old in legacy.sessions()] == [stays]
     assert legacy.search("lawn")[0].session_id == stays
+
+
+def test_a_session_that_was_restored_does_not_hide_its_old_entry(garden):
+    old = garden.add_old(1, whole_id=False)
+    whole = f"{old[:8]}-1111-4111-8111-111111111111"
+    deletions.mark(whole)
+    assert legacy.sessions(covered=True) == []
+    deletions.undo(whole)
+    assert [one.id for one in legacy.sessions(covered=True)] == [old[:8]]
 
 
 def test_find_by_id_or_by_title(garden):
