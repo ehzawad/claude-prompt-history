@@ -13,9 +13,11 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from . import db, deletions, paths, projects
+from .terminal import warn
 
 KIND = "0.12"  # the label of all that comes from these files
 
@@ -61,7 +63,10 @@ def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
         name = _FILE.fullmatch(path.name)
         known = whole.get(name[2], name[2]) if name else ""
         if name and known not in hidden:
-            found.append(_old(path, name, known))
+            try:
+                found.append(_old(path, name, known))
+            except OSError as error:
+                _say_unreadable(str(error))
     return sorted((old for old in found if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
 
 
@@ -120,6 +125,12 @@ def digest(old: Old) -> dict:
 
 # --- One file ---
 
+@cache
+def _say_unreadable(why: str) -> None:
+    """Once, however often a command looks."""
+    warn(f"one file of Chronicle 0.12 cannot be read: {why}")
+
+
 def _old(path: Path, name: re.Match, known_id: str) -> Old:
     with open(path, encoding="utf-8", errors="replace") as file:
         head = [file.readline(10_000).rstrip("\n") for _ in range(4)]
@@ -153,7 +164,11 @@ def _whole_ids() -> dict[str, str]:
 
 
 def _read(path: Path) -> str:
-    return path.read_text("utf-8", errors="replace")
+    try:
+        return path.read_text("utf-8", errors="replace")
+    except OSError as error:
+        _say_unreadable(str(error))
+        return ""
 
 
 def _plain(text: str) -> str:

@@ -805,7 +805,10 @@ def test_an_old_file_that_cannot_be_read_hides_no_other(shell):
     (shell.chronicle / "projects/work-shed/sessions/2031-01-01_1000_0b0b0b0b_dig.md").symlink_to(shell.root / "moved.md")
     listed = shell("list")
     assert "Work in /work/shop" in listed.out and "Dig a bed" in listed.out, listed.err
-    assert "\n1 session." in shell("search", "work").out
+    searched = shell("search", "work")  # a word of the prompt in the new session, and of the folder in the old one
+    assert "\n2 sessions." in searched.out and searched.err.count("one file of Chronicle 0.12 cannot be read: ") == 1
+    shell("story", "shed")
+    assert "Dig a bed" in (shell.chronicle / "stories/-work-shed/story.md").read_text()
 
 
 # --- Settings and places ---
