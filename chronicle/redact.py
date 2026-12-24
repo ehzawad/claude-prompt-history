@@ -67,8 +67,8 @@ _HOOK = re.compile(
     r"|/(?:hooks?|(?:\w*|incoming[_-])webhooks?(?:b2|-test)?|with/key)/)"
     r"(?!(?:[^/\s]+/){0,3}(?:blob|commits?|tree|raw|compare|pull|issues|releases)/)")
 _HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?=[/?#,;:!)]|\.?$)")
-_PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature))=([^\s&;#\"'<>`\\()]{12,1000}+)(?![(\\])")
-_SIG = re.compile(r"(?i)(?<![\w.$-])sig=([^\s&;#\"'<>`\\()]{12,1000}+)(?![(\\])")
+_PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature))=([^\s&;#\"'<>`\\()]{12,1000}+)(?!\()")
+_SIG = re.compile(r"(?i)(?<![\w.$-])sig=([^\s&;#\"'<>`\\()]{12,1000}+)(?!\()")
 _SHORTEST = 6
 
 Span = tuple[int, int, str]

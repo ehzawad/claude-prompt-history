@@ -148,7 +148,7 @@ _DEFAULT_ARGUMENT = re.compile(rf"{CLOSE}{SPACE}{{0,20}},{_OTHER_ARGUMENTS}\b{_D
 _DECLARED = re.compile(rf"{QUOTE}\s{{0,4}}(?=\{{)")  # variable "db_password" { default = "..." }
 _FILLED = re.compile(  # page.fill("#password", "...") is a pair, get("#password").type("...") is this
     rf"{CLOSE}{SPACE}{{0,20}}\){{1,3}}\.(?:fill|type|set\w{{0,10}}|send_?keys|val|press\w{{0,20}}|unwrap_or|or_?else)\({TO_QUOTE}"
-    rf"|{CLOSE}\)\s?\{{\s?{TO_QUOTE}", re.I)
+    rf"|{CLOSE}\)\s?\{{\s?{TO_QUOTE}|(?:{QUOTE})?\]{QUOTE}\s?,\s?{TO_QUOTE}", re.I)
 _CDATA = r"(?:<!\[CDATA\[)?"
 _ELEMENT = re.compile(
     rf"(?:\s[^<>\n]{{0,200}})?>{SPACE}{{0,40}}{_CDATA}([^<>\n]{{1,4000}}?){SPACE}{{0,40}}(?:\]\]>)?</")
@@ -183,8 +183,10 @@ _FIELD = re.compile(
 _HEADER = re.compile(r"[A-Z][A-Za-z]*(?:-[A-Z][A-Za-z]*)+")  # X-API-Key: ...
 _SETTER = re.compile(
     rf"(?i)(?:env|fill|type|header|set|get|put|add|property|var|option|setting|config|fetch|default)\w{{0,20}}"
-    rf"\({SPACE}{{0,40}}(?:{QUOTE}[#.]?)?$")
+    rf"\({SPACE}{{0,40}}(?:{QUOTE}[#.]?(?:[\w-]{{1,40}}[./]){{0,6}})?$")
 _ARGUMENT_START = re.compile(rf"[({{]{SPACE}{{0,40}}{QUOTE}$")
+_LIST_START = re.compile(rf"\[\s{{0,4}}{QUOTE}$")
+_LIST_END = re.compile(rf"{QUOTE}\s{{0,4}}\]")
 _COMMAND = re.compile(
     r"(?:(?<!\w)|(?<=\\n))(?:ENV|ARG|setenv|setx|set|put|config)[ \t]+(?:-\w+[ \t]+)?(?:[\w./:\-]*[./:])?$")
 _SQL = re.compile(
@@ -228,7 +230,10 @@ def spans(text: str, lower: bytes) -> Iterator[tuple[int, int, str]]:
 
 def spans_of(name: str, value: str) -> list[tuple[int, int, str]]:
     """The secrets in a text that is stored under a key."""
-    return list(_secrets(name, value, _Value(0, len(value)))) if kind_of(name) else []
+    if not kind_of(name):
+        return []
+    start = len(value) - len(value.lstrip())
+    return list(_secrets(name, value, _Value(start, max(start, len(value.rstrip())))))
 
 
 def _secrets(name: str, text: str, value: _Value) -> Iterator[tuple[int, int, str]]:
@@ -261,7 +266,7 @@ def _values(text: str, name: Name) -> Iterator[_Value]:
     elif between := _FILLED.match(text, name.end):
         yield from _quoted(text, between.end(), MIXED)
     elif between := _DECLARED.match(text, name.end):
-        yield from _listed(text, between.end())
+        yield from _fields(text, between.end() + 1, name)
     elif "default" in text[name.end:name.end + 300] and (between := _DEFAULT_ARGUMENT.match(text, name.end)):
         yield from _quoted(text, between.end())
     elif not is_field and (between := _NEXT.match(text, name.end)):
@@ -290,7 +295,7 @@ def _assigned(text: str, name: Name, before: str, operator: re.Match) -> Iterato
         doubtful = between["made"] or sign in ("+=", "==", "===")
         yield from _quoted(text, between.end(), MIXED if doubtful else ANY, is_item="\n" in between[0])
     elif follows in ("[", "(", "{"):
-        yield from _listed(text, at)
+        yield from _fields(text, at + 1, name) if follows == "{" else _listed(text, at)
     elif nested := _NESTED.match(text, at):
         yield from _one(text, nested.end())
     elif item := _ITEM.match(text, at):
@@ -359,20 +364,23 @@ def _beside(text: str, name: Name, before: str, between: re.Match) -> Iterator[_
         yield from _quoted(text, between.end(), ANY if code else MIXED)
     elif between["quote"] and between["quote"][-1] != "`":
         least = ANY if option or _SETTER.search(before) else MIXED if _ARGUMENT_START.search(before) and name.text != "PASS" else RANDOM
-        yield from _quoted(text, between.end(), least, is_item=True)
+        for value in _quoted(text, between.end(), least, is_item=True):
+            is_pair = least == RANDOM and _LIST_START.search(before) and _LIST_END.match(text, value.end)
+            yield value._replace(least=MIXED) if is_pair else value
 
 
 def _after_space(text: str, name: Name, before: str, between: re.Match) -> Iterator[_Value]:
     at, word, kind = between.end(), name.text.lower(), kind_of(name.text)
     option = word.startswith("-")
-    if word == "pass" and not between["table"] or word.startswith("identified") and name.text.islower() and not _SQL.search(before):
-        return  # "pass `beds` to it", "a bed identified by 'north'"
+    in_sql = _SQL.search(before) or name.text.isupper()
+    if word == "pass" and not between["table"]:
+        return  # "pass `beds` to it"
     if quoted := QUOTED.match(text, at, at + _LONGEST):
-        sure = option or word.startswith("identified") or "'" in quoted[0] and (name.text.isupper() or _SQL.search(before))
+        sure = option or in_sql and ("'" in quoted[0] or word.startswith("identified"))
         yield from _quoted(text, at, ANY if sure else MIXED)
         return
     value = _BARE.match(text, at, at + _LONGEST)
-    if not value or value[0][0] == "-" or kind == MAYBE and not between["table"]:
+    if not value or value[0][0] == "-" or kind == MAYBE and not between["table"] or word.startswith("identified") and not in_sql:
         return
     if option and (between["told"] or not between[0][0].isspace()):
         return  # "--password is needed", name == "--password" and
@@ -416,9 +424,6 @@ def _inside(quoted: re.Match, least: int, name: str = "") -> _Value:
 
 def _listed(text: str, at: int) -> Iterator[_Value]:
     """The texts that are items of the bracket at `at`, not those further inside."""
-    if text[at] == "{":
-        yield from _fields(text, at + 1)
-        return
     items, end = [], at + _LONGEST
     is_alone = text[at] == "("
     at = _SEPARATOR.match(text, at + 1).end()
@@ -436,9 +441,9 @@ def _listed(text: str, at: int) -> Iterator[_Value]:
             yield _Value(*item.span(), RANDOM)
 
 
-def _fields(text: str, at: int) -> Iterator[_Value]:
+def _fields(text: str, at: int, name: Name) -> Iterator[_Value]:
     """The texts in quotes in an object that begins before `at`: {value: "..."}, {"dana": "..."}."""
-    depth = 0
+    depth, is_cookie = 0, kind_of(name.text) == COOKIE
     while 0 <= depth < 4 and (mark := _IN_FIELDS.search(text, at, at + _LONGEST)):
         at = mark.end()
         if mark[0] in "{}":
@@ -447,7 +452,7 @@ def _fields(text: str, at: int) -> Iterator[_Value]:
             if _VALUE_KEY.fullmatch(text, mark.start(), at):
                 yield _inside(quoted, MIXED if depth else ANY)
             elif not depth:
-                yield _inside(quoted, MIXED, "token") if headers.SESSION.search(mark[0]) else _inside(quoted, RANDOM)
+                yield _inside(quoted, MIXED, "token") if is_cookie and headers.SESSION.search(mark[0]) else _inside(quoted, RANDOM)
             at = quoted.end()
 
 
