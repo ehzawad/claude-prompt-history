@@ -133,6 +133,8 @@ class Shell:
                 break
             out += part
             if interrupt and interrupt(out.decode("utf-8", "replace")):
+                if b"Type yes" in out.rpartition(b"\n")[2]:
+                    time.sleep(0.3)  # nobody types faster, and Python's input() loses a Ctrl-C between its question and its wait for the answer
                 os.write(ours, b"\x03")
                 interrupt = None
         os.close(ours)
