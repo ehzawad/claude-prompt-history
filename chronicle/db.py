@@ -75,7 +75,7 @@ CREATE TABLE calls (
   automatic INTEGER NOT NULL,
   day TEXT NOT NULL,              -- local date, for the daily cap
   reserved_at REAL NOT NULL,
-  deadline REAL NOT NULL,
+  deadline REAL NOT NULL,         -- by time.monotonic(), which stands still while the computer sleeps
   pid INTEGER NOT NULL,
   ended_at REAL,
   outcome TEXT,                   -- NULL while reserved, 'lost' if its process died

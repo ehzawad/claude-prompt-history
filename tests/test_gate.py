@@ -847,28 +847,43 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
 
 def test_a_reused_process_id_does_not_hold_a_call_for_ever(fake):
     _killed_during_a_call(fake)
-    later = subprocess.Popen(["/bin/sleep", "60"])
-    with db.connect() as conn:
-        conn.execute("UPDATE calls SET pid = ?, reserved_at = reserved_at - 60, deadline = ?", (later.pid, time.time() + 1))
     fake.answer = {"title": "Renamed"}
-    begun = time.monotonic()
-    assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary").called
-    assert time.monotonic() - begun >= 0.9
-    later.kill()
-    later.wait()
+    for left, waits in ((1, 0.9), (gate.LONGEST_CALL + 60, 0)):  # the second is from before the computer started again
+        with db.connect() as conn:
+            conn.execute("UPDATE calls SET outcome = NULL, answer = NULL, pid = ?, deadline = ?", (os.getpid(), time.monotonic() + left))
+        begun = time.monotonic()
+        assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary").called
+        assert waits <= time.monotonic() - begun < waits + 10
 
 
-def test_a_question_that_is_still_asked_after_the_computer_slept_is_not_asked_twice(fake):
-    """The clock went on meanwhile, beyond the end of the time that a call may take, and the call did not."""
+def test_a_question_that_is_still_asked_after_the_computer_slept_is_not_asked_twice(fake, monkeypatch):
+    """The time of day went on meanwhile, beyond the end of the time that a call may take, and the call did not."""
     fake.plan("waits")
     fake.answer = {"title": "Renamed"}
     process = _asks(fake)
-    with db.connect() as conn:
-        conn.execute("UPDATE calls SET deadline = ?", (time.time() - 240,))
+    now = time.time
+    monkeypatch.setattr(time, "time", lambda: now() + 8 * HOUR)
     threading.Timer(1, (fake.state / "go").touch).start()
     reply = gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary")
     assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.OK, False, 1)
     assert process.wait(20) == 0 and [row["outcome"] for row in rows()] == ["ok"]
+
+
+def test_a_command_that_was_suspended_holds_up_the_others_only_as_long_as_a_call_may_take(fake):
+    """Ctrl-Z while Claude works. The answer still counts when the command goes on."""
+    fake.plan("waits", "ok")
+    fake.answer = {"title": "Renamed"}
+    process = _asks(fake)
+    process.send_signal(signal.SIGSTOP)
+    pass_time(gate.LONGEST_CALL - 1)
+    begun = time.monotonic()
+    same = {"schema": {"type": "object"}, "purpose": "summary"}
+    reply = gate.ask("Summarize: a function was renamed.", automatic=True, **same)
+    assert (reply.outcome, reply.called) == (Outcome.LOST, False) and time.monotonic() - begun < 10
+    assert auto("Another.").called and gate.ask("Summarize: a function was renamed.", **same).called
+    (fake.state / "go").touch()
+    process.send_signal(signal.SIGCONT)
+    assert process.wait(20) == 0 and [row["outcome"] for row in rows()] == ["ok"] * 3
 
 
 def test_what_is_kept_of_a_question(fake):
