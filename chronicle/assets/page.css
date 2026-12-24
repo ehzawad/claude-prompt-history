@@ -56,7 +56,7 @@ a time { color: inherit; white-space: nowrap; }
 #tools form button, #tools .all { border: 1px solid var(--line); }
 #tools .kinds { display: flex; align-items: center; gap: .125rem; overflow-x: auto; }
 #tools .kinds button[aria-pressed=true] { background: var(--link); color: var(--paper); }
-#tools .answer { display: flex; align-items: center; gap: .5rem; color: var(--soft); white-space: nowrap; }
+#tools .answer { display: flex; align-items: center; gap: .5rem; min-width: 0; color: var(--soft); }
 #tools .steps { display: inline-flex; }
 #tools .steps button { min-width: 2.25rem; text-align: center; color: var(--ink); }
 #tools .list { display: none; }

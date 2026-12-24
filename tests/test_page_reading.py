@@ -226,3 +226,24 @@ def test_the_bar_covers_no_list_of_prompts(home, made):
                          {"press": "j"}, {"run": f"{TOP}('.turn:focus h3')"})
     assert results[3] and results[5] and results[7]
     assert log == []
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_a_stopped_search_fits_a_phone(home, made, monkeypatch, width):
+    monkeypatch.setattr(page, "SEGMENT_BYTES", 3000)
+    main = home.session(requests=False).main
+    for number in range(120):
+        main.prompt(f"Prompt {number}")
+        main.reply("A word. " * 50)
+    _, address = made()
+    results, log = drive({"view": {"width": width, "height": 800, "touch": True}}, {"open": address}, {"run": f"""(async () => {{
+        document.querySelector("input[type=search]").value = "word";
+        document.querySelector("form").requestSubmit();
+        while (document.querySelector("progress").value < 5) await new Promise(later => setTimeout(later));
+        [...document.querySelectorAll("#tools button")].find(one => one.textContent === "Stop").click();
+        while (!/stopped/.test({STATUS})) await new Promise(later => setTimeout(later));
+        const buttons = [...document.querySelectorAll("#tools .steps button, #tools [role=status]")].map(one => one.getBoundingClientRect());
+        return [{STATUS}.replace(/\\d+/, "N"), document.documentElement.scrollWidth, buttons.every(box => box.width && box.left >= 0 && box.right <= innerWidth)];
+      }})()"""})
+    assert results[2] == ["N results so far; the search was stopped", width, True]
+    assert log == []
