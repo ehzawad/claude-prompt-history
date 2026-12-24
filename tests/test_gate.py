@@ -511,6 +511,16 @@ def test_setup_problems_stop_automatic_calls_until_one_succeeds(fake, mode, outc
     assert gate.status().automatic_today == 2  # also the one that failed
 
 
+@pytest.mark.parametrize("before", ["login_expired", "bad_model", "offline"])
+@pytest.mark.parametrize("mode", ["refusal", "empty"])
+def test_any_answer_by_hand_shows_that_claude_can_be_used_again(fake, before, mode):
+    fake.plan(before, mode)
+    auto()
+    assert pauses()
+    ask("Another.")
+    assert not pauses() and gate.failed() is None
+
+
 def days_pass(days):
     """The daemon asks again whenever it is time to, for questions that were not asked before."""
     for number in range(int(days * 24 * HOUR / gate.LOGIN_LOOK)):

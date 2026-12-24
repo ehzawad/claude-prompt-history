@@ -365,12 +365,12 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
                     "cost_estimate": result.cost_estimate})
             else:
                 conn.execute("DELETE FROM calls WHERE id = ?", (row["id"],))
-            if result.outcome is Outcome.OK:
+            answered = result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer
+            if answered:  # so the login, the model and the network work
                 conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
             if result.in_plan:  # and the call began later than the one that was billed
                 conn.execute("DELETE FROM pauses WHERE kind = 'extra' AND noted <= ?", (row["reserved_at"],))
-            if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
-                # Claude answered, or named another time: what was known of the limit is out of date, and the login works.
+            if trial and (answered or result.resets_at):  # or Claude named another time: what was known of the limit is out of date
                 conn.execute("DELETE FROM pauses WHERE kind = ?", (trial,))
             conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND (until <= ? OR NOT {_BELIEVED})", (now, now))
             for pause in _pauses_after(conn, result, depends_on, now):
