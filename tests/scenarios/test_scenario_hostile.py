@@ -123,8 +123,8 @@ def outside_code(written: str) -> str:
 
 
 def is_plain_markdown(written: str) -> None:
-    """No HTML tag, link or picture that came out of a session works in it."""
-    outside = outside_code(written)
+    """No HTML tag, picture or link with another text than its address that came out of a session works in it."""
+    outside = re.sub(r"<https?://[^\s<>]+>", "", outside_code(written))
     assert not re.search(r"<[a-zA-Z/?]|<!(?!-- chronicle: )", outside), outside
     assert not re.search(r"\]\((?!detail\.html|\.\./)|\]\[(?![0-9a-f]{8}\])", outside), outside
     assert not CONTROL.search(written)
