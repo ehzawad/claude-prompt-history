@@ -10,15 +10,17 @@ folders to another disk and leave one.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import links, paths, settings, sources
+from . import db, links, paths, settings, sources
 
 FILE, ALL = "file", "all"
 type Layout = dict[str, Layout | str | If]
@@ -32,14 +34,12 @@ class If:
 
 
 def _holds(sign: str | re.Pattern) -> Callable[[Path], bool]:
-    return lambda file: re.search(sign, _text(file)) is not None
-
-
-def _text(file: Path) -> str:
-    try:
-        return paths.read_edited(file)
-    except OSError:
-        return ""
+    def is_ours(file: Path) -> bool:
+        try:
+            return re.search(sign, paths.read_edited(file)) is not None
+        except OSError:
+            return False
+    return is_ours
 
 
 def is_version(name: str) -> bool:
@@ -58,8 +58,10 @@ def _of_session(sign: str | re.Pattern) -> If:
     return If(lambda file: any(file.parent.glob(f"*{paths.RECORD_NAME}")) or _holds(sign)(file))
 
 
+_KEPT = paths.RECORD_NAME, paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME
 _SESSION: Layout = {
-    rf"(damaged-[0-9a-f]{{8}}-)?{re.escape(paths.RECORD_NAME)}": FILE,
+    re.escape(paths.RECORD_NAME): FILE,
+    rf"damaged-[0-9a-f]{{8}}-({'|'.join(map(re.escape, _KEPT))})": FILE,
     re.escape(paths.DETAIL_NAME): _of_session('<meta name="chronicle-record" '),
     re.escape(paths.SUMMARY_NAME): _of_session(paths.END_OF_PAGE),
     re.escape(paths.SUMMARY_DATA_NAME): _of_session('"record_sha256"'),
@@ -77,31 +79,56 @@ def _is_settings(old: bool) -> Callable[[Path], bool]:
     return is_ours
 
 
+_LOG = _holds(rf"(?m)^\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d ({re.escape(paths.LOG_BEGINS)}|Started, process \d+\.)$")
+_PID = _holds(r"\A\d+\n.*\n")  # and how the daemon is
+
 RECORDED: Layout = {
     "sessions": {_PROJECT: {_ID: _SESSION}},
     "stories": {r"insight\.html": If(_INSIGHT), _PROJECT: {r"story\.md": If(_PAGE), r"insight\.html": If(_INSIGHT)}},
-    "deleted": {rf"{_ID}(\.restored)?": FILE},
+    "deleted": {rf"{_ID}(\.restored)?": If(_holds(r"\A([0-9a-f]{16})?\Z"))},
     r"config\.json": If(_is_settings(old=False)),
-    r"hooked\.json|chronicle\.(db|db-wal|db-shm|damaged|lock)|daemon\.(log|pid)": FILE}
+    r"chronicle\.db(-wal|-shm)?": If(lambda _: not db.is_of_others()),
+    r"chronicle\.lock": If(_holds(r"\A\Z")),
+    r"daemon\.log": If(_LOG),
+    r"daemon\.pid": If(_PID),
+    r"chronicle\.damaged|chronicle-hooked\.json": FILE}
 
 # By 0.6 to 0.12, which wrote X first as X.tmp.
 _OLD_SESSIONS: Layout = {r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_[^_]{1,8}(_.*)?\.md(\.tmp)?": If(_holds(r"\*\*Session\*\*: "))}
 
 
-def _is_beside_old_sessions(file: Path) -> bool:
-    """Claude wrote all of these pages, so nothing in them tells that it was for Chronicle."""
-    folder = file.parent / "sessions"
-    return folder.is_dir() and has_ours(folder, _OLD_SESSIONS)
+def _is_old_project(folder: Path) -> bool:
+    """Claude wrote the story and the insight page, so nothing in them tells that it was for Chronicle. What lies beside
+    them does: a session, or the list of all, which stays when the last session is deleted."""
+    stored = folder / "sessions"
+    return _holds("<!-- (/timeline|details) -->")(folder / "chronicle.md") or stored.is_dir() and has_ours(stored, _OLD_SESSIONS)
 
+
+def _was_home_of_0_12(home: Path) -> bool:
+    marked = home / ".processed"
+    return _is_packed(home / "runtime/chronicle") or marked.is_dir() and all(re.fullmatch(_MARKED, name) for name in _left(marked))
+
+
+def _by_0_12(sign: str) -> If:
+    """For what tells nothing by itself, such as a number or an empty file."""
+    return If(lambda file: _was_home_of_0_12(file.parent) and _holds(sign)(file))
+
+
+_MARKED = r"[0-9a-f]{16}(\.attempts)?"
 
 OLD: Layout = {
-    "projects": {_PROJECT: {r"(chronicle|story)\.md(\.tmp)?|insight\.html": If(_is_beside_old_sessions), "sessions": _OLD_SESSIONS}},
-    r"\.processed": {r"[0-9a-f]{16}(\.attempts)?": FILE},
+    "projects": {_PROJECT: If(_is_old_project, {
+        r"(chronicle|story)\.md(\.tmp)?|insight\.html": FILE, "sessions": If(Path.is_dir, _OLD_SESSIONS)})},
+    r"\.processed": {_MARKED: FILE},
     r"\.failed": {r"[0-9a-f]{16}\.json": FILE},
     r"config\.(json|tmp)": If(_is_settings(old=True)),
     r"events\.jsonl": If(lambda file: file.with_name("events.offset").exists() or _holds('"chronicle_timestamp"')(file)),
     r"events\.(offset|tmp)": If(_holds(r"\A\d+\s*\Z")),
-    r"processing\.lock|(hook|install)-errors\.log": FILE}
+    r"daemon\.log": If(lambda file: not _LOG(file) and (_holds(r"(?m)^\[chronicle\] ")(file) or _was_home_of_0_12(file.parent))),
+    r"daemon\.pid": _by_0_12(r"\A\d+\Z"),
+    r"processing\.lock": _by_0_12(r"\A\Z"),
+    r"hook-errors\.log": If(_holds(r"(?m)^--- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ---$")),
+    r"install-errors\.log": If(_holds("chronicle"))}
 
 
 def _is_packed(item: Path) -> bool:
@@ -118,6 +145,12 @@ LEFTOVERS: Layout = {r"runtime\.(new|old)": _PACKED}  # by interrupted installs 
 PROGRAM: Layout = {"runtime": RUNTIME, **LEFTOVERS}
 
 
+def is_ours(file: Path) -> bool:
+    """Whether this file of the home has a name that Chronicle or 0.12 gave, and was made by it."""
+    kinds = [kind for layout in (RECORDED, OLD) for name, kind in layout.items() if re.fullmatch(name, file.name)]
+    return any(not isinstance(kind, If) or kind.is_ours(file) for kind in kinds)
+
+
 def ours(directory: Path, layout: Layout, alone: bool = False) -> list[tuple[Path, Layout | str]]:
     """What in a directory the layout names, and what it is there.
 
@@ -128,11 +161,11 @@ def ours(directory: Path, layout: Layout, alone: bool = False) -> list[tuple[Pat
     for item in sorted(directory.iterdir()):
         name = next((name for name in layout if re.fullmatch(name, item.name)), "")
         kind = FILE if alone and paths.TEMP.fullmatch(item.name) else layout.get(name)
-        if isinstance(kind, If):
+        if is_known := isinstance(kind, If):
             kind = kind.kind if kind.is_ours(item) else None
         if kind is None or item.is_dir() != (kind != FILE) and not (kind == FILE and item.is_symlink()):
             continue
-        if isinstance(kind, str) or name not in _SHARED or has_ours(item, kind, alone):
+        if isinstance(kind, str) or is_known or name not in _SHARED or has_ours(item, kind, alone):
             mine.append((item, kind))
     return mine
 
@@ -169,6 +202,64 @@ def _left(directory: Path) -> set[str]:
     return {name for name in os.listdir(directory) if name != ".DS_Store"}
 
 
+def obstacles(directory: Path, layout: Layout) -> list[str]:
+    """Why delete() would not finish, as far as that can be seen before it begins."""
+    try:
+        mine = ours(directory, layout, alone=True)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        return [_unread(error)]
+    found = _closed(directory) if mine else []
+    found += [why for item in directory.iterdir() if any(re.fullmatch(name, item.name) for name in layout) for why in _out_of_reach(item)]
+    for item, kind in mine:
+        found += _locked(item)
+        if isinstance(kind, dict):
+            found += obstacles(item, kind)
+            continue
+        target = item.resolve()
+        if kind == ALL:
+            for folder, folders, files in os.walk(target, onerror=lambda error: found.append(_unread(error))):
+                found += _closed(Path(folder)) if folders or files else []
+                found += [why for name in (*folders, *files) for why in _locked(Path(folder, name))]
+        if item.is_symlink() and (kind == ALL or _is_moved(item)):
+            found += _closed(target.parent) + _locked(target)
+    return found
+
+
+def _unread(error: OSError) -> str:
+    return f"cannot look into {error.filename}: {error.strerror}"
+
+
+def _out_of_reach(item: Path) -> list[str]:
+    """A link into a closed folder. One that leads nowhere is just deleted."""
+    try:
+        item.stat()
+    except PermissionError as error:
+        return [_unread(error)]
+    except OSError:
+        pass
+    return []
+
+
+def _closed(directory: Path) -> list[str]:
+    if os.access(directory, os.W_OK | os.X_OK):
+        return []
+    try:
+        paths.check_writable(directory)
+    except OSError as error:
+        return [str(error)]
+    return []
+
+
+def _locked(item: Path) -> list[str]:
+    """What the Finder of a Mac calls locked, and a few flags like that."""
+    with contextlib.suppress(FileNotFoundError):
+        if getattr(item.lstat(), "st_flags", 0) & (stat.UF_IMMUTABLE | stat.UF_APPEND | stat.SF_IMMUTABLE | stat.SF_APPEND):
+            return [f"{item} is locked"]
+    return []
+
+
 def delete(directory: Path, layout: Layout) -> list[str]:
     """Delete what the layout names in a directory, for whoever holds the home alone. Returns what did not work."""
     problems = []
@@ -198,9 +289,13 @@ def delete_item(item: Path, kind: Layout | str) -> list[str]:
     return problems
 
 
+def _is_moved(file: Path) -> bool:
+    """Whether a link leads to a file that was moved to have room. One to settings leads to the user's own collection of them."""
+    return file.is_symlink() and file.is_file() and file.name != paths.config_file().name
+
+
 def _delete_file(item: Path) -> None:
-    # Settings behind a link are in the user's own collection of settings; anything else was moved to have room.
-    if item.is_symlink() and item.is_file() and item.name != paths.config_file().name:
+    if _is_moved(item):
         item.resolve().unlink()
     item.unlink(missing_ok=True)
 

@@ -19,7 +19,7 @@ import traceback
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from . import claude_cli, db, gate, library, locks, paths, settings, sources
+from . import claude_cli, db, gate, library, locks, paths, service, settings, sources
 from .terminal import one_line
 
 LOOK_SECONDS = 20         # between two looks at the directories
@@ -33,8 +33,9 @@ LOG_BYTES, LOG_KEPT = 1_000_000, 250_000
 def run() -> int:
     """Work until a signal comes. Returns 0 then, and when another daemon runs."""
     try:
+        service.check_files(paths.daemon_pid())
         lock = locks.DaemonLock.acquire()
-    except OSError as error:
+    except (service.ServiceError, OSError) as error:
         _say(f"Cannot start: {error}")
         return 1
     if lock is None:
@@ -187,8 +188,8 @@ def first_look() -> dict:
             paths.check_writable(directory)
     with contextlib.suppress(FileNotFoundError):
         os.close(os.open(paths.lock_file(), os.O_RDWR))
-    with db.connect():
-        pass
+    with db.connect() as conn:
+        db.check_writable(conn)
     return {}
 
 
@@ -314,7 +315,7 @@ def _trim_log() -> None:
         return
     with contextlib.suppress(OSError), open(paths.daemon_log(), "r+b") as log:
         log.seek(-LOG_KEPT, os.SEEK_END)
-        kept = log.read().partition(b"\n")[2]
+        kept = service.first_line_of_log() + log.read().partition(b"\n")[2]
         log.seek(0)
         log.write(kept)
         log.truncate()

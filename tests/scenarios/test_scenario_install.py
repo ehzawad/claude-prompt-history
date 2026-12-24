@@ -14,7 +14,7 @@ from tests.support import sessions
 NEWER, BROKEN = "1.0.8", "1.0.9"
 
 
-CHANGING = {"runtime", "daemon.pid", "daemon.log", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm", "chronicle.lock", "commands.lock"}
+CHANGING = {"runtime", "daemon.pid", "daemon.log", "chronicle.db", "chronicle.db-wal", "chronicle.db-shm", "chronicle.lock", "chronicle-commands.lock"}
 
 
 def hashes(person) -> dict[str, str]:
@@ -296,7 +296,7 @@ def test_uninstall_purge_leaves_nothing(newcomer):
     person("delete", session.id[:8], "--yes")
     home = person.computer.home
     kept = {path.name for path in person.chronicle.rglob("*")}
-    assert {"files", "story.md", "insight.html", "summary.json", "hooked.json", session.id} <= kept
+    assert {"files", "story.md", "insight.html", "summary.json", "chronicle-hooked.json", session.id} <= kept
     done = person("uninstall", "--purge", input="yes\n")
     assert done.code == 0 and program_is_gone(person) and not person.chronicle.exists()
     assert [str(path.relative_to(home)) for path in home.rglob("*") if path.is_file() and ".claude" not in path.parts] == []

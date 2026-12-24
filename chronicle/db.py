@@ -16,6 +16,8 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field, fields
@@ -119,8 +121,8 @@ END;
 """
 
 
-class DatabaseTooNew(RuntimeError):
-    """The file was made by a newer Chronicle and is left alone."""
+class NotUsable(RuntimeError):
+    """The file was made by a newer Chronicle or by another program, and is left alone."""
 
 
 class _Damaged(sqlite3.DatabaseError):
@@ -264,8 +266,9 @@ def _open() -> _Connection:
     # database and opening its write-ahead log.
     with locks.directory_lock(path.parent, shared=True):
         inode = path.stat().st_ino
-        for file in _files(path):
-            _make_private(file)
+        if is_of_others():
+            raise NotUsable(f"{path} is the database of another program. Move it away, or give Chronicle another CHRONICLE_HOME.")
+        _make_private(path)
         conn = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None, factory=_Connection)
         conn.inode = inode
         try:
@@ -275,15 +278,26 @@ def _open() -> _Connection:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 raise _Damaged("the database is empty")
-        except sqlite3.DatabaseError as error:
+            if version != VERSION:
+                raise NotUsable(f"{path} was made by a newer Chronicle. Update Chronicle, or delete the file to build it again.")
+        except BaseException as error:
             conn.close()
             error.inode = inode
             raise
-    if version != VERSION:
-        conn.close()
-        raise DatabaseTooNew(
-            f"{path} was made by a newer Chronicle. Update Chronicle, or delete the file to build it again.")
     return conn
+
+
+def is_of_others() -> bool:
+    """Whether another program made a database with the name of this one. Asking makes no file beside it."""
+    path, log, _ = _files(paths.database())
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            tables = {name for name, in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    except sqlite3.Error:
+        return False  # there is none, or a damaged one
+    # What is only in the log is not seen so. A new database of this program has all its tables in the file.
+    is_used = bool(tables) or log.exists() and log.stat().st_size > 0
+    return is_used and not {"meta", "sessions", "entries"} <= tables
 
 
 def _create(replacing: int | None = None) -> None:
@@ -343,10 +357,13 @@ def _damaged_copy() -> Path:
     return paths.database().with_suffix(".damaged")
 
 
-def _make_private(file: Path) -> None:
-    with contextlib.suppress(FileNotFoundError):
-        if file.stat().st_mode & 0o077:
-            file.chmod(0o600)
+def _make_private(path: Path) -> None:
+    """Nobody else may read the database. SQLite gives the files beside it the mode that it had then, even when nobody could write."""
+    mode = path.stat().st_mode & 0o700
+    for file in _files(path):
+        with contextlib.suppress(FileNotFoundError):
+            if stat.S_IMODE(file.stat().st_mode) != mode:
+                file.chmod(mode)
 
 
 def is_damage(error: sqlite3.DatabaseError) -> bool:
@@ -362,7 +379,15 @@ def explain(error: sqlite3.Error) -> str:
     with contextlib.suppress(OSError):
         if shutil.disk_usage(paths.home()).free < LEAST_SPACE:
             return f"the disk is full, so {paths.database()} cannot be used ({text}). Make room, then try again."
+    if paths.database().exists() and not os.access(paths.database(), os.W_OK):
+        return f"{paths.database()} can only be read ({text}). Make the file writable, then try again."
     return f"{paths.database()} cannot be used now: {text}"
+
+
+def check_writable(conn: sqlite3.Connection) -> None:
+    """Raises an error when nothing can be stored: a file that can only be read opens like any other."""
+    with writing(conn):
+        set_meta(conn, "written_at", str(time.time()))
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:
@@ -371,6 +396,8 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         found = [row[0] for row in conn.execute("PRAGMA integrity_check(5)") if row[0] != "ok"]
         conn.execute("INSERT INTO search (search, rank) VALUES ('integrity-check', 1)")
     except sqlite3.DatabaseError as error:
+        if not is_damage(error):
+            raise
         found = [str(error)]
     return found
 

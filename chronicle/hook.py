@@ -55,12 +55,12 @@ def recent_titles(project: str, folder: str, current_session: str, skipped: list
     conn = sqlite3.connect(f"{paths.database().as_uri()}?mode=ro", uri=True, timeout=0)
     try:
         rows = conn.execute(
-            "SELECT title, cwd, json_extract(facts, '$.project'), json_extract(facts, '$.directories') FROM sessions"
+            "SELECT title, cwd, json_extract(facts, '$.been_in') FROM sessions"
             " WHERE project = ? AND id != ? AND title != '' AND json_extract(facts, '$.steps') > 0"  # else Claude did nothing, as in one that only holds /exit
             " ORDER BY ended_at DESC",
             (project, current_session))
-        ours = (title for title, ran_in, name, been_in in rows if (not here or projects.folder_of(project, [ran_in]) in ("", here))
-                and not projects.leaves_out(skipped, projects.places(filter(None, (project, name)), json.loads(been_in or "[]"))))
+        ours = (title for title, ran_in, been_in in rows if (not here or projects.folder_of(project, [ran_in]) in ("", here))
+                and not projects.leaves_out(skipped, projects.places([project], json.loads(been_in or "[]"))))
         return [_one_line(title) for title in islice(ours, MOST_TITLES)]
     finally:
         conn.close()

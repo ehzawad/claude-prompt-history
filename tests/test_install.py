@@ -8,7 +8,9 @@ import signal
 import sqlite3
 import stat
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -38,6 +40,13 @@ def ok(result: subprocess.CompletedProcess) -> str:
 def failed(result: subprocess.CompletedProcess) -> str:
     assert result.returncode == 1, result.stdout + result.stderr
     return result.stderr
+
+
+def index(home: Path) -> Path:
+    """Where Chronicle finds its own index already."""
+    subprocess.run([sys.executable, "-c", "from chronicle import db\nwith db.connect(): pass"], check=True, cwd=REPO,
+                   env={"CHRONICLE_HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"})
+    return home / "chronicle.db"
 
 
 def alive(pid: int) -> bool:
@@ -289,18 +298,42 @@ def test_settings_that_cannot_be_edited(computers, spoil):
     (lambda home: (home / "config.json").write_bytes('{"skip_projects": ["é"]}'.encode("latin-1")), "Repair the file or delete it"),
     (lambda home: sqlite3.connect(home / "chronicle.db").execute("PRAGMA user_version = 99").connection.close(), "made by a newer Chronicle"),
     (lambda home: (home / "sessions").write_text("mine"), "/sessions: Not a directory"),
-    (lambda home: (home / "chronicle.lock").symlink_to("/"), "Is a directory: ")])
-def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says):
+    (lambda home: (home / "chronicle.lock").symlink_to("/"), "Is a directory: "),
+    (lambda home: index(home).chmod(0o400), "attempt to write a readonly database"),
+    (lambda home: index(home).with_name("chronicle.db-wal").mkdir(), "chronicle.db cannot be used now: "),
+    (lambda home: sqlite3.connect(home / "chronicle.db").execute("CREATE TABLE beans (kind)").connection.close(), "database of another program")])
+@pytest.mark.parametrize("options", [[], ["--no-service"]])
+def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says, options):
     pc = computers()
     pc.release("1.0.0")
     pc.old_install()
     spoil(pc.chronicle)
+    if "readonly" in says and os.access(pc.chronicle / "chronicle.db", os.W_OK):
+        pytest.skip("this user can write anything")
     before, daemon = snapshot(pc), pc.holder()
-    said = failed(pc.install())
+    said = failed(pc.install(*options))
     assert says in said and "Nothing was changed." in said and snapshot(pc) == before and pc.holder() == daemon and alive(daemon)
-    for name in ("config.json", "chronicle.db", "sessions", "chronicle.lock"):
-        (pc.chronicle / name).unlink(missing_ok=True)
+    for item in (*pc.chronicle.glob("chronicle.*"), pc.chronicle / "config.json", pc.chronicle / "sessions"):
+        item.rmdir() if item.is_dir() and not item.is_symlink() else item.unlink(missing_ok=True)
     assert "service  on" in ok(pc.install())
+
+
+@pytest.mark.parametrize("name", ["daemon.log", "daemon.pid"])
+def test_a_file_of_another_daemon_is_not_written_into(computers, name):
+    """In a home that was in use before."""
+    pc = computers()
+    pc.release("1.0.0")
+    file = pc.chronicle / name
+    file.parent.mkdir()
+    file.write_text("4711\n")
+    said = failed(pc.install())
+    assert f"{file} was not written by Chronicle. Move it away" in said and "Nothing was changed." in said
+    assert not os.path.lexists(pc.command) and os.listdir(pc.chronicle) == [name]
+    ok(pc.install("--no-service"))
+    refused = pc.run(pc.command, "service", "on")
+    assert refused.returncode == 1 and f"{file} was not written by Chronicle" in refused.stderr and not pc.service_file().exists()
+    ok(pc.run(pc.command, "uninstall", "--purge", input="yes\n"))
+    assert file.read_text() == "4711\n" and os.listdir(pc.chronicle) == [name]
 
 
 @pytest.mark.parametrize("options", [[], ["--no-service"]])

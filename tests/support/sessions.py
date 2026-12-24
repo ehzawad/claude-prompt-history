@@ -661,6 +661,16 @@ def everything(home: Home, **options) -> Session:
     return session
 
 
+def branched(parent: Session, project: str = "-work-garden") -> Session:
+    """What /branch makes of a session: another one that begins with a copy of its rows."""
+    branch = parent.home.session(project=project, requests=False)
+    for row in map(json.loads, parent.main.path.read_text().splitlines()):
+        copied = {"forkedFrom": {"sessionId": parent.id, "messageUuid": row["uuid"]}} if "uuid" in row else {}
+        branch.main.row({**row, "sessionId": branch.id, **copied})
+    branch.main.parent = parent.main.parent
+    return branch
+
+
 def damaged_rows() -> list[bytes]:
     """Lines no healthy transcript has, each of which must still become one event."""
     return [
