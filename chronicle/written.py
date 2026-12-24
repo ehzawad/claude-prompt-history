@@ -70,9 +70,14 @@ class _Command:
             out.append(part)
         text = "".join(out)
         names = self._written - self._paths
-        while names and (more := {name for given, value in _ASSIGNED.findall(text) if given[:-1] in names
-                                  for name in _USED.findall(value)} - self._paths - names):
+        made_of: dict[str, set[str]] = {}
+        for given, value in _ASSIGNED.findall(text) if names else ():
+            made_of.setdefault(given[:-1], set()).update(_USED.findall(value))
+        found = list(names)
+        while found:
+            more = made_of.get(found.pop(), set()) - self._paths - names
             names |= more
+            found += more
         if not names:
             return text
         text = _ASSIGNED.sub(lambda given: self._hide(given) if given[1][:-1] in names else given[0], text)

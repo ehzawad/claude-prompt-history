@@ -1,9 +1,9 @@
 """What commands show of files that hold secrets, and what they write to them, in the many ways that a shell and code have."""
-import time
 
 import pytest
 
 from chronicle import sensitive
+from tests.support.speed import assert_linear
 
 SHOWN = "PIN=crocus\nBED=north"
 
@@ -97,11 +97,8 @@ def test_other_words_of_a_command_that_names_such_a_file_are_kept(command):
 
 @pytest.mark.parametrize("command", [
     "X=$X$X;" * 5_000 + "echo $X > .env", "${A:-" * 20_000 + " > .env", "echo ${A:-b} > .env;" * 3_000, "f() { cat $1; }; f .env; " * 2_000, "mv a .env; " * 5_000,
-    "dotenv set a b " * 5_000, "dotenv " * 20_000 + "set", "".join(f"A{n}=$A{n + 1};" for n in range(1_000)) + "echo $A0 > .env", "docker compose " * 10_000 + "--env-file .env config",
+    "dotenv set a b " * 5_000, "dotenv " * 20_000 + "set", "".join(f"A{n}=$A{n + 1};" for n in range(4_000)) + "echo $A0 > .env", "docker compose " * 10_000 + "--env-file .env config",
     "python3 - <<'EOF'\n" + "p = f(" * 3_000 + "'.env'\nopen(p, 'w').write('a')\nEOF", "python3 - <<'EOF'\n" + "def f(a):\n  open(a, 'w').write(b)\n" * 2_000 + "f('.env', 'abc')\nEOF",
     "python3 -c \"" + "a = environ;print(a);" * 5_000 + "open('.env')\"", "set -x; source .env; " * 5_000, "cp .env a; cat a; " * 3_000])
 def test_no_command_is_slow(command):
-    start = time.process_time()
-    sensitive.shows({"command": command})
-    sensitive.Sensitive().mask({"command": command}, [])
-    assert time.process_time() - start < 3
+    assert_linear(lambda command: (sensitive.shows({"command": command}), sensitive.Sensitive().mask({"command": command}, [])), command)
