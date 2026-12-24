@@ -8,11 +8,10 @@ import re
 
 from lossless import Lossless
 from rawsession import Source, body_parts, leaves, text_key
+from recorded import media_of
 from textmatch import Known, hidden, hidden_in, unwrapped
 
 FILE_REFERENCE = re.compile(r"files/([0-9a-f]{64})\.\w+")
-MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF8": "image/gif",
-         b"%PDF": "application/pdf"}
 
 
 class Bodies(Lossless):
@@ -45,10 +44,7 @@ class Bodies(Lossless):
             self.fault("file-size", where, file=name)
         with open(path, "rb") as handle:
             start = handle.read(12)
-        sniffed = next((media for magic, media in MAGIC.items() if start.startswith(magic)), None)
-        if start[:4] == b"RIFF" and start[8:] == b"WEBP":
-            sniffed = "image/webp"
-        known = {sniffed, expect[2] if expect else None} - {None}
+        known = {media_of(start), expect[2] if expect else None} - {None}
         if "media" in part and known and part["media"] not in known:
             self.fault("file-type", where, file=name)
         return match[1] == expect[1] if expect else True
@@ -69,7 +65,7 @@ class Bodies(Lossless):
 
     @staticmethod
     def source_text(source: Source) -> str:
-        return source.whole().decode("utf-8", "replace")
+        return source.kept().decode("utf-8", "replace")
 
     def matches(self, part: dict, expected: tuple, where: str) -> bool:
         kind = expected[0]

@@ -98,6 +98,26 @@ def without_the_rows_that_cannot_be_read(items):
     next(item for item in items if item["k"] == "source")["bad_rows"] = []
 
 
+def with_a_line_twice(items):
+    items.insert(1, next(item for item in items if item["k"] == "source"))
+
+
+def with_the_name_of_another_session(items):
+    items[0]["session"] = "somebody"
+
+
+def with_a_picture_of_another_type(items):
+    next(item for item in items if item.get("media") == "image/png")["media"] = "image/gif"
+
+
+def with_a_doubt_about_a_proof(items):
+    next(item for item in items if item["k"] == "proof")["why"] = "a message is missing"
+
+
+def with_a_row_that_has_no_number(items):
+    del row_with(items, "Edit it and use")["n"]
+
+
 DAMAGES = {without_a_row: "record-row-missing", with_other_words: "record-row-changed",
            without_a_field: "record-row-changed", with_a_field_more: "record-row-changed",
            with_another_number: "record-row-changed", with_a_field_left_out: "record-row-changed",
@@ -105,7 +125,9 @@ DAMAGES = {without_a_row: "record-row-missing", with_other_words: "record-row-ch
            with_a_long_text_under_another_hash: "record-value", without_a_long_text: "record-row-changed",
            with_rows_exchanged: "record-row-number", with_a_sentence_masked: "over-redaction",
            with_fewer_rows_than_the_end_says: "record-count", with_another_size_of_a_file: "record-source",
-           without_the_rows_that_cannot_be_read: "record-source"}
+           without_the_rows_that_cannot_be_read: "record-source", with_a_line_twice: "record-value",
+           with_the_name_of_another_session: "record-header", with_a_picture_of_another_type: "record-value",
+           with_a_doubt_about_a_proof: "record-proof", with_a_row_that_has_no_number: "record-row-number"}
 
 
 @pytest.mark.parametrize("damage", DAMAGES, ids=lambda damage: damage.__name__)

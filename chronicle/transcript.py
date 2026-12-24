@@ -160,7 +160,7 @@ class Transcript:
 
     def _branch(self, event: Event) -> str:
         row = event.row if isinstance(event.row, dict) else {}
-        if copied_from(row, self.shared.record):
+        if copied_from(row, self.shared.record, self.in_agent):
             return "inherited"
         if event.old:
             return "old"
@@ -216,7 +216,7 @@ class Transcript:
     def _said(self, event: Event) -> None:
         row = event.row
         said = speaker.read(row, self.in_agent)
-        attachment, is_own = dig(row, "attachment"), not copied_from(row, self.shared.record)
+        attachment, is_own = dig(row, "attachment"), not copied_from(row, self.shared.record, self.in_agent)
         if dig(attachment, "type") == "structured_output" and string(dig(attachment, "toolUseID")) in self._known_calls:
             said = speaker.Said("state", "structured output, repeats its call")
         if said.what == "state":
@@ -301,7 +301,8 @@ class Transcript:
         for position in range(self._position[id(event)] - 1, -1, -1):
             row = self._events[position].row
             if isinstance(row, dict) and row.get("uuid"):
-                return "rewound" if position in self._gone else "live"
+                return "inherited" if copied_from(row, self.shared.record, self.in_agent) \
+                    else "rewound" if position in self._gone else "live"
         return "live"
 
     def _request(self, event: Event | None, branch: str) -> dict:
@@ -544,9 +545,9 @@ class Transcript:
         return {"file": place, "bytes": line["bytes"], "complete": not is_cut(line)}
 
 
-def copied_from(row: object, record: Record) -> str:
-    """The other session from which /branch copied a row, or ""."""
-    other = string(dig(row, "forkedFrom", "sessionId"))
+def copied_from(row: object, record: Record, of_agent: bool = False) -> str:
+    """The other session that a row was copied from, or "". /branch names it, and the rows of agents name the one they belong to."""
+    other = string(dig(row, "forkedFrom", "sessionId")) or string(of_agent and dig(row, "sessionId"))
     return other if other != record.header.get("session") else ""
 
 

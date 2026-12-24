@@ -28,6 +28,9 @@ class Lossless(Placing):
             return
         for name, why in self.record.damaged:
             self.fault("record-value", name, why=why)
+        header = self.record.header
+        if header.get("schema") != 1 or f"{header.get('project')}/{header.get('session')}" not in self.session.folders:
+            self.fault("record-header", "header")
         for kind, field in (("event", "events"), ("value", "values")):
             if self.record.end.get(field) != self.record.counted[kind]:
                 self.fault("record-count", "end", field=field, page=self.record.counted[kind])
@@ -42,7 +45,7 @@ class Lossless(Placing):
             source = self.source_named(self.record.sources[item["s"]]["path"])
             if source is None or source.name not in self.compared_files:
                 continue
-            number, side = item["n"], source.kind == "side"
+            number, side = item.get("n") or 0, source.kind == "side"
             if not 1 <= number <= (1 if side else len(source.rows)) or \
                     not side and source.rows[number - 1].digest != item.get("h"):
                 self.fault("record-row-number", source.name, row=str(number))
@@ -59,7 +62,8 @@ class Lossless(Placing):
         for request in source.requests.values():
             proof = self.session.proof_of(request, source)
             sent, named = self.session.sent_rows(source, request), proof.get("sent") or []
-            if (proof.get("s"), proof.get("request")) != (number, request.id) or request.proven and (
+            if (proof.get("s"), proof.get("request")) != (number, request.id) or \
+                    bool(proof.get("why")) == (proof.get("result") == "verified") or request.proven and (
                     proof.get("result") != "verified" or len(sent) != len(named) or
                     any(ours != theirs and self.message_in(ours) != self.message_in(theirs)
                         for ours, theirs in zip(sent, named))):
@@ -79,18 +83,20 @@ class Lossless(Placing):
     def check_source(self, item: dict, source: Source) -> None:
         """What the record says of a file: its size, its rows, and which of them cannot be read."""
         side = source.kind == "side"
-        size = len(source.whole()) if side else source.size
+        size = source.length if side else source.size
         rows = 1 if side else len(source.rows)
         if (item.get("bytes"), item.get("rows")) != (size, rows):
             self.fault("record-source", source.name, rows=rows)
+        if source.is_cut and not item.get("bad_rows"):
+            self.fault("record-source", source.name, why="does not say that the file was cut")
         bad = [row.n + 1 for row in source.rows if row.type == "unparsed"]
-        if not side and not set(bad) <= {number for number, _ in item.get("bad_rows") or []}:
+        if not side and not set(bad) <= {row[0] for row in item.get("bad_rows") or [] if row[1:]}:
             self.fault("record-source", source.name, bad_rows=len(bad))
 
     @staticmethod
     def one_row(source: Source):
         """A file without rows is a JSON object, a text, or bytes that are no text."""
-        data = source.whole()
+        data = source.kept()
         found = parse(data) if source.path.suffix == ".json" else data
         return found if isinstance(found, dict) else data
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from facts import Facts
 from placing import instant
-from rawsession import Source, body_parts, plain, prompt_of, result_blocks
+from rawsession import Row, Source, body_parts, plain, prompt_of, result_blocks
 from textmatch import hidden, hidden_in
 
 # Field of an agent's entry: field of its .meta.json.
@@ -55,7 +55,7 @@ class Agents(Facts):
         self.news: dict[str, list[News]] = defaultdict(list)
         for source in self.session.transcripts:
             for position in source.worked.told:
-                if source.rows[position].branch == "inherited" or source.rows[position].first != position:
+                if not self.tells(source.rows[position]) or source.rows[position].first != position:
                     continue
                 row = self.session.row(source, position)
                 for call in result_blocks(row):
@@ -63,11 +63,25 @@ class Agents(Facts):
                     if run := row["toolUseResult"].get("runId"):
                         self.launches[str(run)].append(self.told[-1])
             for position, row in enumerate(source.rows):
-                if row.want == "turn" and "notification" in row.origins and row.branch != "inherited" \
-                        and row.first == position:
+                if row.want == "turn" and "notification" in row.origins and self.tells(row) and row.first == position:
                     text = plain(prompt_of(self.session.row(source, position)))
                     if task := tag(text, "task-id"):
                         self.news[task.strip()].append(News(text, source, position))
+
+    @staticmethod
+    def tells(row: Row) -> bool:
+        """Whether a row is the only one that says something. What a fork repeats stands in its parent too."""
+        return row.branch != "inherited" or row.copied
+
+    def is_from_before(self, name: str) -> bool:
+        """Whether an agent or a workflow started before /branch made this session, and no row says anything of it since."""
+        tells = [told for told in self.told if name[2:] in map(told.details.get, ("agentId", "resumedAgentId", "runId"))]
+        news = [item for task in {name[2:], *(told.details.get("taskId") for told in tells)} for item in self.news.get(task, ())]
+        return bool(tells) and all(one.source.rows[one.position].copied for one in (*tells, *news))
+
+    def agents_of_calls(self) -> set[str]:
+        """Those of which only the call that started them, and what came back, is there."""
+        return {told.details["agentId"] for told in self.told if told.details.get("agentId")} - self.session.agents.keys()
 
     def thread_from(self, source: Source) -> str | None:
         """The page's name for the thread of a file."""

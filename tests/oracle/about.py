@@ -6,7 +6,7 @@ The index is a block of its own beside the nodes: {"about": {"a-<agent>": .., "w
 
 from __future__ import annotations
 
-from agents import UNFINISHED, Agents
+from agents import UNFINISHED, Agents, tag
 from quiet import SILENT, not_judged
 from textmatch import hidden, hidden_in
 
@@ -34,10 +34,12 @@ class About(Agents):
             self.check_entry(entries, f"a-{agent}", self.check_agent, agent, source)
         for run in self.session.runs | self.launches.keys():
             self.check_entry(entries, f"w-{run}", self.check_workflow, run)
-        known = {f"a-{agent}" for agent in self.session.agents} | {f"w-{run}" for run in {
+        for agent in self.agents_of_calls():
+            self.check_entry(entries, f"a-{agent}", self.check_without_transcript, agent)
+        known = {f"a-{agent}" for agent in self.session.agents.keys() | self.agents_of_calls()} | {f"w-{run}" for run in {
             *self.session.runs, *self.launches}}
         for name in entries.keys() - known:
-            self.check_unknown(name, entries[name])
+            self.fault("index-entry-invented", name if len(name) < 40 else "a long name")
         self.check_places(index.get("places"))
         folders = list(dict.fromkeys(self.values_of("cwd")))
         if hidden_in(index.get("directories"), folders) is None:
@@ -48,36 +50,43 @@ class About(Agents):
     def check_entry(self, entries: dict, name: str, check, *known) -> None:
         if isinstance(entries.get(name), dict):
             self.check_fields("agent" if name.startswith("a-") else "workflow", entries[name], name)
+            self.same_field(name, "copied", entries[name].get("copied"), self.is_from_before(name), "wrong-agent-fact")
             check(name, entries[name], *known)
         else:
             self.fault("index-entry-missing", name)
 
-    def check_unknown(self, name: str, entry) -> None:
-        """An agent whose transcript is not there can only be known from the call that started it."""
-        started = {told.details["agentId"] for told in self.told if told.details.get("agentId")}
-        if name.removeprefix("a-") in started and isinstance(entry, dict) and not entry.get("recorded"):
-            self.unknown("agent_without_a_transcript", name)
-        else:
-            self.fault("index-entry-invented", name if len(name) < 40 else "a long name")
+    def check_without_transcript(self, name: str, entry: dict, agent: str) -> None:
+        """An agent whose transcript is not there can only be known from the call that started it, and what was told of it."""
+        self.unknown("agent_without_a_transcript", name)
+        self.same_field(name, "recorded", entry.get("recorded"), False, "wrong-agent-fact")
+        last, news = (entry.get("runs") or [{}])[-1], self.news.get(agent)
+        if news and last.get("outcome") != tag(news[-1].text, "status"):
+            self.fault("wrong-outcome", name, source=tag(news[-1].text, "status"), page=str(last.get("outcome"))[:20])
+        if news:
+            self.check_report(name, last.get("report"), tag(news[-1].text, "result"))
+            self.check_news_node(name, last.get("notice"), news)
 
     # Workflows
 
     def check_workflow(self, name: str, entry: dict, run: str) -> None:
         source, value, starts = self.run_source(run), self.run_file(run), self.launches.get(run, [])
         started = starts[0].details if starts else {}
+        news = [] if value else self.news.get(started.get("taskId"), [])
+        told = {"result": tag(news[-1].text, "result")} if news else {}
         for key, (field, other) in FROM_RUN.items():
-            wanted = value[field] if field in value else started.get(other) if other else None
+            wanted = value[field] if field in value else started.get(other) if other else told.get(key)
             self.same_field(name, key, entry.get(key), wanted, "wrong-workflow-fact")
         if source:
             self.stated.add(source.name)
-        status = entry.get("status")
-        if status != value["status"] if value.get("status") else status not in UNFINISHED:
-            self.fault("wrong-outcome", name, source=value.get("status") or "not finished", page=str(status)[:20])
+        status, wanted = entry.get("status"), value.get("status") or news and tag(news[-1].text, "status")
+        if status != wanted if wanted else status not in UNFINISHED | ({"unknown"} if entry.get("copied") else set()):
+            self.fault("wrong-outcome", name, source=wanted or "not finished", page=str(status)[:20])
         begun = [told.source.rows[self.calls[told.source.name, told.call]].when for told in starts
                  if (told.source.name, told.call) in self.calls]
         self.same_time(name, "started", entry.get("started"), [value["startTime"]] if value.get("startTime") else begun,
                        "wrong-workflow-fact")
-        self.same_time(name, "ended", entry.get("ended"), [value.get("timestamp")], "wrong-workflow-fact")
+        self.same_time(name, "ended", entry.get("ended"),
+                       [value.get("timestamp"), *(item.source.rows[item.position].when for item in news[-1:])], "wrong-workflow-fact")
         calls = [str(call) for call in entry.get("calls") or []]
         if len(calls) != len(starts) or not all(any(self.is_call(node, told.call, told.source) for node in calls)
                                                 for told in starts):

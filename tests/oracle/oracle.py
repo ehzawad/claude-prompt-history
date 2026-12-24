@@ -179,6 +179,9 @@ class Oracle(Outline):
             for value in element.attrs.values():
                 if found := FILE_REFERENCE.search(value):
                     self.check_file({"file": found[0]}, "static part")
+        for path in sorted((self.output / "files").glob("*")):
+            if f"files/{path.name}" not in self.files and hashlib.sha256(path.read_bytes()).hexdigest() != path.stem:
+                self.fault("file-changed", "a file that nothing on the page names", file=path.name)
         if self.record and not self.page.contains(self.record_digest()):
             self.fault("page-of-another-record", "detail.html")
 

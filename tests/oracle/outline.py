@@ -275,6 +275,9 @@ class Outline(Silent):
             title = entry.get("description")
             notes = [entry.get("type"), entry.get("model"), len(runs) > 1 and amount(len(runs), "run"),
                      entry.get("fork") and "fork"]
+            if not entry.get("recorded"):
+                notes.append(f"Its transcript {'is with the session that started it' if entry.get('copied') else 'was not kept'}.")
+        notes.append(entry.get("copied") and "started before the branch")
         took = instant(ended) - instant(began) if instant(ended) and instant(began) else None
         state = entry.get("status") if name.startswith("w-") else runs and runs[-1].get("outcome")
         wanted = ["Workflow" if name.startswith("w-") else "Agent", state, *notes, took is not None and lasted(took)]
