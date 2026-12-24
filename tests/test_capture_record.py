@@ -280,6 +280,20 @@ def test_what_is_left_out_is_nowhere_in_the_record(home, out):
     assert result.values == len({value for value in re.findall(r'"\$v":"(\w+)"', data)})
 
 
+@pytest.mark.parametrize("long", ["", "a1B2c3D4" * 30], ids=["short", "long"])
+def test_a_secret_is_masked_when_its_name_is_in_a_field_or_an_argument_beside_it(home, out, long):
+    secret = "q8Zt4Lw9Xv2K" + long
+    main = home.session().main
+    given = {"env": [{"name": "API_KEY", "value": secret}, {"value": secret, "key": "DB_PASSWORD"}, {"name": "BED", "value": "north"}],
+             "args": ["deploy", "--token", secret, "--bed", "north"], "password": secret}
+    main.reply(call("mcp__garden__deploy", **given))
+    capture(home, out)
+    assert secret not in gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+    masked = json.dumps(given).replace(secret, "[redacted:named-secret]")
+    stored = next(event.row for event in loaded(out).events if event.row["type"] == "assistant")
+    assert stored["message"]["content"][0]["input"] == json.loads(masked)
+
+
 def test_everything_written_is_private(home, out):
     sessions.everything(home)
     capture(home, out)

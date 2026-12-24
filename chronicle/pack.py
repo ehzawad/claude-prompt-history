@@ -33,6 +33,14 @@ _OPAQUE = {
     "signature": ("thinking", "thinking signature"), "data": ("redacted_thinking", "encrypted thinking"),
     "encrypted_content": ("", "encrypted content"), "encryptedContent": ("", "encrypted content"),
 }
+# Fields that tell what another field of the same object is: {"name": "API_KEY", "value": "..."}.
+_NAMING = ("name", "key", "variable", "header", "Name", "Key", "ParameterKey")
+_NAMED = frozenset(("value", "Value", "default", "ParameterValue"))
+# Fields by which Claude Code's rows refer to each other.
+_IDS = frozenset(
+    "id uuid parentUuid logicalParentUuid leafUuid sessionId promptId messageId requestId agentId tool_use_id toolUseId"
+    " toolUseID parentToolUseID sourceToolUseID sourceToolAssistantUUID hash shapeHash requestDigest base type"
+    " role".split())
 
 _MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
@@ -125,7 +133,7 @@ class Packer:
                 value = _Omitted(_OPAQUE[key][1], value)
             elif kind is str:
                 if len(value) > LONG:
-                    value = self._embedded(key, value, source) or self._string(key, value)
+                    value = self._embedded(key, value, source) or self._string(_name(key, source), value)
             elif kind is dict:
                 value = self._dict(value, depth + 1)
             elif kind is list:
@@ -139,11 +147,11 @@ class Packer:
         if depth > DEEPEST:
             raise RecursionError
         packed = []
-        for value in source:
+        for at, value in enumerate(source):
             kind = type(value)
             if kind is str:
                 if len(value) > LONG:
-                    value = self._string("", value)
+                    value = self._string(_option(source[at - 1]) if at else "", value)
             elif kind is dict:
                 value = self._dict(value, depth + 1)
             elif kind is list:
@@ -179,19 +187,32 @@ class Packer:
 
     def _scrub(self, key: str, value: object) -> object:
         if isinstance(value, str):
-            return self.text(self._redactor.text(value, key))
+            return self.text(self._redactor.text(value, key, is_id=key in _IDS))
         if isinstance(value, list):
-            return [self._scrub("", item) for item in value]
+            return [self._scrub(_option(before), item) for before, item in zip(("", *value), value)]
         if not isinstance(value, dict) or value.keys() == {"$v"}:
             return value
         clean: dict = {}
         for name, item in value.items():
-            item = self._scrub(name, item)
-            name = self._redactor.text(name)
+            item = self._scrub(_name(name, value), item)
+            name = self._redactor.text(name, is_id=True)
             while name in clean:
                 name += "'"
             clean[name] = item
         return clean
+
+
+def _name(key: str, holder: dict) -> str:
+    """The name of what stands under a key: of the value in {"name": "API_KEY", "value": "..."} that is API_KEY."""
+    if key in _NAMED:
+        names = (holder.get(name) for name in _NAMING)
+        return next((name for name in names if isinstance(name, str) and kind_of(name)), key)
+    return key
+
+
+def _option(before: object) -> str:
+    """The name of an item in the list of a command's arguments: that of the option before it."""
+    return before if isinstance(before, str) and before.startswith("--") and kind_of(before) else ""
 
 
 def _without_labels(row: dict) -> dict:
