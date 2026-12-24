@@ -54,6 +54,8 @@ def kind_of(name: str) -> str | None:
     marked = name.isupper() or name.startswith("--")  # as in the environment or a command
     if last in (AUTHORIZATION, COOKIE, LOGIN):
         return last
+    if name.lower() in ("log in", "sign in"):
+        return LOGIN
     if _PASSWORDS.fullmatch(last):
         return PASSWORD
     if last == "pass":
@@ -97,8 +99,8 @@ _TECHNICAL = re.compile(
 # Words that tell about a password instead of being one.
 _ABOUT = re.compile(
     r"(?i)\b(?:enter|your|passwords?|passphrase|must|required?|invalid|incorrect|wrong|missing|characters?|fields?"
-    r"|login|users?|username|please|choose|forgot|reset|confirm|minimum|optional|used|default|this|that|which|when|if|is"
-    r"|are|not|cannot|should)\b|[.:?]$")
+    r"|login|users?|username|please|choose|forgot|reset|confirm|minimum|optional|used|default|this|that|which|when|if"
+    r"|is|are|not|cannot|should)\b|[.:?]$")
 
 
 def is_secret(name: str, value: str, least: int = ANY) -> bool:

@@ -25,7 +25,8 @@ _NAME = re.compile(
     r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:[_.-](?!pub$)[\w.-]+)?"
     r"|\.?credentials?(?:[_-][\w-]+)*(?:\.(?:json|ya?ml|toml|ini|csv|txt|xml|cfg|conf|enc))?"
     r"|\.?secrets?\.(?:json|ya?ml|toml|ini|txt)"
-    r"|[._]netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|\.dockercfg|\.vault-token"
+    r"|cookies?\.txt|cookie[_-]?jar(?:\.txt)?|[._]netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials"
+    r"|\.dockercfg|\.vault-token"
     r"|kubeconfig|service[_-]?account[\w.-]*\.json")
 _PATH = re.compile(
     r"/\.ssh/(?!(?:config|known_hosts|authorized_keys)|.*\.pub$)[^/]+$|/\.docker/config\.json$|/\.kube/config$")
@@ -98,8 +99,12 @@ def _files_shown(words: list[str]) -> tuple[list[str], bool]:
 
 def _writes(statement: str) -> bool:
     edited = [word.strip("\"'") for words in _EDITS.findall(statement) for word in _WORD.findall(words)]
-    opened = [path for paths in _OPENS.findall(statement) for path in paths]
-    return any(map(is_sensitive_path, [*_WRITES_TO.findall(statement), *edited, *opened]))
+    return any(map(is_sensitive_path, [*_WRITES_TO.findall(statement), *edited])) or _opens(statement)
+
+
+def _opens(code: str) -> bool:
+    """Whether code in Python writes to a sensitive file."""
+    return any(map(is_sensitive_path, [path for paths in _OPENS.findall(code) for path in paths]))
 
 
 # --- Masking a row ---
@@ -217,7 +222,7 @@ def _masked_command(command: str, removed: list[str]) -> str:
             body = MASK
         elif _SHELL.search(document[1]):
             body = _masked_statements(body, removed)
-        elif _writes(body):
+        elif _opens(body):
             body = _ARGUMENT.sub(lambda match: _masked_argument(match, removed), body)
         out.append(body)
     return "".join(out) + _masked_statements(command[at:], removed)
