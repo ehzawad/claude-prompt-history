@@ -1,12 +1,13 @@
 """Damage to what is stored: it is made good from Claude Code's files, and never at the cost of what only Chronicle still has."""
 import gzip
 import json
+import re
 import shutil
 import zlib
 
 import pytest
 
-from chronicle import db, doctor, library, page, paths, record, remains
+from chronicle import db, doctor, library, page, paths, record, remains, settings
 from tests.support.library import home, rows, stored  # noqa: F401
 from tests.support.sessions import call, image, png
 
@@ -104,7 +105,7 @@ def test_what_a_session_goes_on_with_is_recorded_beside_the_page_from_before(gar
     before = files(directory)
     garden.main.prompt("Water them")
     result, = library.scan().results
-    assert result.status == "incomplete" and "no longer hold all of" in result.error
+    assert result.status == "incomplete" and "as long as Claude Code's files do not hold all of" in result.error
     older, = record.earlier_pages(directory)
     assert older.read_bytes() == before["detail.html"] and older.name in result.error
     assert before["record.jsonl.gz"] in {path.read_bytes() for path in directory.glob("damaged-*")}
@@ -156,7 +157,7 @@ def test_an_image_that_no_transcript_holds_any_more_is_no_reason_to_write_the_re
     for _ in range(3):
         result, = library.scan(force=True).results
         lost = pictures[png(5)]
-        assert result.status == "incomplete" and result.error == f"files/{lost.name} is damaged, and no transcript holds it any more"
+        assert result.status == "incomplete" and result.error == f"files/{lost.name} is damaged, and no transcript in reach holds it"
         assert pictures[png()].read_bytes() == png() and files(directory) == kept
         assert [(row.record_sha256, row.prompts) for row in rows()] == [(row.record_sha256, row.prompts) for row in before]
     assert library.scan().results == []
@@ -202,13 +203,11 @@ def problems():
 
 @pytest.mark.parametrize("harm", HARM)
 @pytest.mark.parametrize("page_harm", ["none", "cut", "missing"])
-@pytest.mark.parametrize("gone", ["nothing", "main", "digger", "everything", "the folder"])
+@pytest.mark.parametrize("gone", ["nothing", "main", "digger", "everything"])
 def test_doctor_promises_a_repair_exactly_where_one_happens(garden, harm, page_harm, gone):
     if gone == "everything":
         garden.main.path.unlink()
         shutil.rmtree(garden.dir)
-    elif gone == "the folder":
-        shutil.rmtree(paths.claude_root() / "projects")
     elif gone != "nothing":
         getattr(garden, gone).path.unlink()
     library.scan()
@@ -222,11 +221,94 @@ def test_doctor_promises_a_repair_exactly_where_one_happens(garden, harm, page_h
         assert files(directory) != before and problems() == []
         return
     assert files(directory) == before and problems() == [told] and "cannot be recorded again" in told
-    if page_harm == "missing" and gone in ("everything", "the folder"):
-        assert told.endswith(f" Nothing brings it back. `chronicle delete {garden.id}` removes what is left of it.")
+    if page_harm == "missing" and gone == "everything":
+        assert told.endswith(f" If no other folder of Claude Code's does, `chronicle delete {garden.id}` removes what is left of it.")
         assert not library.remove([garden.id]) and problems() == []
         return
-    assert "Nothing brings it back" not in told and ("still shows everything" in told) == (page_harm == "none")
+    assert "delete" not in told and ("still shows everything" in told) == (page_harm == "none")
+
+
+@pytest.fixture(params=["moved", "closed", "elsewhere"])
+def away(request, monkeypatch):
+    """Takes the transcripts of all sessions out of reach, or brings them back."""
+    root = paths.claude_root()
+    folder, aside = root / "projects", root / "unmounted"
+
+    def move(back=False):
+        if request.param == "moved":
+            (aside if back else folder).rename(folder if back else aside)
+        elif request.param == "closed":
+            folder.chmod(0o755 if back else 0)
+        else:
+            monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root if back else root / "another"))
+
+    yield move
+    if request.param == "closed":
+        folder.chmod(0o755)
+
+
+@pytest.mark.parametrize("harm", HARM)
+@pytest.mark.parametrize("page_harm", ["none", "cut", "missing"])
+@pytest.mark.parametrize("tried", [False, True])
+def test_transcripts_that_are_out_of_reach_are_not_taken_for_lost(garden, away, harm, page_harm, tried):
+    """The folder may be on a disk that is not mounted. What the user is told then must not cost what comes back with it."""
+    directory = stored(garden.id)
+    whole = record.load(directory / paths.RECORD_NAME)
+    damage(directory / paths.RECORD_NAME, harm)
+    if page_harm != "none":
+        damage(directory / paths.DETAIL_NAME, page_harm)
+    away()
+    told, = problems()
+    folder = paths.claude_root() / "projects"
+    assert f"{folder} cannot be read, so Claude Code's files are out of reach. Once they are back, `chronicle process --force" in told
+    assert "delete" not in told and ("Until then detail.html still shows everything." in told) == (page_harm == "none")
+    if tried:
+        before = files(directory)
+        library.scan(force=True)
+        assert set(before.values()) <= {path.read_bytes() for path in directory.iterdir() if path.is_file()}
+    away(back=True)
+    library.scan(force=True)
+    again = record.load(directory / paths.RECORD_NAME)
+    assert problems() == [] and {event.h for event in again.events} == {event.h for event in whole.events}
+    assert found("Dug.") and (directory / paths.DETAIL_NAME).exists()
+
+
+def test_a_picture_whose_transcript_is_out_of_reach_is_not_called_lost(garden, away):
+    garden.main.prompt([image()])
+    library.scan()
+    picture, = (stored(garden.id) / "files").iterdir()
+    damage(picture)
+    away()
+    told, = problems()
+    assert "out of reach. Once they are back" in told and not re.search("still shows everything|No transcript|delete", told)
+    away(back=True)
+    library.scan(force=True)
+    assert picture.read_bytes() == png() and problems() == []
+
+
+def test_what_can_be_done_from_the_record_alone_needs_no_transcript(garden, away):
+    damage(stored(garden.id) / paths.DETAIL_NAME)
+    away()
+    told, = problems()
+    assert told.endswith("detail.html is damaged or missing. `chronicle process --force --no-summaries` repairs it.")
+    library.scan(force=True)
+    assert problems() == []
+
+
+@pytest.mark.parametrize("page_harm", ["none", "missing"])
+@pytest.mark.parametrize("harm", HARM)
+def test_no_repair_is_promised_for_a_session_that_is_left_out_and_gone(garden, harm, page_harm):
+    settings.save("skip_projects", [garden.project])
+    garden.main.path.unlink()
+    shutil.rmtree(garden.dir)
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME, harm)
+    if page_harm != "none":
+        damage(directory / paths.DETAIL_NAME, page_harm)
+    before, (told,) = files(directory), problems()
+    assert told.endswith("The setting skip_projects leaves this session out, so it is not repaired.")
+    library.scan(force=True)
+    assert files(directory) == before
 
 
 @pytest.mark.parametrize("harm", ["zeros", "empty", "missing"])

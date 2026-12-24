@@ -93,8 +93,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
 
 def discover() -> list[sources.Session]:
     """Claude Code's sessions, or an error when their folder cannot be read, which is not the same as none."""
-    folder = paths.claude_root() / "projects"
-    if folder.is_dir() and not os.access(folder, os.R_OK | os.X_OK):
+    if (folder := sources.out_of_reach()) and folder.is_dir():
         raise library.LibraryError(f"the sessions of Claude Code cannot be read: this user may not open {folder}")
     return sources.discover()
 

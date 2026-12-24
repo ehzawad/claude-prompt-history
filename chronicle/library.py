@@ -255,8 +255,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
         found = sources.discover(only=only)
         now = time.time()
         whole = thorough and only is None
-        # Without the folder every session is out of reach rather than deleted.
-        in_reach = (paths.claude_root() / "projects").is_dir()
+        in_reach = not sources.out_of_reach()
         if whole:
             found += _left_behind({session.id for session in found}, known, force, in_reach)
         found = [session for session in found if not paths.deleted_marker(session.id).exists()]
@@ -626,6 +625,12 @@ def removed() -> list[str]:
     return sorted(deletions.ids())
 
 
+def why_gone() -> str:
+    """Why a removed session that Claude Code does not show cannot come back."""
+    folder = sources.out_of_reach()
+    return f"{folder} cannot be read" if folder else "Claude Code no longer has its transcript"
+
+
 def restore(text: str) -> db.Stored:
     """Capture a removed session again, named by its id or the first characters of it (4 or more)."""
     prefix = text.strip().lower()
@@ -635,7 +640,7 @@ def restore(text: str) -> db.Stored:
     session_id, = matching
     session = next(iter(sources.discover(only=session_id)), None)
     if not session:
-        raise NotFound(f"session {session_id} cannot come back: Claude Code no longer has its transcript")
+        raise NotFound(f"session {session_id} cannot come back: {why_gone()}")
     if pipeline.is_left_out(session, settings.load()):
         raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
     with _working():

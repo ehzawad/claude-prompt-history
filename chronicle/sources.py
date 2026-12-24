@@ -70,6 +70,12 @@ class Session:
         return max((file.mtime_ns for file in self.files), default=0)
 
 
+def out_of_reach() -> Path | None:
+    """The folder with all sessions of Claude Code, if it is not there or cannot be read. They are not deleted then."""
+    folder = paths.claude_root() / "projects"
+    return None if folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) else folder
+
+
 def discover(root: Path | None = None, tasks: Path | None = None, only: str | None = None) -> list[Session]:
     """Every session under a Claude Code directory, with all files that belong to it.
 
