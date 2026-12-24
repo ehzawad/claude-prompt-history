@@ -154,6 +154,9 @@ def test_pauses_of_claude(shell):
     assert re.search("note: calls to Claude wait until .+: You've hit your session limit", doctor(shell)["calls"])
     shell("config", "summaries", "on")
     assert "0 of at most 40 automatic Claude calls made today" in doctor(shell)["calls"]
+    shell.claude.plan("login_expired")
+    shell("process")
+    assert "wait until Claude accepts your login again (`chronicle process` tries at once): " in doctor(shell, problems=["calls"])["calls"]
 
 
 def test_verify_reads_every_record(shell):
@@ -225,6 +228,11 @@ def test_verify_promises_no_repair_that_will_not_happen(shell):
     assert "Paint the door" in (directory / "detail.html").read_text()
     done = shell("process", "--force", "--no-summaries")
     assert done.code == 1 and "cannot be made again" in done.out and "Paint the door" in (directory / "detail.html").read_text()
+    detail = directory / "detail.html"
+    detail.write_bytes(detail.read_bytes().partition(b'id="index"')[0])
+    (directory / "record.jsonl.gz").unlink()
+    assert verified(problems=("records", "index")) == (
+        f"Nothing says any more what it held. {repair} records what Claude Code's files hold and keeps what is left beside it.")
     shell("config", "skip_projects", "shed")
     assert verified(problems=("records", "index")) == "The setting skip_projects leaves this session out, so it is not repaired."
 

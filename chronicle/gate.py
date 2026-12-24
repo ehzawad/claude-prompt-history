@@ -18,11 +18,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
 from . import db, locks, settings
-from .claude_cli import CHANGE_SETUP, TIME_LIMIT, Outcome, Result, about, call_claude, find_claude, login_in, stopping
+from .claude_cli import (
+    CHANGE_SETUP, TIME_LIMIT, Outcome, Result, about, call_claude, environment, find_claude, is_usable, login_in, stopping,
+)
 
 DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
 LONGEST_LIMIT_PAUSE = 8 * 86400
-SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to change something
+SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to change something; also before a login is tried again
 LOGIN_LOOK = 30 * 60                # between two looks for another login, after one failed
 TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure; twice as long after the next
 LONGEST_TROUBLE_PAUSE = 60 * 60     # short, and so long that a day without a network does not use up the daily cap
@@ -34,6 +36,10 @@ POLL = 0.3                          # while somebody else asks the same thing
 _BELIEVED = f"until <= ? + iif(kind IN ('auth', 'config', 'transient'), {SETUP_PAUSE}, {LONGEST_LIMIT_PAUSE})"
 
 _GONE = "a session that this tells of was deleted meanwhile"
+
+# What finds out whether a login works again that failed before. It tells nothing of any session.
+_TRY = "Answer with the word ready."
+_TRIED = {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"], "additionalProperties": False}
 
 _trying = threading.Lock()  # held during the trial call, so that the rest of a batch waits for its answer
 _tried = False              # this process has called during the limit; once is enough
@@ -97,17 +103,19 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
     with _trying:
         if not _tried:
             _tried = True
-            return _ask(prompt, schema, **options, trial=True)
+            return _ask(prompt, schema, **options, trial=Outcome.LIMIT)
     return _ask(prompt, schema, **options)
 
 
 def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, automatic: bool, fresh: bool,
          gone: Callable[[], bool], unwanted: Callable[[], str], before_call: Callable[[], None], time_limit: float,
-         trial: bool = False) -> Reply:
+         trial: Outcome | None = None) -> Reply:
+    """`trial` is the kind of the pause that this call may ignore, to see whether what it waits for has come."""
     global _tried
     config = settings.load()
-    if automatic:
-        _look_for_a_login(config)
+    if automatic and not trial and _try_the_login(config):
+        _ask(_TRY, _TRIED, purpose="login", session_id=None, automatic=True, fresh=True, gone=gone, unwanted=unwanted,
+             before_call=before_call, time_limit=time_limit, trial=Outcome.AUTH)
     question = {
         "key": _key(prompt, schema, config["model"], config["effort"], session_id), "purpose": purpose, "session_id": session_id,
         "automatic": automatic, "asked_model": config["model"], "effort": config["effort"]}
@@ -118,7 +126,7 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
         if why := _GONE if gone() else unwanted():
             taken = _no_call(Outcome.CANCELLED, why)
         else:
-            taken = _reserve(question, time_limit, config, oldest, awaited, repeat=reply is not None, trial=trial)
+            taken = _reserve(question, time_limit, config, oldest, awaited, repeat=bool(reply or trial), trial=trial)
         if isinstance(taken, _Elsewhere):
             if stopping():
                 return _no_call(Outcome.CANCELLED, "stopped")
@@ -159,13 +167,12 @@ def status() -> Status:
 def blocked(automatic: bool = False) -> Reply | None:
     """Why no call could be made now, so that a batch can stop before preparing one."""
     config = settings.load()
+    trial = Outcome.AUTH if automatic and _try_the_login(config) else None
     with _trying:
         if not automatic and not _tried:
             return None
-        if automatic:
-            _look_for_a_login(config)
         with db.connect() as conn:
-            return _stopped_by(conn, time.time(), automatic, config)
+            return _stopped_by(conn, time.time(), automatic, config, trial)
 
 
 def resume() -> None:
@@ -186,7 +193,7 @@ def _key(prompt: str, schema: dict, model: str, effort: str, session_id: str | N
 # --- Before the call ---
 
 def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awaited: int | None, repeat: bool,
-             trial: bool) -> dict | Reply | _Elsewhere:
+             trial: Outcome | None) -> dict | Reply | _Elsewhere:
     """The new row in `calls`, or the reply that makes a call unnecessary or impossible.
 
     `oldest` is the first call whose answer is still good enough, `awaited` the one that somebody else made.
@@ -203,8 +210,7 @@ def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awa
         for row in history:
             if row["outcome"] is None and row["id"] not in _unwritten:
                 return _Elsewhere(row["id"])
-        stopped = _stopped_by(conn, now, question["automatic"], config)
-        if stopped and not trial:
+        if stopped := _stopped_by(conn, now, question["automatic"], config, trial):
             return stopped
         if question["automatic"] and not repeat and (settled := _not_again(history, now)):
             return settled
@@ -229,8 +235,10 @@ def _settle_lost(conn: sqlite3.Connection, now: float) -> None:
                          "WHERE id = ?", (now, row["id"]))
 
 
-def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict) -> Reply | None:
+def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict, trial: Outcome | None) -> Reply | None:
     for row in _pauses(conn, now, automatic, _settings(config)):
+        if row["kind"] == trial:
+            continue
         outcome = Outcome(row["kind"]) if row["kind"] in ("auth", "config", "transient") else Outcome.LIMIT
         return _no_call(outcome, row["message"], hint=row["hint"], not_before=row["until"])
     if automatic and _automatic_today(conn) >= config["daily_cap"]:
@@ -247,27 +255,35 @@ def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now:
         (automatic, now, now, settings_now, settings_now)).fetchall()
 
 
-def _look_for_a_login(config: dict) -> None:
-    """End the pause after a login that failed if there is another one now. Nothing is sent to Claude to find out."""
+def _try_the_login(config: dict) -> bool:
+    """End the pause after a login that failed if there is another one now. True when it looks the same and was not tried for
+    long: only a call can tell whether it works again, because Claude Code does not show every new sign-in or token."""
     now = time.time()
     with db.connect() as conn:
-        failed = conn.execute("SELECT settings FROM pauses WHERE kind = 'auth' AND until NOT BETWEEN ? AND ?",
-                              (now, now + LOGIN_LOOK)).fetchone()
+        failed = conn.execute(
+            "SELECT settings, (SELECT max(ended_at) FROM calls WHERE outcome = 'auth' OR purpose = 'login' AND spent) AS tried "
+            "FROM pauses WHERE kind = 'auth' AND until NOT BETWEEN ? AND ?", (now, now + LOGIN_LOOK)).fetchone()
     if failed is None:
-        return
+        return False
     login = _login(config)
+    if login and login == failed["settings"] and not now - SETUP_PAUSE < (failed["tried"] or 0) <= now:
+        return True
     with db.connect() as conn:
         if login and login != failed["settings"]:
             conn.execute("DELETE FROM pauses WHERE kind = 'auth'")
         else:
             conn.execute("UPDATE pauses SET until = ? WHERE kind = 'auth'", (now + LOGIN_LOOK,))
+    return False
 
 
 def _login(config: dict) -> str:
-    """What tells the login that a call would use from another one, "" if there is none."""
+    """What tells the login that a call would use from another one, as far as that can be seen, "" if there is none."""
     claude, keys = find_claude(), config["api_key_billing"]
     state = login_in(about(claude, "auth", "status", api_key_billing=keys)) if claude else None
-    return hashlib.sha256(json.dumps([state, keys], sort_keys=True).encode()).hexdigest() if state and state.get("loggedIn") else ""
+    if not state or not is_usable(state, keys):
+        return ""
+    given = [environment(keys).get(name) for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")]
+    return hashlib.sha256(json.dumps([state, keys, given], sort_keys=True).encode()).hexdigest()
 
 
 def _automatic_today(conn: sqlite3.Connection) -> int:
@@ -304,7 +320,7 @@ def _today() -> str:
 
 # --- After the call ---
 
-def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool], trial: bool) -> None:
+def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool], trial: Outcome | None) -> None:
     """Write the result down, and the pause it calls for. What fails now is done before the next call.
 
     `depends_on` is what must change before a call can work: the login after an auth failure, else the settings.
@@ -325,8 +341,8 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
             if result.outcome is Outcome.OK:
                 conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
             if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
-                # Claude answered, or named another time: what was known of the limit is out of date.
-                conn.execute("DELETE FROM pauses WHERE kind = 'limit'")
+                # Claude answered, or named another time: what was known of the limit is out of date, and the login works.
+                conn.execute("DELETE FROM pauses WHERE kind = ?", (trial,))
             conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND NOT {_BELIEVED}", (now,))
             for pause in _pauses_after(conn, result, depends_on, now):
                 conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "

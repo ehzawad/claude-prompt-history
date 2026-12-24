@@ -62,6 +62,15 @@ def test_buying_more_usage_before_the_reset(busy):
     all_recorded(busy, 5)
 
 
+def test_a_refusal_while_more_usage_pays_concerns_one_session(busy):
+    busy.claude.plan("overage_and_refusal", "extra_usage")
+    first = busy("process")
+    assert first.code == 1 and "Wrote 4 summaries with 5 Claude calls." in first.out and "can't help with this" in said(first)
+    assert "calls are billed as extra usage now" in said(first) and "limit" not in said(first)
+    all_recorded(busy, 4)
+    assert busy("process").code == 0 and len(busy.claude.calls) == 5
+
+
 def test_a_bigger_plan_before_the_reset(busy):
     busy.claude.plan("limit")
     assert busy("process").code == 3

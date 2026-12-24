@@ -5,7 +5,7 @@ import zlib
 
 import pytest
 
-from chronicle import db, library, page, paths, record
+from chronicle import db, library, page, paths, record, remains
 from tests.support.library import home, rows, stored  # noqa: F401
 from tests.support.sessions import call, image, png
 
@@ -190,15 +190,25 @@ def test_with_a_damaged_page_too_everything_stays_as_it_is(garden, harm, all_gon
     assert found("Plant beans")
 
 
-def test_when_nothing_says_what_there_was_it_is_all_kept_beside_the_new_record(garden):
+@pytest.mark.parametrize("harm", ["zeros", "empty", "missing"])
+@pytest.mark.parametrize("page_harm", ["zeros", "no index", "missing"])
+@pytest.mark.parametrize("force", [True, False])
+def test_when_nothing_says_what_there_was_it_is_all_kept_beside_the_new_record(garden, harm, page_harm, force):
     garden.main.path.unlink()
     library.scan()
-    directory = stored(garden.id)
-    damage(directory / paths.RECORD_NAME, "zeros")
-    damage(directory / paths.DETAIL_NAME, "zeros")
+    directory, detail = stored(garden.id), stored(garden.id) / paths.DETAIL_NAME
+    damage(directory / paths.RECORD_NAME, harm)
+    if page_harm == "no index":  # what stands before it still shows what was said
+        detail.write_bytes(detail.read_bytes().partition(b'id="index"')[0])
+        assert b"Plant beans" in detail.read_bytes()
+    else:
+        damage(detail, page_harm)
     before = files(directory)
-    assert [result.status for result in library.scan(force=True).results] == ["incomplete"]
-    assert {before[name] for name in ("record.jsonl.gz", "detail.html")} <= {path.read_bytes() for path in directory.glob("damaged-*")}
+    assert remains.only_here(rows()[0]) == "some"
+    result, = library.scan(force=force).results
+    assert result.status == "incomplete" and "nothing says any more what it held. Beside the new one are damaged-" in result.error
+    assert set(before.values()) <= {path.read_bytes() for path in directory.glob("damaged-*")}
+    assert record.verify(directory) == [] and library.scan(force=True).results == library.scan().results == []
 
 
 def test_a_page_says_what_its_record_was_made_from(garden):

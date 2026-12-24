@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import daemon, db, library, locks, page, paths, record, settings
+from chronicle import daemon, db, gate, library, locks, page, paths, record, settings
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.library import age, home, rows, stored  # noqa: F401
@@ -387,6 +387,23 @@ def test_a_limit_stops_all_summaries_and_captures_go_on(home, start, fake):
     time.sleep(2)
     assert len(fake.calls) == 1
     assert {row.summary.state for row in rows()} == {"none"}
+
+
+def test_summaries_go_on_by_themselves_when_a_login_works_again(home, start, fake):
+    """Claude Code shows no difference. What finds it out tells nothing of a session, and nothing is looked at while no summary is lacking."""
+    settings.save("summaries", True)
+    fake.plan("login_expired", "login_expired", "ok")
+    for _ in range(2):
+        sessions.small(home)
+    age(home, HOUR)
+    start("gate.LOGIN_LOOK, gate.SETUP_PAUSE, daemon.SCAN_SECONDS = 1, 2, 1")
+    until(lambda: [row.summary.state for row in rows()] == ["ok", "ok"])
+    assert [call["prompt"] == gate._TRY for call in fake.calls] == [False, True, True, False, False]
+    fake.plan("login_expired")
+    gate.ask("Something else.", {"type": "object"}, purpose="test")
+    looks = fake.looks
+    time.sleep(4)
+    assert (len(fake.calls), fake.looks) == (6, looks)
 
 
 def test_captures_go_on_during_a_claude_call(home, start, fake):

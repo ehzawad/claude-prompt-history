@@ -12,6 +12,8 @@ from pathlib import Path
 from rawsession import Kept
 from unmasked import forms_in
 
+MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF8": "image/gif",
+         b"%PDF": "application/pdf"}
 # Fields the record leaves out, each with the reason it gives.
 LEFT_OUT = {"signature": "thinking signature", **dict.fromkeys((
     "account", "accountUuid", "bridgeSessionId", "credential", "organizationUuid", "ownerAccountUuid",
@@ -23,6 +25,13 @@ def wanted_by(value) -> set[str]:
     if isinstance(value, dict):
         return {value["$v"]} if isinstance(value.get("$v"), str) else set().union(*map(wanted_by, value.values()))
     return set().union(*map(wanted_by, value)) if isinstance(value, list) else set()
+
+
+def media_of(start: bytes) -> str | None:
+    """What a file is by how it begins."""
+    if start[:4] == b"RIFF" and start[8:12] == b"WEBP":
+        return "image/webp"
+    return next((media for magic, media in MAGIC.items() if start.startswith(magic)), None)
 
 
 def fill(value, values: dict[str, str | bytes]):
@@ -60,10 +69,15 @@ class Record:
         self.files: set[str] = set()
         self.damaged: list[tuple[str, str]] = []
         self.end: dict = {}
+        once: set[tuple] = set()
         self.counted: Counter = Counter()
         self.unmasked: Counter = Counter()
         for item in self.lines(lambda line: self.unmasked.update(forms_in(line))):
             kind = item.get("k")
+            name = (kind, item.get("i" if kind == "source" else "id"))
+            if kind in ("header", "source", "value", "end") and name in once:
+                self.damaged.append((str(name[1] or kind), "twice"))
+            once.add(name)
             if kind == "header":
                 self.header = item
             elif kind == "source":
@@ -103,6 +117,8 @@ class Record:
             self.damaged.append((name, "missing" if data is None else "changed"))
         elif text is None:
             self.files.add(name)
+            if item.get("bytes") != len(data) or media_of(data[:12]) not in (None, item.get("media")):
+                self.damaged.append((name, "another size or type than it says"))
         else:
             self.texts.add(name)
             if "[redacted:" in text or "\ufffd" in text:

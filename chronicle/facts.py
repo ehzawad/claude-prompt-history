@@ -39,6 +39,7 @@ def compute(session: Session) -> dict:
     turns = Counter(node["origin"] for node in main if node["t"] == "turn")
     calls = [call for step in steps for call in every_call(step)]
     state = session.state
+    agents, workflows = ([one for one in ones if not one.copied] for ones in (session.agents, session.workflows))
     shell = _in_shell(session, calls)
     return {
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
@@ -57,10 +58,9 @@ def compute(session: Session) -> dict:
         "denied_calls": sum(bool(dig(call, "permission", "denial")) for call in calls), "tools": _tools(calls),
         "files": _files(session, calls), "commits": _commits(shell),
         "pushes": _pushes(shell), "pull_requests": _pull_requests(session, calls),
-        "agents": {"count": len(session.agents), "in_workflows": sum(bool(one.workflow) for one in session.agents),
-                   "outcomes": dict(Counter(one.outcome for one in session.agents).most_common())},
-        "workflows": {"count": len(session.workflows),
-                      "outcomes": dict(Counter(one.status for one in session.workflows).most_common())},
+        "agents": {"count": len(agents), "in_workflows": sum(bool(one.workflow) for one in agents),
+                   "outcomes": dict(Counter(one.outcome for one in agents).most_common())},
+        "workflows": {"count": len(workflows), "outcomes": dict(Counter(one.status for one in workflows).most_common())},
         "requests": dict(Counter(step["request"]["status"] for step in steps).most_common()),
         "missing": _missing(session, steps, calls), "redactions": session.redactions,
     }
@@ -301,7 +301,7 @@ def _missing(session: Session, steps: list[dict], calls: list[dict]) -> dict:
         "saved outputs that are gone": sum(one["file"] is None for one in saved),
         "files of which only the start was kept": sum(map(is_cut, session.sources)),
         "queued texts of unknown fate": sum(node.get("kind") == "queued, delivery unknown" for node in session.nodes),
-        "agents without a transcript": sum(not agent.recorded for agent in session.agents),
+        "agents without a transcript": sum(not agent.recorded and not agent.copied for agent in session.agents),
         "commands whose changes to files are not known": sum(
             dig(call, "result", "notes", "bashEditDiff") == "unavailable" for call in calls),
         "unreadable rows": sum(len(source["bad_rows"]) for source in session.sources if not is_cut(source)),

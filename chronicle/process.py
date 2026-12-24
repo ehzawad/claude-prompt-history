@@ -50,18 +50,19 @@ class Choice:
 
 def run(wanted: Wanted, dry_run: bool = False) -> int:
     """Do it and say how it went. Returns the exit code."""
-    config = for_claude = settings.load()
-    found = discover()
-    if wanted.project is not None:
-        wanted = replace(wanted, project=naming.project(wanted.project, to_record=True))
-        for_claude = with_named(wanted.project, config) if wanted.limit != 0 else config
-    if wanted.session is not None:
+    config, found = settings.load(), discover()
+    project = None if wanted.project is None else naming.project(wanted.project, to_record=True)
+    if wanted.session is None:
+        wanted = replace(wanted, project=project)
+    else:
         session = naming.session(wanted.session)
         if isinstance(session, legacy.Old):
             raise library.NotFound(f"session {session.id[:8]} is known from Chronicle 0.12 only. `chronicle process --no-summaries` "
                                    "records it if Claude Code still has it")
-        wanted = replace(wanted, session=session.id)
-        for_claude = with_named(session.project, config) if wanted.limit != 0 else config
+        if project not in (None, session.project):
+            raise library.NotFound(f"session {session.id[:8]} belongs to {session.project}, not to {project}. Leave out --project")
+        project, wanted = session.project, replace(wanted, project=None, session=session.id)
+    for_claude = with_named(project, config) if wanted.limit != 0 else config
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:

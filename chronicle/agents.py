@@ -50,6 +50,7 @@ class Agent:
     depth: int = 1
     fork: bool = False
     recorded: bool = True  # whether its transcript is in the record
+    copied: bool = False  # started in the session that this one is a branch of, and nothing of it happened here
     runs: list[Run] = field(default_factory=list)
 
     @property
@@ -63,6 +64,7 @@ class Workflow:
     name: str | None = None
     summary: str | None = None
     status: str = "running"  # completed, killed ... as recorded; else running or interrupted
+    copied: bool = False  # as of an agent
     parent: str | None = None  # the thread that started it
     calls: list = field(default_factory=list)  # the first one started it
     task_id: str | None = None
@@ -112,7 +114,7 @@ class _Calls:
     """The calls that start, wake or stop something, by what they name."""
     by_id: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
     agents: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
-    woken: dict[str, list[Call]] = field(default_factory=lambda: defaultdict(list))
+    woken: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
     workflows: dict[str, list[Placed]] = field(default_factory=lambda: defaultdict(list))
     stopped: dict[str, Call] = field(default_factory=dict)
 
@@ -143,8 +145,7 @@ def _find_calls(threads: dict[str, list[Transcript]]) -> _Calls:
             found.by_id[block["tool_use_id"]].append((thread, call))
             if woken := plain_id(details.get("resumedAgentId")):
                 block["agent"] = f"a-{woken}"
-                if call.step["branch"] != "inherited":
-                    found.woken[woken].append(call)
+                found.woken[woken].append((thread, call))
             elif block["tool"] in ("Agent", "Task") and (name := plain_id(details.get("agentId") or details.get("taskId"))):
                 found.agents[name].append((thread, call))
             elif block["tool"] == "TaskStop" and call.answered and not block["result"]["error"]:
@@ -155,17 +156,29 @@ def _find_calls(threads: dict[str, list[Transcript]]) -> _Calls:
             if run:
                 block["workflow"] = f"w-{run}"
                 found.workflows[run].append((thread, call))
-    for placed in (*found.by_id.values(), *found.agents.values(), *found.workflows.values()):
-        placed.sort(key=lambda one: one[1].step["branch"] == "inherited")
+    for placed in (*found.by_id.values(), *found.agents.values(), *found.workflows.values(), *found.woken.values()):
+        placed.sort(key=lambda one: _is_copy(one[1].step))
     return found
 
 
+def _is_copy(node: dict) -> bool:
+    return node["branch"] == "inherited"
+
+
+def _each_once(placed: list[Placed]) -> list[Call]:
+    """The calls without the copies that other threads have of them. One copied from another session has only that copy."""
+    calls: dict[str, Call] = {}
+    for _, call in placed:
+        calls.setdefault(call.block["tool_use_id"], call)
+    return list(calls.values())
+
+
 def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[_Told]]:
-    """Task notifications by task id, oldest first."""
+    """Task notifications by task id, oldest first. A copy counts only where nothing else tells the same."""
     found: dict[str, list[_Told]] = defaultdict(list)
-    for node in (node for transcripts in threads.values() for one in transcripts for node in one.nodes):
-        if node.get("origin") != "notification" or node["branch"] == "inherited":
-            continue
+    turns = [node for transcripts in threads.values() for one in transcripts for node in one.nodes
+             if node.get("origin") == "notification"]
+    for node in sorted(turns, key=_is_copy):
         for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
             tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
             told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and result[1]), node)
@@ -186,24 +199,26 @@ def _workflow(run_id: str, threads: dict[str, list[Transcript]], files: Files, c
     flow = Workflow(
         f"w-{run_id}", run.get("workflowName") or details.get("workflowName"),
         run.get("summary") or details.get("summary"), parent=launches[0][0] if launches else None,
-        calls=[call.block for _, call in launches if call.step["branch"] != "inherited"],
+        calls=[call.block for call in _each_once(launches)],
         task_id=run.get("taskId") or details.get("taskId"), ms=run.get("durationMs"),
         phases=clean(run.get("phases")) or [],
         script_path=run.get("scriptPath") or details.get("scriptPath"), arguments=clean(run.get("args")),
         result=clean(run.get("result")), error=run.get("error"), logs=clean(run.get("logs")) or [],
         tokens=run.get("totalTokens"), tool_calls=run.get("totalToolCalls"), ended=run.get("timestamp"))
-    begun = launches[0][1].at if launches else None
+    begun, known = launches[0][1].at if launches else None, told.get(string(flow.task_id), [])
+    times = [at for agent, name in files.run_of.items() if name == run_id
+             for one in threads.get(f"a-{agent}", ()) for at in one.times]
+    flow.copied = bool(launches) and _is_copy(launches[0][1].step) and not times and all(_is_copy(one.node) for one in known)
     flow.started = iso(seconds(run.get("startTime")) or begun)
     if run:
         flow.status = string(run.get("status")) or "unknown"
-    elif known := told.get(string(flow.task_id)):
+    elif known:
         flow.status, flow.ended = known[-1].status, known[-1].node["at"]
+        flow.result = "\n".join(string(part.get("text")) for part in known[-1].report) or None
     elif stop := calls.stopped.get(string(flow.task_id)):
         flow.status, flow.ended = "killed", iso(stop.at)
     else:
-        times = [at for agent, name in files.run_of.items() if name == run_id
-                 for one in threads.get(f"a-{agent}", ()) for at in one.times]
-        flow.status = files.idle(max(times, default=begun))
+        flow.status = "unknown" if flow.copied else files.idle(max(times, default=begun))
     return flow
 
 
@@ -252,8 +267,9 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         first = seconds(progress.get("startedAt")) or next(iter(times[1:2] or times), None)
     else:
         first = next(iter(times), launch.at if launch else None)
-    woken = sorted(calls.woken.get(name, ()), key=lambda call: call.at or 0)
-    wakes = [at for one in own for at in one.wakes]
+    woken = sorted(_each_once(calls.woken.get(name, [])), key=lambda call: call.at or 0)
+    copies = [None for call in woken if _is_copy(call.step)]
+    wakes = [*copies, *(at for one in own for at in one.wakes)]
     agent.runs = [Run(launch.block if launch else None, iso(first))]
     agent.runs += [Run(call.block if call else None, iso(at or (call.at if call else None)))
                    for call, at in zip_longest(woken, wakes)]
@@ -274,6 +290,10 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         if not run.report:
             run.report, run.reported = _last_words([node for node in nodes if node["t"] == "step"
                                                     and begin - 1 <= (seconds(node["at"]) or 0) < (later or 1e12)])
+    flow = flows.get(agent.workflow)
+    is_from_before = all(_is_copy(call.step) for _, call in launches) if launches else bool(flow and flow.copied)
+    agent.copied = is_from_before and not times and len(copies) == len(woken) \
+        and all(_is_copy(run.notice) for run in agent.runs if run.notice)
     return agent
 
 

@@ -32,6 +32,7 @@ _CONTROLS = bytes({*range(32), 127} - set(b"\t\n\r\b\f\x1b"))  # characters that
 _PROVEN_KINDS = ("main", "agent", "workflow-agent", "orphaned", "superseded")
 _REFERENCE = re.compile(r'\{"\$v":"([0-9a-f]{64})"\}')
 _ASIDE = "damaged-"  # how the names of files begin that were set aside
+_MADE = (paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME)  # what is written only after a record
 _MASKED = re.compile(r"\[redacted:([a-z-]+)\]")
 
 # How a transcript of one of 0.12.x's own summary calls begins.
@@ -338,12 +339,16 @@ def repair(session: sources.Session, out_dir: Path, done: Result, shown: Shown) 
                                                      for name, (state, _) in harm.files.items())))
 
 
-def beyond_repair(session: sources.Session, out_dir: Path, harm: Damage, shown: Shown) -> list[str]:
-    """What `repair` cannot bring back: sources of which only a damaged record has all rows, or damaged files."""
+def beyond_repair(session: sources.Session, out_dir: Path, harm: Damage, shown: Shown) -> list[str] | None:
+    """What `repair` cannot bring back: sources of which only a damaged record has all rows, or damaged files.
+
+    None when nothing says any more what a damaged record held.
+    """
     work = _Capture(sources.with_stash(session, out_dir), out_dir, _Previous(out_dir / paths.RECORD_NAME, True, shown))
     work.plan()
     if harm.record:
-        return work.lost() if work.parts else [f"{session.project}/{session.id}.jsonl"]
+        known = None if work.previous.is_unknown else work.lost()
+        return known if work.parts else [f"{session.project}/{session.id}.jsonl"]
     recorded = {(part.before["i"], item["h"]) for part in work.from_record for _, item in part.kept}
     return [name for name, (_, holders) in harm.files.items() if holders <= recorded]
 
@@ -415,7 +420,7 @@ class _Previous:
         page_sources = shown()
         self.sources = {line["path"]: line for line in page_sources or ()}
         self.is_unknown = page_sources is None
-        if not self.problems and (path.exists() or page_sources):
+        if not self.problems and (path.exists() or any(path.with_name(name).exists() for name in _MADE)):
             self.problems = [f"{path}: {'the header' if path.exists() else 'the record'} is missing"]
 
     def _items(self) -> Iterator[dict]:
@@ -550,7 +555,7 @@ class _Capture:
     def commit(self, still_open: bool) -> Result:
         capture_number = self.previous.header.get("capture", 0) + 1
         if self.lost() or self.previous.problems and self.previous.is_unknown:
-            kept = self.previous.set_aside(paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME)
+            kept = self.previous.set_aside(*_MADE)
             self.problems += [*self.previous.problems, f"{self.said_lost()}. Beside the new one are {', '.join(kept)}"]
         elif self.previous.problems:
             self.previous.set_aside()

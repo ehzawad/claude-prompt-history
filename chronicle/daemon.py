@@ -195,8 +195,6 @@ def _scan() -> dict:
 
 def _summarize_one(busy: list[str]) -> dict:
     """Write the summary of the newest quiet session that lacks one. `next` is when to come again."""
-    if blocked := gate.blocked(automatic=True):
-        return {"next": blocked.not_before or math.inf}
     config = settings.load()
     lacking = [session for session in library.index(db.list_sessions, states=("none", "stale"))
                if (session.prompts or session.replies) and session.id not in busy and not library.is_left_out(session, config)]
@@ -205,6 +203,8 @@ def _summarize_one(busy: list[str]) -> dict:
                     or now + gate.RETRY_DELAYS[-1] < at < math.inf), None)  # so late only if the clock was ahead when it was noted
     if session is None:
         return {"next": min((session.summary.retry_at for session in lacking), default=math.inf)}
+    if blocked := gate.blocked(automatic=True):
+        return {"next": blocked.not_before or math.inf}
     outcome = library.summarize(paths.sessions_dir() / session.project / session.id, automatic=True)
     _say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
     return {"next": (outcome.not_before or math.inf) if outcome.stops_all else 0}
