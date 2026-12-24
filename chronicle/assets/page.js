@@ -420,7 +420,7 @@ function result(call) {
   if (call.result.error) parts.forEach(part => part.classList.add("failed"));
   if (!parts.length) parts.push(h("p", {class: "quiet"}, "The result is empty."));
   if (!saved) return parts;
-  const name = [saved.complete ? "The whole output" : "The start of the output, which was cut", saved.bytes ? `, ${size(saved.bytes)}` : ""];
+  const name = [saved.complete ? "The whole output, " : "The start of the output, which had ", size(saved.bytes)];
   if (fileName(saved.file)) parts.push(h("p", {}, h("a", {href: saved.file}, name.join(""))));
   else if (saved.file) parts.push(fold("plain", name, async () => contents(await find(saved.file))));
   else parts.push(h("p", {class: "quiet"}, `The whole output${saved.bytes ? ` (${size(saved.bytes)})` : ""} went to a file that was not kept.`));
