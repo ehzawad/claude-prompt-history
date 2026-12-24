@@ -430,7 +430,12 @@ class Builder(Stated):
 
     def write_record(self) -> None:
         with gzip.open(self.out / "record.jsonl.gz", "wt", encoding="utf-8") as handle:
+            written = set()
+
             def put(item: dict) -> None:
+                if item["k"] == "value" and item["id"] in written:
+                    return
+                written.add(item.get("id"))
                 self.put[item["k"]] += 1
                 handle.write(json.dumps(item, ensure_ascii=False).encode("utf-8", "replace").decode() + "\n")
 
@@ -452,7 +457,8 @@ class Builder(Stated):
                 put({"k": "value", "id": self.sha(text.encode()), "text": text})
                 return {"$v": self.sha(text.encode())}
 
-            put({"k": "header", "schema": 1, "session": "s", "project": "p", "capture": 1, "open": False,
+            project, session = self.session.folders[0].split("/")
+            put({"k": "header", "schema": 1, "session": session, "project": project, "capture": 1, "open": False,
                  "at": "2030-01-03T08:00:30Z", "redaction": 1})
             sources = [source for source in self.session.sources.values() if not source.old]
             self.states = Counter("present" if source.held is None else "gone" for source in sources)
@@ -472,7 +478,7 @@ class Builder(Stated):
                     put({"k": "event", "s": number, "n": kept.number, "h": kept.digest, "row": held(kept.row), "old": True})
                 for request in source.requests.values():
                     put({"k": "proof", "s": number, "h": source.rows[request.n].digest, "request": request.id,
-                         "result": "verified" if request.proven else "unresolved", "why": "",
+                         "result": "verified" if request.proven else "unresolved", "why": "" if request.proven else "the digest differs",
                          "sent": self.session.sent_rows(source, request)})
             put({"k": "end", "events": self.put["event"], "values": self.put["value"], "redactions": {"key": 3}})
 
