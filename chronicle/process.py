@@ -25,6 +25,9 @@ AT_ONCE = 2  # calls to Claude
 GIVE_UP = 4  # after so many failures in a row, for example without a network
 _LONG = ", more only if a session is too long to be read at once"
 _EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
+_PERHAPS_EXTRA = "Note: at the last call the usage of your plan was used up. As long as it is, calls are billed as extra usage."
+
+NO_END = "It is not known when it ends."
 
 
 @dataclass(frozen=True)
@@ -66,7 +69,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:
-        _preview(found, due, most, config)
+        _preview(found, due, most, config, wanted.force)
         _say_not_recorded(left_out)
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         return OK
@@ -181,7 +184,7 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
     choice = Choice([])
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
-        if session.id in changed or wanted.session not in (None, session.id) or wanted.failed and not session.summary.given_up:
+        if session.id in changed or wanted.session not in (None, session.id) or wanted.failed and not session.summary.failed:
             continue
         if not has_content(session):
             choice.empty += 1
@@ -240,10 +243,10 @@ class Calls:
             said = [self._text]
             if "extra" in pauses:
                 self._extra = True
-                said.append(_EXTRA)
+                said.append(_PERHAPS_EXTRA)
             if "limit" in pauses:
-                said.append(f"The usage limit of your plan was reached before and ends {when(pauses['limit'].until).strip()}. One call "
-                            "is tried all the same, in case that has changed.")
+                ends = ", and it is not known when it ends" if pauses["limit"].guessed else f" and ends {when(pauses['limit'].until).strip()}"
+                said.append(f"The usage limit of your plan was reached before{ends}. One call is tried all the same, in case that has changed.")
             try:
                 self._progress.say("\n".join(map(wrap, said)))
             except BrokenPipeError:
@@ -323,12 +326,17 @@ def _why_stopped(outcome: summary.Outcome) -> str:
 
 
 def after_the_limit() -> str:
-    ends = [pause.until for pause in gate.status().pauses if pause.kind == "limit"]
-    return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
+    limit = next((pause for pause in gate.status().pauses if pause.kind == "limit"), None)
+    if limit is None:
+        return "Try again when it has ended."
+    then = when(limit.until).strip()
+    return f"{NO_END} Automatic calls wait until {then}, the next command tries at once." if limit.guessed else f"Try again after {then}."
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
-    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + (" --failed" if wanted.failed else "")
+    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + "".join(
+        f" --{option}" for option in ("force", "failed") if getattr(wanted, option))
+    these = "it" if choice.later == 1 else "them"
     busy, who = (choice.busy[0][:8], "it") if len(choice.busy) == 1 else ("ID", "they")
     for count, why in (
             (len(choice.busy), f"written to in the last 5 minutes, because {who} may still go on. `chronicle process --session {busy}` "
@@ -336,8 +344,8 @@ def _say_skipped(choice: Choice, wanted: Wanted) -> None:
             (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
             (choice.empty, "in which nothing was asked or done"),
             (choice.left_out, "that the setting skip_projects keeps from Claude"),
-            (choice.later, f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes "
-                           f"{'it' if choice.later == 1 else 'them'} too, one Claude call each")):
+            (choice.later, f"{'' if wanted.force else 'without an up-to-date summary, '}to stay within the limit of {wanted.limit}. "
+                           f"`{command} --all` summarizes {these} {'again ' if wanted.force else ''}too, one Claude call each")):
         if count:
             say(wrap(f"Skipped {many(count, 'session')} {why}."))
 
@@ -375,10 +383,10 @@ def _foreseen(due: list[sources.Session], wanted: Wanted, config: dict) -> tuple
     return min((0 if wanted.failed else len(changed)) + len(choice.now), wanted.limit or math.inf), choice
 
 
-def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict) -> None:
+def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict, force: bool) -> None:
     known = {session.id: session for session in library.index(db.list_sessions)}
-    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be recorded"
-             + (":" if due else ".")))
+    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be "
+             + ("looked into, changed or not" if force else "recorded") + (":" if due else ".")))
     for session in due:
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "

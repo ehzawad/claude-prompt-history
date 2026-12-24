@@ -53,7 +53,7 @@ def pauses():
 def pass_time(seconds):
     """Move everything written down into the past."""
     with db.connect() as conn:
-        conn.execute("UPDATE pauses SET until = until - ?", (seconds,))
+        conn.execute("UPDATE pauses SET noted = noted - ?, until = until - ?", (seconds, seconds))
         conn.execute("UPDATE calls SET ended_at = ended_at - ?, deadline = deadline - ?", (seconds, seconds))
 
 
@@ -229,8 +229,9 @@ def test_a_failed_call_is_repeated_later_and_less_and_less(fake):
     assert not auto().called and ask().called
 
 
-def test_being_offline_never_gives_up(fake):
-    fake.plan("offline")
+@pytest.mark.parametrize("mode", ["offline", "organization_out_of_reach"])
+def test_being_offline_never_gives_up(fake, mode):
+    fake.plan(mode)
     for _ in range(8):
         assert auto().called
         assert "transient" in pauses()
@@ -265,6 +266,53 @@ def test_what_was_noted_while_the_clock_was_ahead_stops_nothing(fake, mode, kind
     assert auto().outcome is Outcome.OK
     assert auto("Another.").called and set(pauses()) == {"transient"} and pauses()["transient"].until < time.time() + HOUR
     assert not auto("A third.").called
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """How many seconds the clock of this computer is ahead. Claude's is always right."""
+    state, real = {"ahead": 0}, time.time
+    monkeypatch.setattr(gate.time, "time", lambda: real() + state["ahead"])
+    return state
+
+
+@pytest.mark.parametrize("ahead", [HOUR / 2, 6 * HOUR, 48 * HOUR])
+def test_a_limit_met_while_the_clock_was_ahead_lasts_until_it_ends_once_the_clock_is_right(fake, clock, ahead):
+    clock["ahead"] = ahead
+    fake.plan("limit")
+    assert auto().outcome is Outcome.LIMIT
+    clock["ahead"] = 0
+    if pauses():
+        assert pauses()["limit"].until < time.time() + RESETS_IN + 30
+    assert auto("Another.").outcome is Outcome.LIMIT
+    assert abs(pauses()["limit"].until - time.time() - RESETS_IN) < 30
+    fake.plan("ok")
+    pass_time(RESETS_IN + 60)
+    assert auto("Another.").outcome is Outcome.OK and not pauses()
+
+
+@pytest.mark.parametrize("mode, kind", [("limit", "limit"), ("extra_usage", "extra"), ("bad_model", "config"), ("offline", "transient")])
+def test_no_pause_that_was_noted_while_the_clock_was_ahead_comes_back(fake, clock, mode, kind):
+    clock["ahead"] = 48 * HOUR
+    fake.plan(mode)
+    auto()
+    assert list(pauses()) == [kind]
+    clock["ahead"] = 0
+    assert not pauses() and gate.blocked(automatic=True) is None
+    fake.plan("ok")
+    assert auto("Another.").outcome is Outcome.OK
+    clock["ahead"] = 48 * HOUR + 60
+    assert not pauses()
+
+
+def test_a_limit_costs_few_calls_while_the_clock_is_ahead(fake, clock):
+    """By this clock it ended hours ago, whenever it is asked."""
+    fake.plan("limit")
+    clock["ahead"] = 6 * HOUR
+    for _ in range(48):  # every minute
+        auto()
+        clock["ahead"] += 60
+    assert len(fake.calls) == 1
 
 
 def test_a_claude_that_did_not_start_made_no_call(fake):
@@ -340,7 +388,7 @@ def test_a_trial_that_ends_sooner_than_known_shortens_the_pause(fake, limited):
 def test_a_trial_that_says_nothing_new_leaves_the_pause(fake, limited, mode):
     fake.plan(mode)
     assert ask().called
-    assert pauses()["limit"].until == pytest.approx(limited, abs=30)
+    assert pauses()["limit"].until == pytest.approx(limited, abs=30) and not pauses()["limit"].guessed
     assert not ask("Another.").called
 
 
@@ -382,10 +430,13 @@ def test_a_batch_that_met_the_limit_itself_does_not_try_again(fake):
     assert not ask("Another.").called and len(fake.calls) == 1
 
 
-def test_a_limit_without_a_time_pauses_for_an_hour(fake):
-    fake.plan("limit_without_time")
-    ask()
-    assert abs(pauses()["limit"].until - time.time() - HOUR) < 30
+def test_a_limit_without_a_time_pauses_for_an_hour_and_is_marked_as_a_guess(fake):
+    fake.plan("limit_without_time", "limit", "limit_without_time")
+    auto()
+    assert abs(pauses()["limit"].until - time.time() - HOUR) < 30 and pauses()["limit"].guessed
+    for guessed in (False, True):
+        pass_time(HOUR + 60)
+        assert auto().called and pauses()["limit"].guessed == guessed
 
 
 def test_a_warning_does_not_pause(fake):
@@ -400,6 +451,25 @@ def test_extra_usage_is_never_spent_automatically(fake, mode):
     reply = auto("Another.")
     assert (reply.outcome, reply.called) == (Outcome.LIMIT, False) and "extra usage" in reply.message
     assert ask("Another.").outcome is Outcome.OK and len(fake.calls) == 2
+
+
+def test_automatic_calls_go_on_when_an_answer_was_not_billed_as_extra_usage(fake):
+    """The user has a bigger plan now, long before the limit of the old one would have ended."""
+    fake.plan("extra_usage", "ok")
+    ask()
+    assert "extra" in pauses() and ask("Another.").outcome is Outcome.OK and not pauses()
+    assert auto("A third.").called
+
+
+def test_an_answer_to_a_call_that_began_before_the_plan_was_used_up_tells_nothing_new(fake):
+    fake.plan("waits", "extra_usage")
+    first = threading.Thread(target=ask)
+    first.start()
+    _until(lambda: fake.calls)
+    ask("Another.")
+    (fake.state / "go").touch()
+    first.join()
+    assert [row["outcome"] for row in rows()] == ["ok", "ok"] and list(pauses()) == ["extra"]
 
 
 def test_a_bad_answer_that_cost_extra_is_not_asked_for_again_automatically(fake):
@@ -770,12 +840,28 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
 
 def test_a_reused_process_id_does_not_hold_a_call_for_ever(fake):
     _killed_during_a_call(fake)
+    later = subprocess.Popen(["/bin/sleep", "60"])
     with db.connect() as conn:
-        conn.execute("UPDATE calls SET pid = ?, deadline = ?", (os.getpid(), time.time() + 1))
+        conn.execute("UPDATE calls SET pid = ?, reserved_at = reserved_at - 60, deadline = ?", (later.pid, time.time() + 1))
     fake.answer = {"title": "Renamed"}
     begun = time.monotonic()
     assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary").called
     assert time.monotonic() - begun >= 0.9
+    later.kill()
+    later.wait()
+
+
+def test_a_question_that_is_still_asked_after_the_computer_slept_is_not_asked_twice(fake):
+    """The clock went on meanwhile, beyond the end of the time that a call may take, and the call did not."""
+    fake.plan("waits")
+    fake.answer = {"title": "Renamed"}
+    process = _asks(fake)
+    with db.connect() as conn:
+        conn.execute("UPDATE calls SET deadline = ?", (time.time() - 240,))
+    threading.Timer(1, (fake.state / "go").touch).start()
+    reply = gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary")
+    assert (reply.outcome, reply.called, len(fake.calls)) == (Outcome.OK, False, 1)
+    assert process.wait(20) == 0 and [row["outcome"] for row in rows()] == ["ok"]
 
 
 def test_what_is_kept_of_a_question(fake):
