@@ -82,8 +82,9 @@ def test_a_late_answer_about_a_deleted_session_leaves_no_trace(home, claude, res
 
 
 def long(home):
+    """A session that is told in several parts, see test_by_hand_a_long_session_goes_on."""
     session = home.session(requests=False)
-    for number in range(105):
+    for number in range(160):
         session.main.prompt(f"Row {number} " + "plant the lavender " * 300)
         session.main.reply("Done.")
     return session
@@ -123,7 +124,7 @@ def test_by_hand_a_long_session_goes_on(home, claude):
     session = long(home)
     library.scan()
     claude.meanwhile = lambda: settings.save("summaries", False)
-    assert library.summarize(directory(session)).state == "ok"
+    assert library.summarize(directory(session)).state == "ok" and len(claude.prompts) > 2
 
 
 def tells(session):

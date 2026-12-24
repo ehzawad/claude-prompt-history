@@ -431,7 +431,7 @@ def _keep(path: Path) -> bool:
         text = paths.read_edited(path).partition(paths.WRITTEN_AGAIN)[0]
     except FileNotFoundError:
         return False
-    return BY_CLAUDE.strip() in text.splitlines() and not any(marker.name in text for marker in paths.deleted_dir().glob("*"))
+    return BY_CLAUDE.strip() in text.splitlines() and not any(gone in text for gone in deletions.ids())
 
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:

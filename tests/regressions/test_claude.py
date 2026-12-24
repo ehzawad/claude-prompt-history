@@ -219,8 +219,8 @@ def test_what_the_users_claude_settings_say_about_the_way_to_claude_holds_for_th
 
 
 @pytest.mark.parametrize("words", [("process",), ("story", "garden"), ("insight",)], ids=lambda words: words[0])
-def test_calls_that_cost_extra_are_named_before_and_after(shell, words):
-    """By hand they go on, automatic ones do not."""
+def test_calls_that_cost_extra_are_named_once(shell, words):
+    """After the first that did, and before the next. By hand they go on, automatic ones do not."""
     shell.session("/work/garden")
     assert shell("process").code == 0
     shell.claude.plan("overage")
@@ -229,7 +229,10 @@ def test_calls_that_cost_extra_are_named_before_and_after(shell, words):
     first = " ".join(shell(*words, *(("--force",) if words == ("process",) else ())).out.split())
     assert first.count(note) == 1, first
     before = len(shell.claude.calls)
-    assert note in " ".join(shell("process", "--force").out.partition("Wrote ")[0].split()) and len(shell.claude.calls) > before
+    again = " ".join(shell(*words, *(("--force",) if words == ("process",) else ())).out.split())
+    assert again.count(note) == 1 and re.search("(Asking|Writing) [^.]+[.] Note: ", again), again
+    shell("process", "--force")
+    assert len(shell.claude.calls) > before
     shell("config", "summaries", "on")
     assert "would be billed as extra usage" in " ".join(shell("doctor").out.split())
 
