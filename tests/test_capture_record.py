@@ -2,6 +2,7 @@ import base64
 import gzip
 import hashlib
 import json
+import re
 
 import pytest
 
@@ -262,6 +263,21 @@ def test_secrets_are_masked_in_rows_values_and_files_and_counted(home, out):
     assert set(result.redactions) == {"named-secret", "sensitive-file"}
     assert loaded(out).redactions == result.redactions
     assert result.rows == result.events
+
+
+def test_what_is_left_out_is_nowhere_in_the_record(home, out):
+    main = home.session().main
+    label = "signed in as " + "somebody " * 30
+    signed = main.thinking("Beans first")
+    main.reply(signed, "Beans it is.")
+    main.note("api-request-route", provider="p", credential=label)
+    main.linked("attachment", attachment={"type": "credential_org", "organizationUuid": label})
+    main.linked("system", subtype="compact_boundary", compactMetadata={"preCompactOrganizations": [label], "trigger": "auto"})
+    main.linked("user", message={"role": "user", "content": [{"type": "x", "encrypted_content": label}]})
+    result = capture(home, out)
+    data = gzip.decompress((out / paths.RECORD_NAME).read_bytes()).decode()
+    assert label not in data and signed["signature"] not in data
+    assert result.values == len({value for value in re.findall(r'"\$v":"(\w+)"', data)})
 
 
 def test_everything_written_is_private(home, out):

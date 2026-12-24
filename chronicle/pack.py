@@ -28,8 +28,11 @@ _LABELS = {
     "bridge-session": ("bridgeSessionId", "ownerAccountUuid", "ownerOrganizationUuid"),
     "credential_org": ("organizationUuid",),
 }
-_OPAQUE = {"thinking": ("signature", "thinking signature"), "redacted_thinking": ("data", "encrypted thinking")}
-_ENCRYPTED = ("encrypted_content", "encryptedContent")
+# Fields that nobody can read, by the type of the object that holds them.
+_OPAQUE = {
+    "signature": ("thinking", "thinking signature"), "data": ("redacted_thinking", "encrypted thinking"),
+    "encrypted_content": ("", "encrypted content"), "encryptedContent": ("", "encrypted content"),
+}
 
 _MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
@@ -53,9 +56,12 @@ def file_type(data: bytes) -> tuple[str, str]:
     return "bin", "application/octet-stream"
 
 
-def omitted(reason: str, value: object) -> dict:
-    size = len(value.encode("utf-8", "replace")) if isinstance(value, str) else len(rows.encode(value))
-    return {"$omitted": reason, "bytes": size}
+class _Omitted(dict):
+    """What is stored in place of a field that is left out. The packer takes it as it is."""
+
+    def __init__(self, reason: str, value: object):
+        size = len(value.encode("utf-8", "replace")) if isinstance(value, str) else len(rows.encode(value))
+        super().__init__({"$omitted": reason, "bytes": size})
 
 
 class Packer:
@@ -73,9 +79,7 @@ class Packer:
         """The stored form of a row, as JSON."""
         if isinstance(row, str):
             return self.finish(self._string("", row))
-        packed = self._dict(row, 1)
-        _hide_labels(row, packed)
-        return self.finish(packed)
+        return self.finish(self._dict(_without_labels(row), 1))
 
     def finish(self, packed: object) -> bytes:
         """Mask what is left in short strings and encode."""
@@ -117,7 +121,9 @@ class Packer:
         packed = {}
         for key, value in source.items():
             kind = type(value)
-            if kind is str:
+            if key in _OPAQUE and value and _OPAQUE[key][0] in ("", source.get("type")):
+                value = _Omitted(_OPAQUE[key][1], value)
+            elif kind is str:
                 if len(value) > LONG:
                     value = self._embedded(key, value, source) or self._string(key, value)
             elif kind is dict:
@@ -125,14 +131,6 @@ class Packer:
             elif kind is list:
                 value = self._list(value, depth + 1)
             packed[key] = value
-        kind = source.get("type")
-        if type(kind) is str and kind in _OPAQUE:
-            name, reason = _OPAQUE[kind]
-            if source.get(name):
-                packed[name] = omitted(reason, source[name])
-        for name in _ENCRYPTED:
-            if name in source and source[name]:
-                packed[name] = omitted("encrypted content", source[name])
         if len(source) <= 2 and any(map(_MARKER.fullmatch, source)):
             packed = {f"${key}" if _MARKER.fullmatch(key) else key: value for key, value in packed.items()}
         return packed
@@ -184,7 +182,7 @@ class Packer:
             return self.text(self._redactor.text(value, key))
         if isinstance(value, list):
             return [self._scrub("", item) for item in value]
-        if not isinstance(value, dict):
+        if not isinstance(value, dict) or value.keys() == {"$v"}:
             return value
         clean: dict = {}
         for name, item in value.items():
@@ -196,15 +194,14 @@ class Packer:
         return clean
 
 
-def _hide_labels(row: dict, packed: dict) -> None:
+def _without_labels(row: dict) -> dict:
     kind = row.get("type")
-    if not isinstance(kind, str):
-        return
-    names = _LABELS.get(kind, ())
+    names = _LABELS.get(kind, ()) if isinstance(kind, str) else ()
+    clean = {name: _Omitted("account label", row[name]) for name in names if row.get(name)}
     if kind == "attachment" and isinstance(row.get("attachment"), dict):
-        _hide_labels(row["attachment"], packed["attachment"])
+        clean["attachment"] = _without_labels(row["attachment"])
     elif kind == "system" and isinstance(row.get("compactMetadata"), dict):
-        row, packed, names = row["compactMetadata"], packed["compactMetadata"], ("preCompactOrganizations",)
-    for name in names:
-        if row.get(name):
-            packed[name] = omitted("account label", row[name])
+        inner, name = row["compactMetadata"], "preCompactOrganizations"
+        if inner.get(name):
+            clean["compactMetadata"] = {**inner, name: _Omitted("account label", inner[name])}
+    return {**row, **clean} if clean else row
