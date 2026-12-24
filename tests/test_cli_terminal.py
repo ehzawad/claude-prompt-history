@@ -221,9 +221,11 @@ def test_ctrl_c_as_the_program_loads(shell):
         time.sleep(delay)
         process.send_signal(signal.SIGINT)
         _, err = process.communicate(timeout=20)
-        codes.add(process.returncode)
+        # While Python itself starts, before any line of Chronicle, it ends by the signal or with this error.
+        if process.returncode != -signal.SIGINT and b"Fatal Python error: init_import_site" not in err:
+            codes.add(process.returncode)
         assert b"chronicle/cli.py" not in err
-    assert codes <= {0, 130, -signal.SIGINT}  # the last while Python itself starts
+    assert codes <= {0, 130}
 
 
 def test_sigterm_ends_process_like_ctrl_c(shell):
