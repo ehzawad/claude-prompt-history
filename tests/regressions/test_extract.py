@@ -606,15 +606,23 @@ def test_agents_and_workflows_from_before_a_branch_are_no_work_of_it(farm, files
     assert told.count("<span>started before the branch</span>") == len(session.agents) + 1 and "running" not in told.partition('id="index"')[0]
 
 
-def test_a_request_from_before_a_branch_that_got_no_answer_is_none_of_it(home):  # noqa: F811
+def test_what_stands_between_the_rows_from_before_a_branch_is_none_of_it(home):  # noqa: F811
+    """Requests and the queue have no mark of their own that they were copied."""
     parent = home.session()
     parent.main.prompt("Plant beans")
+    parent.main.queued("And beets")
+    parent.main.prompt("Plant peas")
     parent.main.reply(answered=False)
     branch = branched(parent)
-    branch.main.prompt("Try peas instead")
-    branch.main.reply("Peas grow too.")
-    _, counted, _ = recorded(branch)
-    assert (counted["steps"], counted["unanswered"]) == (1, 0) and recorded(parent)[1]["unanswered"] == 1
+    branch.main.prompt("Try corn instead")
+    branch.main.queued("And kale")
+    branch.main.reply("Corn grows too.")
+    _, counted, lines = recorded(branch)
+    assert (counted["steps"], counted["unanswered"], counted["missing"]["queued texts of unknown fate"]) == (1, 0, 1)
+    assert "| And beets" not in lines and "| And kale" in lines
+    before = recorded(parent)[1]
+    assert (before["unanswered"], before["missing"]["queued texts of unknown fate"]) == (1, 1)
+    assert counted["started"] > before["ended"]
 
 
 def test_what_was_under_way_at_a_branch_ends_in_it(farm):

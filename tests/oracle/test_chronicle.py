@@ -161,6 +161,7 @@ def with_work_from_before_a_branch(rows):
     rows.result(flow["id"], "Launched", toolUseResult={"status": "async_launched", "runId": "wf_1-a", "taskId": "w1",
                                                        "workflowName": "invented-flow"})
     rows.reply(text("They run."))
+    rows.plain("queue-operation", operation="enqueue", timestamp=rows.now(), content="Never seen by anybody")
     rows.user(notice.format("a0", "Nothing here"), **told)
     rows.user(notice.format("w1", "One thing found"), **told)
     rows.reply(text("Two are done."))

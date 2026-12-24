@@ -231,8 +231,10 @@ def test_verify_promises_no_repair_that_will_not_happen(shell):
     detail = directory / "detail.html"
     detail.write_bytes(detail.read_bytes().partition(b'id="index"')[0])
     (directory / "record.jsonl.gz").unlink()
+    told = doctor(shell, "--verify", problems=("records", "index"))["records"]
+    assert f"{session.id}: record.jsonl.gz is missing; detail.html is damaged or missing. " in told
     assert verified(problems=("records", "index")) == (
-        f"Nothing says any more what it held. {repair} records what Claude Code's files hold and keeps what is left beside it.")
+        f"Nothing says any more what the record held. {repair} records what Claude Code's files hold and keeps what is left beside it.")
     shell("config", "skip_projects", "shed")
     assert verified(problems=("records", "index")) == "The setting skip_projects leaves this session out, so it is not repaired."
 
