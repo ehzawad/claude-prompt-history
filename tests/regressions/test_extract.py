@@ -470,7 +470,7 @@ def test_the_answer_of_a_tool_that_runs_at_the_server_is_kept(main, tell, kind, 
                {"type": f"{kind}_tool_result", "tool_use_id": "srvtoolu_01", "content": answer}, "I will use flock.")
     told = tell()
     assert words in told.page
-    assert words in told.digest
+    assert words in told.digest and "advisor_result" not in told.digest
 
 
 def test_a_change_that_the_user_corrected_shows_what_was_written(main, tell):

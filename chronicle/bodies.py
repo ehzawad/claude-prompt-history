@@ -37,9 +37,11 @@ def fields(value: object) -> dict:
 
 
 def blocks(content: object) -> list[dict]:
-    """Message content as a list of blocks."""
+    """Message content as a list of blocks. What a tool of the server answers may be a single one."""
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
+    if isinstance(content, dict):
+        return [content]
     if not isinstance(content, list):
         return []
     return [{"type": "text", "text": block} if isinstance(block, str) else block
@@ -69,11 +71,11 @@ def dump(value: object) -> str:
 
 
 def body(content: object) -> list[dict]:
-    """Message content as parts, in order; blocks that are neither text nor file stay JSON."""
+    """Message content as parts, in order; blocks that hold more than a text or a file stay JSON."""
     parts = []
     for block in blocks(content):
         file = dig(block, "source", "data")
-        if block.get("type") == "text" and isinstance(block.get("text"), str):
+        if isinstance(block.get("text"), str) and (block.get("type") == "text" or block.keys() == {"type", "text"}):
             if block["text"]:
                 parts.append({"text": block["text"]})
         elif isinstance(file, File):
