@@ -39,7 +39,7 @@ def test_ctrl_c_during_capture_then_again(person):
 def test_ctrl_c_during_summaries_then_again(person):
     sessions = [person.works(f"Plant row {number}", hours=100 + number) for number in range(5)]
     person.claude.plan("ok", "ok", "hangs")
-    done = person.terminal("process", interrupt=lambda out: "2 of 5 done" in out)
+    done = person.terminal("process", interrupt=lambda out: "Summaries: 2 of 5 done" in out)
     assert done.code == 130 and "Traceback" not in done.out
     assert "Not begun or not finished: 3 summaries. The same command goes on from there." in said(done)
     assert not any(map(is_alive, (call["pid"] for call in person.claude.calls)))
