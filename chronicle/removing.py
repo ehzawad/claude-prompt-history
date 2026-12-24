@@ -110,8 +110,10 @@ def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[s
         if path.suffix in (".md", ".html") and path.is_file() and any(
                 one.id in paths.read_edited(path) for one in gone):
             command = "story" if path.suffix == ".md" else "insight"
-            project = "" if path == paths.insight_page() else f" {path.parent.name}"
-            yield f"{path} Delete this file, or write it again with `chronicle {command}{project}`."
+            project = None if path == paths.insight_page() else path.parent.name
+            left = library.index(db.list_sessions, project) or legacy.sessions(project)
+            again = f", or write it again with `chronicle {command}{f' {project}' if project else ''}`" if left else ""
+            yield f"{path} Delete this file{again}."
     for one in gone:
         if one.id in old:
             yield f"{old[one.id].path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
