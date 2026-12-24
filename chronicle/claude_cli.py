@@ -55,7 +55,7 @@ class Result:
     limit_reached: bool = False      # also true for an answer paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
     called: bool = True              # False when nobody tried to start claude
-    spent: bool = True               # False when no tokens can have been used
+    spent: bool = True               # False when nobody can have read the question: no login, no network
     model: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
@@ -311,26 +311,30 @@ class _Events:
 
 # --- What came out ---
 
-_REFUSED = re.compile(r"can't help with this|safeguards flagged|usage policy|content filtering policy", re.I)
-_TOO_LONG = re.compile(r"(prompt|input) is too long|request too large|context limit reached|output token maximum"
+_REFUSED = re.compile(r"can't help with this|safeguards flagged|safety measures that flagged|usage policy|content filtering policy", re.I)
+_TOO_LONG = re.compile(r"(prompt|input) is too long|request too large|context limit reached|output token maximum|while still thinking"
                        r"|(input|stdin) .*exceed", re.I)
 _LIMIT = re.compile(r"\bhit your .*(limit|budget)|usage limit reached|spend limit reached|exceeds your group's budget"
                     r"|usage is paused", re.I)
-_AUTH = re.compile(r"not logged in|run /login|failed to authenticate|authentication (required|error)|login expired"
+_CONFIG = re.compile(r"selected model|model .*(not found|not available|is restricted|not a recognized)|is not available with|support this model"
+                     r"|not supported in this version|1m context is turned off|data retention|data sharing"
+                     r"|credit balance|usage credits|unknown option|--json-schema|schema is invalid|effort level|managed settings"
+                     r"|or (later|newer) is required|minimum version|blocked before it reached|certificate|disk .*\bfull\b", re.I)
+_PASSES = re.compile(r"connection (was )?(refused|lost|dropped|closed|reset|error)|(unable to|can't|couldn't|cannot) (connect|reach)"
+                     r"|no internet|timed out|timeout|no response from|mid-response|response stopped|went to sleep|socket is closed"
+                     r"|empty or malformed response|before any complete data|overloaded|high load|temporarily|rejected \(429\)|another claude code process"
+                     r"|couldn't (load your|check whether)|\bE(CONN|HOST|NET|NOTFOUND|TIMEDOUT|PIPE|AI_)[A-Z_]*\b", re.I)
+_AUTH = re.compile(r"not logged in|run /login|not signed in|sign in again|failed to authenticate|authentication (required|error)|(login|session) (has )?expired"
                    r"|invalid (api key|auth token)|oauth (token|session)|account is on hold|organization has (been )?disabled"
-                   r"|does not have access to claude|resolve authentication method", re.I)
-_CONFIG = re.compile(r"selected model|model .*(not found|not available|is restricted|not a recognized)|support this model"
-                     r"|credit balance|usage credits|unknown option|--json-schema|schema is invalid|effort level"
-                     r"|or (later|newer) is required|minimum version|blocked before it reached|certificate", re.I)
+                   r"|does not have access to claude|resolve authentication method|apikeyhelper|use your claude subscription"
+                   r"|belongs to organization|terms and privacy policy", re.I)
 
 _BY_CATEGORY = {
     "authentication_failed": Outcome.AUTH, "oauth_org_not_allowed": Outcome.AUTH, "account_on_hold": Outcome.AUTH,
     "billing_error": Outcome.CONFIG, "model_not_found": Outcome.CONFIG, "cloud_credential_error": Outcome.CONFIG,
-    "invalid_request": Outcome.CONFIG, "max_output_tokens": Outcome.TOO_LONG,
-    "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
+    "max_output_tokens": Outcome.TOO_LONG, "server_error": Outcome.TRANSIENT, "overloaded": Outcome.TRANSIENT,
 }
-_BY_STATUS = {400: Outcome.CONFIG, 401: Outcome.AUTH, 402: Outcome.CONFIG, 403: Outcome.AUTH, 404: Outcome.CONFIG,
-              413: Outcome.TOO_LONG, 422: Outcome.CONFIG}
+_BY_STATUS = {401: Outcome.AUTH, 402: Outcome.CONFIG, 404: Outcome.CONFIG, 413: Outcome.TOO_LONG}
 
 SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
 CHANGE_SETUP = "Check the model and effort with `chronicle config`, and that `claude -p hello` works."
@@ -365,37 +369,51 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
 
 
 def _failure(events: _Events, reason: str) -> Result:
-    outcome, bad_answer = _why(events, reason)
+    outcome, told = _why(events, reason), _usage(events)
+    bad_answer = outcome is Outcome.TRANSIENT and _broke_the_schema(events)
+    if outcome is None:
+        # Perhaps it is about this question, such as a rule of the user's organization. So it counts as one that was read:
+        # the gate gives up on it after a few times, and goes on with the others.
+        outcome, told["spent"] = Outcome.TRANSIENT, True
     hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
     limited = outcome is Outcome.LIMIT
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
-                  resets_at=_resets_at(events) if limited else None, **_usage(events))
+                  resets_at=_resets_at(events) if limited else None, **told)
 
 
-def _why(events: _Events, reason: str) -> tuple[Outcome, bool]:
-    """The outcome of a failure, and whether it was a bad answer rather than none."""
+def _broke_the_schema(events: _Events) -> bool:
     result = events.result or {}
-    status, stop, terminal = result.get("api_error_status"), result.get("stop_reason"), result.get("terminal_reason")
+    return result.get("stop_reason") == "schema_enforcement_failed" or result.get("subtype") == "error_max_structured_output_retries"
+
+
+def _why(events: _Events, reason: str) -> Outcome | None:
+    """The outcome of a failure, None when nothing explains it. TRANSIENT is trouble that passes and has nothing to do with
+    the question, or an answer that broke the schema."""
+    result = events.result or {}
+    status, terminal = result.get("api_error_status"), result.get("terminal_reason")
+    if status is None and (named := re.match(r"(?:.*API Error: )?(?:Repeated )?([45]\d\d)\b", reason)):
+        status = int(named[1])
     if terminal in ("aborted_streaming", "aborted_tools"):
-        return Outcome.CANCELLED, False
-    if stop == "refusal" or _REFUSED.search(reason):
-        return Outcome.REFUSED, False
-    if stop == "schema_enforcement_failed" or result.get("subtype") == "error_max_structured_output_retries":
-        return Outcome.TRANSIENT, True
-    if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
-        return Outcome.TOO_LONG, False
+        return Outcome.CANCELLED
+    if result.get("stop_reason") == "refusal" or _REFUSED.search(reason):
+        return Outcome.REFUSED
+    if _broke_the_schema(events):
+        return Outcome.TRANSIENT
     if _LIMIT.search(reason) or (events.limit and (status == 429 or events.error == "rate_limit")):
-        return Outcome.LIMIT, False
-    if result.get("startup_failure_reason"):
-        return Outcome.CONFIG, False
-    # Categories and statuses say more than words, except that 400 and 403 cover many causes.
-    if status not in (400, 403) and (known := _BY_CATEGORY.get(events.error) or _BY_STATUS.get(status)):
-        return known, False
-    if _CONFIG.search(reason):
-        return Outcome.CONFIG, False
+        return Outcome.LIMIT
+    if status in (408, 429) or status and status >= 500:  # with words about too many tokens and the like
+        return Outcome.CONFIG if _CONFIG.search(reason) else Outcome.TRANSIENT
+    if terminal in ("prompt_too_long", "blocking_limit") or _TOO_LONG.search(reason):
+        return Outcome.TOO_LONG
+    if result.get("startup_failure_reason") or _CONFIG.search(reason):
+        return Outcome.CONFIG
+    if known := _BY_CATEGORY.get(events.error):
+        return known
+    if _PASSES.search(reason):
+        return Outcome.TRANSIENT
     if _AUTH.search(reason):
-        return Outcome.AUTH, False
-    return _BY_STATUS.get(status, Outcome.TRANSIENT), False
+        return Outcome.AUTH
+    return _BY_STATUS.get(status)
 
 
 def _resets_at(events: _Events) -> float | None:

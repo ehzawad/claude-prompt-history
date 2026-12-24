@@ -463,6 +463,22 @@ DOCUMENTED = [  # in the words of Claude Code's documentation, some cut short; t
     ("API Error: 429 Too many tokens, please wait before trying again.", 429, {Outcome.TRANSIENT}),
     ("API Error: 504 context deadline exceeded", 504, {Outcome.TRANSIENT}),
     ("API Error: 429 Number of input tokens has exceeded your per-minute rate limit", 429, {Outcome.TRANSIENT})]
+PASSING = [  # without a status, with nothing sent or read
+    "Unable to connect to API (ECONNREFUSED)", "No internet route — check your connection or VPN (EHOSTUNREACH)", "Request timed out",
+    "Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel", "Connection dropped (ECONNRESET)",
+    "Stream idle timeout - no chunks received", "Server error mid-response. The response above may be incomplete.",
+    "Your computer went to sleep mid-response", "Opus is experiencing high load", "Server is temporarily limiting requests",
+    "Request rejected (429)", "502 Bad Gateway", "API returned an empty or malformed response",
+    "Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh. This is usually transient; "
+    "retry in a minute, and if it persists close other Claude Code processes or sign in again"]
+TO_REPAIR = [
+    "Usage credits ran out before the response was finished.", "In order to access this model, your organization or workspace must have "
+    "data retention enabled", "Access to this model requires data sharing to be enabled", "SSL certificate verification failed",
+    "Not supported in this version of Claude Code", "Your apiKeyHelper script is failing", "Claude Code can't use your Claude subscription",
+    "401 Invalid authentication credentials", "Your Claude session has expired. Sign in again to continue (claude auth login).",
+    "Could not refresh your login: the disk that holds the Claude Code config directory (~/.claude by default), or your disk quota on it, "
+    "is full · Delete files you no longer need on that disk, then try again"]
+UNEXPLAINED = ["Extra inputs are not permitted", "This request holds restricted animals. Ask the garden office for help."]
 
 
 @pytest.mark.parametrize("text, status, outcomes", DOCUMENTED, ids=[text.removeprefix("API Error: ")[:40] for text, *_ in DOCUMENTED])
@@ -470,6 +486,17 @@ def test_the_words_of_a_failure_tell_a_passing_one_from_one_that_needs_the_user(
     says(fake, ended(text, is_error=True, api_error_status=status, stop_reason="stop_sequence", terminal_reason="api_error"), code=1)
     result = call()
     assert result.outcome in outcomes and result.message == text
+
+
+@pytest.mark.parametrize("texts, outcomes, spent", [(PASSING, {Outcome.TRANSIENT}, False), (TO_REPAIR, SETUP, False),
+                                                    (UNEXPLAINED, {Outcome.TRANSIENT}, True)], ids=["passing", "to repair", "unexplained"])
+def test_the_words_alone_tell_it_when_there_is_no_status(texts, outcomes, spent):
+    """Only what may be about the question itself counts as read, so that it is not asked for ever."""
+    for text in texts:
+        events = claude_cli._Events(-1)
+        events.take(json.dumps(ended(f"API Error: {text}", is_error=True, terminal_reason="api_error")).encode())
+        result = claude_cli.classify(events, 1, "", SCHEMA)
+        assert result.outcome in outcomes and result.spent == spent and bool(result.hint) == (outcomes == SETUP), text
 
 
 @pytest.mark.parametrize("status", [None, 400, 403])
