@@ -12,7 +12,7 @@ from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 
-from . import claude_cli, db, gate, library, locks, naming, paths, settings, sources, summary
+from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, settings, sources, summary
 from .claude_cli import Outcome
 from .listing import folder, has_content, when
 from .story import many
@@ -87,14 +87,15 @@ def discover() -> list[sources.Session]:
 
 def _due(found: list[sources.Session], config: dict, force: bool) -> list[sources.Session]:
     """The sessions that a scan will look into, newest first."""
-    known, asides, removed = library.index(db.states), library.index(db.asides), set(library.removed())
+    known, asides, removed = library.index(db.states), library.asides_now(config), set(library.removed())
     due = []
     for session in sorted(found, key=lambda session: -session.last_write_ns):
         state, aside = known.get(session.id), asides.get(session.id)
-        if session.id in removed or settings.leaves_out(config["skip_projects"], session.project):
+        if session.id in removed:
             continue
-        made_by_chronicle = aside and not aside.tries
-        if force or not made_by_chronicle and (not state or state.open or state.fingerprint != sources.fingerprint(session)):
+        unwanted = aside and not aside.tries
+        changed = not state or state.open or state.fingerprint != sources.fingerprint(session)
+        if (force or not unwanted and changed) and not pipeline.is_left_out(session, config):
             due.append(session)
     return due
 

@@ -115,6 +115,43 @@ def test_projects_that_are_left_out(home):
     assert statuses(library.scan()) == ["new"]
 
 
+def moved(home, start, now="-work-garden"):
+    """A session that began in a folder and went on in the project it is in now."""
+    session = home.session(project=now)
+    session.main.prompt("Our secret plan")
+    session.main.path.write_text(session.main.path.read_text().replace('"cwd":"/work/garden"', f'"cwd":"{start}"'))
+    session.main.prompt("Now something else")
+    return session
+
+
+def test_a_session_that_came_from_a_project_that_is_left_out(home, monkeypatch):
+    session = moved(home, "/work/cellar")
+    session.task_output("b1", "secret wine")
+    settings.save("skip_projects", ["cellar"])
+    for options in ({"wait_for_quiet": True}, {}, {"force": True}):
+        assert library.scan(**options).results == [] and rows() == [] and not paths.sessions_dir().exists()
+    session.main.prompt("And onions?")
+    with monkeypatch.context() as patch:
+        no_capture(patch)
+        assert library.scan(wait_for_quiet=True).results == library.scan().results == []
+    library.remove([session.id])
+    with pytest.raises(library.LibraryError, match="skip_projects"):
+        library.restore(session.id)
+    assert library.removed() == [session.id]
+    paths.deleted_marker(session.id).unlink()
+    settings.save("skip_projects", ["attic"])
+    assert statuses(library.scan(wait_for_quiet=True)) == ["new"]
+
+
+def test_a_folder_inside_the_project_is_no_other_project(home):
+    moved(home, "/work/garden/cellar", now="-work-orchard")
+    session = sessions.small(home)
+    session.main.path.write_text(session.main.path.read_text().replace('"cwd":"/work/garden"', '"cwd":"/work/garden/cellar"', 2)
+                                 .replace('"cwd":"/work/garden/cellar"', '"cwd":"/work/garden"', 1))
+    settings.save("skip_projects", ["cellar"])
+    assert [result.id for result in library.scan().results] == [session.id]
+
+
 def test_force_looks_into_what_seems_unchanged(home):
     session = sessions.small(home)
     library.scan()

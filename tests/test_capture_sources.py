@@ -47,6 +47,38 @@ def test_any_project_name_is_a_normal_project(home, name):
     assert (session.project, len(session.files)) == (name, 1)
 
 
+def in_folders(session, *folders):
+    """One prompt in each of these folders, one after the other."""
+    for folder in folders:
+        row = session.main.prompt(f"We are in {folder}, not in \"cwd\":\"/work/quoted\"")
+        text = session.main.path.read_text()
+        cut = text.rindex(row["uuid"])
+        session.main.path.write_text(text[:cut] + text[cut:].replace('"cwd":"/work/garden"', f'"cwd":"{folder}"'))
+
+
+@pytest.mark.parametrize("folders, projects", [
+    (["/work/garden", "/work/garden/tests", "/work/garden"], []), (["/work/barn"], ["-work-barn"]),
+    (["/work/barn", "/work/barn/loft", "/work/garden"], ["-work-barn", "-work-garden"]),
+    (["/work/barn", "/work", "/work/garden/tests"], ["-work-barn", "-work"]),
+    (["/work/bar", "/work/barn", "/work/my api"], ["-work-bar", "-work-barn", "-work-my-api"])])
+def test_the_projects_that_a_session_was_in(home, folders, projects):
+    session = home.session()
+    session.main.raw(b"{not json: \"cwd\"")
+    session.main.note("title", cwd=7)
+    session.main.note("state", inner={"cwd": "/work/inner"})
+    in_folders(session, *folders)
+    assert list(dict.fromkeys(sources.been_in(found(home)[0]))) == list(dict.fromkeys(["-work-garden", *projects]))
+
+
+def test_files_that_a_moved_session_left_behind_name_its_project(home):
+    session = sessions.small(home, project="-work-barn")
+    session.write("tool-results/one.txt", "twelve pots")
+    (home.projects / "-work-garden").mkdir()
+    shutil.move(session.main.path, home.projects / "-work-garden")
+    moved, = found(home)
+    assert moved.project == "-work-garden" and set(sources.been_in(moved)) == {"-work-garden", "-work-barn"}
+
+
 def test_only_a_full_uuid_is_a_session(home):
     project = home.projects / "-work-garden"
     project.mkdir()

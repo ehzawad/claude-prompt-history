@@ -213,7 +213,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
                 on_result(result)
 
     try:
-        known, asides, checked = index(_what_is_known)
+        (known, checked), asides = index(_what_is_known), asides_now(config)
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
             _remove_stale_temps()
@@ -227,7 +227,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
         found = [session for session in found if not paths.deleted_marker(session.id).exists()
                  and not settings.leaves_out(config["skip_projects"], session.project)]
         if whole:
-            for session_id in asides.keys() - {session.id for session in found}:
+            for session_id in index(db.asides).keys() - {session.id for session in found}:
                 index(db.set_aside, session_id, None)  # nothing can be tried again
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
@@ -240,7 +240,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             done.active += [session.id] if active_until > now else []
             done.look_again = min(done.look_again, *(time for time in (at, quiet_at, math.inf) if time > now))
             if at < math.inf and _changed(session, state):
-                tell(_save_output(session))
+                tell(_save_output(session, config))
         for session, state, aside in due:
             if claude_cli.stopping():
                 raise Stopped
@@ -256,8 +256,21 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
 _CHECKED = "pages checked"  # the version and day on which a scan last looked at every stored page
 
 
-def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], dict[str, db.Aside], str | None]:
-    return db.states(conn), db.asides(conn), db.get_meta(conn, _CHECKED)
+def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], str | None]:
+    return db.states(conn), db.get_meta(conn, _CHECKED)
+
+
+_OWN = "made by Chronicle itself"
+
+
+def _left_out(config: dict) -> str:
+    return f"left out by skip_projects: {', '.join(config['skip_projects'])}"
+
+
+def asides_now(config: dict) -> dict[str, db.Aside]:
+    """The sessions that a scan with these settings leaves alone. Those that only other settings left out are not among them."""
+    return {session_id: aside for session_id, aside in index(db.asides).items()
+            if aside.tries or aside.why in (_OWN, _left_out(config))}
 
 
 def _today() -> str:
@@ -307,9 +320,9 @@ def _left_behind(found: set[str], known: dict[str, db.State], force: bool) -> li
     return left
 
 
-def _save_output(session: sources.Session) -> Result | None:
+def _save_output(session: sources.Session, config: dict) -> Result | None:
     """Copy the output of background commands, which the next capture may find gone."""
-    if not any(file.kind == "task-output" for file in session.files):
+    if not any(file.kind == "task-output" for file in session.files) or pipeline.is_left_out(session, config):
         return None
     try:
         with _working():
@@ -336,8 +349,9 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config, force)
             if captured.status == "busy":
                 raise LibraryError("its files were rewritten while they were read")
-            if captured.status == "own":
-                index(db.set_aside, session.id, db.Aside("made by Chronicle itself", 0, math.inf))
+            if captured.status in ("own", "skipped"):
+                why = _OWN if captured.status == "own" else _left_out(config)
+                index(db.set_aside, session.id, db.Aside(why, 0, math.inf))
                 return None
             problems = "; ".join(captured.result.problems) if captured.result else ""
             if not captured.record_sha256:
@@ -526,8 +540,8 @@ def restore(text: str) -> db.Stored:
     session = next(iter(sources.discover(only=session_id)), None)
     if not session:
         raise NotFound(f"session {session_id} cannot come back: Claude Code no longer has its transcript")
-    if settings.leaves_out(settings.load()["skip_projects"], session.project):
-        raise LibraryError(f"session {session_id} belongs to {session.project}, which the setting skip_projects leaves out")
+    if pipeline.is_left_out(session, settings.load()):
+        raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
     with _working():
         _erase(session_id)  # what a removal that was cut short left would pass for a whole session
         paths.deleted_marker(session_id).unlink(missing_ok=True)

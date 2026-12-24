@@ -1,6 +1,7 @@
 """Find sessions among Claude Code's files. Reads only; follows no symlink."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import paths
+from . import paths, rows
 
 STASH_NAME = "pending"
 
@@ -109,6 +110,29 @@ def fingerprint(session: Session) -> str:
     """Changes whenever any file of the session does."""
     state = sorted((f.rel, f.size, f.mtime_ns, f.inode) for f in session.files)
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def been_in(session: Session) -> Iterator[str]:
+    """The projects that the session belonged to, the present one first. `/cd` takes along what was said in one before.
+
+    A folder inside an earlier one is no other project: Claude's own commands go there and come back.
+    """
+    yield from (session.project, *map(_project, session.files))
+    for file in session.mains:
+        places: list[str] = []
+        same = b""
+        with contextlib.suppress(OSError), open_file(file) as transcript:
+            for line in transcript:
+                if b'"cwd"' not in line or same and same in line:
+                    continue
+                row, _ = rows.parse(line)
+                folder = row.get("cwd") if isinstance(row, dict) else None
+                if not isinstance(folder, str):
+                    continue
+                same = b'"cwd":' + json.dumps(folder, ensure_ascii=False).encode("utf-8", "replace")
+                if not any(f"{folder}/".startswith(f"{place.rstrip('/')}/") for place in places):
+                    places.append(folder)
+                    yield paths.project_of(folder)
 
 
 def open_file(file: SourceFile):
