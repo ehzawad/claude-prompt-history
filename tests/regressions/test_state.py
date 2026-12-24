@@ -276,11 +276,20 @@ def test_a_project_named_like_something_of_our_own_is_recorded(home, project):
 
 @pytest.mark.parametrize("folder, entry", [("/Users/dana/my_api", "my_api"), ("/Users/dana/my_api", "/Users/dana/my_api"),
                                           ("/work/secret notes", "secret notes"), ("/work/Cellar", "cellar")])
-def test_a_project_is_left_out_by_the_name_a_person_sees_or_the_entry_is_reported(shell, folder, entry):
+def test_a_project_is_left_out_by_the_name_a_person_sees(shell, folder, entry):
     shell.session(folder, "Our secret plan")
-    said = shell("config", "skip_projects", entry).out.partition("\n")[2]
-    said += shell("process").out + shell("doctor").out
-    assert not asked_for(shell.claude, "secret plan") or entry in said
+    shell.session("/work/garden", "Dig the bed")
+    shell("config", "skip_projects", entry)
+    assert "Not recorded: 1 session that the setting skip_projects leaves out." in shell("process").out
+    for words in (("story", folder), ("insight",)):
+        shell(*words)
+    assert not asked_for(shell.claude, "secret plan") and "secret" not in shell("list").out and asked_for(shell.claude, "Dig the bed")
+
+
+def test_an_entry_that_leaves_out_nothing_is_reported(shell):
+    shell.session("/work/garden", "Dig the bed")
+    said = shell("config", "skip_projects", "gardenn").out.partition("\n")[2]
+    assert "gardenn" in said and "gardenn" in shell("doctor").out
 
 
 def test_an_empty_name_among_the_projects_to_leave_out(shell):
@@ -732,17 +741,19 @@ def test_no_command_replaces_settings_it_cannot_read(shell, words):
     assert not list(shell.chronicle.glob("sessions/*"))
 
 
+@pytest.mark.parametrize("there", [True, False], ids=["to a file", "to nothing yet"])
 @pytest.mark.parametrize("place", ["stories/-work-garden/story.md", "stories/insight.html"])
-def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place):
+def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place, there):
     told(home)
     library.scan()
     vault = tmp_path / "vault"
-    vault.write_text("as it was")
+    if there:
+        vault.write_text("as it was")
     link = paths.home() / place
     link.parent.mkdir(parents=True)
     link.symlink_to(vault)
     written = story.write(GARDEN) if link.suffix == ".md" else insight.write(None)
-    assert link.is_symlink() and vault.read_text() != "as it was" or str(vault) in written.message
+    assert written.path and link.is_symlink() and ("The story of garden" if link.suffix == ".md" else "Prompts") in vault.read_text()
 
 
 @pytest.mark.parametrize("name", ["story.md", "summary.md"])

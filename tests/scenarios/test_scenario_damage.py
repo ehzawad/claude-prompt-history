@@ -176,7 +176,11 @@ def test_a_damaged_summary_file(garden):
     directory = garden.stored(garden.beans)
     (directory / "summary.json").write_text('{"schema": 1, "title": "Pl')
     assert garden("show", garden.beans.id[:8]).code == 0
-    assert garden("story", "garden").code in (0, 1)
+    garden.claude_tells("The garden grows.", garden.lawn.id)
+    done = garden("story", "garden")
+    assert (done.code, done.err) == (0, "") and "1 of 2 sessions has no summary" in said(done), done
+    assert "The garden grows." in (garden.chronicle / "stories/-work-garden/story.md").read_text()
+    garden.claude_summarizes("Beans are planted.")
     done = garden("process", "--force")
     assert (done.code, done.err) == (0, "")
     is_whole(garden, garden.beans)
