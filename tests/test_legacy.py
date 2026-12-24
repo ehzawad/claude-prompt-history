@@ -45,7 +45,7 @@ def test_what_1_0_holds_is_not_shown_twice(garden):
         assert len(legacy.sessions()) == 3 - (session == short)  # a directory without a record holds nothing yet
         (directory / paths.RECORD_NAME).write_text("invented")
     assert [old.id for old in legacy.sessions()] == [other]
-    assert [old.id for old in legacy.sessions(covered=True)] == [other, short[:8], whole]
+    assert [old.id for old in legacy.sessions(covered=True)] == [other, short, whole]
 
 
 def test_another_session_with_the_same_first_letters_stays(garden):
@@ -176,3 +176,23 @@ def test_no_file_is_opened_for_writing(garden, home):
         """
     done = subprocess.run([sys.executable, "-c", watched], capture_output=True, text=True)
     assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_a_file_that_cannot_be_read_hides_no_other(garden, capsys):
+    session, gone = garden.add_old(1), garden.add_old(2, "Mow the lawn")
+    (paths.home() / ".processed/a-folder").mkdir()
+    (paths.home() / ".processed/dangling").symlink_to("nowhere")
+    found = legacy.by_id()
+    found[gone].path.unlink()  # after it was found
+    assert legacy.text(found[gone]) == legacy.written(found[gone]) == legacy.digest(found[gone])["outcome"] == ""
+    found[gone].path.symlink_to("nowhere")
+    for _ in range(2):
+        assert [old.id for old in legacy.sessions()] == [hit.session_id for hit in legacy.search("dig")] == [session]
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == len(set(said)) and all("one file of Chronicle 0.12 cannot be read: " in line for line in said if line[0] != " ")
+
+
+def test_accents_are_found_in_either_form(garden):
+    session = garden.add_old(1, "Open the cafe\u0301")
+    for wanted in ("caf\u00e9", "cafe\u0301", '"the  CAF\u00c9"'):
+        assert [hit.session_id for hit in legacy.search(wanted)] == [session]

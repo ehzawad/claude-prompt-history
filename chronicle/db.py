@@ -531,17 +531,16 @@ def _clean(text: str) -> str:
 def search(conn: sqlite3.Connection, text: str, project: str | None = None,
            limit: int = 50, per_session: int = 5) -> list[Hit]:
     """Entries that hold every word of `text`, newest session first. "Quoted words" stay together."""
-    terms = [_clean(quoted or word).strip() for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text)]
-    terms = [term for term in terms if term]
-    if not terms:
+    wanted = terms(text)
+    if not wanted:
         return []
-    long = [term for term in terms if len(term) >= 3]  # the index cannot look up less than a trigram
+    long = [term for term in wanted if len(term) >= 3]  # the index cannot look up less than a trigram
     where, values = [], []
     if long:
         where.append("e.id IN (SELECT rowid FROM search WHERE search MATCH ?)")
         values.append(" AND ".join('"' + term.replace('"', '""') + '"' for term in long))
     conn.create_function("folded_in", 2, lambda term, body: term in body.casefold(), deterministic=True)
-    for term in terms:
+    for term in wanted:
         if term not in long:
             where.append("folded_in(?, e.text)")
             values.append(term.casefold())
@@ -554,10 +553,17 @@ def search(conn: sqlite3.Connection, text: str, project: str | None = None,
         f"WHERE {' AND '.join(where)} WINDOW session AS (PARTITION BY s.id)) "
         "WHERE place <= ? ORDER BY ended_at DESC, session_id, id LIMIT ?", [*values, per_session, limit])
     return [Hit(row["session_id"], row["project"], row["title"], row["kind"], row["ref"], row["at"],
-                _snippet(row["text"], terms[0]), row["in_session"]) for row in rows]
+                snippet(row["text"], wanted[0]), row["in_session"]) for row in rows]
 
 
-def _snippet(text: str, term: str, around: int = 60) -> str:
+def terms(text: str) -> list[str]:
+    """What a search looks for: words, and "quoted words" together, with accents written the one way."""
+    found = (" ".join(_clean(quoted or word).split()) for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text))
+    return [term for term in found if term]
+
+
+def snippet(text: str, term: str, around: int = 60) -> str:
+    """The first place of a term, with some of what stands around it, in one line."""
     found = re.search(re.escape(term), text, re.IGNORECASE)
     start = max(0, (found.start() if found else 0) - around)
     end = (found.end() if found else 0) + around

@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from . import db, deletions, paths, projects
+from .terminal import warn
 
-KIND = "0.12"  # of a hit in these files, next to the kinds of db.Entry
+KIND = "0.12"  # the label of all that comes from these files
 
 _FILE = re.compile(r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_([0-9a-f]{8})(?:_(.*))?\.md")
 _ABOUT = re.compile(r"\*\*Session\*\*: .*? \| \*\*Date\*\*: (.*?) \| \*\*Branch\*\*: .* \| \*\*Turns\*\*: (\d+)")
@@ -40,7 +43,7 @@ _STATUS = re.compile(  # Claude chose the word, so one that is not here stays as
 @dataclass(frozen=True)
 class Old:
     """One session as 0.12 stored it."""
-    id: str          # only its first 8 characters when 0.12 did not note the rest
+    id: str          # only its first 8 characters when neither 0.12 nor 1.0 knows the rest
     project: str     # as Claude Code and `sessions/` name it
     title: str
     started: str     # ISO 8601 UTC, "" when unknown
@@ -51,23 +54,31 @@ class Old:
 
 def sessions(project: str | None = None, covered: bool = False) -> list[Old]:
     """Newest first. Without those that 1.0 holds itself, unless `covered`; never one the user deleted."""
-    hidden = deletions.ids()
-    if not covered:
-        hidden |= {record.parent.name for record in paths.sessions_dir().glob(f"*/*/{paths.RECORD_NAME}")}
+    held = {record.parent.name for record in paths.sessions_dir().glob(f"*/*/{paths.RECORD_NAME}")}
+    hidden = deletions.ids() | (set() if covered else held)
     hidden |= {name[:8] for name in hidden}  # for entries whose whole id is not known
-    whole = _whole_ids()
+    whole = {name[:8]: name for name in held} | _whole_ids()
     found = []
     for path in paths.legacy_projects_dir().glob("*/sessions/*.md"):
         name = _FILE.fullmatch(path.name)
         known = whole.get(name[2], name[2]) if name else ""
         if name and known not in hidden:
-            found.append(_old(path, name, known))
+            try:
+                found.append(_old(path, name, known))
+            except OSError as error:
+                _say_unreadable(str(error))
     return sorted((old for old in found if project in (None, old.project)), key=lambda old: (old.started, old.id), reverse=True)
 
 
+def by_id() -> dict[str, Old]:
+    """All of them, also those that 1.0 holds, to stand in where 1.0 has no summary of its own."""
+    return {old.id: old for old in reversed(sessions(covered=True))}
+
+
 def find(text: str) -> list[Old]:
-    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title."""
-    prefix, words, known = text.strip().lower(), text.casefold().split(), sessions()
+    """Sessions whose id starts with `text` (4 characters or more), else those with all its words in the title. Also what
+    1.0 holds, perhaps under another title."""
+    prefix, words, known = text.strip().lower(), text.casefold().split(), sessions(covered=True)
     if re.fullmatch(r"[0-9a-f-]{4,36}", prefix):
         by_id = [old for old in known if old.id.startswith(prefix) or prefix.startswith(old.id)]
         if by_id:
@@ -76,16 +87,14 @@ def find(text: str) -> list[Old]:
 
 
 def search(wanted: str, project: str | None = None) -> list[db.Hit]:
-    """Sessions whose file holds every word of `wanted`, newest first. "Quoted words" stay together."""
-    terms = [quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', wanted)]
-    patterns = [re.compile(re.escape(term), re.I) for term in terms]
+    """Sessions whose file holds every word of `wanted`, newest first, also those that 1.0 holds. "Quoted words" stay together."""
+    terms = db.terms(wanted)
     hits = []
-    for old in sessions(project) if patterns else ():
-        content = text(old)
-        places = [pattern.search(content) for pattern in patterns]
-        if all(places):
-            count = sum(1 for _ in patterns[0].finditer(content))
-            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, _around(content, places[0]), count))
+    for old in sessions(project, covered=True) if terms else ():
+        content = " ".join(unicodedata.normalize("NFC", text(old)).split())
+        counts = [len(re.findall(re.escape(term), content, re.I)) for term in terms]
+        if all(counts):
+            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, db.snippet(content, terms[0]), counts[0]))
     return hits
 
 
@@ -96,9 +105,14 @@ def text(old: Old) -> str:
     return _plain(content[:log]) + _IN_LOG.sub(lambda one: one[0] if one[1] else html.unescape(one[0]), content[log:])
 
 
+def written(old: Old) -> str:
+    """What Claude wrote, without the log and the prompts behind it."""
+    return _plain(_WRITTEN_PART.split(_read(old.path), 1)[0]).strip()
+
+
 def digest(old: Old) -> dict:
     """What Claude wrote about the session, under the names summary.json uses."""
-    parts = _sections(_plain(_WRITTEN_PART.split(_read(old.path), 1)[0]))
+    parts = _sections(written(old))
     return {
         "title": old.title, "outcome": " ".join(parts.get("Summary", "").split()),
         "what_happened": [*_paragraphs(parts.get("What happened", "")),
@@ -110,6 +124,12 @@ def digest(old: Old) -> dict:
 
 
 # --- One file ---
+
+@cache
+def _say_unreadable(why: str) -> None:
+    """Once, however often a command looks."""
+    warn(f"one file of Chronicle 0.12 cannot be read: {why}")
+
 
 def _old(path: Path, name: re.Match, known_id: str) -> Old:
     with open(path, encoding="utf-8", errors="replace") as file:
@@ -144,17 +164,16 @@ def _whole_ids() -> dict[str, str]:
 
 
 def _read(path: Path) -> str:
-    return path.read_text("utf-8", errors="replace")
+    try:
+        return path.read_text("utf-8", errors="replace")
+    except OSError as error:
+        _say_unreadable(str(error))
+        return ""
 
 
 def _plain(text: str) -> str:
     """What Claude wrote, in which 0.12 made entities of some tags."""
     return _TAG.sub(lambda tag: tag[0].replace("&lt;", "<").replace("&gt;", ">"), text)
-
-
-def _around(content: str, found: re.Match, width: int = 60) -> str:
-    start, end = max(0, found.start() - width), found.end() + width
-    return ("…" if start else "") + " ".join(content[start:end].split()) + ("…" if end < len(content) else "")
 
 
 # --- What Claude wrote ---

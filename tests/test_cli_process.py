@@ -30,7 +30,7 @@ def test_records_everything_then_summarizes_and_says_so(shell):
     first, *rest = done.out.split("\nnew: ", 1)
     assert " ".join(first.split()) == "Recording 4 sessions that are new or changed, then writing up to 4 summaries, one Claude call each."
     assert "Recorded 4 sessions: 4 new." in done.out
-    assert "Writing 3 summaries with Claude (sonnet, effort medium): 3 Claude calls, more only if" in said(done)
+    assert "Writing 3 summaries with Claude (sonnet, effort medium), one call each, more only if" in said(done)
     assert len(re.findall(r"^summary ok: -work-\w+/[-0-9a-f]{36}: An invented sentence\.$", done.out, re.M)) == 3
     assert done.out.endswith("Wrote 3 summaries with 3 Claude calls.\nSkipped 1 session in which nothing was asked or done.\n")
     assert len(shell.claude.calls) == 3
@@ -166,6 +166,16 @@ def test_a_changed_session_gets_a_new_summary(shell):
     assert " older " in [shell("process", "--no-summaries"), shell("list")][1].out
     done = shell("process", "--project", "yard")
     assert done.code == 0 and "Wrote 1 summary" in done.out
+
+
+def test_a_summary_that_needs_no_change_is_not_announced_as_a_call(shell):
+    session = shell.session("/work/garden")
+    shell("process")
+    paid = len(shell.claude.calls)
+    session.main.note("mode", mode="plan")
+    shell.settle(session, "/work/garden", 1)
+    done = shell("process")
+    assert "with Claude (" not in said(done) and "Wrote no summary; 1 needed no change." in done.out and len(shell.claude.calls) == paid
 
 
 def test_project_limits_the_summaries_only(shell):

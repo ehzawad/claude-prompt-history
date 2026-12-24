@@ -6,7 +6,6 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import groupby
 
 from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
@@ -18,6 +17,7 @@ from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn,
 
 type Any = db.Stored | legacy.Old
 
+LISTED = 25  # sessions, when the user names no number
 _FILES_SHOWN = 12
 
 
@@ -53,27 +53,31 @@ class _Row:
     title: str
 
 
-def _row(session: Any) -> _Row:
+def _row(session: Any, stands_in: bool = False) -> _Row:
+    """`stands_in`: there is a summary by 0.12, which counts as long as this version has none."""
     if isinstance(session, legacy.Old):
-        return _Row(session.id, session.started, folder(session), "0.12", session.title)
+        return _Row(session.id, session.started, folder(session), legacy.KIND, session.title)
     state = {"ok": "yes", "stale": "older"}.get(session.summary.state, "no")
-    if not has_content(session):
+    if stands_in and state == "no":
+        state = legacy.KIND
+    elif not has_content(session):
         state = "-"
     elif session.summary.note and session.summary.retry_at and state != "yes":  # 0: Claude could not be used, whatever the session
         state = "failed"
     return _Row(session.id, session.ended_at, folder(session), state, session.title or f"Session {session.id[:8]}")
 
 
-def sessions(project: str | None, limit: int | None) -> int:
-    """Print the newest sessions and number them. Returns how many there are in all."""
-    rows = [_row(one) for one in (*library.index(db.list_sessions, project), *legacy.sessions(project))]
+def sessions(project: str | None, limit: int | None) -> tuple[int, set[str]]:
+    """Print the newest sessions and number them. Returns how many there are in all, and which of the printed have no summary."""
+    old = legacy.by_id()
+    rows = [_row(one, one.id in old) for one in (*library.index(db.list_sessions, project), *legacy.sessions(project))]
     rows.sort(key=lambda row: seconds(row.at) or 0, reverse=True)
     shown = rows[:limit]
     library.remember(row.id for row in shown)
     if shown:
         _table([("No.", "Last active", "Project", "Summary", "Title"),
                 *((str(number), when(row.at), row.folder, row.summary, row.title) for number, row in enumerate(shown, 1))])
-    return len(rows)
+    return len(rows), {row.id for row in shown if row.summary == "no"}
 
 
 def candidates(found: Iterable[Any]) -> str:
@@ -107,27 +111,31 @@ def _short(name: str, room: int) -> str:
 
 def hits(text: str, project: str | None, everywhere: bool) -> int:
     """Print the sessions in which the text was found. Returns how many there are."""
-    found = list(_everywhere(text, project) if everywhere else library.index(db.search, text, project, limit=200, per_session=3))
-    found += legacy.search(text, project)
-    old, count = {one.id: one for one in legacy.sessions(project)}, 0
-    for session_id, group in groupby(found, key=lambda hit: hit.session_id):
-        first, *others = group
-        stored = library.index(db.get_session, session_id)
-        at = stored.ended_at if stored else first.at
-        name = folder(stored or old[session_id]) if stored or session_id in old else first.project  # deleted just now
+    found: dict[str, list[db.Hit]] = {}
+    for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, limit=200, per_session=3):
+        found.setdefault(hit.session_id, []).append(hit)
+    old = legacy.by_id()
+    stored = {one.id: one for one in library.index(db.list_sessions)}
+    for hit in legacy.search(text, project):
+        if hit.session_id not in stored or stored[hit.session_id].summary.state not in ("ok", "stale"):
+            found.setdefault(hit.session_id, []).append(hit)
+    for number, (session_id, group) in enumerate(found.items()):
+        session, first = stored.get(session_id) or old.get(session_id), group[0]
+        at = session.ended_at if isinstance(session, db.Stored) else first.at
         begin = f"{session_id[:8]}  {when(at):12}  "
-        say(("\n" if count else "") + begin + cut(f"{name}: {first.title or 'without a title'}", width() - len(begin)))
-        for hit in (first, *others[:2]):
+        name = folder(session) if session else first.project  # deleted just now
+        say(("\n" if number else "") + begin + cut(f"{name}: {first.title or 'without a title'}", width() - len(begin)))
+        shown = [*(hit for hit in group if hit.kind != legacy.KIND)][:3] + [hit for hit in group if hit.kind == legacy.KIND]
+        for hit in shown:
             say(wrap(hit.snippet, f"  {hit.kind:9} "))
-        if (more := first.in_session - min(3, 1 + len(others))) > 0:
+        if (more := sum({hit.kind == legacy.KIND: hit.in_session for hit in group}.values()) - len(shown)) > 0:
             say(f"  {'':9} and {more:,} more")
-        count += 1
-    return count
+    return len(found)
 
 
 def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
     """Like db.search, but in everything that a record holds, which has to be read for this."""
-    terms = [_folded(" ".join(quoted.split()) or word) for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text)]
+    terms = [_folded(term) for term in db.terms(text)]
     stored = library.index(db.list_sessions, project)
     with Progress() as progress:
         for number, session in enumerate(stored, 1):
@@ -139,18 +147,12 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
                 continue
             texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in nodes for kind, said in _texts(node))
             found = [text for text in texts if all(term in _folded(text[-1]) for term in terms)]
-            yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, _around(said, terms[0]), len(found))
+            yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
 
 
 def _folded(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
-
-
-def _around(text: str, term: str, letters: int = 60) -> str:
-    place = _folded(text).find(term)
-    start, end = max(0, place - letters), place + len(term) + letters
-    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
 def _texts(node: dict) -> Iterator[tuple[str, str]]:
@@ -182,9 +184,23 @@ def _strings(value: object) -> Iterator[str]:
 def told(session: db.Stored, why_none: str) -> str:
     """The summary, or the facts and why there is none, as plain text."""
     directory = paths.sessions_dir() / session.project / session.id
-    page = directory / paths.DETAIL_NAME
-    text = plain(summary.render(summary.read(directory), session.facts | {"title": session.title}, why_none))
-    return f"{text}\n\nSession  {session.id}\nPage     {page}"
+    written, old = summary.read(directory), legacy.by_id().get(session.id)
+    text = summary.render(written, session.facts | {"title": session.title}, why_none)
+    text = text.replace(summary.PAGE, f"the detail page, which `chronicle open {session.id[:8]}` opens")
+    if old and not written:
+        text = text.replace(summary.NONE_YET, "This version has written no summary of it yet.")
+        text = f"{_by_0_12(old)}\n\n{legacy.written(old)}\n\n{plain(text)}"
+    else:
+        text = plain(text)
+    return f"{text}\n\nSession  {session.id}\nPage     {directory / paths.DETAIL_NAME}"
+
+
+def told_by_0_12(old: legacy.Old) -> str:
+    return f"{_by_0_12(old)}\n\n{legacy.text(old).strip()}"
+
+
+def _by_0_12(old: legacy.Old) -> str:
+    return f"Written by Chronicle 0.12: {old.path}"
 
 
 _EVIDENCE = re.compile(r" \((?:\[[^\]]+\]\(detail\.html#[^)]*\)(?:, )?)+\)$")  # nothing can be clicked here
@@ -238,10 +254,13 @@ def compared(first: db.Stored, second: db.Stored) -> str:
             mark = " " if values[0] == values[1] else "*"
             text.append(f"{mark} {name:15}" + "".join(pad(cut(value or "-", room), room + 2) for value in values).rstrip())
     text.append("\nA star marks what differs.")
-    written = [summary.read(paths.sessions_dir() / one.project / one.id) for one in both]
-    for which, data in zip(("First", "Second"), written):
+    old = legacy.by_id()
+    for which, one in zip(("first", "second"), both):
+        data, by = summary.read(paths.sessions_dir() / one.project / one.id), ""
+        if not data and one.id in old:
+            data, by = legacy.digest(old[one.id]), ", written by Chronicle 0.12"
         if data:
-            text += [f"\nTHE {which} SESSION".upper(), wrap(data["outcome"]), *(wrap(one["what"], "- ") for one in data["decisions"])]
+            text += [f"\nTHE {which} SESSION{by}".upper(), wrap(data["outcome"]), *(wrap(made["what"], "- ") for made in data["decisions"])]
     files = [{file["path"] for file in one.facts["files"]} for one in both]
     for which, group in (("both", files[0] & files[1]), ("the first only", files[0] - files[1]), ("the second only", files[1] - files[0])):
         if group:
