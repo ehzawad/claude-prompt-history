@@ -328,3 +328,14 @@ def test_ctrl_c_at_a_question_ends_its_line(shell):
     shell("process", "--no-summaries")
     done = shell.terminal("delete", "shed", interrupt=lambda out: "confirm:" in out)
     assert done.code == 130 and re.search(r"confirm: \^C\r\n$", done.out), done.out[-60:]
+
+
+@pytest.mark.parametrize("closing", ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"])
+def test_a_question_that_nobody_can_read_or_answer_is_a_no(shell, closing):
+    three(shell, "shed")
+    shell("process", "--no-summaries")
+    done = subprocess.run(["bash", "-c", f"{shlex.join(PROGRAM)} delete shed {closing}"], cwd=shell.root, env=shell.env, input=b"",
+                          capture_output=True, timeout=60)
+    assert done.returncode == 2 and b"mistake" not in done.stderr and len(rows(shell("list"))) == 1
+    if ">&-" not in closing.split():
+        assert "Nothing was deleted. There was nobody to ask; `--yes` deletes without asking." in " ".join(done.stdout.decode().split())
