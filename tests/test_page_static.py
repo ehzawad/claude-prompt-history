@@ -278,7 +278,8 @@ def test_a_reply_that_was_made_again_after_something_else_came_is_not_set_apart(
     main.reply("Painted.")
     session = derive(home, out)
     shown = Apart(render(session, out))
-    assert re.findall("Which|red|still|tool call|green|Good|Painted", shown.outside) == ["Which", "tool call", "green", "Good", "Painted"]
+    assert re.findall("Which|red|still|tool call|green|Good|Painted", shown.outside) == [
+        "Which", "Which", "tool call", "green", "Good", "Painted"]
     assert re.findall("Which|red|still|tool call|green|Good|Painted", shown.inside) == ["red", "still"]
     # It answers the prompt that it was made from.
     first, *_, green, painted = [node for node in session.threads[0].nodes if node["t"] == "step" or said(node) == "Which colour?"]
@@ -300,11 +301,13 @@ def test_a_reply_that_was_made_again_twice_stands_under_no_other_prompt(home, ou
     text = render(derive(home, out), out)
     shown = Apart(text)
     words = "Which \\w+|red|round|tool call|green|blue|note"
-    assert re.findall(words, shown.outside) == ["Which colour", "tool call", "blue"]
-    assert re.findall(words, shown.inside) == ["red", "Which shape", "round", "tool call", "green"]
+    assert re.findall(words, shown.outside) == ["Which colour", "Which colour", "tool call", "blue"]
+    assert re.findall(words, shown.inside) == ["red", "Which shape", "round", "Which colour", "tool call", "green"]
     under = re.search(rf'<article class="turn prompt" id="t-{shape["uuid"][:4]}.*?</article>', text, re.S)[0]
     assert "It is round." in under and "green" not in under
-    assert text.count('<div class="turn start">') == 2  # what was said again, each time in one piece
+    # What was said again stands in one piece each time, and names what it answers.
+    named = f'<div class="turn start">\n<p class="back">Back to <a href="#t-{asked["uuid"][:8]}">Which colour?</a></p>'
+    assert text.count(named) == text.count('<div class="turn start">') == 2
 
 
 def test_the_tokens_of_replies_that_were_all_taken_back_are_named(home, out):

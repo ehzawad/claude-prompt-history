@@ -249,8 +249,7 @@ def _body(session: Session, facts: dict, record_sha256: str) -> str:
                and node["branch"] == "live"]
     agents = _agents(session)
     more = _more(session)
-    contents = "".join(f'<li><a href="#{_text(node["id"])}">{_text(_short(_typed(node), 90) or _files_said(node))}</a></li>\n'
-                       for node in prompts)
+    contents = "".join(f"<li>{_link_to(node)}</li>\n" for node in prompts)
     sections = [("agents", "Agents and workflows", agents), ("more", "Also in the record", more)]
     links = "".join(f'<li><a href="#{name}">{title}</a></li>' for name, title, content in sections if content)
     return (
@@ -277,8 +276,9 @@ def _title(session: Session, facts: dict) -> str:
 def _conversation(nodes: list[dict]) -> str:
     """The main thread by turns: what was said, and for the work in between a line that opens it."""
     parts = []
+    named = {node["id"]: node for node in nodes if node["t"] == "turn"}
     for branch, turns in itertools.groupby(_turns(nodes), lambda turn: turn[0].branch):
-        shown = "".join(_turn(turn, nodes[max(turn[0].place - 1, 0)]["at"]) for turn in turns)
+        shown = "".join(_turn(turn, nodes[max(turn[0].place - 1, 0)]["at"], named) for turn in turns)
         parts.append(shown if branch == "live" else _set_apart(branch, shown))
     return "".join(parts) or '<p class="quiet">Nothing was said in this session.</p>\n'
 
@@ -325,8 +325,8 @@ def _shown_with(nodes: list[dict]) -> list[str]:
     return shown
 
 
-def _turn(turn: list[_Item], begun: str | None) -> str:
-    """One turn, or the work that went on at `begun` without one."""
+def _turn(turn: list[_Item], begun: str | None, named: dict[str, dict]) -> str:
+    """One turn, or the work that went on at `begun` without one. It names the turn that it goes back to, one of those `named`."""
     head = turn[0]
     node, is_turn = head.node, head.node["t"] == "turn"
     is_prompt = is_turn and node["origin"] in counted.PROMPTS
@@ -338,7 +338,9 @@ def _turn(turn: list[_Item], begun: str | None) -> str:
         parts.append(shown if branch == head.branch else _set_apart(branch, shown))
         begun = items[-1].node["at"]
     if not is_turn:
-        return f'<div class="turn start">\n{"".join(parts)}</div>\n'
+        earlier = named.get(next((item.node["turn"] for item in turn if item.node["t"] == "step"), None))
+        back = f'<p class="back">Back to {_link_to(earlier)}</p>\n' if earlier else ""
+        return f'<div class="turn start">\n{back}{"".join(parts)}</div>\n'
     kind = "prompt" if is_prompt else "aside"
     told = "" if is_prompt else f' <span class="told">{_text(_told(node))}</span>'
     return (f'<article class="turn {kind}" id="{_text(node["id"])}" tabindex="-1">\n<h3>{_SPEAKERS[node["origin"]]} '
@@ -393,6 +395,11 @@ def _prompt(node: dict) -> str:
         parts.append(f'<details class="raw"><summary>As sent to Claude</summary><div class="text">{_text(sent)}</div>'
                      '</details>\n')
     return "".join(parts) + "".join(_file(part) for part in node["body"] if "file" in part)
+
+
+def _link_to(turn: dict) -> str:
+    said = _typed(turn) if turn["origin"] in counted.PROMPTS else _told(turn)
+    return f'<a href="#{_text(turn["id"])}">{_text(_short(said, 90) or _files_said(turn))}</a>'
 
 
 def _typed(node: dict) -> str:

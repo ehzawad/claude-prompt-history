@@ -118,6 +118,7 @@ td { font-variant-numeric: tabular-nums; }
 .reply .text + .text { margin-top: 1rem; }
 .aside > h3 { display: inline; color: var(--soft); }
 .aside .told { font-size: .875rem; color: var(--soft); }
+.back { font-size: .875rem; color: var(--soft); }
 .apart { margin-top: 2rem; padding: .75rem 1.1rem 1.25rem; border: 1px dashed var(--line); border-radius: 10px; }
 .apart > summary { font-size: .875rem; color: var(--soft); }
 .turn > .apart { margin-top: 1.25rem; }

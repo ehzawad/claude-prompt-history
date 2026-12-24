@@ -343,6 +343,15 @@ def test_a_session(write, person):
     assert report["faults"] == [], json.dumps(report["faults"], indent=1)
 
 
+def test_a_reply_that_stands_alone_names_what_it_answers(person):
+    person.writes(with_a_reply_made_again_twice)
+    person.records()
+    page = person.stored() / "detail.html"
+    changed, count = re.subn(r'(<p class="back">.*?>)Which colour\?', r"\1Which shape?", page.read_text(), count=1)
+    page.write_text(changed)
+    assert count and "static-link" in Oracle([person.transcript], person.stored()).report()["faults_by_code"]
+
+
 def test_files_too_long_to_be_kept_whole(person):
     def write(rows):
         rows.typed("Count far")
