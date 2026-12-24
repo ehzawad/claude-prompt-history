@@ -27,11 +27,14 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
     monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
     monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
     monkeypatch.setattr(claude_cli, "_stopping", False)
     monkeypatch.setattr(claude_cli, "STOP_GRACE", 0.3)
     monkeypatch.setattr(gate, "_tried", False)
     fake.answer = ANSWER
-    return fake
+    yield fake
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.fixture
