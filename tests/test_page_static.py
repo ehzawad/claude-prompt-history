@@ -321,7 +321,7 @@ def test_figures_explain_themselves(home, out):
     main.note("cost-state", totalCostUSD=1234.5)
     figures = Static(render(derive(home, out), out)).text.partition("Input tokens")[2]
     assert figures.startswith("204,468 194,075 from the cache, 10,345 written to the cache, 48 not cached")
-    assert "Output tokens1,892" in figures and "Cost$1,234.50 estimated by Claude Code" in figures
+    assert "Output tokens1,892" in figures and "Cost$1,234.50 Claude Code's own estimate" in figures
     assert "Input from the cacheInput written to the cacheInput not cachedOutputof which thinking" in figures
     assert figures.count("Cost") == 1  # it stands with the figures only
 

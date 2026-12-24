@@ -58,6 +58,7 @@ class Row:
     parent: str | None = None
     logical: str | None = None
     message: str | None = None
+    leaf: str | None = None  # the row that Claude Code noted as the end of the conversation
     request: str | None = None
     ids: tuple = ()
     when: str | None = None
@@ -249,6 +250,7 @@ def classify(row, note: Row, source: Source) -> None:
         return
     kind = row.get("type")
     note.uuid, note.parent = row.get("uuid"), row.get("parentUuid")
+    note.leaf = row.get("leafUuid") if row.get("type") == "last-prompt" else None
     note.logical, note.when = row.get("logicalParentUuid"), row.get("timestamp")
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     content = message.get("content")
@@ -492,8 +494,10 @@ def finish(source: Source) -> None:
 def mark_rewound(rows: list[Row]) -> None:
     """Label rows the user went back from.
 
-    Off the path from the last row there are also results of parallel calls, which are live. A side path was
-    rewound only when it, or the later live row that replaced it, starts with a prompt.
+    Off the path to the end there are also results of parallel calls, which are live. A side path was rewound
+    only when it, or the later live row that replaced it, starts with a prompt, or when it holds a reply that
+    the live path does not have. The end is the last prompt or reply with what follows it, or what Claude Code
+    noted as the end.
     """
     copies: dict[str, list[int]] = defaultdict(list)
     for position, row in enumerate(rows):
@@ -508,14 +512,30 @@ def mark_rewound(rows: list[Row]) -> None:
     linked = [position for position, row in enumerate(rows) if row.uuid]
     if not linked:
         return
-    path, position = set(), linked[-1]
-    while position is not None:
-        path.add(position)
-        position = above(position)
+    def path_to(position: int | None) -> set[int]:
+        path = set()
+        while position is not None:
+            path.add(position)
+            position = above(position)
+        return path
+
+    end = None
+    for position, row in enumerate(rows):
+        if row.leaf:
+            noted = [place for place in copies.get(row.leaf, ()) if place < position]
+            if noted and row.leaf not in {rows[place].uuid for place in path_to(end)}:
+                end = noted[-1]
+        elif row.uuid and (row.want == "turn" or row.message or above(position) == end
+                           or above(position) is None and (row.parent or row.logical)):
+            end = position
+    path = path_to(end)
     on_path = {rows[position].uuid for position in path}
     live_children: dict[int | None, list[int]] = defaultdict(list)
     for position in path:
         live_children[above(position)].append(position)
+    kept = {rows[position].message for position in path}
+    alone = {place for position in linked for row in [rows[position]]
+             if row.message and row.message not in kept and not row.may_be_notice for place in path_to(position)}
     gone: set[int] = set()
     for position in linked:
         if rows[position].uuid in on_path:
@@ -525,7 +545,8 @@ def mark_rewound(rows: list[Row]) -> None:
             gone.add(position)
         elif parent is None or rows[parent].uuid in on_path:
             replaced_by = [child for child in live_children[parent] if child > position]
-            if replaced_by and any(rows[p].want == "turn" for p in (position, *replaced_by)):
+            if replaced_by and (any(rows[p].want == "turn" for p in (position, *replaced_by))
+                                or parent is not None and position in alone):
                 gone.add(position)
     for position in gone:
         rows[position].branch = "rewound"

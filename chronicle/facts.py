@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from functools import reduce
 from operator import or_
 
-from . import noted
+from . import noted, projects
 from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
 from .record import is_cut
@@ -45,8 +45,9 @@ def compute(session: Session) -> dict:
     return {
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
-        "captured": session.captured_at, "directories": state.directories, "git_branches": state.branches,
-        "versions": state.versions, "permission_modes": state.permission_modes,
+        "unread": session.unread,
+        "captured": session.captured_at, "directories": _directories(session), "git_branches": state.branches,
+        "versions": state.versions, "permission_modes": state.permission_modes, "origins": state.origins,
         "prompts": sum(turns[origin] for origin in PROMPTS), "turns": dict(turns.most_common()),
         "steps": len(steps), "unanswered": sum(step["usage"] is None and not step["blocks"] for step in steps),
         "compactions": turns["compaction"], "api_errors": sum(node.get("kind") == "API error" for node in live),
@@ -107,6 +108,12 @@ def _own_requests(calls: list[dict]) -> dict:
 
 
 # --- Tools and what they changed ---
+
+def _directories(session: Session) -> list[str]:
+    """Where the session was, first the folder of its project: it may have been moved out of the one it began in."""
+    home = projects.folder_of(session.project, session.state.directories)
+    return sorted(session.state.directories, key=lambda place: place != home)
+
 
 def output(call: dict) -> str:
     """The text of a call's result, as the model saw it."""

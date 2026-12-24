@@ -91,6 +91,11 @@ def is_whole(path: Path) -> bool:
     return seal == _seal(digest.hexdigest())
 
 
+def is_made_from(path: Path, record_sha256: str) -> bool:
+    """Whether the page was made from this record, by whatever version of Chronicle."""
+    return f'<meta name="chronicle-record" content="{record_sha256}">'.encode() in _start(path, 2000)
+
+
 def sources(path: Path) -> list[dict] | None:
     """The sources of the record that the page was made from, or None if the page does not say it, being damaged or missing."""
     for _, lines in _blocks(path, _INDEX_BLOCK):
@@ -261,8 +266,8 @@ def _body(session: Session, facts: dict, record_sha256: str) -> str:
 
 
 def _title(session: Session, facts: dict) -> str:
-    first = next((_typed(node) for node in session.threads[0].nodes
-                  if node["t"] == "turn" and node["origin"] in counted.PROMPTS), "")
+    prompts = [node for node in session.threads[0].nodes if node["t"] == "turn" and node["origin"] in counted.PROMPTS]
+    first = next((_typed(node) for node in sorted(prompts, key=lambda node: node["branch"] == "inherited")), "")
     return facts["title"] or _short(first, 90) or f"Session {session.id[:8]}"
 
 
@@ -492,7 +497,7 @@ def _header(session: Session, facts: dict) -> str:
     into, how = counted.input_tokens(facts["usage"])
     tokens = [("Input tokens", f"{into:,} <small>{how}</small>" if into else "0"),
               ("Output tokens", _number(facts["usage"]["output_tokens"])),
-              ("Cost", f"${cost:,.2f} <small>estimated by Claude Code</small>" if isinstance(cost, (int, float)) else "0")]
+              ("Cost", f"${cost:,.2f} <small>Claude Code's own estimate</small>" if isinstance(cost, (int, float)) else "0")]
     shown, spent = ([(name, value) for name, value in row if value != "0"] for row in (figures, tokens))
     start, end = seconds(facts["started"]), seconds(facts["ended"])
     when = [_time(facts["started"], full=True)] if start else []
@@ -504,6 +509,8 @@ def _header(session: Session, facts: dict) -> str:
     if len(places) > 1:
         where += f" and {len(places) - 1} more"
     lines_said = [", ".join(when), where, 'Summary: <a href="summary.md">summary.md</a>, a file beside this page']
+    lines_said += [f"A branch of session <code>{_text(name)}</code>. What was said there before is at the top, and not counted here."
+                   for name, how in facts["origins"].items() if how == "branch"]
     if facts["open"]:
         lines_said.append('<strong class="warn">The session was still being written when this was captured.</strong>')
     times = {call["id"]: node["at"] for node in session.nodes for call in every_call(node)}
@@ -557,12 +564,15 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Session", f"<code>{_text(session.id)}</code>"),
         ("Project folder", f"<code>{_text(session.project)}</code>"),
         ("Captured", f'{_time(facts["captured"], full=True)}, capture {session.capture}'),
+        ("Came from", "<br>".join(f"<code>{_text(name)}</code>" + (f" ({_text(how)})" if how else "")
+                                  for name, how in facts["origins"].items())),
         ("Other titles", "<br>".join(map(_text, facts["other_titles"]))),
         ("Directories", "<br>".join(f"<code>{_text(place)}</code>" for place in facts["directories"])),
         ("Claude Code", _text(", ".join(facts["versions"]))),
         ("Git branches", _text(", ".join(facts["git_branches"]))),
         ("Permission modes", _text(", ".join(facts["permission_modes"]))),
         ("Source files", ", ".join(f"{count} {state}" for state, count in states.items())),
+        ("Could not be read", "<br>".join(map(_text, session.unread))),
         ("Prompts sent", ", ".join(f"{count:,} {status}" for status, count in facts["requests"].items())),
         ("Not there", "<br>".join(f"{count:,} {_ONE[what] if count == 1 else what}" for what, count in facts["missing"].items())),
         ("Masked", ", ".join(f"{count:,} {_text(rule)}" for rule, count in facts["redactions"].items())),
@@ -592,7 +602,7 @@ def _more(session: Session) -> str:
 # --- Small pieces ---
 
 def _text(value: object) -> str:
-    return html.escape("" if value is None else str(value))
+    return html.escape("" if value is None else str(value)).replace("\0", "\N{SYMBOL FOR NULL}")  # HTML has no such character
 
 
 def _short(text: str, limit: int) -> str:

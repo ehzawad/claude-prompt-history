@@ -59,7 +59,7 @@ def test_what_skip_projects_leaves_out_is_said(shell):
 
 
 def test_claude_is_a_problem_only_for_automatic_summaries(shell):
-    shell.signed_in(False)
+    shell.claude.signed_in(False)
     assert checks_login(doctor(shell))
     shell("config", "summaries", "on")
     assert checks_login(doctor(shell, problems=["login"]))
@@ -85,7 +85,7 @@ def test_a_claude_that_cannot_be_used(shell, body, check, says):
 
 def test_a_login_that_ends_soon(shell):
     ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))
-    (shell.claude.state / "auth").write_text(json.dumps({"loggedIn": True, "loginExpiresAt": ends}))
+    shell.claude.signed_in(loginExpiresAt=ends)
     assert re.search("note: signed in, but only until .+ `claude auth login` renews it.", doctor(shell)["login"])
 
 
@@ -177,6 +177,21 @@ def test_verify_reads_every_record(shell):
     assert told.code == 0 and f"updated: -work-api/{record.parent.name}\n" in told.out  # the transcript has all that was damaged
     assert shell("process", "--no-summaries").code == 0
     assert "2 of 2 records" in doctor(shell, "--verify")["records"]
+
+
+def test_verify_finds_a_page_that_lacks_what_the_record_has(shell):
+    page = next((shell.chronicle / "sessions/-work-api").glob("*/detail.html"))
+    before = page.read_bytes()
+    transcript = next(shell.home.projects.glob(f"*/{page.parent.name}.jsonl"))
+    with transcript.open("a") as file:
+        file.write(json.dumps({"type": "user", "uuid": "u-1", "message": {"role": "user", "content": "Archive the amaryllis"}}) + "\n")
+    shell("process", "--no-summaries")
+    transcript.unlink()
+    page.write_bytes(before)  # as if Chronicle had been killed before it wrote the page
+    checks = doctor(shell, "--verify", problems=["records"])
+    assert "a capture was cut off" in checks["records"] and "`chronicle process --force --no-summaries` repairs it." in checks["records"]
+    shell("process", "--force", "--no-summaries")
+    assert "2 of 2 records" in doctor(shell, "--verify")["records"] and "amaryllis" in page.read_text()
 
 
 def test_verify_promises_no_repair_that_will_not_happen(shell):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,7 +26,10 @@ def _chrome() -> str | None:
     return next(filter(None, map(shutil.which, _NAMES)), None)
 
 
-needs_chrome = pytest.mark.skipif(bool(reason := _missing()), reason=reason or "")
+_reason = _missing()
+if _reason and os.environ.get("CI"):
+    raise RuntimeError(f"no test of the pages would run: {_reason}")
+needs_chrome = pytest.mark.skipif(bool(_reason), reason=_reason or "")
 
 
 def drive(*steps: dict) -> tuple[list, list[str]]:

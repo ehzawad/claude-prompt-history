@@ -78,6 +78,7 @@ class Static(HTMLParser):
     def handle_data(self, data) -> None:
         if any(tag == "style" for tag, _ in self.stack[-1:]):
             return
+        data = data.replace("\u2400", "\0")  # HTML has no NUL, so the page shows the sign for it
         self.pieces.append(data)
         self.keep(data)
         name = next((name for _, name in reversed(self.stack) if name), None)

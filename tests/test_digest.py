@@ -394,7 +394,7 @@ def test_outputs_go_before_words():
 
 
 def test_details_go_first_when_there_is_much(home, build):
-    long_session(home, prompts=60, words=400, steps=20, output=60)
+    long_session(home, prompts=60, words=600, steps=20, output=60)
     told = build()
     assert len(told.parts) == 1 and estimate_tokens(told.text) <= digest.PART_TOKENS
     assert " → out" not in told.text and "20 calls: Bash ×20 (do 7 0;" in told.text
@@ -403,7 +403,7 @@ def test_details_go_first_when_there_is_much(home, build):
 
 
 def test_a_run_of_calls_keeps_its_first_and_last_failure_and_its_result(home, build):
-    main = long_session(home, prompts=60, words=400, steps=20, output=60)
+    main = long_session(home, prompts=60, words=600, steps=20, output=60)
     main.prompt("Run the tests")
     outputs = ["2 failed: beans, peas", "1 failed: beans", "1 failed: peas", "collected 9 items\n9 passed in 0.4s\nShell cwd was reset to /work"]
     for number, output in enumerate(outputs):

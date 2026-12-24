@@ -35,9 +35,10 @@ def session(directory):
 def test_whole_directories_are_named_and_others_item_by_item(home):
     session(home / "sessions/-work-garden")
     write(home / "stories/insight.html", home / "stories/-work-garden/story.md", home / "stories/novel.md", home / "chronicle.db")
+    write(home / "deleted" / ID, home / f"deleted/{ID}.restored")
     write(home / "sessions/-work-garden/.DS_Store")
     assert belongings.found(RECORDED) == [home / name for name in (
-        "chronicle.db", "sessions", "stories/-work-garden", "stories/insight.html")]
+        "chronicle.db", "deleted", "sessions", "stories/-work-garden", "stories/insight.html")]
     assert belongings.delete(home, RECORDED) == [] and files(home) == {"stories/novel.md"} and not (home / "sessions").exists()
 
 
