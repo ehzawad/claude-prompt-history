@@ -352,7 +352,7 @@ def test_text_from_the_session_never_becomes_markup(home, out):
     assert run.agents
     assert {tag for tag, _ in static.tags} <= TAGS
     assert not [name for _, attrs in static.tags for name in attrs if name.startswith("on")]
-    assert all(re.match(r"#|https?://|files/", attrs["href"]) for attrs in static.all("a"))
+    assert all(re.match(r"#|https?://|files/|summary\.md$", attrs["href"]) for attrs in static.all("a"))
     assert not static.all("img")
     for name in ("prompt", "args", "agent", "subject", "reply", "title"):
         assert HOSTILE + name in static.text

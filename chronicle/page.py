@@ -475,7 +475,7 @@ def _header(session: Session, facts: dict) -> str:
     where = f"<code>{_text(places[0])}</code>" if places else ""
     if len(places) > 1:
         where += f" and {len(places) - 1} more"
-    lines_said = [", ".join(when), where]
+    lines_said = [", ".join(when), where, 'Summary: <a href="summary.md">summary.md</a>, a file beside this page']
     if facts["open"]:
         lines_said.append('<strong class="warn">The session was still being written when this was captured.</strong>')
     times = {call["id"]: node["at"] for node in session.nodes for call in every_call(node)}

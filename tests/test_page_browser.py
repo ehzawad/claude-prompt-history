@@ -170,7 +170,7 @@ def test_text_from_the_session_stays_text(home, made):
     assert missing == []
     assert not {"svg", "iframe", "object", "embed"} & set(results[3])
     assert set(results[4]) <= {"style"}  # indentation of list items, set by the page's own script
-    assert all(re.match(r"#|https?://|files/", href) for href in results[5])
+    assert all(re.match(r"#|https?://|files/|summary\.md$", href) for href in results[5])
     assert results[6] and all(src.startswith("files/") for src in results[6])
     assert results[-2].endswith(" results") and results[-1] == 0
     assert log == []
