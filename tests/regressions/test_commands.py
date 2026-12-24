@@ -146,3 +146,16 @@ def test_what_force_left_as_it_was_is_not_called_missing(shell):
     assert "Wrote 1 summary with 1 Claude call. Skipped 2 sessions whose summary was not written again, to stay within the limit of 1. " \
            "`chronicle process --force --all` writes all 3 again, one Claude call each." in done
     assert "Wrote 3 summaries with 3 Claude calls." in shell("process", "--force", "--all").out
+
+
+def test_one_summary_is_not_announced_as_several(shell):
+    for hours in (20, 21):
+        shell.session("/work/shed", "Work on the shed", hours=hours)
+    foreseen = said(shell("process", "--limit", 1, "--dry-run"))
+    done = said(shell("process", "--project=-work-shed", "--limit", 1))
+    assert "Then up to 1 summary would be written with Claude (sonnet, effort medium), one call, more only if" in foreseen
+    assert "then writing up to 1 summary, one Claude call." in done
+    assert "Writing 1 summary with Claude (sonnet, effort medium), one call, more only if" in done
+    assert "Skipped 1 session without an up-to-date summary, to stay within the limit of 1. " \
+           "`chronicle process --project=-work-shed --all` writes it too, with one Claude call." in done
+    assert "each" not in foreseen + done

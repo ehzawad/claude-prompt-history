@@ -75,7 +75,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
         if not library.index(db.list_sessions):
             return OK
     if due:
-        then = f", then writing up to {_count(most)}, one Claude call each" if most and claude_cli.find_claude() else ""
+        then = f", then writing up to {_count(most)}, {_one_each(most, 'Claude call')}" if most and claude_cli.find_claude() else ""
         count = many(len(due), "session")
         say(wrap((f"Looking into {count}, changed or not" if wanted.force else
                   f"Recording {count} that {'is' if len(due) == 1 else 'are'} new or changed") + f"{then}."))
@@ -216,7 +216,7 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
         return NEEDS_USER
     with Progress() as progress:
         calls = Calls(progress, f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}), "
-                                f"one call each{_LONG}.")
+                                f"{_one_each(len(choice.now))}{_LONG}.")
         outcomes = _ask_for_all(choice.now, wanted.force, progress, calls)
     code = _report(choice, outcomes, wanted)
     calls.end()
@@ -331,7 +331,7 @@ def _say_skipped(choice: Choice, wanted: Wanted) -> None:
     command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") \
         + (" --failed" if wanted.failed else "") + (" --force" if wanted.force else "")
     later = f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes " \
-            f"{'it' if choice.later == 1 else 'them'} too, one Claude call each"
+            f"{'it too, with' if choice.later == 1 else 'them too,'} {_one_each(choice.later, 'Claude call')}"
     if wanted.force:  # which begins with the newest every time
         later = f"whose summary was not written again, to stay within the limit of {wanted.limit}. `{command} --all` writes all " \
                 f"{len(choice.now) + choice.later:,} again, one Claude call each"
@@ -354,6 +354,10 @@ def _say_no_claude(summaries: int) -> None:
 
 def _count(summaries: int) -> str:
     return many(summaries, "summary", "summaries")
+
+
+def _one_each(summaries: int, call: str = "call") -> str:
+    return f"one {call}{'' if summaries == 1 else ' each'}"
 
 
 def _missing(count: int) -> str:
@@ -393,4 +397,4 @@ def _preview(found: list[sources.Session], due: list[sources.Session], most: int
         _say_no_claude(most)
         return
     say(wrap(f"Then up to {_count(most)} would be written with Claude ({config['model']}, effort {config['effort']}), "
-             f"one call each{_LONG}." if most else "No summary would be written."))
+             f"{_one_each(most)}{_LONG}." if most else "No summary would be written."))
