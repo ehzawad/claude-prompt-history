@@ -22,7 +22,7 @@ MASK = "[redacted:sensitive-file]"
 _NAME = re.compile(
     r"(?i)\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)$)[\w.-]+)?|.+\.env"
     r"|.+\.(?:pem|key|p12|pfx|jks|keystore|ppk|kdbx)"
-    r"|id_(?:rsa|dsa|ecdsa|ed25519)(?:[_.-](?!pub$)[\w.-]+)?"
+    r"|id_|id_(?:rsa|dsa|ecdsa|ed25519)(?:[_.-](?!pub$)[\w.-]+)?"
     r"|\.?credentials?(?:[_-][\w-]+)*(?:\.(?:json|ya?ml|toml|ini|csv|txt|xml|cfg|conf|enc))?"
     r"|\.?secrets?\.(?:json|ya?ml|toml|ini|txt)"
     r"|cookies?\.txt|cookie[_-]?jar(?:\.txt)?|[._]netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials"
@@ -35,24 +35,35 @@ _OF_PAIRS = re.compile(r"(?i)\.env(?:rc|\..+)?|.+\.env|\.npmrc")  # they hold li
 _WORD = re.compile(r"(?:[^\s\"'<>]|\"[^\"]*\"|'[^']*')+|<")
 _READERS = frozenset("cat bat diff head tail less more tac nl strings xxd od hexdump base64 cut sort uniq".split())
 _PATTERN_FIRST = frozenset("grep egrep fgrep rg ag sed awk gawk jq yq".split())
+_SEARCHERS = frozenset("grep egrep fgrep rg ag diff show log stash".split())  # what tells from which file a line is
 _QUIET = frozenset("cd set export source . true sleep".split())
+_FOR_EACH = re.compile(r"\bxargs\b|\s-exec\s|\bfor\s")  # hands the files that it found to another command
+_READS = re.compile(
+    r"\b(?:open|Path|readFile(?:Sync)?|load_dotenv|dotenv_values|config)\(\s*(?:\{\s*path:\s*)?[\"']([^\"'\n]+)[\"']")
 # One command, up to the ; or && that ends it; what quotes and brackets hold belongs to it.
 _STATEMENT = re.compile(
     r"(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|\{[^{}]*\}|\([^()]*\)|\\.|\d?>&\d?|&>|[^;&\n\"'\\])+", re.S)
 _WRITES_TO = re.compile(r"(?:(?<![=\-<>])>>?|\btee(?:\s+-a)?)\s*[\"']?([^\s\"'<>|;&()]+)")
-_EDITS = re.compile(r"\b(?:sed|perl)\s(?:.*\s)?-\w*i\b(.*)", re.S)
+_EDITOR = re.compile(r"\b(?:sed|perl)(?=\s)")
+_IN_PLACE = re.compile(r"\s-\w*i\b")
 _OPENS = re.compile(
     r"\bopen\(\s*[\"']([^\"'\n]+)[\"']\s*,\s*[\"'][wax]|\bPath\(\s*[\"']([^\"'\n]+)[\"']\s*\)\.write_text")
 _WRITER = re.compile(r">|\btee\b|\b(?:sed|perl)\b|\bopen\(|\bPath\(")  # what every command has that writes one
-_HEREDOC = re.compile(r"^([^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*\n)(.*?)(?=\n[ \t]*\2\b)", re.S | re.M)
+_HEREDOC = re.compile(r"^[^\n]*<<-?\s*\\?[\"']?(\w+)[\"']?[^\n]*\n", re.M)
 _SHELL = re.compile(r"\b(?:ba|da|k|z)?sh\b")
 
-# What of a result is masked: all of it, or the values in lines of NAME=value, or those in lines of any such form.
-WHOLE, PAIRS, LINES = "whole", "pairs", "lines"
+# What of a result is masked: all of it, the values in lines of NAME=value, those in lines of any such form, or what is
+# told to come from such a file: ".env:3:PIN=...", or its part in a diff.
+WHOLE, PAIRS, LINES, TOLD = "whole", "pairs", "lines", "told"
 
 
 def is_sensitive_path(path: str) -> bool:
-    return bool(_NAME.fullmatch(path.rsplit("/", 1)[-1]) or _PATH.search("/" + path))
+    return bool(_NAME.fullmatch(_name(path)) or _PATH.search("/" + path))
+
+
+def _name(path: str) -> str:
+    """The name of a file, .env for .env* too."""
+    return path.rsplit("/", 1)[-1].removesuffix("*").removesuffix(".")
 
 
 def shows(tool_input: object) -> str:
@@ -63,25 +74,51 @@ def shows(tool_input: object) -> str:
         return WHOLE
     command = tool_input.get("command")
     if not isinstance(command, str):
-        return ""
-    # A heredoc is data, not commands, unless a shell reads it.
-    command = _HEREDOC.sub(lambda match: match[0] if _SHELL.search(match[1]) else match[1], command)
-    shown: list[str] = []
-    other = piped = False
-    for part, end in re.findall(r"([^|;&\n]+)([|;&\n]*)", command):
-        words = [word.strip("\"'") for word in _WORD.findall(part)]
+        return TOLD if "pattern" in tool_input else ""
+    command = "".join(part for part, is_document in _parts(command) if not is_document)
+    parts = [([word.strip("\"'") for word in _WORD.findall(part)], end)
+             for part, end in re.findall(r"([^|;&\n]+)([|;&\n]*)", command)]
+    shown = list(filter(is_sensitive_path, _READS.findall(command)))
+    other, piped = bool(shown), False
+    sourced: list[str] = []
+    for words, end in parts:
         files, only = _files_shown(words)
+        if words[:1] in (["source"], ["."]):
+            sourced += filter(is_sensitive_path, words[1:])
+        elif words[:1] in (["env"], ["printenv"]):
+            files, only = sourced, False
         shown += files
         if files:
             other |= not only
         elif words and words[0] not in _QUIET and not piped:
             other = True
         piped = end == "|" and (piped or bool(files))
+    all_words = [word for words, _ in parts for word in words]
+    if not shown and _FOR_EACH.search(command) and not _READERS.isdisjoint(all_words):
+        shown = list(filter(is_sensitive_path, all_words))
     if not shown:
-        return ""
+        return "" if _SEARCHERS.isdisjoint(all_words) else TOLD
     if not other:
         return WHOLE
-    return PAIRS if all(_OF_PAIRS.fullmatch(file.rsplit("/", 1)[-1]) for file in shown) else LINES
+    return PAIRS if all(_OF_PAIRS.fullmatch(_name(file)) for file in shown) else LINES
+
+
+def _parts(command: str) -> Iterator[tuple[str, bool]]:
+    """The commands and, marked with True, what a heredoc gives to one of them, unless that is a shell."""
+    at = look = 0
+    endless: set[str] = set()
+    while start := _HEREDOC.search(command, look):
+        look = start.end()
+        if start[1] in endless:
+            continue
+        end = re.compile(rf"\n[ \t]*{start[1]}\b").search(command, look - 1)
+        if not end:
+            endless.add(start[1])
+        elif not _SHELL.search(start[0]):
+            yield command[at:look], False
+            yield command[look:end.start()], True
+            at = look = max(look, end.start())
+    yield command[at:], False
 
 
 def _files_shown(words: list[str]) -> tuple[list[str], bool]:
@@ -98,7 +135,9 @@ def _files_shown(words: list[str]) -> tuple[list[str], bool]:
 
 
 def _writes(statement: str) -> bool:
-    edited = [word.strip("\"'") for words in _EDITS.findall(statement) for word in _WORD.findall(words)]
+    editor = _EDITOR.search(statement)
+    option = _IN_PLACE.search(statement, editor.end()) if editor else None
+    edited = [word.strip("\"'") for word in _WORD.findall(statement, option.end())] if option else []
     return any(map(is_sensitive_path, [*_WRITES_TO.findall(statement), *edited])) or _opens(statement)
 
 
@@ -110,7 +149,8 @@ def _opens(code: str) -> bool:
 # --- Masking a row ---
 
 _PATH_KEYS = frozenset(
-    ("file_path", "filePath", "notebook_path", "filename", "path", "file", "paths", "file_paths", "files"))
+    "file_path filePath notebook_path filename path file paths file_paths files uri filepath file_name relative_path"
+    " absolute_path target_file".split())
 # Strings under these keys tell about a file or a call, not what is in it.
 _ABOUT = re.compile(
     r"(?i).*(?:path|name|id|type|role|mode|status|pattern|glob|command|description|encoding|language|reason|stamp)s?")
@@ -119,10 +159,13 @@ _SAID = re.compile(
     r"|has been (?:created|updated|written)|in background with id|<tool_use_error>)[^=]*"
     r"|ok|done|file created|\(.{0,60}\)")
 _SAVED_TO = re.compile(r"\s*<persisted-output>\n[^\n]*\n")
-_LINE_NUMBER = re.compile(r"^\s*\d+[\t\u2192:]", re.M)
-_START = r"^([ \t]*(?:\d+[\t\u2192:-])?[ \t+\-]*(?:export[ \t]+)?[\"']?[A-Za-z_][\w.-]*[\"']?"
-_LINE = {PAIRS: re.compile(_START + r"=)(?![=\s])[^\n]+", re.M),
+_LINE_NUMBER = re.compile(r"^\s*(?:[^\s:=]{1,200}:(?=\d+:))?\d+[\t\u2192:]", re.M)
+_START = r"^([ \t]*(?:[^\s:=]{1,200}:)?(?:\d+[\t\u2192:-])?[ \t+\-<>]*(?:export[ \t]+)?[\"']?[A-Za-z_][\w.-]*[\"']?"
+_LINE = {PAIRS: re.compile(_START + r"=)(?![=\s])(?![^\n]*\$[({])[^\n]+", re.M),
          LINES: re.compile(_START + r"[ \t]*[=:][ \t]*)[^\s{\[][^\n]*|^\S+$", re.M)}
+_TOLD = re.compile(  # a line that grep found, or the changes of a file in a diff
+    r"^(?P<place>(?:(?P<path>[^\s:]+?)(?::\d+:|-\d+-)|(?P<file>(?=[^\s:]*[./])[^\s:]++):))[^\n]+"
+    r"|^(?P<diff>diff --git a/(?P<changed>\S+) [^\n]*\n).*?(?=\ndiff --git |\Z)", re.M | re.S)
 
 _ASSIGNED = re.compile(r"(?<![\w$\-])([A-Za-z_][\w.]*=)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"'`;|&<>()]+)")
 _ARGUMENT = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
@@ -195,6 +238,14 @@ def _is_about(key: str, value: object) -> bool:
 
 def masked_text(text: str, how: str, removed: list[str]) -> str:
     """A text from a sensitive file without its content. What a tool says about the file stays."""
+    if how == TOLD:
+        def hide_told(match: re.Match) -> str:
+            if not is_sensitive_path(match["path"] or match["file"] or match["changed"]):
+                return match[0]
+            head = match["place"] or match["diff"]
+            removed.append(match[0][len(head):])
+            return head + MASK
+        return _TOLD.sub(hide_told, text)
     if how != WHOLE:
         def hide(match: re.Match) -> str:
             if match[1] is None and not is_credential(match[0]):
@@ -213,19 +264,18 @@ def _masked_command(command: str, removed: list[str]) -> str:
     """A command without what it writes to sensitive files."""
     if not _WRITER.search(command):
         return command
-    out, at = [], 0
-    for document in _HEREDOC.finditer(command):
-        out.append(_masked_statements(command[at:document.end(1)], removed))
-        body, at = document[3], document.end()
-        if any(map(_writes, _STATEMENT.findall(document[1]))):
-            removed.append(body)
-            body = MASK
-        elif _SHELL.search(document[1]):
-            body = _masked_statements(body, removed)
-        elif _opens(body):
-            body = _ARGUMENT.sub(lambda match: _masked_argument(match, removed), body)
-        out.append(body)
-    return "".join(out) + _masked_statements(command[at:], removed)
+    out, writer = [], ""
+    for part, is_document in _parts(command):
+        if not is_document:
+            writer = part.rstrip("\n").rsplit("\n", 1)[-1]
+            part = _masked_statements(part, removed)
+        elif part and any(map(_writes, _STATEMENT.findall(writer))):
+            removed.append(part)
+            part = MASK
+        elif _opens(part):
+            part = _ARGUMENT.sub(lambda match: _masked_argument(match, removed), part)
+        out.append(part)
+    return "".join(out)
 
 
 def _masked_statements(command: str, removed: list[str]) -> str:
@@ -314,7 +364,7 @@ def _collect_rows(file: sources.SourceFile, outputs: list[sources.SourceFile], f
                     found.mask(row, removed)
                     removed += _outputs(row, line, outputs, found)
                     found.values |= _attached(row, found)
-            is_torn = isinstance(row, str) and any(call in found.calls for call in _results_in(line))
+            is_torn = isinstance(row, str) and any(found.calls.get(call, TOLD) != TOLD for call in _results_in(line))
             if removed or is_torn:
                 found.rows[file.rel, start] = typed
             for text in removed:
@@ -328,15 +378,17 @@ def _collect_calls(row: dict, found: Sensitive) -> None:
             found.calls[str(made.get("id"))] = how
 
 
-def _outputs(row: dict, line: bytes, outputs: list[sources.SourceFile], found: Sensitive) -> Iterator[str]:
-    """The texts of files that hold what a result does not show, because it is long or was not there yet."""
+def _outputs(row: dict, line: bytes, outputs: list[sources.SourceFile], found: Sensitive) -> list[str]:
+    """What is masked in files that hold what a result does not show, because it is long or was not there yet."""
+    removed: list[str] = []
     if not (how := found.shown_in(row)):
-        return
+        return removed
     for output in outputs:
         if output.rel not in found.files and output.path.stem.encode() in line:
             found.files[output.rel] = how
             with sources.open_file(output) as saved:
-                yield saved.read(_SEARCHED).decode("utf-8", "replace")
+                masked_text(saved.read(_SEARCHED).decode("utf-8", "replace"), how, removed)
+    return removed
 
 
 def _concerns(line: bytes, found: Sensitive) -> bool:
