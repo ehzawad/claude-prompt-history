@@ -87,15 +87,20 @@ def candidates(found: Iterable[Any]) -> str:
 
 def _table(rows: list[tuple[str, ...]]) -> None:
     number, _, project, state, _ = (max(columns(cell) for cell in column) for column in zip(*rows))
-    project = min(project, max(12, width() // 4))
+    names = {cells[2] for cells in rows}
+    project = next(room for room in range(min(project, max(12, width() // 4)), project + 1)
+                   if len({_short(name, room) for name in names}) == len(names))  # none looks like another
     for cells in rows:
         begin = f"{cells[0]:>{number}}  {cells[1]:12}  {pad(_short(cells[2], project), project)}  {cells[3]:{state}}  "
         say(begin + cut(cells[4], max(20, width() - columns(begin))))  # a narrow terminal breaks the line itself
 
 
 def _short(name: str, room: int) -> str:
-    """Where Claude Code's name for a project stands in for its folder, `-home-kim-garden`, the end says most."""
-    return "…" + name[-(room - 1):] if name.startswith("-") and columns(name) > room else cut(name, room)
+    """The beginning and the end of a long name, because names in one folder often begin or end alike. projects.fits knows it so."""
+    if columns(name) <= room:
+        return name
+    begin = "" if name.startswith("-") else fitting(name, (room - 1) // 2)  # Claude Code's name, `-home-kim-garden`: the end says most
+    return begin + projects.CUT + fitting(name[::-1], room - 1 - columns(begin))[::-1]
 
 
 # --- search ---

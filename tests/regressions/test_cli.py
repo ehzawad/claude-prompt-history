@@ -298,12 +298,25 @@ def test_titles_from_another_folder_are_not_given_as_those_of_this_project(shell
                          "transcript_path": str(shell.home.root / "projects/-work-shop-web/x.jsonl")})
     assert "- Work in /work/shop/web" in text
     assert "- Work in /work/shop-web" not in text.splitlines()
+    deeper = hook.context({"hook_event_name": "SessionStart", "source": "compact", "session_id": "", "cwd": "/work/shop/web/src",
+                           "transcript_path": str(shell.home.root / "projects/-work-shop-web/x.jsonl")})
+    assert deeper == text
+    shell("config", "skip_projects", "/work/shop/web")
+    assert not hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": "/work/shop/web",
+                             "transcript_path": str(shell.home.root / "projects/-work-shop-web/x.jsonl")})
 
 
-def test_projects_with_long_names_can_be_told_apart_in_the_list(shell):
-    recorded(shell, "/work/northwind-billing-service-api", "/work/northwind-billing-service-web")
-    first, second = (row.split()[4] for row in rows(shell("list")))
+@pytest.mark.parametrize("names", [("northwind-billing-service-api", "northwind-billing-service-web"), ("northwind-api-billing-service", "northwind-web-billing-service"),
+                                   ("家計簿と仕事の記録と庭の計画表一", "家計簿と仕事の記録と庭の計画表")], ids=["end", "middle", "wide"])
+def test_projects_with_long_names_can_be_told_apart_in_the_list(shell, names):
+    recorded(shell, *(f"/work/{name}" for name in names))
+    listed = shell("list")
+    second, first = (row.split()[4] for row in rows(listed))
     assert first != second
+    for shown, name in ((first, names[0]), (second, names[1])):  # and what is shown can be typed
+        row, = rows(shell("list", "--project", shown))
+        assert f"Work in /work/{name}"[:15] in row
+        assert f"/stories/{re.sub('[^a-zA-Z0-9]', '-', f'/work/{name}')}/story.md" in shell("story", shown).out
 
 
 def test_a_folder_named_like_those_of_chronicles_own_calls_is_recorded(shell):
