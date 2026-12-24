@@ -249,13 +249,16 @@ def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
 
 @pytest.mark.parametrize("folder", ["/__w/shop/shop", "/.config/nvim", "/srv"])
 def test_a_printed_name_that_starts_with_dashes_is_accepted(shell, folder):
+    shell.session(folder, "Work here too", hours=50)
     recorded(shell, folder, "/work/web")
     key = re.sub("[^a-zA-Z0-9]", "-", folder)
-    row, = rows(shell("list", f"--project={key}"))
-    assert f"Work in {folder}" in row
-    assert "Wrote 1 summary" in shell(*suggested(shell("story", folder), "process")).out
-    deleted = shell("delete", next((shell.chronicle / "sessions" / key).iterdir()).name, "--yes")  # it says how to write the story again
-    assert "unrecognized arguments" not in shell(*suggested(deleted, "story")).err
+    row, second = rows(shell("list", f"--project={key}"))
+    assert f"Work in {folder}" in row and "Work here too" in second
+    assert "Wrote 2 summaries" in shell(*suggested(shell("story", folder), "process")).out
+    first, last = (one.name for one in (shell.chronicle / "sessions" / key).iterdir())
+    again = shell(*suggested(shell("delete", first, "--yes"), "story"))
+    assert f"/stories/{key}/story.md" in again.out
+    assert "chronicle story" not in said(shell("delete", last, "--yes"))  # there is nothing left to tell
 
 
 def test_every_name_that_an_ambiguous_one_lists_is_accepted(shell):
@@ -303,6 +306,17 @@ def test_a_mistyped_option_is_not_a_project(shell):
     for words in (["list", "--al"], ["process", "--dry"], ["process", "--project", "shop", "--fore"], ["story", "--shop"], ["insight", "--al"]):
         done = shell(*words)
         assert done.code == 2 and words[-1] in done.err and not shell.claude.calls, words
+
+
+def test_a_mistyped_option_is_no_part_of_a_project_name(shell):
+    recorded(shell, "/work/api", "/work/.allotment")
+    for words in (["insight", "-a"], ["story", "-a"], ["insight", "--all"], ["story", "--all"], ["process", "--project", "--all-of-it"], ["list", "--project", "-a"],
+                  ["process", "--project", "--al"]):
+        done = shell(*words)
+        assert (done.code, done.out) == (2, "") and f"unrecognized arguments: {words[-1]}" in done.err, words
+    assert not shell.claude.calls and not (shell.chronicle / "stories").exists()
+    for name in ("-work-api", "-WORK-API"):  # but the whole name is one, as it is printed
+        assert "/stories/-work-api/story.md" in shell("story", name).out
 
 
 def test_a_name_that_claude_code_was_given_for_every_project_is_understood(shell):

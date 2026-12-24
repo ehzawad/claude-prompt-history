@@ -132,10 +132,10 @@ def write_story(given: Namespace) -> int:
 
 
 def write_insight(given: Namespace) -> int:
+    project = naming.project(given.project) if given.project is not None else None
     if not library.index(db.list_sessions):
         say(_nothing_yet())
         return OK
-    project = naming.project(given.project) if given.project is not None else None
     _say_left_out(project)
     return _written(partial(insight.write, project), "observations on the charts: one call")
 
