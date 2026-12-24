@@ -855,8 +855,11 @@ def test_a_relative_home_does_not_give_each_folder_its_own_chronicle(shell):
     shell.session("/work/shop")
     for folder in ("a", "b"):
         (shell.root / folder).mkdir()
-        shell("process", cwd=shell.root / folder, env={"CHRONICLE_HOME": "chronicle-data"})
-    assert len(shell.claude.calls) <= 1 and len(list(shell.root.glob("*/chronicle-data"))) <= 1
+        for words in (("process",), ("list",), ("config", "summaries", "on"), ("doctor",), ("daemon",), ("uninstall",)):
+            done = shell(*words, cwd=shell.root / folder, env={"CHRONICLE_HOME": "chronicle-data"})
+            assert (done.code, done.out) == (3, "") and "Give it the whole path" in done.err, (words, done)
+    assert shell("-h", env={"CHRONICLE_HOME": "chronicle-data"}).code == 0
+    assert not shell.claude.calls and not list(shell.root.rglob("chronicle-data"))
 
 
 # --- What the documents say, and the tests themselves ---

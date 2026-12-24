@@ -52,6 +52,9 @@ class Static(HTMLParser):
             self.tables[-1].append([])
         elif tag == "br":
             self.keep("\n")
+        elif tag == "a" and self.reading and self.reading[-1][0] == "td":
+            href = dict(attrs).get("href") or ""
+            self.keep(f"{href[1:]} " if href.startswith("#") else "")  # a cell says what its links lead to
         elif tag in READ:
             self.reading.append((tag, []))
 

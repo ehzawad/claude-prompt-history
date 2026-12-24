@@ -122,8 +122,7 @@ def test_upgrade_from_the_published_old_version(pc):
     assert pc.hashes() == before
 
     ok(pc.run(pc.command, "uninstall", "--purge", input="yes\nno\n"))
-    left = pc.hashes()
-    assert left == {name: value for name, value in before.items() if name != "config.json"}
+    assert pc.hashes() == before
 
 
 @pytest.mark.skipif(not REAL_SERVICE or not os.environ.get("CI"), reason="changes the account it runs in")

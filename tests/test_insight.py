@@ -99,7 +99,7 @@ def test_the_numbers_are_those_of_the_sessions(garden):
     assert "+15 −6 lines" in shown.text and "1 March 2031 to 4 March 2031, active on 3 days" in shown.text
     assert "1 of 1,010 tool calls failed (0.1%)." in shown.text
     assert "95% of what Claude read came from the cache" in shown.text and "stimated cost" not in shown.text
-    assert re.search(r"claude-test-2 100 1,000 20K 50K 900K claude-test-1 41 410 8,200 20.5K 369K", shown.text)
+    assert re.search(r"claude-test-2 100 900K 50K 1,000 20K claude-test-1 41 369K 20.5K 410 8,200", shown.text)
     assert re.search(r"garden 8 prompts 2 sessions, last on 2 March 2031, Claude worked 1 h 30 min shed 1 prompt 1 session", shown.text)
     assert re.search(r"bed0.py 2 changes garden, 2 sessions, \+10 −4 lines bed1.py 1 change garden, 1 session", shown.text)
 
