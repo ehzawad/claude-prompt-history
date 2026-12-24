@@ -412,6 +412,11 @@ def swapped_images(nodes, out):
     picture["body"][0], other[1] = other[1], picture["body"][0]
 
 
+@fault("file-changed")
+def file_of_nobody(nodes, out):
+    (out / "files" / f"{'0' * 64}.png").write_bytes(b"No picture")
+
+
 @fault("file-missing")
 def deleted_image_file(nodes, out):
     next((out / "files").glob("*.png")).unlink()
