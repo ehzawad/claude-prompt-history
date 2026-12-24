@@ -456,15 +456,68 @@ def test_a_stored_session_without_row_or_source_gets_its_row(home):
     assert not any(event.old for event in record.load(stored_dir / paths.RECORD_NAME).events)
 
 
+def _counts():
+    row, = rows()
+    return row.prompts, row.replies, row.tool_calls
+
+
+def test_a_session_counts_what_was_said_in_a_transcript_that_is_gone(home):
+    session = sessions.everything(home)
+    library.scan()
+    before = _counts()
+    session.main.path.unlink()  # the files of its agents stay
+    session.write("tool-results/late.txt", "one more file")
+    assert statuses(library.scan()) == ["updated"]
+    assert _counts() == before and before[0] and library.index(db.search, "short rows")
+
+
+def test_a_transcript_that_cannot_be_read_takes_nothing_away(home):
+    session = home.session()
+    session.main.prompt("Plant beans")
+    helper = session.agent(session.main.reply(call("Agent", prompt="Dig"))[0])
+    library.scan()
+    before = _counts()
+    helper.reply("Dug.")
+    helper.path.chmod(0)
+    for prompts in (2, 3):  # also while the session goes on
+        session.main.prompt("And peas")
+        result, = library.scan().results
+        assert result.status == "incomplete" and "Permission denied" in result.error
+        assert _counts() == (prompts, *before[1:])
+    session.main.prompt("Hidden for now")
+    session.main.path.chmod(0)
+    result, = library.scan().results
+    assert result.status == "incomplete" and _counts() == (3, *before[1:]) and library.index(db.search, "Plant beans")
+    session.main.path.chmod(0o600)
+    helper.path.chmod(0o600)
+    assert statuses(library.scan(force=True)) == ["updated"]
+    assert _counts()[0] == 4 and library.index(db.search, "Dug")
+
+
+def test_a_session_that_vanished_before_its_first_capture_is_not_lost_with_its_output(home):
+    session = sessions.small(home)
+    session.task_output("b1", "drip drip")
+    found, = sources.discover()
+    directory = paths.session_dir(session.id, found.project)
+    sources.stash(found, directory)
+    session.main.path.unlink()
+    shutil.rmtree(home.tasks)
+    assert record.capture(sources.refresh(found), directory).status == "written"
+    assert [event.row for event in record.load(directory / paths.RECORD_NAME).events] == ["drip drip"]
+    assert not (directory / sources.STASH_NAME).exists()
+
+
 def test_saved_output_of_a_session_that_vanished_still_gets_into_the_record(home):
     session = sessions.small(home)
     library.scan()
     session.main.prompt("Water them")
     session.task_output("b1", "drip drip")
     library.scan(wait_for_quiet=True)
+    before = _counts()
     session.main.path.unlink()
     shutil.rmtree(home.tasks)
     library.scan()
+    assert _counts() == before and before[0]
     loaded = record.load(stored(session.id) / paths.RECORD_NAME)
     assert "drip drip" in [event.row for event in loaded.events]
     assert not (stored(session.id) / sources.STASH_NAME).exists()

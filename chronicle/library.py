@@ -23,7 +23,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import __version__, claude_cli, db, gate, locks, model, page, paths, pipeline, projects, record, settings, sources, summary
@@ -110,7 +110,7 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
 
 def _described(directory: Path, session: model.Session, facts: dict,
                record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
-    entries = list(_entries(session, facts))
+    entries = list(_entries(session, facts, directory))
     first = next((entry.text for entry in entries if entry.kind == "prompt"), "")
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
@@ -127,29 +127,57 @@ def _described(directory: Path, session: model.Session, facts: dict,
     return row, _state_of(written, record_sha256), entries
 
 
-def _entries(session: model.Session, facts: dict) -> Iterator[db.Entry]:
-    """What a search looks through. A row that was copied into another transcript counts once."""
+def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[db.Entry]:
+    """What a search looks through."""
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
-        if thread.id in (model.MODEL_CALLS, model.FILES):
-            continue
-        for node in thread.nodes:
-            ref, at = node["id"], node["at"] or ""
-            if node["branch"] == "inherited":
-                continue
-            if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
-                text = _text(node["body"])
-                yield db.Entry("prompt", as_typed(text) or text, ref, at)
-            elif node["t"] == "notice" and node["kind"] == "API error":
-                yield db.Entry("error", _text(node["body"]), ref, at)
-            elif node["t"] == "step":
-                yield db.Entry("reply", _said_in(node), ref, at)
-                for call in model.every_call(node):
-                    yield db.Entry("command", string(dig(call["input"], "command"))[:SEARCHED_LENGTH], call["id"], at)
-                    if dig(call, "result", "error"):
-                        yield db.Entry("error", counted.output(call)[:SEARCHED_LENGTH], call["id"], at)
+        if thread.id not in (model.MODEL_CALLS, model.FILES):
+            for node in thread.nodes:
+                yield from _entries_of(node)
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
+    for thread, node in in_earlier_pages(directory, {node["id"] for node in session.nodes}):
+        if thread not in (model.MODEL_CALLS, model.FILES):
+            yield from (replace(entry, ref="") for entry in _entries_of(node))
+
+
+def _entries_of(node: dict) -> Iterator[db.Entry]:
+    """A row that was copied into another transcript counts once."""
+    ref, at = node["id"], node["at"] or ""
+    if node["branch"] == "inherited":
+        return
+    if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
+        text = _text(node["body"])
+        yield db.Entry("prompt", as_typed(text) or text, ref, at)
+    elif node["t"] == "notice" and node["kind"] == "API error":
+        yield db.Entry("error", _text(node["body"]), ref, at)
+    elif node["t"] == "step":
+        yield db.Entry("reply", _said_in(node), ref, at)
+        for call in model.every_call(node):
+            yield db.Entry("command", string(dig(call["input"], "command"))[:SEARCHED_LENGTH], call["id"], at)
+            if dig(call, "result", "error"):
+                yield db.Entry("error", counted.output(call)[:SEARCHED_LENGTH], call["id"], at)
+
+
+def every_node(directory: Path) -> Iterator[dict]:
+    """The nodes of a stored session, also those that only a page still shows because the record was damaged."""
+    try:
+        nodes = list(model.derive(record.load(directory / paths.RECORD_NAME)).nodes)
+    except record.Damaged:
+        nodes = [node for thread, node in page.nodes(directory / paths.DETAIL_NAME) if thread != page.SHAPES]
+        if not nodes:
+            raise
+    yield from nodes
+    yield from (node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes}))
+
+
+def in_earlier_pages(directory: Path, known: set[str]) -> Iterator[tuple[str, dict]]:
+    """Nodes that only the pages of damaged records show, with their threads. `known` holds the ids of all others."""
+    for older in record.earlier_pages(directory):
+        for thread, node in page.nodes(older):
+            if thread != page.SHAPES and node["id"] not in known:
+                known.add(node["id"])
+                yield thread, node
 
 
 def _said_in(step: dict) -> str:
@@ -376,6 +404,9 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
                 index(db.set_aside, session.id, db.Aside(why, 0, math.inf))
                 return None
             problems = "; ".join(captured.result.problems) if captured.result else ""
+            if captured.status == "damaged":
+                detail = captured.directory / paths.DETAIL_NAME
+                raise LibraryError(problems + (f". {detail} still shows everything" if page.is_whole(detail) else ""))
             if not captured.record_sha256:
                 index(db.set_aside, session.id, None)
                 return None
@@ -387,7 +418,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
         except Exception as error:
             index(db.set_aside, session.id, db.Aside(said(error), tries, until))
             return Result(session.id, session.project, "failed", said(error))
-        if not news:
+        if not news and not problems:
             return None
         return Result(session.id, captured.directory.parent.name,
                       "incomplete" if problems else "updated" if now_known else "new", problems)
@@ -396,13 +427,16 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
-    A capture would only note that every source is gone. None when there is something to capture.
+    A capture would only note that every source is gone. None when there is something to capture or to repair.
     """
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
         return None
     digest = _sha256(directory)
-    derived = model.derive(record.load(directory / paths.RECORD_NAME))
+    try:
+        derived = model.derive(record.load(directory / paths.RECORD_NAME))
+    except record.Damaged:
+        return None
     facts = counted.compute(derived)
     page.write(derived, facts, digest, directory / paths.DETAIL_NAME)
     return pipeline.Captured("unchanged", directory, digest, None, derived, facts)

@@ -132,13 +132,12 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
     with Progress() as progress:
         for number, session in enumerate(stored, 1):
             progress.show(f"Looking through session {number} of {len(stored)}")
-            file = paths.sessions_dir() / session.project / session.id / paths.RECORD_NAME
             try:
-                derived = model.derive(record.load(file))
+                nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id))
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
                 continue
-            texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in derived.nodes for kind, said in _texts(node))
+            texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in nodes for kind, said in _texts(node))
             found = [text for text in texts if all(term in _folded(text[-1]) for term in terms)]
             yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, _around(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])

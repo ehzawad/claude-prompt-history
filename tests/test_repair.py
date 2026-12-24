@@ -1,0 +1,192 @@
+"""Damage to what is stored: it is made good from Claude Code's files, and never at the cost of what only Chronicle still has."""
+import zlib
+
+import pytest
+
+from chronicle import db, library, page, paths, record
+from tests.support.library import home, rows, stored  # noqa: F401
+from tests.support.sessions import call, image, png
+
+
+def in_the_head(data):
+    """The list of the sources can be read, but not whether it is the right one."""
+    head = zlib.decompressobj(wbits=31)
+    head.decompress(data)
+    end = len(data) - len(head.unused_data)
+    return data[:end - 6] + bytes([data[end - 6] ^ 0xFF]) + data[end - 5:]
+
+
+HARM = {
+    "cut": lambda data: data[:len(data) * 2 // 3],
+    "head": in_the_head,
+    "one byte": lambda data: data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 0xFF]) + data[len(data) // 2 + 1:],
+    "zeros": lambda data: bytes(len(data)),
+    "empty": lambda data: b"",
+    "missing": lambda data: None,
+}
+
+
+def damage(file, harm="one byte"):
+    data = HARM[harm](file.read_bytes())
+    if data is None:
+        file.unlink()
+    else:
+        file.write_bytes(data)
+
+
+@pytest.fixture
+def garden(home):  # noqa: F811
+    """A recorded session with one agent."""
+    session = home.session()
+    session.main.prompt("Plant beans")
+    made, = session.main.reply(call("Agent", prompt="Dig the north bed"))
+    session.digger = session.agent(made)
+    session.digger.reply("Dug.")
+    session.main.reply("Planted.")
+    library.scan()
+    return session
+
+
+def files(directory):
+    return {path.name: path.read_bytes() for path in directory.iterdir() if path.is_file()}
+
+
+def found(words):
+    return [hit.kind for hit in library.index(db.search, words)]
+
+
+@pytest.mark.parametrize("gone", ["main", "digger"])
+@pytest.mark.parametrize("harm", HARM)
+def test_a_damaged_record_is_not_replaced_by_one_that_holds_less(garden, harm, gone):
+    getattr(garden, gone).path.unlink()
+    library.scan()
+    directory, before = stored(garden.id), rows()
+    damage(directory / paths.RECORD_NAME, harm)
+    kept = files(directory)
+    for force in (True, True, False):
+        result, = library.scan(force=force).results or [None]
+        assert result is None or result.status == "failed" and "still shows everything" in result.error
+        assert files(directory) == kept and rows() == before
+    assert "Plant beans" in kept["detail.html"].decode() and found("Plant beans") == found("Plant bea") == ["title", "prompt"][-1:]
+    # The index is lost too: then nothing asks for force.
+    paths.database().unlink()
+    assert [result.status for result in library.scan().results] == ["failed"] and files(directory) == kept
+
+
+@pytest.mark.parametrize("harm", HARM)
+def test_a_damaged_record_is_made_again_when_its_transcripts_are_all_there(garden, harm):
+    directory = stored(garden.id)
+    whole = record.load(directory / paths.RECORD_NAME)
+    damage(directory / paths.RECORD_NAME, harm)
+    damaged = files(directory)
+    assert not any(result.error for result in library.scan(force=True).results)
+    again = record.load(directory / paths.RECORD_NAME)
+    assert (again.events, again.proofs) == (whole.events, whole.proofs) and record.verify(directory) == []
+    aside = {path.read_bytes() for path in directory.glob("damaged-*")}
+    assert aside == ({damaged["record.jsonl.gz"]} if harm != "missing" else set())
+    assert library.scan(force=True).results == library.scan().results == []
+
+
+def test_what_a_session_goes_on_with_is_recorded_beside_the_page_from_before(garden):
+    """The new rows may be nowhere else soon, and the old ones already are."""
+    garden.digger.path.unlink()
+    library.scan()
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME)
+    before = files(directory)
+    garden.main.prompt("Water them")
+    result, = library.scan().results
+    assert result.status == "incomplete" and "no longer hold all of" in result.error
+    older, = record.earlier_pages(directory)
+    assert older.read_bytes() == before["detail.html"] and older.name in result.error
+    assert before["record.jsonl.gz"] in {path.read_bytes() for path in directory.glob("damaged-*")}
+    shown = (directory / paths.DETAIL_NAME).read_text()
+    assert "Water them" in shown and f'<a href="{older.name}">' in shown
+
+    garden.main.prompt("And weed")
+    assert [result.status for result in library.scan().results] == ["updated"]
+    for _ in range(2):
+        assert found("Dug.") and len(found("Plant beans")) == 1
+        assert {"Dug.", "Dig the north bed"} <= {part.get("text") for node in library.every_node(directory)
+                                                for part in node.get("body") or node.get("blocks") or ()}
+        assert older.name in (directory / paths.DETAIL_NAME).read_text()
+        paths.database().unlink()
+
+
+def test_an_image_that_no_transcript_holds_any_more_is_no_reason_to_write_the_record_again(garden, home):  # noqa: F811
+    garden.main.prompt([image()])
+    garden.digger.prompt([image(png(5))], origin="coordinator")
+    library.scan()
+    garden.digger.path.unlink()
+    library.scan()
+    directory = stored(garden.id)
+    kept, before = files(directory), rows()
+    pictures = {path.read_bytes(): path for path in (directory / "files").iterdir()}
+    for picture in pictures.values():
+        damage(picture)
+    for _ in range(3):
+        result, = library.scan(force=True).results
+        lost = pictures[png(5)]
+        assert result.status == "incomplete" and result.error == f"files/{lost.name} is damaged, and no transcript holds it any more"
+        assert pictures[png()].read_bytes() == png() and files(directory) == kept
+        assert [(row.record_sha256, row.prompts) for row in rows()] == [(row.record_sha256, row.prompts) for row in before]
+    assert library.scan().results == []
+
+
+def test_without_a_page_what_can_be_read_of_a_damaged_record_is_better_than_nothing(garden):
+    for _ in range(300):
+        garden.main.note("mode", mode=garden.name(150))  # so that the damage comes behind what was said
+    library.scan()
+    garden.digger.path.unlink()
+    library.scan()
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME, "cut")
+    damaged = (directory / paths.RECORD_NAME).read_bytes()
+    garden.main.path.unlink()
+    (directory / paths.DETAIL_NAME).unlink()
+    assert [result.status for result in library.scan(force=True).results] == ["incomplete"]
+    assert record.verify(directory) == [] and "Plant beans" in (directory / paths.DETAIL_NAME).read_text() and found("Plant beans")
+    assert damaged in {path.read_bytes() for path in directory.glob("damaged-*")}
+
+
+@pytest.mark.parametrize("harm", ["cut", "zeros"])
+@pytest.mark.parametrize("all_gone", [True, False])
+def test_with_a_damaged_page_too_everything_stays_as_it_is(garden, harm, all_gone):
+    garden.main.path.unlink()
+    if all_gone:
+        garden.digger.path.unlink()
+        for path in garden.dir.rglob("*.json"):
+            path.unlink()
+    library.scan()
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME, harm)
+    damage(directory / paths.DETAIL_NAME)
+    before = files(directory)
+    result, = library.scan(force=True).results
+    assert result.status == "failed" and "shows everything" not in result.error and files(directory) == before
+    assert found("Plant beans")
+
+
+def test_when_nothing_says_what_there_was_it_is_all_kept_beside_the_new_record(garden):
+    garden.main.path.unlink()
+    library.scan()
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME, "zeros")
+    damage(directory / paths.DETAIL_NAME, "zeros")
+    before = files(directory)
+    assert [result.status for result in library.scan(force=True).results] == ["incomplete"]
+    assert {before[name] for name in ("record.jsonl.gz", "detail.html")} <= {path.read_bytes() for path in directory.glob("damaged-*")}
+
+
+def test_a_page_says_what_its_record_was_made_from(garden):
+    detail = stored(garden.id) / paths.DETAIL_NAME
+    assert page.sources(detail) == record.load(detail.with_name(paths.RECORD_NAME)).sources
+    assert {node["id"] for _, node in page.nodes(detail)} > {hit.ref for hit in library.index(db.search, "beans")}
+    whole = detail.read_bytes()
+    place = whole.index(b"data-seg=") + 200
+    detail.write_bytes(whole[:place] + b"??" + whole[place + 2:])
+    assert page.sources(detail) and next(page.nodes(detail))[0] != "main"  # each block can be read on its own
+    place = whole.index(b'id="index"') + 200
+    detail.write_bytes(whole[:place] + b"??" + whole[place + 2:])
+    assert page.sources(detail) is None and next(page.nodes(detail))[0] == "main"
+    assert page.sources(detail.with_name("other.html")) is None
