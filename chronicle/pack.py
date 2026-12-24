@@ -36,8 +36,8 @@ _OPAQUE = {
 }
 # Fields that tell what another field of the same object is: {"name": "API_KEY", "value": "..."}.
 _NAMING = re.compile(
-    r"(?i)\w*(?:key|name)|variable|header|field|label|option|param(?:eter)?|element|selector|placeholder|target")
-_NAMED = re.compile(r"\w*(?:[Vv]alues?|VALUE)|[Dd]efault")
+    r"(?i)\w*(?:key|name)|k|variable|header|field|label|option|param(?:eter)?|element|selector|placeholder|target")
+_NAMED = re.compile(r"\w*(?:[Vv]alues?|VALUE)|[Dd]efault|val|v")
 _NAMED_TEXT = frozenset(("text", "data", "input"))  # the same, but an object under them is another thing
 # Fields by which Claude Code's rows refer to each other.
 _IDS = frozenset(
