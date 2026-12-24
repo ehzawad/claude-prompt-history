@@ -144,11 +144,27 @@ def old_file(session: str, title: str, start: datetime, directory: str, written:
 {written}
 ## Turn-by-turn log
 
+### Turn index
+
+- `T001` · {start:%H:%M:%S} · USER #1 — Please dig the new bed
+
+### Full chronological log
+
+<details><summary>Full chronological log — 1 turns, 0 tool calls, 0 tool outputs · untruncated</summary>
+
+T001 · [{start:%H:%M:%S}] · USER #1
+
 ````
+Please dig the new bed
+
+```
 ## Summary
 
 Only quoted here.
+```
 ````
+
+</details>
 
 ---
 

@@ -964,9 +964,9 @@ def test_every_paragraph_and_question_of_a_summary_is_shown(shell):
 # --- What 0.12 wrote ---
 
 def test_headings_in_the_log_of_an_old_session_are_not_decisions(shell):
-    log = "## Turn-by-turn log\n\n### Turn index\n\n- `T001` hi\n\n### Full chronological log\n\n### T001 · USER #1\n\nhi\n\n"
-    old(shell, "## Summary\n\nDug.\n\n## Key decisions\n\n### Dig by hand\n\n" + log)
-    old(shell, "## Summary\n\nNothing was asked.\n\n" + log, letter="0b", title="Nothing")
+    dug = old(shell, "## Summary\n\nDug.\n\n## Key decisions\n\n### Dig by hand\n")
+    old(shell, "## Summary\n\nNothing was asked.\n", letter="0b", title="Nothing")
+    assert "\n### Turn index\n" in dug.read_text("utf-8").partition("### Dig by hand\n")[2]
     shell("story", "shed")
     assert [[one["what"] for one in session["decisions"]] for session in told(shell)] == [["Dig by hand"], []]
 

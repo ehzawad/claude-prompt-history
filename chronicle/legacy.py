@@ -23,7 +23,10 @@ KIND = "0.12"  # the label of all that comes from these files
 _FILE = re.compile(r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_([0-9a-f]{8})(?:_(.*))?\.md")
 _ABOUT = re.compile(r"\*\*Session\*\*: .*? \| \*\*Date\*\*: (.*?) \| \*\*Branch\*\*: .* \| \*\*Turns\*\*: (\d+)")
 _DIRECTORY = "**Project**: "
-_LOG, _PROMPTS = "\n## Turn-by-turn log\n", "\n<details><summary>User prompts (verbatim)</summary>\n"
+_LOG = r"\n## Turn-by-turn log\n"
+_MARKS = (  # of the end of what Claude wrote; the first with all that the versions of 0.x always wrote behind this heading
+    rf"{_LOG}\n(?:(?:### Turn index\n\n(?:- .*\n)+\n)?### Full chronological log\n\n[<`]|(?:`{{3,}}\n)?\n\[)",
+    _LOG, r"\n<details><summary>User prompts \(verbatim\)</summary>\n")
 _SECTION = re.compile(
     r"^## (Summary|What happened|Key decisions|Problems solved|Developer reasoning|Follow-ups & clarifications"
     r"|Technical details|Architecture|Planning|Open questions|Cross-references|Notable activity|Other|Files changed)$", re.M)
@@ -169,14 +172,20 @@ def _read(path: Path) -> str:
 
 
 def _halves(content: str) -> tuple[str, str]:
-    """What Claude wrote, and the log with the prompts behind it. In a block of code their headings are quotations."""
-    for mark in (_LOG, _PROMPTS):
-        found = re.finditer(f"{_CODE_BLOCK.pattern}|{re.escape(mark)}", content, _CODE_BLOCK.flags)
-        # The end of a block that Claude did not close would be found in the log.
-        place = next((one.start() for one in found if one[0] == mark), content.find(mark))
-        if place >= 0:
+    """What Claude wrote, and the log with the prompts behind it."""
+    for mark in _MARKS:
+        if places := [found.start() for found in re.finditer(mark, content)]:
+            place = next((place for place in places if _is_the_end(content, place, mark)), places[0])
             return content[:place], content[place:]
     return content, ""
+
+
+def _is_the_end(content: str, place: int, mark: str) -> bool:
+    """Whether the log begins at this mark. Claude may quote it in a block of code, and so may whatever the log tells."""
+    if not any(block.start() < place < block.end() for block in _CODE_BLOCK.finditer(content)):
+        return True
+    # A block that Claude left open seems to end in the log, in which 0.x closed every block and wrote the mark nowhere else.
+    return not re.search(rf"^ *(?:```|~~~)|{mark}", _CODE_BLOCK.sub("", content[place + 1:]), re.M)
 
 
 def _plain(text: str) -> str:
