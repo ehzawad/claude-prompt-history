@@ -1,6 +1,7 @@
 """detail.html in a real browser, opened from its file."""
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +11,8 @@ from tests.browser.chrome import drive, needs_chrome
 from tests.support import sessions
 from tests.support.models import calls, derive, of
 from tests.support.sessions import call, image, png, text
+
+OVERLAPS = Path(__file__).with_name("browser").joinpath("overlaps.js").read_text()
 
 pytestmark = needs_chrome
 
@@ -415,6 +418,19 @@ def test_nothing_sticks_out_and_all_text_has_contrast(home, made, width, dark):
                          {"open": address}, {"run": OPEN_ALL}, {"run": "[document.documentElement.scrollWidth, innerWidth]"}, {"run": CONTRAST})
     assert results[3][0] <= width
     assert results[4] == []
+    assert log == []
+
+
+@pytest.mark.parametrize("width", [320, 400, 768, 1024, 1600])
+def test_no_text_is_drawn_over_other_text(home, made, width):
+    sessions.everything(home)
+    session, address = made()
+    results, log = drive({"view": {"width": width, "height": 900, "touch": width < 500}}, {"open": address},
+                         {"run": f"({OVERLAPS})()"}, {"run": OPEN_ALL}, {"run": f"({OVERLAPS})()"})
+    closed, opened = results[2], results[4]
+    assert opened["lines"] > closed["lines"] > 100
+    for seen in closed, opened:
+        assert (seen["found"], seen["sideways"]) == ([], 0)
     assert log == []
 
 
