@@ -164,7 +164,7 @@ class _Told:
                 if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
-        self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node)), None)
+        self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node) and node["branch"] == "live"), None)
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
         self._run()
@@ -196,7 +196,7 @@ class _Told:
             return
         if origin == "command":
             text = as_typed(text) or text
-        if origin in PROMPTS:
+        if origin in PROMPTS and node["branch"] != "rewound":
             self._prompt = _line(text, 200)
         self._say(node["id"], _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), text, self.level.prompt)
 

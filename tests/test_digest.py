@@ -360,6 +360,21 @@ def test_the_last_reply_is_never_short(home, build):
     assert "left out here" not in last and "Really." in last
 
 
+def test_what_the_user_took_back_has_no_claim_on_the_room(home, build, monkeypatch):
+    main = long_session(home, prompts=50, words=1_400)
+    taken_back = main.prompt("And the pond?")
+    for _ in range(4):
+        main.reply("The pond. " + "Deep words. " * 700 + "Taken back.")
+    main.rewind(taken_back)
+    main.prompt("And the gate?")
+    told = build().text
+    assert told.count("(the user later went back to before this):\n| The pond.") == 4
+    assert all("left out here" in reply.partition("Taken back.")[0] for reply in told.split("| The pond.")[1:])
+
+    monkeypatch.setattr(digest, "PART_TOKENS", 2_000)
+    assert not any("work on the prompt: And the pond?" in part for part in build().parts)
+
+
 def test_forty_thousand_rows_fit_and_no_prompt_is_missing(home, tmp_path):
     long_session(home, prompts=500, words=150, steps=39, output=100)
     session = derive(home, tmp_path / "out")
