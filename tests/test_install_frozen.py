@@ -6,18 +6,22 @@ Runs only where packaging/build.sh was run before:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+import textwrap
 import time
 from pathlib import Path
 
 import pytest
 
-from tests.support.computer import Computer, wait_for
+from tests.support.computer import TARGETS, Computer, wait_for
 
 RELEASE = os.environ.get("CHRONICLE_TEST_RELEASE")
 OLD_RELEASE = os.environ.get("CHRONICLE_TEST_OLD_RELEASE")
@@ -59,6 +63,25 @@ def write_session(home: Path) -> None:
     os.utime(file, (time.time() - 86400,) * 2)
 
 
+def break_daemon(release: Path) -> None:
+    """The program in this copy of the release does everything but start as a daemon."""
+    archive, = release.glob(f"chronicle-{TARGETS['darwin' if sys.platform == 'darwin' else 'linux']}.tar.gz")
+    with tempfile.TemporaryDirectory() as directory:
+        with tarfile.open(archive) as tar:
+            tar.extractall(directory, filter="tar")
+        folder, = Path(directory).iterdir()
+        (folder / "chronicle").rename(folder / "chronicle-real")
+        script = """#!/bin/sh
+        [ "$1" != daemon ] || { echo "this daemon cannot start"; exit 1; }
+        exec "$(dirname "$(readlink -f "$0")")/chronicle-real" "$@"
+        """
+        (folder / "chronicle").write_text(textwrap.dedent(script))
+        (folder / "chronicle").chmod(0o755)
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(folder, folder.name)
+    archive.with_name(f"{archive.name}.sha256").write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+
+
 def recorded(home: Path) -> Path:
     return home / ".chronicle/sessions/-work-demo" / SESSION / "detail.html"
 
@@ -85,6 +108,16 @@ def test_install_record_uninstall(pc):
     ok(pc.run(pc.command, "uninstall", "--purge", input="yes\n"))
     assert pc.service_pid() is None and not pc.chronicle.exists() and not pc.service_file().exists()
     assert not os.path.lexists(pc.command) and not os.path.lexists(pc.hook)
+
+
+def test_a_failed_update_is_rolled_back(pc):
+    ok(pc.run("/bin/bash", pc.releases / "latest/install.sh"))
+    before, daemon = os.readlink(pc.chronicle / "runtime/current"), pc.holder()
+    break_daemon(pc.releases / f"v{released_version()}")
+    failed = pc.run("/bin/bash", pc.releases / "latest/install.sh")
+    assert failed.returncode == 1 and "this daemon cannot start" in failed.stderr and "everything is as it was before" in failed.stderr
+    assert os.readlink(pc.chronicle / "runtime/current") == before and pc.runtimes() == [before]
+    assert pc.holder() == pc.service_pid() not in (None, daemon) and "service is on" in ok(pc.run(pc.command, "service"))
 
 
 @pytest.mark.skipif(not OLD_RELEASE, reason="needs the published 0.12.6")
@@ -146,6 +179,13 @@ def test_real_service():
     wait_for(recorded(home).exists, 90)
     assert "service  on" in run("/bin/bash", mirror / "install.sh"), "again, over a running daemon"
     assert daemon() != first
+    broken = Path(RELEASE).parent / "broken/download" / f"v{released_version()}"
+    shutil.copytree(RELEASE, broken)
+    break_daemon(broken)
+    failed = subprocess.run(["/bin/bash", broken / "install.sh"], env=env | {"CHRONICLE_BASE_URL": f"file://{broken.parent.parent}"},
+                            capture_output=True, text=True, timeout=300)
+    assert failed.returncode == 1 and "everything is as it was before" in failed.stderr, failed.stdout + failed.stderr
+    assert "service is on" in run(command, "service")
     second = daemon()
     os.kill(int(second), 9)
     wait_for(lambda: daemon() not in ("", second), 40)  # the manager starts it again
