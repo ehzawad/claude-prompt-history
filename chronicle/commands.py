@@ -56,8 +56,8 @@ def _nothing_yet() -> str:
         return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {story.many(len(found), 'session')} here"
                     + (f"; the setting skip_projects leaves out {left_out:,}." if left_out else "."))
     if service.status().pid:
-        return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here, and the background service is "
-                    "recording them. Look again in a minute.")
+        return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here. The background service "
+                    "records them within a minute, or `chronicle process --no-summaries` does so now.")
     return wrap(f"Nothing is recorded yet. Claude Code has {story.many(there, 'session')} here:") + (
         "\n  chronicle process                  records them and summarizes the newest"
         "\n  chronicle process --no-summaries   only records them, without using Claude")

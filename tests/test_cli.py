@@ -1,6 +1,7 @@
 """Every command as a user types it, in its own process: what it prints, where, and how it ends."""
 import json
 import re
+import time
 import webbrowser
 from pathlib import Path
 
@@ -89,10 +90,10 @@ def test_h_only_prints_help(shell, name):
     (["delete", "abcd", "--prune", "--empty"], "name the sessions to delete"),
     (["search", ""], "there is nothing to look for"),
     (["list", "--project", ""], "no project has an empty name"),
-    (["config", "colour"], "unknown setting 'colour'; known: summaries, "),
     (["list", "--limit", "10", "--all"], "argument --all: not allowed with argument --limit"),
     (["process", "--limit", "10", "--all"], "argument --all: not allowed with argument --limit"),
     (["search", "--no-verify"], "there is no option --no-verify. To look for it, type `chronicle search -- --no-verify`"),
+    (["config", "colour"], "unknown setting 'colour'; known: summaries, "),
     (["config", "effort", "huge"], "effort cannot be 'huge'"),
     (["config", "daily_cap", "-1"], "daily_cap"),
     (["config", "summaries", "maybe"], "summaries is on or off, not 'maybe'"),
@@ -131,10 +132,6 @@ def test_list_says_when_there_are_more(garden):
     assert "of 4" not in garden("list", "--all").out
 
 
-def test_projects_are_named_by_folder_name_or_part(garden):
-    everyone = {word: garden("list", f"--project={word}").out for word in ("garden", "-work-garden", "/work/garden", "/work/garden/beds", "gard")}
-    assert len(set(everyone.values())) == 1 and "Which seeds" in everyone["garden"] and "uploader" not in everyone["garden"]
-    assert garden("list", "--project", "-work-garden").out == everyone["garden"]
 def test_list_names_the_command_that_writes_missing_summaries(garden):
     hint = "summarizes the newest 10 without one, a Claude call each."
     assert garden("list").out.endswith(f"\n\n`chronicle process` {hint}\n")
@@ -150,6 +147,10 @@ def test_list_names_the_command_that_writes_missing_summaries(garden):
     assert " no " not in garden("list").out and hint not in garden("list").out
 
 
+def test_projects_are_named_by_folder_name_or_part(garden):
+    everyone = {word: garden("list", f"--project={word}").out for word in ("garden", "-work-garden", "/work/garden", "/work/garden/beds", "gard")}
+    assert len(set(everyone.values())) == 1 and "Which seeds" in everyone["garden"] and "uploader" not in everyone["garden"]
+    assert garden("list", "--project", "-work-garden").out == everyone["garden"]
     missing = garden("list", "--project", "cellar")
     assert missing.code == 2 and "no project fits 'cellar'. Recorded projects: " in missing.err and "tea-house" in missing.err
     several = garden("list", "--project", "work")
@@ -405,6 +406,21 @@ def test_unusable_settings(garden):
     done = garden("process")
     assert done.code == 3 and "effort cannot be 'huge'" in done.err and f"The wrong value is in {file}." in done.err
     assert garden("config", "effort", "low").code == 0 and garden("process", "--no-summaries").code == 0
+
+
+@from_source
+def test_the_service_records_a_first_session_soon_although_it_goes_on(shell):
+    """Only what is recorded already waits until the session is quiet."""
+    shell("service", "on")
+    shell.session("/work/garden", hours=0)
+    said = " ".join(shell("list").out.split())
+    assert "Claude Code has 1 session here. The background service records them within a minute, or `chronicle process --no-summaries`" in said
+    shell("service", "off")
+    shell("service", "on")  # which looks at once, not only after some seconds
+    end = time.monotonic() + 60
+    while "Which seeds" not in shell("list").out:
+        assert time.monotonic() < end
+        time.sleep(0.2)
 
 
 @from_source
