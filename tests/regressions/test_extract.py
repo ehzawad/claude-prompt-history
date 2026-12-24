@@ -625,6 +625,33 @@ def test_what_stands_between_the_rows_from_before_a_branch_is_none_of_it(home): 
     assert counted["started"] > before["ended"]
 
 
+@pytest.mark.parametrize("place", ["between", "behind"])
+def test_a_pull_request_and_the_cost_from_before_a_branch_are_none_of_it(home, place):  # noqa: F811
+    parent = home.session(requests=False)
+    parent.main.prompt("Plant beans")
+    parent.main.reply("Planted.")
+    parent.main.note("pr-link", prNumber=7, prUrl="https://example.com/pull/7", prRepository="bed/garden")
+    parent.main.note("cost-state", totalCostUSD=0.25)
+    if place == "between":
+        parent.main.reply("Watered too.")
+    branch = branched(parent)
+    branch.main.prompt("Try peas instead")
+    branch.main.reply("Peas grow too.")
+    session, counted, lines = recorded(branch)
+    first = recorded(parent)[1]
+    assert (first["recorded_cost_usd"], [pull["number"] for pull in first["pull_requests"]]) == (0.25, [7])
+    assert (counted["recorded_cost_usd"], counted["pull_requests"]) == (None, []) and counted["started"] > first["ended"]
+    told = (stored(branch.id) / paths.SUMMARY_NAME).read_text()
+    assert "Cost" not in told and "pull/7" not in told and "pull/7" not in "".join(lines)
+    note, = [node for node in of(session, "notice") if node["kind"] == "pr-link"]  # the page still has it, among what was copied
+    assert note["branch"] == "inherited" and "https://example.com/pull/7" in said(note)
+
+    branch.main.note("pr-link", prNumber=8, prUrl="https://example.com/pull/8", prRepository="bed/garden")
+    branch.main.note("cost-state", totalCostUSD=0.5)
+    counted = recorded(branch)[1]
+    assert (counted["recorded_cost_usd"], [pull["number"] for pull in counted["pull_requests"]]) == (0.5, [8])
+
+
 def test_what_was_under_way_at_a_branch_ends_in_it(farm):
     """Claude Code goes on in the branch, so what is still running reports there."""
     late, stopped = farm.main.reply(call("Agent", prompt="Weed", description="Weed"), call("Agent", prompt="Wait", description="Wait"))

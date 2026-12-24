@@ -746,11 +746,12 @@ class Session:
             rows = [row for name in names for row in self.sources[name].rows]
             return {row.uuid for row in rows if row.uuid}, {row.message for row in rows if row.message}
 
-        for source in self.mains:  # what stands between the rows that /branch copied came with them
-            linked = [(position, row) for position, row in enumerate(source.rows) if row.uuid]
-            for position, _ in list(itertools.takewhile(lambda one: one[1].copied, linked))[-1:]:
-                for row in source.rows[:position]:
-                    row.branch, row.copied = "inherited", True
+        for source in self.mains:  # what stands between the rows that /branch copied, or right behind them, came with them
+            linked = [row for row in source.rows if row.uuid]
+            for row in itertools.takewhile(lambda row: row.copied or not row.uuid, source.rows if linked and linked[0].copied else ()):
+                row.branch, row.copied = "inherited", True
+                if row.type == "pr-link":
+                    row.want = "notice"  # the facts list only those of this session
         mains = tuple(source.name for source in self.mains)
         for source in self.sources.values():
             above = tuple(parent.name for parent in self.parents.get(source.name, []))

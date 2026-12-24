@@ -113,7 +113,7 @@ class Reported(Nodes):
 
     def check_pull_requests(self, rows: list) -> None:
         links = [self.session.row(source, p) for source in self.session.sources.values()
-                 for p, row in enumerate(source.rows) if row.type == "pr-link"]
+                 for p, row in enumerate(source.rows) if row.type == "pr-link" and not row.copied]
         linked = {str(row.get("prUrl")): str(row.get("prRepository") or "") for row in links}
         numbers = {str(row.get("prUrl")): row.get("prNumber") for row in links}
         # {address: {what was done to it: calls}}; one without an address is known by its number.

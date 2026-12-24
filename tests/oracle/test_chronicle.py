@@ -148,6 +148,24 @@ def with_copies_of_another_session(rows):
     rows.reply(text("New answer."))
 
 
+def with_a_pull_request_from_before_a_branch(rows):
+    def note(number):
+        rows.plain("pr-link", prNumber=number, prUrl=f"https://example.invalid/pull/{number}", prRepository="invented/place",
+                   timestamp=rows.now())
+        rows.plain("cost-state", totalCostUSD=number / 8)
+
+    begun(rows)
+    note(1)
+    rows.reply(text("Opened."), ask=False)
+    note(2)
+    for row in rows.lines:
+        if row.get("uuid"):
+            row["forkedFrom"] = {"sessionId": "0f7e2c1a-aaaa-4bbb-8ccc-123456789abc", "messageUuid": row["uuid"]}
+    rows.typed("New question")
+    rows.reply(text("New answer."))
+    note(3)
+
+
 def with_work_from_before_a_branch(rows):
     """What the agent and the workflow did is with the other session, and one more agent goes on in this one."""
     notice = "<task-notification><task-id>{}</task-id><status>completed</status><result>{}</result></task-notification>"
@@ -247,7 +265,7 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
-            with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
+            with_a_pull_request_from_before_a_branch, with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
             with_a_search_for_a_word_that_is_no_file, with_a_short_document)
 
 
