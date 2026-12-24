@@ -379,3 +379,16 @@ def test_a_result_in_a_message_that_is_folded_opens_it(home, made):
                          *search("kettle"), {"click": "#found a"}, marked("kettle"))
     assert results[4] == results[9] == "1 result"
     assert log == []
+
+
+def test_a_result_in_a_prompt_as_it_was_sent_opens_that(home, made):
+    main = home.session().main
+    main.prompt("Plant peas")
+    main.midturn("In short rows")
+    main.command("/plant", "beans")
+    main.reply("Planted.")
+    _, address = made()
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *search("while you were working"), {"click": "#found a"}, marked("while you were working"),
+                         *search("<command-message>plant"), {"click": "#found a"}, marked("<command-message>plant"))
+    assert results[4] == results[9] == "1 result"
+    assert log == []

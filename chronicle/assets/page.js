@@ -835,9 +835,10 @@ function matches(element, pattern, hasMarks) {
     range.setStart(start, from);
     const [node, offset] = at(match.index + match[0].length - 1);
     range.setEnd(node, offset + 1);
+    const isOpen = start.parentElement.closest(":not(.sign)").checkVisibility() && range.getClientRects().length;
     // A line that ends in "…" may hide them; what it opens has them in full.
     const line = start.parentElement.closest(".gist, .tool");
-    if (range.getClientRects().length && !(line?.scrollWidth > line?.clientWidth)) ranges.push(range);
+    if (isOpen && !(line?.scrollWidth > line?.clientWidth)) ranges.push(range);
     if (ranges.length === 500) break;
   }
   return ranges;
