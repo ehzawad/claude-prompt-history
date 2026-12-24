@@ -79,7 +79,7 @@ def test_without_claude_it_records_and_says_what_is_missing(shell):
     ("offline", 1, "3 summaries could not be written: API Error: Unable to connect to API (ENOTFOUND)"),
     ("refusal", 1, "3 summaries could not be written: API Error: Example 5 can't help with this."),
     ("invalid", 1, "3 summaries could not be written: unusable answer"),
-    ("schema_enforcement", 1, "3 summaries could not be written: Claude's answer did not fit the form"),
+    ("schema_enforcement", 1, "3 summaries could not be written: Claude's answer did not have the form that was asked for; a later try may work"),
     ("extra_usage", 0, "Note: the usage of your plan is used up, so calls are billed as extra usage now."),
 ])
 def test_when_claude_cannot_help(shell, mode, code, says):

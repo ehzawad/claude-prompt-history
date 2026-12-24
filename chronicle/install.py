@@ -83,7 +83,11 @@ def install(new: Path, with_service: bool = True) -> None:
 
     with _only_installer(), _undo_on_error() as undo:
         had, lacks = set(os.listdir(home)), _missing_folders()
-        _check_data()
+        try:
+            _check_data()
+        except BaseException:
+            _remove_new(had)
+            raise
         undo.append(lambda: _remove_new(had))
         before = service.remember()
         # The last one runs first: the old daemon starts when the old program is in its place again.
