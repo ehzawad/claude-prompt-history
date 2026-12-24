@@ -478,6 +478,70 @@ def test_a_rewound_branch_is_kept_and_labelled(home, out):
         ("Planned.", "live"), ("Red.", "rewound"), ("Green.", "live")]
 
 
+def branches(session):
+    return {said(one): one["branch"] for one in session.nodes if one["t"] != "shape"}
+
+
+@pytest.mark.parametrize("kind", ["a remark", "a notification that Claude Code noted no answer to"])
+def test_a_late_row_of_an_earlier_branch_takes_nothing_along(home, out, kind):
+    main = home.session().main
+    main.prompt("Plan")
+    main.reply("Planned.")
+    dead = main.prompt("Paint it red")
+    main.reply("Red.")
+    red = main.parent
+    main.rewind(dead)
+    main.prompt("Paint it green")
+    main.reply("Green.")
+    green = main.parent
+    if kind == "a remark":
+        main.linked("system", subtype="informational", content="Late words", parent=red)
+    else:
+        main.linked("user", parent=red, message={"role": "user", "content": "Late words"}, origin={"kind": "task-notification"})
+        main.note("last-prompt", lastPrompt="Paint it green", leafUuid=green)
+    found = branches(derive(home, out))
+    assert found == {"Plan": "live", "Planned.": "live", "Paint it red": "rewound", "Red.": "rewound",
+                     "Paint it green": "live", "Green.": "live", "Late words": "rewound"}
+
+
+def test_a_reply_that_was_made_again_counts_once(home, out):
+    main = home.session().main
+    question = main.prompt("Plan")
+    context = main.context[:]
+    main.result(main.reply(call("Bash", command="first"))[0], "tulips")
+    main.parent, main.context = question["uuid"], context
+    main.reply("Second plan.")
+    session = derive(home, out)
+    first, second = of(session, "step")
+    assert (first["branch"], first["blocks"][0]["input"]["command"], second["branch"]) == ("rewound", "first", "live")
+    assert facts.compute(session)["steps"] == 1
+
+
+def test_an_error_before_the_reply_is_no_reply_that_was_made_again(home, out):
+    main = home.session().main
+    question = main.prompt("Plan")
+    main.linked("assistant", isApiErrorMessage=True, message={
+        "model": "<synthetic>", "id": "e1", "role": "assistant", "content": [text("Overloaded")]})
+    main.parent = question["uuid"]
+    main.reply("Planned.")
+    assert branches(derive(home, out)) == {"Plan": "live", "Overloaded": "live", "Planned.": "live"}
+
+
+def test_parts_of_a_reply_on_two_branches_are_told_apart(home, out):
+    """The user may go back to a prompt, and Claude Code may write a part of a kept reply again behind the new one."""
+    main = home.session().main
+    main.prompt("Plan")
+    dead = main.prompt("Paint")
+    main.reply("Red.", "Blue.")
+    first, second = main.rows[-2:]
+    main.rewind(dead)
+    main.prompt("Paint again")
+    main.linked("assistant", **{key: second[key] for key in ("message", "requestId", "requestRef")})
+    session = derive(home, out)
+    assert [(said(step), step["branch"]) for step in of(session, "step")] == [("Red.\nBlue.", "rewound"), ("Blue.", "live")]
+    assert first["message"]["id"] == second["message"]["id"] and facts.compute(session)["steps"] == 1
+
+
 def test_parallel_results_are_no_branches(home, out):
     main = home.session().main
     main.prompt("Look")
@@ -508,9 +572,22 @@ def test_file_order_wins_over_parents_and_times(home, out):
     ([Link("a", None, True), Link("a", None, True), Link("b", "a", False)], set()),
     ([Link("a", None, True), Link("b", "torn", True)], set()),
     ([Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "torn", False)], {1}),
+    ([Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "b", False)], {1, 3}),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "a", False, "n")], {1}),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "a", False, "m")], set()),
+    ([Link("a", None, True), Link("b", "a", False, "m"), Link("c", "b", False), Link("d", "a", False, "n"),
+      Link("e", "c", False)], {1, 2, 4}),
 ])
 def test_rewound_links(links, expected):
     assert rewound(links) == expected
+
+
+@pytest.mark.parametrize("noted, expected", [
+    ((4, "c"), {1, 3}), ((4, "d"), set()), ((4, "nobody"), set()), ((3, "c"), set()), ((4, "a"), set()), ((0, "a"), set()),
+])
+def test_the_leaf_that_claude_code_noted_says_which_branch_is_live(noted, expected):
+    links = [Link("a", None, True), Link("b", "a", True), Link("c", "a", True), Link("d", "b", True)]
+    assert rewound(links, noted) == expected
 
 
 def test_rows_written_again_after_a_compaction_appear_once(home, out):

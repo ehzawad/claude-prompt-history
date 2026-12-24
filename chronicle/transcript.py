@@ -94,12 +94,12 @@ class Transcript:
         for event, branch, proof, added in self._asked:
             added += self._added(event, branch, proof)
         shared.uuids |= self._own_uuids
-        shared.messages |= {message for message, old in self._replies if not old}
+        shared.messages |= {message for message, old, _ in self._replies if not old}
 
     # --- Before reading: what belongs together ---
 
     def _survey(self) -> None:
-        self._replies: dict[tuple[str, bool], list[Event]] = defaultdict(list)
+        self._replies: dict[tuple[str, bool, bool], list[Event]] = defaultdict(list)  # by _reply_of
         self._requests: dict[str, Event] = {}
         self._started: dict[str, float | None] = {}
         self._places: dict[str, list[int]] = defaultdict(list)  # hash of a row -> its positions
@@ -108,7 +108,7 @@ class Transcript:
         self._own_uuids: set[str] = set()
         self._results: set[str] = set()  # calls whose result is in the file as it is now
         seen: dict[tuple[str, bool], list[tuple]] = defaultdict(list)
-        links, linked = [], []
+        links, linked, replies, leaf = [], [], [], None
         for position, event in enumerate(self._events):
             row = event.row
             self._places[event.h].append(position)
@@ -119,29 +119,41 @@ class Transcript:
                 self._results.update(string(block.get("tool_use_id")) for block in _results(row))
             if uuid and not event.old:
                 parent = row.get("parentUuid") or row.get("logicalParentUuid")
-                links.append(Link(uuid, string(parent), self._starts_turn(row)))
+                links.append(Link(uuid, string(parent), self._starts_turn(row), _message_id(row)))
                 linked.append(position)
-            if uuid and _says(row) in seen[uuid, event.old]:
+            elif row.get("type") == "last-prompt" and not event.old and row.get("leafUuid"):
+                leaf = len(links), string(row["leafUuid"])
+            said = _says(row)
+            if uuid and said in seen[uuid, event.old]:
                 self._repeats[position] = uuid
                 continue
-            seen[uuid, event.old].append(_says(row))
+            seen[uuid, event.old].append(said)
             if _is_reply(row):
-                self._replies[row["message"]["id"], event.old].append(event)
+                replies.append(event)
             elif row.get("type") == "api-request":
                 self._requests.setdefault(string(row.get("id")), event)
             elif row.get("type") == "call-started":
                 self._started[string(row.get("toolUseId"))] = seconds(row.get("timestamp"))
         self._own_uuids = {link.uuid for link in links}
-        self._gone = {linked[index] for index in rewound(links)}
+        self._gone = {linked[index] for index in rewound(links, leaf)}
         self._position = {id(event): position for position, event in enumerate(self._events)}
-        self._answers = {string(reply[0].row.get("requestRef")): key for key, reply in self._replies.items()
-                         if reply[0].row["message"].get("model") != _BY_CLIENT}
-        self._answers.pop("", None)
+        for event in replies:
+            self._replies[self._reply_of(event)].append(event)
+        # Of a reply on two branches the request led to the part that came first.
+        self._answers: dict[str, tuple[str, bool, bool]] = {}
+        for key, (first, *_) in self._replies.items():
+            name = string(first.row.get("requestRef"))
+            if name and _message_id(first.row) and (name not in self._answers or self._answers[name][1] and not key[1]):
+                self._answers[name] = key
         self._answered = {name: self._position[id(self._replies[key][0])] for name, key in self._answers.items()}
         self._compactions = [position for position, event in enumerate(self._events)
                              if dig(event.row, "subtype") == "compact_boundary"]
         self._known_calls = {string(block.get("id")) for reply in self._replies.values() for event in reply
                              for block in event.row["message"]["content"] if isinstance(block, dict)} - {""}
+
+    def _reply_of(self, event: Event) -> tuple[str, bool, bool]:
+        """What the rows of one step have in common. Its rows on an abandoned branch are a step of their own."""
+        return event.row["message"]["id"], event.old, self._position[id(event)] in self._gone
 
     def _starts_turn(self, row: dict) -> bool:
         return not _is_reply(row) and not _results(row) and speaker.read(row, self.in_agent).what == "turn"
@@ -173,7 +185,7 @@ class Transcript:
         if isinstance(row, dict) and self._branch(event) != "inherited" and (at := seconds(row.get("timestamp"))):
             self.times.append(at)
         if _is_reply(row):
-            key = row["message"]["id"], event.old
+            key = self._reply_of(event)
             count["reply"] += 1
             if self._replies[key]:
                 self._step(key, None)
@@ -363,7 +375,7 @@ class Transcript:
 
     # --- Replies ---
 
-    def _step(self, key: tuple[str, bool], request: Event | None) -> None:
+    def _step(self, key: tuple[str, bool, bool], request: Event | None) -> None:
         reply = self._replies[key]
         self._replies[key] = []
         first, last = reply[0].row, reply[-1].row
@@ -540,6 +552,11 @@ def copied_from(row: object, record: Record) -> str:
 def _says(row: dict) -> tuple:
     """What a row and a copy of it have in common. Another version of it, from before it was rewritten, differs."""
     return dig(row, "message", "content"), row.get("attachment"), row.get("content"), row.get("toolUseResult")
+
+
+def _message_id(row: dict) -> str:
+    """Of a reply of the model, else ""."""
+    return row["message"]["id"] if _is_reply(row) and row["message"].get("model") != _BY_CLIENT else ""
 
 
 def _is_reply(row: object) -> bool:
