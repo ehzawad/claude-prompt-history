@@ -136,15 +136,18 @@ class Nodes(Beside):
         self.check_blocks(node, source, raw, where)
 
     def check_turn_of(self, node: dict, source: Source, position: int, asked: int) -> None:
-        """A step belongs to the prompt before it, or to something that arrived while that prompt was worked on."""
+        """A step belongs to the prompt before it, or to something that arrived while that prompt was worked on.
+
+        A reply that was made again belongs to none that the user went back from before that.
+        """
         if node.get("branch") == "old":
             return
         allowed = []
         for name, turn_source, turn_position in reversed(self.turns[str(node.get("thread"))]):
-            if turn_source != source.name or turn_position > position:
+            row = source.rows[turn_position] if turn_source == source.name else None
+            if row is None or turn_position > position or row.branch == "rewound" != node.get("branch"):
                 continue
             allowed.append(name)
-            row = source.rows[turn_position]
             if turn_position < asked and not row.type.startswith("attachment") and not row.may_be_notice:
                 break
         turn = node.get("turn")

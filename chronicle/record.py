@@ -338,7 +338,7 @@ def repair(session: sources.Session, out_dir: Path, done: Result, shown: Shown) 
         finally:
             work.close()
         harm = damage(out_dir)
-    return replace(done, problems=(*done.problems, *(f"{name} is {state}, and no transcript holds it any more"
+    return replace(done, problems=(*done.problems, *(f"{name} is {state}, and no transcript in reach holds it"
                                                      for name, (state, _) in harm.files.items())))
 
 
@@ -535,7 +535,7 @@ class _Capture:
         if not lost:
             return "nothing says any more what it held"
         more = f" and {len(lost) - 1} more" if len(lost) > 1 else ""
-        return f"it cannot be made again, because Claude Code's files no longer hold all of {lost[0]}{more}"
+        return f"it cannot be made again as long as Claude Code's files do not hold all of {lost[0]}{more}"
 
     def read_all(self) -> None:
         # What told that something is a secret can be gone only with a source, or a part of it.

@@ -278,6 +278,17 @@ def test_a_session_whose_transcript_is_gone_cannot_come_back(home):
     assert library.removed() == [session.id]
 
 
+def test_a_session_whose_folder_is_away_comes_back_with_it(home):
+    session = sessions.small(home)
+    library.scan()
+    library.remove([session.id])
+    away = home.projects.rename(home.projects.with_name("unmounted"))
+    with pytest.raises(library.NotFound, match=f"cannot come back: {home.projects} cannot be read"):
+        library.restore(session.id)
+    away.rename(home.projects)
+    assert library.restore(session.id).id == session.id
+
+
 # --- Summaries ---
 
 def test_a_summary_reaches_the_index(home, monkeypatch):

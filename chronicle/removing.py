@@ -68,7 +68,11 @@ def _say_what_is_lost(chosen: list[db.Stored], linked: dict[str, list[Path]]) ->
              + (" Its summary does not come back then." if any(one.summary.state in ("ok", "stale") for one in chosen) else "")))
     only_here = {one.id[:8]: remains.only_here(one) for one in chosen}
     if lost := [name for name, much in only_here.items() if much == "all"]:
-        say(wrap(f"No transcript is left of {', '.join(lost)}: deleting {'it' if len(lost) == 1 else 'them'} cannot be undone."))
+        names, is_one = ", ".join(lost), len(lost) == 1
+        folder = sources.out_of_reach()
+        say(wrap(f"Deleting {names} cannot be undone, unless {folder}, which cannot be read, still holds {'its' if is_one else 'their'} "
+                 "transcripts." if folder else
+                 f"No transcript is left of {names}: deleting {'it' if is_one else 'them'} cannot be undone."))
     if lost := [name for name, much in only_here.items() if much == "some"]:
         say(wrap(f"Claude Code no longer has everything of {', '.join(lost)}: what only Chronicle still holds is lost for good."))
     if noted := [one.id[:8] for one in chosen if remains.notes(one) and not linked[one.id]]:
@@ -148,5 +152,5 @@ def _list_deleted() -> int:
             name = projects.called(there.project, [sources.folder(there)])
             say(f"  {session_id[:8]}  {listing.when(there.last_write_ns / 1e9):12}  " + cut(name, width() - 26))
         else:
-            say(f"  {session_id[:8]}  cannot come back: Claude Code no longer has its transcript")
+            say(f"  {session_id[:8]}  cannot come back: {library.why_gone()}")
     return OK

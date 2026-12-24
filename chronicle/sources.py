@@ -40,6 +40,7 @@ _KINDS = [(re.compile(pattern), kind) for pattern, kind in (
 )]
 
 ROW_KINDS = frozenset(("main", "orphaned", "superseded", "agent", "workflow-agent", "journal", "model-calls"))
+OWN_KINDS = ("main", "orphaned", "superseded")  # what was said in the session itself, also as it was before it was set aside
 JSON_KINDS = frozenset(("agent-meta", "workflow-run", "title", "precompact"))
 
 
@@ -70,6 +71,12 @@ class Session:
         return max((file.mtime_ns for file in self.files), default=0)
 
 
+def out_of_reach() -> Path | None:
+    """The folder with all sessions of Claude Code, if it is not there or cannot be read. They are not deleted then."""
+    folder = paths.claude_root() / "projects"
+    return None if folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) else folder
+
+
 def discover(root: Path | None = None, tasks: Path | None = None, only: str | None = None) -> list[Session]:
     """Every session under a Claude Code directory, with all files that belong to it.
 
@@ -94,7 +101,7 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
         files += beside.get(session_id, ())
         files.sort(key=_order)
         newest = max(files, key=lambda file: (file.kind == "main", file.mtime_ns))
-        sessions.append(Session(session_id, _project(newest), tuple(files), root, tasks))
+        sessions.append(Session(session_id, project_in(newest.rel), tuple(files), root, tasks))
     return sessions
 
 
@@ -112,7 +119,7 @@ def fingerprint(session: Session) -> str:
 
 def been_in(session: Session) -> Iterator[tuple[str, bool]]:
     """The places that the session was in, see projects.places. `/cd` takes along what was said in one before."""
-    return projects.places((session.project, *map(_project, session.files)), folders(session))
+    return projects.places((session.project, *(project_in(file.rel) for file in session.files)), folders(session))
 
 
 def folder(session: Session) -> str:
@@ -122,7 +129,7 @@ def folder(session: Session) -> str:
 
 def folders(session: Session) -> Iterator[str]:
     """The folders that the session ran in, in their order. Reads no more of the transcript than is asked for."""
-    for file in session.mains:
+    for file in (file for file in session.files if file.kind in OWN_KINDS):
         same = b""
         with contextlib.suppress(OSError), open_file(file) as transcript:
             for line in transcript:
@@ -133,6 +140,11 @@ def folders(session: Session) -> Iterator[str]:
                 if isinstance(place, str) and place:
                     same = b'"cwd":' + json.dumps(place, ensure_ascii=False).encode("utf-8", "replace")
                     yield place
+
+
+def project_in(rel: str) -> str:
+    """The project that a file belongs to, by its path in a record."""
+    return rel.split("/")[1 if rel.startswith("tmp/") else 0]
 
 
 def open_file(file: SourceFile):
@@ -292,7 +304,3 @@ def _entries(directory) -> list[os.DirEntry]:
 
 def _order(file: SourceFile) -> tuple:
     return file.kind != "main", file.kind not in ROW_KINDS, file.rel
-
-
-def _project(file: SourceFile) -> str:
-    return file.rel.split("/")[1 if file.rel.startswith("tmp/") else 0]

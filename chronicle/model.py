@@ -36,6 +36,7 @@ from . import agents as links
 from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record, tally
+from .sources import OWN_KINDS
 from .speaker import as_typed
 from .transcript import Shared, Transcript, copied_from, copied_rows
 
@@ -64,7 +65,7 @@ class State:
     started: str | None = None
     ended: str | None = None
     directories: list[str] = field(default_factory=list)  # each once, in the order in which the session came there
-    last_directory: str = ""  # where it ended, which may be one of the first
+    been_in: list[str] = field(default_factory=list)  # the same with those of rows that /branch copied or that were set aside
     branches: list[str] = field(default_factory=list)
     versions: list[str] = field(default_factory=list)
     cost: dict = field(default_factory=dict)  # Claude Code's own estimate
@@ -337,10 +338,13 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state, last, titles = State(), {}, {}
     seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}, "permissionMode": {}}
     pulls: dict[str, dict] = {}
-    rows = [event.row for index in kinds["main"] for event in events[index] if isinstance(event.row, dict)]
+    copied = {index: copied_rows(events[index], record) for index in kinds["main"]}
+    places = [(event.row, position in copied[index]) for index in copied for position, event in enumerate(events[index])
+              if isinstance(event.row, dict)]
+    rows = [row for row, _ in places]
     state.origins = {other: "branch" for row in rows if (other := copied_from(row, record))}
-    own = [row for row in rows if not copied_from(row, record)]
-    work = [fields(event.row) for index in kinds["main"] for event in events[index][copied_rows(events[index], record):]]
+    own = [row for row, is_copied in places if not is_copied or not row.get("uuid")]  # a branch keeps the titles and settings
+    work = [row for row, is_copied in places if not is_copied]
     times = [at for row in work if (at := seconds(row.get("timestamp")))]
     if not times:
         own, times = rows, [at for row in rows if (at := seconds(row.get("timestamp")))]
@@ -372,7 +376,8 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state.other_titles = [title for title in titles if title not in ("", state.title)]
     state.started, state.ended = iso(min(times, default=None)), iso(max(times, default=None))
     seen["gitBranch"].pop("HEAD", None)  # which only says that there was no branch, or no repository
-    state.last_directory = next((row["cwd"] for row in reversed(own) if string(row.get("cwd"))), "")
+    state.been_in = [place for place in dict.fromkeys(
+        string(dig(event.row, "cwd")) for kind in OWN_KINDS for index in kinds[kind] for event in events[index]) if place]
     state.directories, state.branches, state.versions, state.permission_modes = map(list, seen.values())
     state.pull_requests = list(pulls.values())
     return state

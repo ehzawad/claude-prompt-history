@@ -258,16 +258,16 @@ def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now:
 def _try_the_login(config: dict) -> bool:
     """End the pause after a login that failed if there is another one now. True when it looks the same and was not tried for
     long: only a call can tell whether it works again, because Claude Code does not show every new sign-in or token."""
-    now = time.time()
     with db.connect() as conn:
         failed = conn.execute(
-            "SELECT settings, (SELECT max(ended_at) FROM calls WHERE (outcome = 'auth' OR purpose = 'login' AND spent) "
-            "AND ended_at <= ?) AS tried "  # a later time was noted while the clock was ahead
-            "FROM pauses WHERE kind = 'auth' AND until NOT BETWEEN ? AND ?", (now, now, now + LOGIN_LOOK)).fetchone()
-    if failed is None:
+            "SELECT settings, until, (SELECT ended_at FROM calls WHERE outcome = 'auth' OR purpose = 'login' AND spent "
+            "ORDER BY id DESC LIMIT 1) AS tried FROM pauses WHERE kind = 'auth'").fetchone()
+    now = time.time()
+    if failed is None or now <= failed["until"] <= now + LOGIN_LOOK:
         return False
     login = _login(config)
-    if login and login == failed["settings"] and (failed["tried"] or 0) <= now - SETUP_PAUSE:
+    # The last try, and not the latest time: while the clock was ahead, times were noted that are still to come.
+    if login and login == failed["settings"] and not now - SETUP_PAUSE < (failed["tried"] or 0) <= now:
         return True
     with db.connect() as conn:
         if login and login != failed["settings"]:

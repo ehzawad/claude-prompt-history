@@ -116,12 +116,13 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
 def _described(directory: Path, session: model.Session, facts: dict,
                record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     entries = list(_entries(session, facts, directory))
-    first = next((entry.text for entry in entries if entry.kind == "prompt"), "")
+    named = counted.naming_prompt(session)
+    first = _typed(named) if named else next((entry.text for entry in entries if entry.kind == "prompt"), "")
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
         id=directory.name, project=directory.parent.name,
-        cwd=projects.folder_or_first(directory.parent.name, counted.way(facts, directory.parent.name)),
+        cwd=projects.folder_or_first(directory.parent.name, facts["directories"]),
         title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
@@ -137,7 +138,7 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
         if thread.id not in (model.MODEL_CALLS, model.FILES):
-            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own prompts name it
+            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own come first among the finds
                 yield from _entries_of(node)
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
@@ -151,8 +152,7 @@ def _entries_of(node: dict) -> Iterator[db.Entry]:
     if model.is_repeated(node):
         return
     if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
-        text = _text(node["body"])
-        yield db.Entry("prompt", as_typed(text) or text, ref, at)
+        yield db.Entry("prompt", _typed(node), ref, at)
     elif node["t"] == "notice" and node["kind"] == "API error":
         yield db.Entry("error", _text(node["body"]), ref, at)
     elif node["t"] == "step":
@@ -182,6 +182,11 @@ def in_earlier_pages(directory: Path, known: set[str]) -> Iterator[tuple[str, di
             if thread != page.SHAPES and node["id"] not in known:
                 known.add(node["id"])
                 yield thread, node
+
+
+def _typed(prompt: dict) -> str:
+    text = _text(prompt["body"])
+    return as_typed(text) or text
 
 
 def _said_in(step: dict) -> str:
@@ -250,8 +255,7 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
         found = sources.discover(only=only)
         now = time.time()
         whole = thorough and only is None
-        # Without the folder every session is out of reach rather than deleted.
-        in_reach = (paths.claude_root() / "projects").is_dir()
+        in_reach = not sources.out_of_reach()
         if whole:
             found += _left_behind({session.id for session in found}, known, force, in_reach)
         found = [session for session in found if not paths.deleted_marker(session.id).exists()]
@@ -303,8 +307,8 @@ def _left_out(config: dict) -> str:
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
     """Whether the setting skip_projects keeps a stored session from Claude."""
-    names = session.project, session.facts["project"]  # it stays where it was first stored, also when Claude Code moves it
-    return projects.leaves_out(config["skip_projects"], projects.places(names, session.facts["directories"]))
+    # It stays where it was first stored, also when Claude Code moves it.
+    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["been_in"]))
 
 
 def with_named(config: dict, project: str | None) -> dict:
@@ -621,6 +625,12 @@ def removed() -> list[str]:
     return sorted(deletions.ids())
 
 
+def why_gone() -> str:
+    """Why a removed session that Claude Code does not show cannot come back."""
+    folder = sources.out_of_reach()
+    return f"{folder} cannot be read" if folder else "Claude Code no longer has its transcript"
+
+
 def restore(text: str) -> db.Stored:
     """Capture a removed session again, named by its id or the first characters of it (4 or more)."""
     prefix = text.strip().lower()
@@ -630,7 +640,7 @@ def restore(text: str) -> db.Stored:
     session_id, = matching
     session = next(iter(sources.discover(only=session_id)), None)
     if not session:
-        raise NotFound(f"session {session_id} cannot come back: Claude Code no longer has its transcript")
+        raise NotFound(f"session {session_id} cannot come back: {why_gone()}")
     if pipeline.is_left_out(session, settings.load()):
         raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
     with _working():

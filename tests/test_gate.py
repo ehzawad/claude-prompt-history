@@ -470,6 +470,20 @@ def test_a_login_that_failed_while_the_clock_was_ahead_is_not_tried_more_often(f
     assert auto().outcome is Outcome.OK and not pauses()
 
 
+@pytest.mark.parametrize("ahead, days", [(24 * HOUR, 3), (72 * HOUR, 4)])
+def test_after_days_with_the_clock_ahead_a_login_that_works_again_is_noticed_within_hours(fake, ahead, days):
+    fake.plan("login_expired")
+    auto()
+    days_pass(days)
+    pass_time(-ahead)  # the clock was set right: some of the tries are past, others seem still to come
+    before = len(fake.calls)
+    days_pass(1)
+    assert [call["prompt"] for call in fake.calls[before:]] == [gate._TRY] * 4
+    fake.plan("ok")
+    pass_time(gate.SETUP_PAUSE + 1)
+    assert auto().outcome is Outcome.OK and not pauses()
+
+
 def test_after_another_login_that_failed_nothing_is_sent_also_when_the_clock_was_ahead_before(fake):
     fake.plan("login_expired")
     auto()

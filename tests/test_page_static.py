@@ -11,7 +11,7 @@ import pytest
 from chronicle import facts, page, sources
 from chronicle.model import every_call
 from tests.support import sessions
-from tests.support.models import derive, of
+from tests.support.models import derive, of, said
 from tests.support.sessions import MODEL, PDF, call, image
 
 RECORD = "ab" * 32
@@ -48,6 +48,29 @@ class Static(HTMLParser):
     def all(self, tag: str, kind: str | None = None) -> list[dict]:
         return [attrs for name, attrs in self.tags
                 if name == tag and (kind is None or kind in (attrs.get("class") or "").split())]
+
+
+class Apart(HTMLParser):
+    """What was said in the conversation, in the boxes that are set apart and outside them."""
+
+    def __init__(self, page: str):
+        super().__init__(convert_charrefs=True)
+        self.opened, self.inside, self.outside = [], "", ""
+        self.feed(re.search(r'<section id="conversation".*?</section>', page, re.S)[0])
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "details":
+            self.opened.append(dict(attrs).get("class") == "apart")
+
+    def handle_endtag(self, tag):
+        if tag == "details":
+            self.opened.pop()
+
+    def handle_data(self, data):
+        if any(self.opened):
+            self.inside += data
+        else:
+            self.outside += data
 
 
 @pytest.fixture
@@ -234,6 +257,42 @@ def test_a_reply_that_was_made_again_is_set_apart_with_its_work(home, out):
     assert "Which colour?" in before and 'class="work' not in before.partition('id="conversation"')[2]
     assert "Rewound" in apart and "1 tool call" in apart and "It is red." in apart and "green" not in apart
     assert "It is green." in after and "red" not in after.partition("</article>")[0]
+
+
+@pytest.mark.parametrize("came", [
+    lambda main: main.prompt("<command-name>/cost</command-name>\n<command-message>cost</command-message>\n<command-args></command-args>"),
+    lambda main: main.midturn("Or a pale one"),
+    lambda main: main.notification("b1"),
+    lambda main: main.prompt("Hello from next door", origin="peer"),
+], ids=["a command", "a message while Claude worked", "a notification", "a message of another session"])
+def test_a_reply_that_was_made_again_after_something_else_came_is_not_set_apart(home, out, came):
+    main = home.session(requests=False).main
+    asked = main.prompt("Which colour?")
+    main.reply("It is red.")
+    came(main)
+    main.reply("Red, still.")
+    main.parent = asked["uuid"]
+    main.result(main.reply(call("Bash", command="ls paint"))[0], "pale")
+    main.reply("It is green.")
+    main.prompt("Good")
+    main.reply("Painted.")
+    session = derive(home, out)
+    shown = Apart(render(session, out))
+    assert re.findall("Which|red|still|tool call|green|Good|Painted", shown.outside) == ["Which", "tool call", "green", "Good", "Painted"]
+    assert re.findall("Which|red|still|tool call|green|Good|Painted", shown.inside) == ["red", "still"]
+    # It answers the prompt that it was made from.
+    first, *_, green, painted = [node for node in session.threads[0].nodes if node["t"] == "step" or said(node) == "Which colour?"]
+    assert (said(green), green["branch"], green["turn"]) == ("It is green.", "live", first["id"]) and said(painted) == "Painted."
+
+
+def test_the_tokens_of_replies_that_were_all_taken_back_are_named(home, out):
+    main = home.session(requests=False).main
+    dead = main.prompt("Paint it red")
+    main.reply("It is red.")
+    main.rewind(dead)
+    main.prompt("Paint it green")
+    text = Static(render(derive(home, out), out)).text
+    assert "Models and tokens" in text and "Not counted: rewound" in text
 
 
 def test_a_cut_reply_is_shown_and_says_why(home, out):

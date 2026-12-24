@@ -154,6 +154,17 @@ def test_nothing_is_lost_while_the_transcript_is_whole(home, capsys):
     assert "And the peas?" in (stored(session.id) / paths.DETAIL_NAME).read_text()
 
 
+def test_nothing_is_called_lost_while_the_folder_of_the_transcripts_is_away(home, capsys):
+    session = small(home)
+    library.scan()
+    away = home.projects.rename(home.projects.with_name("unmounted"))
+    assert (f"Deleting {session.id[:8]} cannot be undone, unless {home.projects}, which cannot be read, still holds its transcripts."
+            in told(capsys, session))
+    assert removing.restore(None) == 0 and f"cannot come back: {home.projects} cannot be read" in " ".join(capsys.readouterr().out.split())
+    away.rename(home.projects)
+    library.restore(session.id)
+
+
 def test_a_transcript_that_lost_its_beginning_is_named(home, capsys):
     kept, replaced = small(home), small(home)
     library.scan()

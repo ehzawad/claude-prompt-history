@@ -215,14 +215,15 @@ def test_verify_promises_no_repair_that_will_not_happen(shell):
         said = doctor(shell, "--verify", problems=problems)["records"].partition(f"{session.id}: ")[2].partition(". ")[2]
         return said.partition("\n")[0]
 
+    folder = shell.home.projects
     pictures = {file.read_bytes(): file for file in (directory / "files").iterdir()}
     assert verified(pictures[png()]) == f"{repair} repairs it."
-    assert verified(pictures[png(5)]) == f"No transcript holds files/{pictures[png(5)].name} any more, so {repair} repairs only the rest."
+    assert verified(pictures[png(5)]) == f"No transcript in {folder} holds files/{pictures[png(5)].name}, so {repair} repairs only the rest."
     done = shell("process", "--force", "--no-summaries")
-    assert done.code == 1 and f"files/{pictures[png(5)].name} is damaged, and no transcript holds it any more" in done.out
-    assert verified(problems=("records", "index")) == f"No transcript holds files/{pictures[png(5)].name} any more."
+    assert done.code == 1 and f"files/{pictures[png(5)].name} is damaged, and no transcript in reach holds it" in done.out
+    assert verified(problems=("records", "index")) == f"No transcript in {folder} holds files/{pictures[png(5)].name}."
 
-    lost = f"It cannot be recorded again, because Claude Code's files no longer hold all of -work-shed/{session.id}/subagents/{helper.path.name}."
+    lost = f"It cannot be recorded again, because {folder} does not hold all of -work-shed/{session.id}/subagents/{helper.path.name}."
     shell("process", "--no-summaries")
     assert verified(directory / "record.jsonl.gz") == f"{lost} detail.html still shows everything."
     assert "Paint the door" in (directory / "detail.html").read_text()

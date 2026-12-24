@@ -753,12 +753,8 @@ class Session:
             rows = [row for name in names for row in self.sources[name].rows]
             return {row.uuid for row in rows if row.uuid}, {row.message for row in rows if row.message}
 
-        for source in self.mains:  # what stands between the rows that /branch copied, or right behind them, came with them
-            linked = [row for row in source.rows if row.uuid]
-            for row in itertools.takewhile(lambda row: row.copied or not row.uuid, source.rows if linked and linked[0].copied else ()):
-                row.branch, row.copied = "inherited", True
-                if row.type == "pr-link":
-                    row.want = "notice"  # the facts list only those of this session
+        for source in self.mains:
+            self.mark_copied(source)
         mains = tuple(source.name for source in self.mains)
         for source in self.sources.values():
             above = tuple(parent.name for parent in self.parents.get(source.name, []))
@@ -772,6 +768,15 @@ class Session:
                     row.branch = "forked here"
                 elif source.kind == "extra":
                     row.branch = "aside"
+
+    @staticmethod
+    def mark_copied(source: Source) -> None:
+        """What stands between the rows that /branch copied, or right behind them, came with them."""
+        linked = [row for row in source.rows if row.uuid]
+        for row in itertools.takewhile(lambda row: row.copied or not row.uuid, source.rows if linked and linked[0].copied else ()):
+            row.branch, row.copied = "inherited", True
+            if row.type == "pr-link":
+                row.want = "notice"  # the facts list only those of this session
 
     @functools.lru_cache(maxsize=128)
     def _row(self, name: str, position: int):
@@ -815,8 +820,9 @@ class Session:
         source.name, source.held, source.old = f"{name}#old", sorted(rows, key=lambda kept: kept.number), True
         if source.kind != "side":
             self.trust(load(source))
+        self.mark_copied(source)
         for note in source.rows:
-            note.branch = "old"
+            note.branch = "inherited" if note.copied else "old"
         self.sources[source.name] = source
         self.transcripts += [source] if source.kind in ("main", "agent", "extra") else []
         if name in self.sources and source.kind != "side":

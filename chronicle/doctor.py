@@ -259,26 +259,31 @@ _REPAIR = "`chronicle process --force --no-summaries`"
 
 def _what_helps(directory: Path, session: sources.Session | None, harm: record.Damage, whole: bool) -> str:
     """Whether the damage to a stored session can be repaired, and how. `whole` says that of its page."""
-    if session and pipeline.is_left_out(session, settings.load()):
-        return "The setting skip_projects leaves this session out, so it is not repaired."
+    is_gone = session is None  # its page can still be made from its record
     session = session or sources.Session(directory.name, directory.parent.name, (), paths.claude_root(), paths.task_output_root())
+    if (harm.said or not is_gone) and pipeline.is_left_out(session, settings.load()):
+        return "The setting skip_projects leaves this session out, so it is not repaired."
     loss = record.beyond_repair(session, directory, harm, partial(page.sources, directory / paths.DETAIL_NAME)) \
         if harm.said else record.Loss([])
+    if loss.names != [] and (folder := sources.out_of_reach()):
+        return (f"{folder} cannot be read, so Claude Code's files are out of reach. Once they are back, {_REPAIR} repairs what they hold."
+                + (f" Until then {paths.DETAIL_NAME} still shows everything." if whole and harm.record else ""))
     if loss.names is None:
         return f"Nothing says any more what the record held. {_REPAIR} records what Claude Code's files hold and keeps what is left beside it."
     if not (lost := loss.names):
         return f"{_REPAIR} repairs it."
+    folder = paths.claude_root() / "projects"
     if harm.record:
         named = lost[0] + (f" and {len(lost) - 1} more" if len(lost) > 1 else "")
-        said = f"It cannot be recorded again, because Claude Code's files no longer hold all of {named}."
+        said = f"It cannot be recorded again, because {folder} does not hold all of {named}."
         if whole:
             return f"{said} {paths.DETAIL_NAME} still shows everything."
         if (directory / paths.DETAIL_NAME).exists():
             return said
         if not loss.is_total:
             return f"{said} {_REPAIR} saves what can still be read of it."
-        is_listed = not session.files and library.index(db.get_session, session.id)
-        return f"{said} Nothing brings it back." + (
-            f" `chronicle delete {session.id}` removes what is left of it." if is_listed else "")
-    return f"No transcript holds {', '.join(lost)} any more" + (
+        is_listed = is_gone and library.index(db.get_session, session.id)
+        return said + (f" If no other folder of Claude Code's does, `chronicle delete {session.id}` removes what is left of it."
+                       if is_listed else "")
+    return f"No transcript in {folder} holds {', '.join(lost)}" + (
         "." if whole and len(lost) == len(harm.files) else f", so {_REPAIR} repairs only the rest.")

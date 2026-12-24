@@ -17,7 +17,7 @@ from tests.scenarios.checks import unpacked
 from tests.support import sessions
 from tests.support.library import home, rows, stored  # noqa: F401
 from tests.support.models import calls, derive, of, said
-from tests.support.sessions import MODEL, call, image, text
+from tests.support.sessions import MODEL, branched, call, image, text
 from tests.support.shell import Shell
 
 SECRET = "q8Zt4Lw9Xv2K"
@@ -678,14 +678,18 @@ def test_every_git_branch_of_the_work_is_named(main, tell):
     assert "feature/ledger" in told.page.partition("application/x-chronicle")[0]
 
 
-def branched(parent):
-    """What /branch makes of a session: another one that begins with a copy of its rows."""
-    branch = parent.home.session(requests=False)
-    for row in parent.main.rows:
-        copied = {"forkedFrom": {"sessionId": parent.id, "messageUuid": row["uuid"]}} if "uuid" in row else {}
-        branch.main.row({**row, "sessionId": branch.id, **copied})
-    branch.main.parent = parent.main.parent
-    return branch
+def test_a_session_is_not_named_after_a_prompt_that_was_taken_back(main, home):
+    dead = main.prompt("Paint it red")
+    main.reply("Red.")
+    main.rewind(dead)
+    library.scan()
+    assert library.index(db.get_session, main.session.id).title == "Paint it red"  # as long as nothing took its place
+    main.prompt("Paint it green")
+    main.reply("Green.")
+    library.scan()
+    stored_as = library.index(db.get_session, main.session.id)
+    assert (stored_as.title, stored_as.prompts) == ("Paint it green", 1)
+    assert "<title>Paint it green</title>" in (stored(main.session.id) / paths.DETAIL_NAME).read_text()
 
 
 def recorded(session):
@@ -809,6 +813,67 @@ def test_a_pull_request_and_the_cost_from_before_a_branch_are_none_of_it(home, p
     branch.main.note("cost-state", totalCostUSD=0.5)
     counted = recorded(branch)[1]
     assert (counted["recorded_cost_usd"], [pull["number"] for pull in counted["pull_requests"]]) == (0.5, [8])
+
+
+def write_anew(transcript, wanted=lambda row: True, mark="anew"):
+    """Change bytes, but no words, of rows that were written already."""
+    rows = [json.loads(line) for line in transcript.path.read_text().splitlines()]
+    transcript.path.write_text("".join(json.dumps({**row, "touched": mark} if wanted(row) else row) + "\n" for row in rows))
+
+
+@pytest.mark.parametrize("anew", [False, True])
+@pytest.mark.parametrize("preserve", [0, 1, 4, 9])
+def test_compaction_brings_nothing_from_before_a_branch_into_it(home, preserve, anew):  # noqa: F811
+    """It writes the last rows again, with the uuids they have, and those may be from before the branch."""
+    parent = home.session()
+    for words in ("Plant beans", "Plant peas"):
+        parent.main.prompt(words)
+        parent.main.reply("Planted.")
+        parent.main.note("cost-state", totalCostUSD=0.25)
+    branch = branched(parent, requests=True)
+    branch.main.prompt("Try corn instead")
+    branch.main.reply("Corn grows too.")
+    branch.main.compact("Before: beans and peas, then corn", preserve=preserve)
+    branch.main.reply(answered=False)
+    branch.main.note("cost-state", totalCostUSD=0.5)
+    first, (session, counted, lines) = recorded(parent)[1], recorded(branch)
+    if anew:
+        write_anew(branch.main)
+        session, counted, lines = recorded(branch)
+    assert counted["started"] > first["ended"]
+    assert (counted["prompts"], counted["steps"], counted["unanswered"], counted["recorded_cost_usd"]) == (1, 2, 1, 0.5)
+    assert {said(node): node["branch"] for node in of(session, "turn") if node["branch"] != "old"} == {
+        "Plant beans": "inherited", "Plant peas": "inherited", "Try corn instead": "live",
+        "Before: beans and peas, then corn": "live"}
+    assert "Plant peas" in "".join(lines) and "The 2 prompts there" in "".join(lines)
+
+
+@pytest.mark.parametrize("wanted", [
+    pytest.param(lambda row: True, id="every row"),
+    pytest.param(lambda row: "forkedFrom" not in row, id="only its own rows, and those without a mark"),
+    pytest.param(lambda row: "forkedFrom" in row, id="only what was copied"),
+    pytest.param(lambda row: "totalCostUSD" in row, id="only the costs"),
+])
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_branch_that_was_written_anew_still_begins_where_it_was_made(farm, wanted, times):
+    farm.main.note("pr-link", prNumber=7, prUrl="https://example.com/pull/7", prRepository="bed/garden", timestamp=farm.now())
+    farm.main.note("cost-state", totalCostUSD=0.25)
+    branch = branched(farm)
+    branch.main.prompt("Try peas instead")
+    branch.main.reply("Peas grow too.")
+    before = recorded(branch)
+    for time in range(times):
+        write_anew(branch.main, wanted, f"time {time}")
+        after = recorded(branch)
+    assert before[1]["started"] > recorded(farm)[1]["ended"] and before[1]["pull_requests"] == []
+    names = ("started", "ended", "prompts", "steps", "agents", "workflows", "pull_requests", "recorded_cost_usd", "models")
+    assert {name: after[1][name] for name in names} == {name: before[1][name] for name in names}
+    # What was changed is still in the record. Claude is told of it as such, and the rest is as it was.
+    assert [line for line in after[2] if "no longer in the transcript" not in line] == before[2]
+    told = (stored(branch.id) / paths.SUMMARY_NAME).read_text()
+    assert "Cost" not in told and "pull/7" not in told and "pull/7" not in "".join(after[2])
+    branch.main.note("cost-state", totalCostUSD=0.5)
+    assert recorded(branch)[1]["recorded_cost_usd"] == 0.5
 
 
 def test_what_was_under_way_at_a_branch_ends_in_it(farm):
