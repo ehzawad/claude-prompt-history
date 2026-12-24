@@ -613,6 +613,12 @@ def _clean(text: str) -> str:
     return _INVISIBLE.sub("", _BREAK.sub("\n", ESCAPES.sub("", text)))
 
 
+def _past_code(text: str, place: int) -> int:
+    """The place, or the end of the code for a terminal in which it stands."""
+    code = ESCAPES.match(text, max(text.rfind("\x1b", 0, place), 0))
+    return max(place, code.end()) if code else place
+
+
 def _cut(text: str, limit: int) -> str:
     """Two thirds from the start and one from the end, with a line that says what is missing."""
     if len(text) <= limit:
@@ -623,8 +629,10 @@ def _cut(text: str, limit: int) -> str:
 
 def _line(text: object, limit: int, tail: bool = False) -> str:
     """The start, or the tail, of a text as one line."""
-    text = string(text)
-    cut = text[-limit * 4:] if tail else text[:limit * 4]
+    text = cut = string(text)
+    if len(text) > limit * 4:
+        place = _past_code(text, len(text) - limit * 4 if tail else limit * 4)
+        cut = text[place:] if tail else text[:place]
     line = " ".join(_clean(cut).split())
     if len(line) <= limit and len(cut) == len(text):
         return line
