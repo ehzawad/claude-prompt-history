@@ -238,6 +238,7 @@ def test_broken_bytes_in_one_transcript_do_not_hold_up_the_others(home, broken):
         file.write(broken + b"\n")
     hurt.main.prompt("What came after it?")
     age(home, HOUR)
+    settings.save("summaries", True)
     library.scan(wait_for_quiet=True)
     assert {row.id: row.prompts for row in rows()} == {hurt.id: 2, whole.id: 1}
     for session in (hurt, whole):
@@ -354,6 +355,7 @@ NOTES = {
 def test_what_claude_code_notes_after_the_last_reply_buys_no_second_summary(home, fake, kind):
     session = told(home)
     library.scan()
+    settings.save("summaries", True)
     assert summarize(session, automatic=True).state == "ok"
     NOTES[kind](session)
     age(home, QUIET, session)
@@ -568,6 +570,7 @@ def test_a_forced_summary_that_fails_leaves_the_session_as_it_was(shell):
 
 def test_after_a_try_by_hand_failures_count_from_the_beginning(home, fake):
     session = told(home)
+    settings.save("summaries", True)
     library.scan()
 
     def later():

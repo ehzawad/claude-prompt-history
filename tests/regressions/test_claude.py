@@ -356,10 +356,11 @@ def test_text_is_never_taken_for_the_answer_nor_asked_for_without_end(capture, h
     home.session().main.prompt("And onions?")
     onions = capture()[-1]
     before = asked(fake)
+    settings.save("summaries", True)
     for _ in range(20):
         library.summarize(onions, automatic=True)
         pass_time(7 * HOUR)
-    assert summary.read(onions) is None and asked(fake) - before <= 5
+    assert summary.read(onions) is None and 0 < asked(fake) - before <= 5
 
 
 def test_the_calls_are_counted_as_they_were_started(shell):
@@ -423,6 +424,7 @@ def test_an_answer_that_a_fallback_took_back_is_asked_for_again(home, capture, f
     works = fake.command.read_text()
     says(fake, ended(None, subtype="error_max_structured_output_retries", is_error=True, errors=[
         "Structured output was retracted by a model fallback and no retry produced a valid result"]), code=1)
+    settings.save("summaries", True)
     assert library.summarize(directory, automatic=True).state == "transient"
     fake.command.write_text(works)
     pass_time(7 * HOUR)
@@ -534,6 +536,7 @@ def test_what_a_policy_of_the_organization_denies_is_not_sent_for_ever_and_holds
     deny = fake.command.read_text().partition("cat > /dev/null\n")[2]
     prompt = f"{fake.state}/prompt-$$"
     fake.command.write_text(f"#!/bin/sh\ncat > {prompt}\ngrep -q deer {prompt} || exec {answer} < {prompt}\n{deny}")
+    settings.save("summaries", True)
     for hours in (*[0.25] * 8, *[7] * 25):
         daemon._summarize_one([])
         pass_time(hours * HOUR)
