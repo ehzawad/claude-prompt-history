@@ -98,3 +98,15 @@ def test_a_session_has_the_title_of_its_summary_as_well(shell):
         assert pruned.id in shell("show", words).out, words
     several = shell("open", "thorny")
     assert several.code == 2 and "fits 2 sessions" in several.err and pruned.id[:8] in several.err and other.id[:8] in several.err
+
+
+def test_a_session_without_a_folder_has_the_project_name_of_its_neighbours(shell):
+    empty = shell.home.session(project="-work-garden")
+    empty.main.note("mode", mode="normal")
+    empty.main.note("last-prompt", leafUuid=None)
+    shell.settle(empty, hours=30)
+    shell.session("/work/garden")
+    assert "new: " in shell("process", "--no-summaries").out
+    assert re.findall(r" (\S*garden) +", shell("list").out) == ["garden", "garden"]
+    assert "garden: without a title" in shell("delete", empty.id, "--yes").out
+    assert re.search(rf"^  {empty.id[:8]}  .+  garden$", shell("restore").out, re.M)

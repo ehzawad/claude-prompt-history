@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, remains, sources
+from . import claude_cli, db, legacy, library, listing, naming, paths, process, remains, sources
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
 from .wording import many
 
@@ -149,7 +149,7 @@ def _list_deleted() -> int:
     for session_id in deleted:
         there = next(iter(sources.discover(only=session_id)), None)
         if there:
-            name = projects.called(there.project, [sources.folder(there)])
+            name = listing.project_called(there.project, sources.folder(there))
             say(f"  {session_id[:8]}  {listing.when(there.last_write_ns / 1e9):12}  " + cut(name, width() - 26))
         else:
             say(f"  {session_id[:8]}  cannot come back: {library.why_gone()}")

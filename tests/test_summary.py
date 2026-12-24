@@ -343,7 +343,8 @@ def test_nothing_to_summarize(home, capture, fake):
     directory = capture()
     outcome = summary.write(directory)
     assert (outcome.state, outcome.calls, outcome.stops_all) == ("empty", 0, False) and not fake.calls
-    assert "There is no summary yet. Nothing was asked or done in this session." in page(directory)
+    assert "\nNothing was asked or done in this session, so it needs no summary. What was recorded of it is in" in page(directory)
+    assert "There is no summary" not in page(directory) and "Everything that was said" not in page(directory)
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
 
 

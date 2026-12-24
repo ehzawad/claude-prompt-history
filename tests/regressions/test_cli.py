@@ -532,7 +532,7 @@ def test_no_command_is_suggested_for_a_session_in_which_nothing_was_done(shell):
     recorded(shell, "/work/web", "/work/api")
     page = shell.chronicle / "sessions/-work-shop" / session.id / "summary.md"
     for text in (said(shell("show", session.id)), " ".join(page.read_text().split())):
-        assert "There is no summary yet. Nothing was asked or done in this session." in text and "chronicle process" not in text
+        assert "Nothing was asked or done in this session, so it needs no summary." in text and "chronicle process" not in text
 
 
 @pytest.mark.parametrize("look", ["story", "show"])

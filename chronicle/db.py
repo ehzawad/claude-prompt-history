@@ -529,6 +529,11 @@ def list_sessions(conn: sqlite3.Connection, project: str | None = None, states: 
     return [_stored(row) for row in rows]
 
 
+def folders(conn: sqlite3.Connection, project: str) -> list[str]:
+    """Where the sessions of a project ran, as far as that is known."""
+    return [row["cwd"] for row in conn.execute("SELECT cwd FROM sessions WHERE project = ? AND cwd != ''", (project,))]
+
+
 def sessions_by_id(conn: sqlite3.Connection, start: str) -> list[Stored]:
     """Those whose id starts so, if that is 4 characters or more."""
     if not re.fullmatch(r"[0-9a-f-]{4,36}", start := start.lower()):

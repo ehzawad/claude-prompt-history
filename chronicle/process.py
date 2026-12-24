@@ -14,9 +14,9 @@ from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 
-from . import claude_cli, db, gate, legacy, library, locks, naming, paths, pipeline, projects, settings, sources, summary
+from . import claude_cli, db, gate, legacy, library, locks, naming, paths, pipeline, settings, sources, summary
 from .claude_cli import Outcome
-from .listing import folder, has_content, when
+from .listing import folder, has_content, project_called, when
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, one_line, say, width, wrap
 from .wording import many
 
@@ -382,7 +382,7 @@ def _preview(found: list[sources.Session], due: list[sources.Session], most: int
     for session in due:
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "
-        name = projects.called(session.project, [sources.folder(session)])
+        name = project_called(session.project, sources.folder(session))
         say(begin + cut(f"{folder(stored)}: {stored.title}" if stored else f"{name} (new)", width() - len(begin)))
     if most and not claude_cli.find_claude():
         _say_no_claude(most)

@@ -33,8 +33,12 @@ def when(at: str | float | None) -> str:
 
 def folder(session: Any) -> str:
     """What a person calls the project of a session."""
-    place = session.cwd if isinstance(session, db.Stored) else session.directory
-    return one_line(projects.called(session.project, [place]))
+    return project_called(session.project, session.cwd if isinstance(session, db.Stored) else session.directory)
+
+
+def project_called(project: str, place: str) -> str:
+    """What a person calls it. `place` is where a session ran; while that is not known, the other sessions there tell."""
+    return one_line(projects.called(project, [place] if place else library.index(db.folders, project)))
 
 
 def has_content(session: db.Stored) -> bool:
