@@ -359,6 +359,18 @@ def test_a_call_that_was_denied_is_not_told_as_failed_too(home, capture, failed,
     assert f", {says} |" in page(capture())
 
 
+@pytest.mark.parametrize("outcome, unknown", [
+    ("Les 1\u202f804 haricots et 12\u00a0500 pois sont plantés.", 0), ("1'804 Bohnen und 12’500 Erbsen", 0), ("1.804 y 12 500,00", 0),
+    ("Le lit 7 a 250 haricots, 7 250 en tout", 0), ("1\u202f805 haricots et 1 805 pois", 1), ("12\u202f500\u202f000 pois", 1),
+    ("At 09:15 500 beans, 7 rows", 1)])
+def test_a_number_is_known_however_its_thousands_stand_apart(home, capture, fake, outcome, unknown):
+    main = home.session().main
+    main.prompt("Plante 1804 haricots et 12500 pois.")
+    main.reply("C'est fait : 1804 haricots, 12500,00 pois, 250 au lit 7 à 09:15.")
+    fake.answer = ANSWER | {"outcome": outcome}
+    assert summary.write(capture()).data["unknown_numbers"] == unknown
+
+
 def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):
     main = home.session().main
     main.prompt("Plan the beds")

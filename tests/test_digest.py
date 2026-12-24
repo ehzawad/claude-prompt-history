@@ -403,9 +403,9 @@ def test_numbers_are_the_same_however_they_are_written(home, build):
     assert digest.digits("03") == "3" and digest.digits("0") == "0" and digest.digits("১২") == "12"
     main = home.session().main
     main.prompt("There are 1,804 beans in 07 sacks, version 2.5.1")
-    main.reply("Yes.")
+    main.reply("Yes, 12 500 more.")
     told = build()
-    assert {"1804", "7", "251"} <= told.numbers
+    assert {"1804", "7", "251", "12500", "500"} <= told.numbers
     assert not any(name.partition("-")[2] in told.numbers for name in told.ids)
 
 

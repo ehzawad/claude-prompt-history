@@ -310,7 +310,7 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
     """How many numbers Claude did not read anywhere: it may have counted, or be wrong."""
     decided = [text for one in answer["decisions"] for text in (one["what"], one["why"] or "", *one["alternatives"])]
     text = " ".join((answer["title"], answer["outcome"], *answer["what_happened"], *decided, *answer["open_items"]))
-    return len({digest.digits(number) for number in digest.NUMBER.findall(digest.AN_ID.sub("", text))} - told.numbers)
+    return told.unknown_numbers(text)
 
 
 # --- Markdown ---

@@ -28,7 +28,8 @@ from .wording import many
 
 PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
-NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_GROUPED = re.compile(r"(?<![\d.,:])\d{1,3}(?:[ \u00a0\u2009\u202f'’]\d{3})+(?:[.,]\d+)?(?!\d)")  # 12 500, or two numbers
 REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer
 
 
@@ -49,8 +50,17 @@ class Digest:
     @cached_property
     def numbers(self) -> frozenset[str]:
         """Every number in the text, as `digits` gives them, and its beginnings: 2.1 is there when 2.1.357 is."""
-        found = set(NUMBER.findall(AN_ID.sub("", self.text)))
+        text = AN_ID.sub("", self.text)
+        found = {*_NUMBER.findall(text), *_GROUPED.findall(text)}
         return frozenset(digits(number[:end.end()]) for number in found for end in re.finditer(r"\d+", number))
+
+    def unknown_numbers(self, text: str) -> int:
+        """How many numbers of a text are not in this one, however they are written."""
+        text = AN_ID.sub("", text)
+        apart = {digits(number) for number in _NUMBER.findall(_GROUPED.sub(" ", text))}
+        grouped = {digits(group) for group in _GROUPED.findall(text)
+                   if not {digits(number) for number in _NUMBER.findall(group)} <= self.numbers}
+        return len((apart | grouped) - self.numbers)
 
 
 @dataclass(frozen=True)
@@ -569,7 +579,7 @@ def _about(session: Session, facts: dict) -> str:
 # --- Text ---
 
 def digits(number: str) -> str:
-    """The digits of a number, however it is written: 1,804 and 1.804 are the same, and so are 03 and 3."""
+    """The digits of a number, however it is written: 1,804 and 1 804 are the same, and so are 03 and 3."""
     return "".join(str(unicodedata.decimal(sign)) for sign in number if sign.isdecimal()).lstrip("0") or "0"
 
 
