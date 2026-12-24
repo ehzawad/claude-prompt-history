@@ -1,12 +1,12 @@
 """capture_session: record, then page, whatever happened before."""
 import hashlib
-import os
 import shutil
 
 import pytest
 
 from chronicle import page, paths, pipeline, record, sources
 from tests.support import sessions
+from tests.support.library import set_clock
 from tests.support.sessions import call, image
 
 SETTINGS = {"skip_projects": []}
@@ -170,26 +170,24 @@ def test_a_page_stays_while_its_transcript_cannot_be_read(home, chronicle, monke
     assert (made.status, made.record_sha256) == ("busy", digest(made.directory))
 
 
-def test_what_ran_at_the_last_capture_is_interrupted_once_it_was_idle_for_long(home, chronicle):
+def test_what_ran_at_the_last_capture_is_interrupted_once_it_was_idle_for_long(home, chronicle, monkeypatch):
     session = home.session()
+    session.clock = sessions.datetime.now(sessions.UTC)
     session.main.prompt("Go")
     session.workflow("sow", ["carrot"], status=None)
     first = capture(home, chronicle)
     detail = first.directory / "detail.html"
-    # The invented times lie in the future, so only the files can say how long nothing was written.
-    assert page.shows_running(detail)
+    until = session.clock + sessions.timedelta(minutes=30)
+    assert page.running_until(detail) == session.clock.replace(microsecond=0).timestamp() + 1800
     assert capture(home, chronicle).status == "unchanged"
-    long_ago = detail.stat().st_mtime - pipeline.IDLE_SECONDS - 60
-    for path in home.root.rglob("*"):
-        os.utime(path, (long_ago, long_ago))
-    os.utime(detail, (long_ago + 300, long_ago + 300))
+    set_clock(monkeypatch, until)
     again = capture(home, chronicle)
     assert (again.status, again.result.capture) == ("written", 2)
-    assert capture(home, chronicle).status == "unchanged"
+    assert capture(home, chronicle).status == "unchanged" and not page.running_until(detail)
 
 
 def test_a_page_without_anything_running_says_so(home, chronicle):
     session = sessions.small(home)
-    session.main.prompt('What does <meta name="chronicle-running" content="yes"> mean?')
+    session.main.prompt('What does <meta name="chronicle-running-until" content="1"> mean?')
     session.main.reply(call("Bash", command="ls"))
-    assert not page.shows_running(capture(home, chronicle).directory / "detail.html")
+    assert not page.running_until(capture(home, chronicle).directory / "detail.html")

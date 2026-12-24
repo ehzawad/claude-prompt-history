@@ -27,7 +27,6 @@ from pathlib import Path
 
 from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, redact, settings, sources, summary
 from . import facts as counted
-from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
 from .speaker import as_typed
 from .wording import short
@@ -108,8 +107,7 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     session = model.derive(stored)
     row, told, entries = _described(directory, session, counted.compute(session), record.sha256(directory))
     row.fingerprint = "" if session.unread else string(stored.header.get("fingerprint"))
-    if page.shows_running(directory / paths.DETAIL_NAME):
-        row.look_at = (seconds(session.captured_at) or 0) + IDLE_SECONDS
+    row.look_at = page.running_until(directory / paths.DETAIL_NAME)
     return row, told, entries
 
 
@@ -252,6 +250,9 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
         in_reach = not sources.out_of_reach()
         if whole:
             found += _left_behind({session.id for session in found}, known, force, in_reach)
+        here = {session.id for session in found}
+        found += [_without_files(session_id, state.project) for session_id, state in known.items()
+                  if 0 < state.look_at <= now and session_id not in here and only in (None, session_id)]
         found = [session for session in found if not paths.deleted_marker(session.id).exists()]
         done.found = sum(bool(session.files) for session in found)
         if whole and in_reach:
@@ -276,7 +277,8 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
                 raise Stopped
             tell(_capture(session, state, aside, config, force))
         asides = index(db.asides)
-        done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id)) for session in found)
+        done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id))
+                            for session in found if session.files)
     except Stopped:
         done.stopped = True
     else:
@@ -371,16 +373,19 @@ def _left_behind(found: set[str], known: dict[str, db.State], force: bool, in_re
 
     What was saved of their background output is recorded only if Claude Code's other files are `in_reach`.
     """
-    root, tasks = paths.claude_root(), paths.task_output_root()
     left = []
     for directory in paths.sessions_dir().glob("*/*"):
         if directory.name in found or not paths.is_session_id(directory.name):
             continue
-        session = sources.Session(directory.name, directory.parent.name, (), root, tasks)
+        session = _without_files(directory.name, directory.parent.name)
         if in_reach and sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and not _is_finished(
                 directory, known.get(session.id), every_byte=force):
             left.append(session)
     return left
+
+
+def _without_files(session_id: str, project: str) -> sources.Session:
+    return sources.Session(session_id, project, (), paths.claude_root(), paths.task_output_root())
 
 
 def _is_finished(directory: Path, state: db.State | None, every_byte: bool = False) -> bool:
@@ -455,7 +460,7 @@ def _page_again(session: sources.Session) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
     A capture would only note that every source is gone. None when there is something to capture, to repair or, by
-    the rules of a newer version, to mask.
+    the rules of a newer version, to mask, and when something must now be shown as interrupted.
     """
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
@@ -469,24 +474,23 @@ def _page_again(session: sources.Session) -> pipeline.Captured | None:
         return None
     derived = model.derive(stored)
     facts = counted.compute(derived)
-    page.write(derived, facts, digest, directory / paths.DETAIL_NAME)
-    return pipeline.Captured("unchanged", directory, digest, None, derived, facts)
+    page.write(derived, facts, digest, detail := directory / paths.DETAIL_NAME)
+    return None if pipeline.ran_out(detail) else pipeline.Captured("unchanged", directory, digest, None, derived, facts)
 
 
 def _index_capture(session: sources.Session, state: db.State | None, captured: pipeline.Captured, incomplete: bool) -> bool:
     """Bring summary.md and the index up to date. False if they were."""
     # The fingerprint is from before the capture: what was written since makes the session changed again.
     fingerprint = "" if incomplete else sources.fingerprint(session)
-    idle_at = session.last_write_ns / 1e9 + IDLE_SECONDS
-    running = page.shows_running(captured.directory / paths.DETAIL_NAME) and idle_at > time.time()
+    look_at = page.running_until(captured.directory / paths.DETAIL_NAME)
     if state and state.record_sha256 == captured.record_sha256 and not captured.session:
-        index(db.seen_unchanged, session.id, fingerprint, idle_at if running else 0)
+        index(db.seen_unchanged, session.id, fingerprint, look_at)
         return False
     derived = captured.session or model.derive(record.load(captured.directory / paths.RECORD_NAME))
     facts = captured.facts or counted.compute(derived)
     summary.refresh(captured.directory, facts)
     row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256)
-    row.fingerprint, row.look_at = fingerprint, idle_at if running else 0
+    row.fingerprint, row.look_at = fingerprint, look_at
     index(db.save_session, row, entries, told)
     return True
 

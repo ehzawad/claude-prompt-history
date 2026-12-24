@@ -7,6 +7,7 @@ const CLIP_LINES = 30;
 const CLIP_CHARACTERS = 2500;
 const KEPT_SEGMENTS = 8;
 const ROOM = 150000;        // elements that opening everything may add before the page gets slow
+const COMPARED = 2e7;       // pairs of lines that are looked at to find what an edit changed
 const PROMPTS = new Set(["typed", "midturn", "command", "sdk"]);
 const SPEAKERS = {
   typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
@@ -36,6 +37,7 @@ function h(tag, attributes, ...children) {
 const span = (kind, ...children) => h("span", {class: kind}, ...children);
 const many = (count, what) => `${count.toLocaleString("en")} ${what}${count === 1 ? "" : "s"}`;
 const isText = value => typeof value === "string";
+const bytesIn = text => new TextEncoder().encode(text).length;
 const fileName = name => isText(name) && /^files\/[0-9a-f]{64}\.\w{1,8}$/.test(name) ? name : null;
 
 function short(text, limit) {
@@ -163,7 +165,7 @@ function foldable(box, button, fill) {
       inside?.remove();
       inside = filled = null;
       button.setAttribute("aria-expanded", "false");
-      if (button.getBoundingClientRect().top < barHeight()) button.scrollIntoView({block: "start"});
+      if (button.getBoundingClientRect().top < barHeight()) scrollTo(button);
     },
     get isOpen() { return inside !== null; },
   };
@@ -256,10 +258,14 @@ function turn(node, isNamed = true) {
 const time = (at, form = "short") => at ? h("time", {datetime: at, title: clock(at, "full")}, clock(at, form)) : null;
 const kindOf = node => String(node.kind).replaceAll("_", " ");
 
+// Claude Code escapes what it puts into a task notification.
+const isNews = text => text.startsWith("<task-notification>");
+const unescaped = text => text.replace(/&(lt|gt|amp);/g, (_, name) => ({lt: "<", gt: ">", amp: "&"})[name]);
+
 function notice(node) {
   const text = (node.body ?? []).map(part => part.text ?? "").join("\n");
-  const bad = node.kind === "API error", isCut = cutAt(node);
-  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " "), 200) || filesSaid(node.body)), isCut ? span("state warn", "not complete") : null, badge(node)],
+  const bad = node.kind === "API error", isCut = cutAt(node), said = text.slice(0, 2000).replace(/<\/?[a-z][\w-]*>/g, " ");
+  return named(fold("note", [span(bad ? "state bad" : "tool", kindOf(node)), span("gist", short(isNews(text) ? unescaped(said) : said, 200) || filesSaid(node.body)), isCut ? span("state warn", "not complete") : null, badge(node)],
     () => [...contents(node), node.unsent ? fold("plain", ["The long form, which was not sent"], () => body(node.unsent)) : null, foot(node)]), node);
 }
 
@@ -354,10 +360,14 @@ function sentAs(part) {
 
 const first = parts => (parts ?? []).find(part => part.text)?.text ?? filesSaid(parts);
 
+const ROWS = 20;            // of a file that are named under what came from them
+
 function foot(node, ...said) {
-  const rows = (node.src ?? []).map(([path, row]) => `${path.split("/").slice(-1)[0]}:${row}`);
-  return h("p", {class: "foot"}, said.filter(Boolean).map(text => h("span", {}, text)), rows.length ? h("span", {title: (node.src ?? []).map(place => place.join(":")).join("\n")},
-    "from ", short(rows.join(", "), 90)) : null, copier("Copy link", () => location.href.split("#")[0] + "#" + encodeURIComponent(node.id)));
+  const places = node.src ?? [];
+  const files = [...Map.groupBy(places, ([path]) => path)].map(([path, its]) => `${path.split("/").at(-1)}:${its.slice(0, ROWS).map(([, row]) => row).join(", ")}`
+    + (its.length > ROWS ? ` and ${many(its.length - ROWS, "more row")}` : ""));
+  return h("p", {class: "foot"}, said.filter(Boolean).map(text => h("span", {}, text)), files.length ? h("span", {title: places.map(place => place.join(":")).join("\n")},
+    "from ", files.join("; ")) : null, copier("Copy link", () => location.href.split("#")[0] + "#" + encodeURIComponent(node.id)));
 }
 
 // --- Tool calls ---
@@ -469,13 +479,36 @@ function values(given) {
 }
 
 function difference(before, after) {
-  const [old, now] = [before.split("\n"), after.split("\n")];
+  // An empty text has no line, and a line break at the end of both begins none.
+  const areWhole = [before, after].every(text => !text || text.endsWith("\n"));
+  const [old, now] = [before, after].map(text => text ? text.split("\n").slice(0, areWhole ? -1 : undefined) : []);
   let start = 0, end = 0;
   while (start < Math.min(old.length, now.length) && old[start] === now[start]) start++;
   while (end < Math.min(old.length, now.length) - start && old.at(-1 - end) === now.at(-1 - end)) end++;
-  const lines = (tag, some) => some.map(line => h(tag, {}, line + "\n"));
-  return h("pre", {class: "difference"}, lines("span", old.slice(0, start)), lines("del", old.slice(start, old.length - end)),
-    lines("ins", now.slice(start, now.length - end)), lines("span", end ? old.slice(-end) : []));
+  const same = some => some.map(line => ["span", line]);
+  return h("pre", {class: "difference"}, [
+    ...same(old.slice(0, start)), ...compared(old.slice(start, old.length - end), now.slice(start, now.length - end)), ...same(end ? old.slice(-end) : []),
+  ].map(([tag, line]) => h(tag, {}, line + "\n")));
+}
+
+// The lines of both texts in order, those that stand in both once, and as many of these as there can be.
+function compared(old, now) {
+  if (old.length * now.length > COMPARED) return [...old.map(line => ["del", line]), ...now.map(line => ["ins", line])];
+  const width = now.length + 1, common = new Uint16Array((old.length + 1) * width);  // how many from two lines to the ends
+  for (let i = old.length - 1; i >= 0; i--) {
+    for (let j = now.length - 1; j >= 0; j--) {
+      const at = i * width + j;
+      common[at] = old[i] === now[j] ? common[at + width + 1] + 1 : Math.max(common[at + width], common[at + 1]);
+    }
+  }
+  const lines = [];
+  for (let i = 0, j = 0; i < old.length || j < now.length;) {
+    const at = i * width + j;
+    if (i < old.length && old[i] === now[j]) lines.push(["span", old[i++]]), j++;
+    else if (j === now.length || i < old.length && common[at + width] >= common[at + 1]) lines.push(["del", old[i++]]);
+    else lines.push(["ins", now[j++]]);
+  }
+  return lines;
 }
 
 // --- Bodies ---
@@ -501,8 +534,13 @@ function clipped(text, kind, which = "all") {
   const content = h("pre", {}, text.length > end * 1.2 ? text.slice(0, end) : text);
   const box = h("div", {class: kind}, content, copier("Copy", () => text));
   if (text.length > end * 1.2) {
-    const more = h("button", {type: "button", class: "more", onclick: () => { content.textContent = text; more.remove(); }},
-      `Show ${which} ${many(text.split("\n").length, "line")}, ${size(text.length)}`);
+    const all = `${many(text.replace(/\n$/, "").split("\n").length, "line")}, ${size(bytesIn(text))}`;
+    const more = h("button", {type: "button", class: "more", onclick: () => {
+      content.textContent = text;
+      delete content.dataset.start;
+      more.remove();
+    }}, `Show ${which} ${all}`);
+    content.dataset.start = `This is only the start of ${all}.`;  // for paper, where no button helps
     box.append(more);
   }
   return box;
@@ -573,7 +611,7 @@ function ranWith({summary, error, phases, arguments: given, logs, tokens, tool_c
 function shape(node) {
   const system = (Array.isArray(node.system) ? node.system : [node.system]).map(part => isText(part) ? part : part?.text ?? JSON.stringify(part));
   const tools = Array.isArray(node.tools) ? node.tools : [];
-  const words = system.reduce((sum, text) => sum + (text?.length ?? 0), 0);
+  const words = system.reduce((sum, text) => sum + bytesIn(text), 0);
   return named(fold("note", [span("tool", `System prompt, ${size(words)}`), span("gist", `${many(tools.length, "tool")}: ${tools.map(tool => tool?.name).join(", ")}`)], () => [
     ...system.filter(Boolean).map(plainText),
     h("p", {class: "label"}, many(tools.length, "tool")),
@@ -588,16 +626,19 @@ const INLINE = /(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)(?<=\S)\*\*|\[([^\]\n
 const sign = text => span("sign", text);
 const outside = (url, ...children) => h("a", {href: url, rel: "noreferrer noopener", target: "_blank"}, ...children);
 
-// Styles Markdown in place: every character stays in the text, and only the marks are hidden.
+// Styles Markdown in place: every character stays in the text, and only the marks are hidden. Each line has its own direction.
 function prose(text) {
   const parts = document.createDocumentFragment();
   const lines = text.split("\n").map((line, number, all) => number < all.length - 1 ? line + "\n" : line);
   for (let at = 0; at < lines.length;) {
-    const line = lines[at], fence = /^\s*(`{3,}|~{3,})[\w+#.-]{0,20}\s*$/.exec(line);
+    const line = lines[at], fence = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line);
     if (fence) {
+      const [marks, fenced] = fence, info = line.slice(marks.length);
       let end = at + 1;
-      while (end < lines.length && lines[end].trim() !== fence[1]) end++;
-      parts.append(h("div", {class: "code"}, sign(line), h("code", {}, lines.slice(at + 1, end).join("")), end < lines.length ? sign(lines[end]) : null));
+      while (end < lines.length && !(lines[end].trim().startsWith(fenced) && /^\s*(`+|~+)\s*$/.test(lines[end]))) end++;
+      // A language goes without saying; anything else, such as the name of a file, does not.
+      parts.append(h("div", {class: "code"}, sign(marks), (/^[\w+#.-]*\s*$/.test(info) ? sign : text => span("info", text))(info),
+        h("code", {}, lines.slice(at + 1, end).join("")), end < lines.length ? sign(lines[end]) : null));
       at = end + 1;
     } else if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s|:-]+\|\s*$/.test(lines[at + 1] ?? "")) {
       let end = at + 2;
@@ -615,17 +656,17 @@ function prose(text) {
 function proseLine(line) {
   if (!line.trim()) return h("div", {class: "gap"}, line);
   const heading = /^#{1,6} +/.exec(line);
-  if (heading) return h("div", {class: "heading", role: "heading", "aria-level": Math.min(6, heading[0].trim().length + 4)}, sign(heading[0]), ...inline(line.slice(heading[0].length)));
+  if (heading) return h("div", {class: "heading", dir: "auto", role: "heading", "aria-level": Math.min(6, heading[0].trim().length + 4)}, sign(heading[0]), ...inline(line.slice(heading[0].length)));
   if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) return h("div", {class: "rule"}, sign(line));
   const quote = /^\s*> ?/.exec(line);
-  if (quote) return h("div", {class: "quote"}, sign(quote[0]), ...inline(line.slice(quote[0].length)));
+  if (quote) return h("div", {class: "quote", dir: "auto"}, sign(quote[0]), ...inline(line.slice(quote[0].length)));
   const item = /^(\s*)([-*+]|\d{1,4}[.)]) +/.exec(line);
   if (item) {
-    const made = h("div", {class: /\d/.test(item[2]) ? "item numbered" : "item"}, sign(item[1]), span("point", item[0].slice(item[1].length)), ...inline(line.slice(item[0].length)));
-    made.style.marginLeft = `${Math.min(item[1].replaceAll("\t", "    ").length, 12) * .6}em`;
+    const made = h("div", {class: /\d/.test(item[2]) ? "item numbered" : "item", dir: "auto"}, sign(item[1]), span("point", item[0].slice(item[1].length)), ...inline(line.slice(item[0].length)));
+    made.style.marginInlineStart = `${Math.min(item[1].replaceAll("\t", "    ").length, 12) * .6}em`;
     return made;
   }
-  return h("div", {}, ...inline(line));
+  return h("div", {dir: "auto"}, ...inline(line));
 }
 
 function table(lines) {
@@ -634,8 +675,18 @@ function table(lines) {
     return h("tr", {}, cells.slice(1, -1).map((text, number) => h(cell, {}, sign(number ? "|" : cells[0] + "|"), ...inline(text),
       number === cells.length - 3 ? sign("|" + cells.at(-1)) : null)));
   };
-  return h("div", {class: "wide"}, h("table", {}, h("thead", {}, row(lines[0], "th")),
-    h("tbody", {}, h("tr", {class: "sign"}, h("td", {}, lines[1])), lines.slice(2).map(line => row(line, "td")))));
+  const made = h("table", {}, h("thead", {}, row(lines[0], "th")),
+    h("tbody", {}, h("tr", {class: "sign"}, h("td", {}, lines[1])), lines.slice(2).map(line => row(line, "td"))));
+  // A "|" inside a cell is written "\|", in code too.
+  const texts = document.createTreeWalker(made, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const at = texts.currentNode.data.indexOf("\\|");
+    if (at < 0) continue;
+    const mark = texts.currentNode.splitText(at);
+    mark.splitText(1);
+    mark.replaceWith(sign("\\"));
+  }
+  return h("div", {class: "wide", dir: "auto"}, made);
 }
 
 function inline(text) {
@@ -692,22 +743,26 @@ function openAround(element) {
   for (let outer = element.closest("details"); outer; outer = outer.parentElement.closest("details")) outer.open = true;
 }
 
-// Shows the node, call, agent or section with this id; `seek` is what was searched for and where it was found.
+// Shows the node, call, agent or section with this id; `seek` is what was searched for and the part it was found in.
 async function reveal(id, seek) {
   const target = document.getElementById(id) ?? await unfold(id);
-  if (!target) return say(`Nothing on this page has the id ${id}.`);
+  const lost = "Nothing on this page has the id ";
+  if (!target) return say(`${lost}${id}.`);
+  if (tools.said.textContent.startsWith(lost)) say("");
   openAround(target);
   if (target.matches(".fold")) await folds.get(target).open();
   if (!seek && target.matches("#agents li")) await folds.get(target.querySelector(":scope > .work"))?.open();
   if (seek && seek.part) {
-    const hidden = target.matches(".step") ? target : target.querySelector({
+    const isStep = target.matches(".step");  // which shows its thinking already
+    const hidden = isStep ? seek.part === "request" && target : target.querySelector({
       sent: ":scope > .fold", unsent: ":scope > .inside > .fold", report: ":scope > .returned > .report", ran: ":scope > .returned > .ran"}[seek.part] ?? ":scope > .work");
     if (hidden) await folds.get(hidden)?.open();
   }
   document.querySelectorAll(".here").forEach(one => one.classList.remove("here"));
   target.classList.add("here");
   target.focus({preventScroll: true});
-  const range = seek?.pattern ? await highlight(target, seek.pattern) : null;
+  const range = seek?.query ? await highlight(target, seek.query) : null;
+  range?.startContainer.parentElement.closest(".tall")?.nextElementSibling.click();
   scrollTo(range ?? target, Boolean(range));
   // Images and closed parts above may still change the place.
   requestAnimationFrame(() => scrollTo(range ?? target, Boolean(range)));
@@ -719,24 +774,51 @@ function scrollTo(place, centered) {
   window.scrollBy({top: box.top - bar - (centered ? room / 3 : 12), behavior: "instant"});
 }
 
-async function highlight(element, pattern) {
-  let ranges = matches(element, pattern);
-  if (!ranges.length) {
-    for (const more of element.querySelectorAll(".more")) more.click();
-    for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
-    ranges = matches(element, pattern);
-  }
+async function highlight(element, {pattern, raw}) {
+  // Values inside others are shown packed.
+  const ranges = await lookFor(element, pattern) ?? await lookFor(element, new RegExp(raw, "giu")) ?? [];
   if (globalThis.Highlight) CSS.highlights.set("found", new Highlight(...ranges));
   return ranges[0];
 }
 
-function matches(element, pattern) {
+// Where the words are, first in what is open and then in one closed part after the other. The right one stays open.
+async function lookFor(element, pattern) {
+  const marked = area => [false, true].map(hasMarks => matches(area, pattern, hasMarks)).find(ranges => ranges.length);
+  const whole = area => {
+    for (const more of area.querySelectorAll(".more")) more.click();
+    return marked(area);
+  };
+  let ranges = marked(element);
+  if (ranges) return ranges;
+  for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
+  ranges = whole(element);
+  // What nobody typed, such as the summary of a conversation, is under its first line.
+  for (const part of ranges ? [] : element.querySelectorAll(".plain, :scope.aside > .work")) {
+    const state = folds.get(part);
+    if (state.isOpen) continue;
+    await state.open();
+    if ((ranges = whole(part))) break;
+    state.close();
+  }
+  return ranges;
+}
+
+// The text in an element as it reads, or with the marks of its Markdown, and where in it each text node begins.
+function written(element, hasMarks = false) {
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), places = [];
   let text = "";
   while (walker.nextNode()) {
-    places.push([text.length, walker.currentNode]);
-    text += walker.currentNode.data;
+    const {data, parentElement} = walker.currentNode;
+    if (hasMarks || !parentElement.closest(".sign")) {
+      places.push([text.length, walker.currentNode]);
+      text += data;
+    } else if (data.includes("|")) text += " ";  // the border of a cell
   }
+  return {text, places};
+}
+
+function matches(element, pattern, hasMarks) {
+  const {text, places} = written(element, hasMarks);
   const at = position => {
     let low = 0, high = places.length - 1;
     while (low < high) {
@@ -748,11 +830,14 @@ function matches(element, pattern) {
   const ranges = [];
   pattern.lastIndex = 0;
   for (const match of text.matchAll(pattern)) {
-    const range = new Range();
-    range.setStart(...at(match.index));
+    if (!match[0]) continue;
+    const range = new Range(), [start, from] = at(match.index);
+    range.setStart(start, from);
     const [node, offset] = at(match.index + match[0].length - 1);
     range.setEnd(node, offset + 1);
-    if (range.getClientRects().length) ranges.push(range);
+    // A line that ends in "…" may hide them; what it opens has them in full.
+    const line = start.parentElement.closest(".gist, .tool");
+    if (range.getClientRects().length && !(line?.scrollWidth > line?.clientWidth)) ranges.push(range);
     if (ranges.length === 500) break;
   }
   return ranges;
@@ -766,13 +851,19 @@ let search = null, hits = [], listed = 100, current = -1;
 const tools = {};
 
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+const packed = text => JSON.stringify(text).slice(1, -1);
 
+// `raw` finds at least all that `pattern` does, in packed text: there line breaks and quotes are escaped, names have "_"
+// for a space, Markdown has marks between words and inside them, and notifications have "&gt;" for ">".
 function patterns(query) {
-  const words = query.trim().split(/\s+/);
-  // The second one looks at packed lines, where line breaks and quotes are escaped and names have "_" for a space.
-  return {pattern: new RegExp(words.map(escaped).join("\\s+"), "giu"),
-    raw: new RegExp(words.map(word => escaped(JSON.stringify(word).slice(1, -1))).join("(?:[\\s_]|\\\\[nrt])+"), "iu")};
+  const words = query.split(/[\s_*`~#<>&|[\]:\\-]+/).filter(Boolean);
+  const between = "(?:&(?:lt|gt|amp);|[\\s_*`~#<>&|[\\]:-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
+  return {pattern: new RegExp(query.trim().split(/\s+/).map(escaped).join("\\s+"), "giu"),
+    raw: new RegExp(words.map(word => [...word].map(letter => escaped(packed(letter))).join(within)).join(between), "iu")};
 }
+
+// Markdown as the page shows it.
+const reading = text => written(prose(text)).text;
 
 function* leaves(value) {
   if (isText(value)) yield value;
@@ -780,9 +871,9 @@ function* leaves(value) {
   else if (value && typeof value === "object") for (const item of Object.values(value)) yield* leaves(item);
 }
 
-// Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened].
+// Every text of a node that the page shows: [id, kinds, texts, part of the node that has to be opened, call]. Replies and thinking are Markdown.
 function* spoken(node) {
-  const texts = parts => (parts ?? []).filter(part => isText(part.text)).map(part => part.text);
+  const texts = parts => (parts ?? []).filter(part => isText(part.text)).flatMap(({text}) => isNews(text) ? [text, unescaped(text)] : [text]);
   if (node.t === "turn") {
     yield [node.id, [PROMPTS.has(node.origin) ? "prompt" : "message"], texts(node.body)];
     // The words of the body are in there again.
@@ -811,19 +902,23 @@ async function* hitsIn(script, query) {
     if (query && !query.raw.test(line)) continue;
     const node = JSON.parse(line);
     for (const [id, kinds, texts, part, call] of spoken(node)) {
-      const hit = match(texts, kinds, query);
+      const hit = match(texts, kinds, query, ["reply", "thinking"].includes(kinds[0]));
       if (hit) yield {...hit, id, kinds, part, at: node.at, thread: script.dataset.thread, name: call ? toolName(call.tool) : null};
     }
   }
 }
 
-function match(texts, kinds, query) {
+function match(texts, kinds, query, isMarkdown) {
   if (chosen.size && !kinds.some(kind => chosen.has(kind))) return null;
   if (!query) return texts.some(text => text.trim()) ? {text: texts.find(text => text.trim()), from: 0, to: 0} : null;
-  for (const text of texts) {
+  const find = text => {
     query.pattern.lastIndex = 0;
     const found = query.pattern.exec(text);
-    if (found) return {text, from: found.index, to: found.index + found[0].length};
+    return found && {text, from: found.index, to: found.index + found[0].length};
+  };
+  for (const text of texts) {
+    const found = find(text) ?? (isMarkdown && query.raw.test(packed(text)) ? find(reading(text)) : null);
+    if (found) return found;
   }
   return null;
 }
@@ -836,9 +931,9 @@ async function agentHits(query) {
     const kinds = card.querySelector(".state.bad") ? ["agent", "error"] : ["agent"];
     const found = [
       [null, [[...card.children].slice(0, 3).map(one => one.textContent).join(" ")]],
-      ["report", [...reports, ...leaves(said.result)]], ["ran", [...leaves(ranWith(said))]],
-    ].flatMap(([part, texts]) => {
-      const hit = match(texts, kinds, query);
+      ["report", [...reports, ...leaves(said.result)], reports.length > 0], ["ran", [...leaves(ranWith(said))]],
+    ].flatMap(([part, texts, isMarkdown]) => {
+      const hit = match(texts, kinds, query, isMarkdown);
       return hit ? [{...hit, id: entry.id, kinds, part, at: null, thread: entry.id}] : [];
     });
     return query ? found : found.slice(0, 1);
@@ -853,7 +948,7 @@ async function runSearch() {
   current = -1;
   CSS.highlights?.clear();
   if (!query && !chosen.size) return closeSearch();
-  const run = search = {stopped: false, stop() { this.stopped = true; }, pattern: query?.pattern};
+  const run = search = {stopped: false, stop() { this.stopped = true; }, query};
   document.body.classList.add("finding");
   tools.found.hidden = false;
   tools.cancel.hidden = tools.progress.hidden = false;
@@ -867,10 +962,15 @@ async function runSearch() {
     if (run.stopped) break;
     tools.progress.value = number;
     try {
-      for await (const hit of hitsIn(script, query)) hits.push(hit);
+      for await (const hit of hitsIn(script, query)) {
+        if (run.stopped) break;
+        hits.push(hit);
+      }
     } catch {
       run.damaged = true;
     }
+    // Another search may have begun meanwhile, and the list is its own now.
+    if (run !== search) return;
     showHits();
   }
   if (!run.stopped) hits.push(...await agentHits(query));
@@ -916,7 +1016,7 @@ async function goTo(number) {
   say(`Result ${number + 1} of ${hits.length.toLocaleString("en")}`);
   const hit = hits[number];
   history.pushState(null, "", `#${encodeURIComponent(hit.id)}`);
-  await reveal(hit.id, {pattern: search.pattern, part: hit.part});
+  await reveal(hit.id, {query: search.query, part: hit.part});
 }
 
 function closeSearch() {
@@ -964,6 +1064,7 @@ function buildBar() {
   bar.append(h("form", {onsubmit: event => { event.preventDefault(); runSearch(); }}, tools.query, h("button", {}, "Search")), tools.kinds,
     h("div", {class: "answer"}, tools.progress, tools.said, tools.cancel, tools.steps), tools.all);
   bar.hidden = false;
+  new ResizeObserver(() => document.documentElement.style.setProperty("--bar", `${barHeight()}px`)).observe(bar, {box: "border-box"});
 }
 
 const OPEN_ALL = "Open all steps and calls";
@@ -1062,6 +1163,11 @@ function start() {
   theIndex();
   const follow = () => location.hash.length > 1 && reveal(idIn(location.hash));
   addEventListener("hashchange", follow);
+  // A link to where the address points already changes nothing, so no other event tells of it.
+  addEventListener("click", event => {
+    const link = event.target.closest("a");
+    if (link?.hash && link.href === location.href && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey) follow();
+  });
   follow();
 }
 

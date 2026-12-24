@@ -16,6 +16,7 @@ import hashlib
 import html
 import itertools
 import json
+import math
 import os
 import re
 import zlib
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__, facts as counted, paths, redact
-from .agents import Agent, Workflow
+from .agents import IDLE_SECONDS, Agent, Workflow
 from .bodies import iso, seconds, string
 from .model import FILES, MAIN, MODEL_CALLS, Session, every_call
 from .wording import many, short
@@ -35,7 +36,7 @@ from .wording import many, short
 SEGMENT_BYTES = 2_000_000
 SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
 
-_RUNNING = '<meta name="chronicle-running" content="yes">\n'
+_RUNNING = re.compile(rb'<meta name="chronicle-running-until" content="(\d+)">')
 _ASSETS = Path(__file__).with_name("assets")
 _SEAL = re.compile(rb"<!-- SHA-256 of all above: [0-9a-f]{64} -->\n</body>\n</html>\n")
 _INDEX_BLOCK = re.compile(rb'<script type="application/gzip" id="index">')
@@ -128,9 +129,13 @@ def _blocks(path: Path, begin: re.Pattern) -> Iterator[tuple[str, list[dict]]]:
                     continue
 
 
-def shows_running(path: Path) -> bool:
-    """Whether the page shows an agent or workflow that had not ended when the session was captured."""
-    return _RUNNING.encode() in _start(path, 2000)
+def running_until(path: Path) -> float:
+    """When a new capture shows as interrupted what this page shows as running, if nothing is written until then.
+
+    0 when the page shows no agent or workflow as running.
+    """
+    found = _RUNNING.search(_start(path, 2000))
+    return float(found[1]) if found else 0
 
 
 def _start(path: Path, size: int) -> bytes:
@@ -166,7 +171,7 @@ def _seal(sha256: str) -> bytes:
 
 def _page(session: Session, facts: dict, record_sha256: str) -> Iterator[bytes]:
     static = "".join((
-        _head(record_sha256), _RUNNING if _is_running(session) else "", f"<title>{_text(_title(facts))}</title>\n",
+        _head(record_sha256), _running(session, facts), f"<title>{_text(_title(facts))}</title>\n",
         f"<style>{_asset('page.css')}</style>\n</head>\n<body>\n", _body(session, facts, record_sha256),
         f"<script>{_asset('page.js')}</script>\n"))
     yield static.encode("utf-8", "replace")
@@ -193,9 +198,12 @@ def _head(record_sha256: str) -> str:
         f'<meta name="chronicle-record" content="{record_sha256}">\n')
 
 
-def _is_running(session: Session) -> bool:
-    return any(run.outcome == "running" for agent in session.agents for run in agent.runs) \
-        or any(flow.status == "running" for flow in session.workflows)
+def _running(session: Session, facts: dict) -> str:
+    if any(run.outcome == "running" for agent in session.agents for run in agent.runs) \
+            or any(flow.status == "running" for flow in session.workflows):
+        # The time of a capture has no fractions.
+        return f'<meta name="chronicle-running-until" content="{math.ceil(seconds(facts["ended"]) or 0) + IDLE_SECONDS}">\n'
+    return ""
 
 
 def _asset(name: str) -> str:
@@ -407,7 +415,7 @@ def _told(node: dict) -> str:
     if node["origin"] == "compaction":
         return "Claude went on from a summary of everything before."
     text = "\n".join(string(part.get("text")) for part in node["body"])
-    summaries = _SUMMARY.findall(text) if node["origin"] == "notification" else []
+    summaries = map(html.unescape, _SUMMARY.findall(text)) if node["origin"] == "notification" else []
     return short(" · ".join(summaries) or text, 280) or _files_said(node)
 
 
@@ -577,7 +585,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
             "A quiet commit reports nothing, so it is only in the calls.")
     yield "Pushes", len(facts["pushes"]), _table(("To", "When"), [
         (_text(one["ref"]), _links([one["call"]], times)) for one in facts["pushes"]]) + _quiet(
-            "A push is only in the calls when it was quiet, or when its report was cut short and may be that of a fetch.")
+            "A quiet push, or one whose report was cut short and may be that of a fetch, is only in the calls.")
     yield "Pull requests", len(facts["pull_requests"]), _table(("Pull request", "Repository", "When"), [
         (_link(one["url"]) + (f" ({_text(one['action'])})" if one["action"] else ""), _text(one["repository"]),
          _links(one["calls"], times) or _time(one["at"])) for one in facts["pull_requests"]])
