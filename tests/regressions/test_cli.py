@@ -491,7 +491,7 @@ def test_before_the_first_recording_every_look_leads_to_it(shell):
         done = shell(*words)
         assert done.code == 2 and "no session of shop is recorded yet. Claude Code has 1 session there: `chronicle process " in said(done)
     assert "nothing is recorded yet. See `chronicle list`" in shell("list", "--project", "shed").err
-    assert "Claude Code has 1 session here: chronicle process " in said(shell("list"))
+    assert "Claude Code has 1 session here: `chronicle process` " in said(shell("list"))
 
 
 def test_a_project_that_waits_to_be_recorded_is_not_called_unknown(shell):
@@ -558,7 +558,7 @@ def test_a_preview_tells_of_sessions_that_claude_could_not_summarize(shell):
 def test_projects_that_are_left_out_are_not_announced_as_waiting(shell):
     shell.session("/work/private-notes", "Dear diary")
     shell("config", "skip_projects", "private-notes")
-    assert "Claude Code has 1 session here: chronicle process" not in said(shell("list"))
+    assert "Claude Code has 1 session here: `chronicle process`" not in said(shell("list"))
     assert "every session is recorded already" not in said(shell("process"))
 
 
