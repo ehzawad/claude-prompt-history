@@ -168,18 +168,17 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
     choice = Choice([])
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
-        gave_up = bool(session.summary.note) and session.summary.retry_at == math.inf
-        if session.id in changed or wanted.failed and not gave_up:
+        if session.id in changed or wanted.failed and not session.summary.given_up:
             continue
         if not has_content(session):
+            choice.empty += 1
         elif library.is_left_out(session, config, named=wanted.project):
             choice.left_out += 1
-            choice.empty += 1
         elif wanted.force or wanted.failed:
             choice.now.append(session)
         elif session.id in busy:
             choice.busy += 1
-        elif gave_up:
+        elif session.summary.given_up:
             choice.given_up += 1
         else:
             choice.now.append(session)
@@ -295,8 +294,8 @@ def _say_skipped(choice: Choice, wanted: Wanted) -> None:
             (choice.busy, "written to in the last 5 minutes, because it may still go on. "
                           f"`{command} --force --limit {choice.busy}` does not wait"),
             (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
-            (choice.left_out, "that the setting skip_projects keeps from Claude"),
             (choice.empty, "in which nothing was asked or done"),
+            (choice.left_out, "that the setting skip_projects keeps from Claude"),
             (choice.later, f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes "
                            "them too, one Claude call each")):
         if count:
@@ -318,6 +317,25 @@ def _missing(count: int) -> str:
 
 def _calls(count: int) -> str:
     return many(count, "Claude call")
+
+
+def why_none(session: db.Stored) -> str:
+    """Why a session has no summary, and the command that writes it, if there is one, with as few others as can be."""
+    note, project = session.summary.note, session.project
+    try:
+        config = settings.load()
+    except settings.SettingsError:
+        return note
+    if library.is_left_out(session, config, named=project):
+        return "the setting skip_projects keeps this session from Claude"
+    wanted = Wanted(project, limit=None, failed=session.summary.given_up)
+    first = [one.id for one in _choose(wanted, config).now]
+    if session.id not in first:
+        return note
+    newer = first.index(session.id)
+    command = f"`chronicle process --project={project}{' --failed' if wanted.failed else ''} --limit {newer + 1}`"
+    also = f", together with those of {many(newer, 'newer session')}" if newer else ""
+    return f"{note.rstrip('.')}. {command} tries again{also}" if note else f"write one with {command}{also}"
 
 
 # --- Before it begins ---

@@ -160,7 +160,7 @@ def test_project_of_the_current_folder(shell):
 def test_show_prints_facts_and_later_the_summary(garden):
     before = garden("show", 2)
     assert before.code == 0 and "Fix the retry loop in the uploader" in before.out
-    assert "There is no summary yet. Write one with `chronicle process`." in before.out
+    assert "There is no summary yet. Write one with `chronicle process --project=-work-api --limit 1`." in " ".join(before.out.split())
     assert re.search(r"^Folder +/work/api$", before.out, re.M) and garden.uploader.id in before.out
     garden("process")
     after = garden("show", garden.uploader.id[:8])

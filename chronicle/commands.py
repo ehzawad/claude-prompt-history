@@ -53,7 +53,7 @@ def show(given: Namespace) -> int:
     elif isinstance(session, legacy.Old):
         say(f"Written by Chronicle 0.12: {session.path}\n\n{legacy.text(session).strip()}")
     else:
-        say(listing.told(session))
+        say(listing.told(session, process.why_none(session)))
     return OK
 
 

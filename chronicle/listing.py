@@ -179,11 +179,11 @@ def _strings(value: object) -> Iterator[str]:
 
 # --- show ---
 
-def told(session: db.Stored) -> str:
-    """The summary, or the facts where there is none, as plain text."""
+def told(session: db.Stored, why_none: str) -> str:
+    """The summary, or the facts and why there is none, as plain text."""
     directory = paths.sessions_dir() / session.project / session.id
     page = directory / paths.DETAIL_NAME
-    text = plain(summary.render(summary.read(directory), session.facts | {"title": session.title}, session.summary.note))
+    text = plain(summary.render(summary.read(directory), session.facts | {"title": session.title}, why_none))
     return f"{text}\n\nSession  {session.id}\nPage     {page}"
 
 
