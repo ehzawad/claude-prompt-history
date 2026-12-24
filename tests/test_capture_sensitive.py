@@ -41,10 +41,10 @@ def of(rows: list[dict], kind: str) -> list[dict]:
     (".env", True), ("/app/.env.local", True), ("prod.env", True), (".envrc", True), ("server.pem", True),
     ("a/b.key", True), ("~/.ssh/id_ed25519", True), ("id_rsa_work", True), ("credentials", True),
     ("/h/.aws/credentials", True), ("credentials.json", True), (".credentials.json", True), (".netrc", True),
-    (".npmrc", True), ("secrets.yaml", True), ("/h/.ssh/deploy", True), ("service-account-prod.json", True),
+    (".npmrc", True), ("cookies.txt", True), ("cookie-jar", True), ("secrets.yaml", True), ("/h/.ssh/deploy", True), ("service-account-prod.json", True),
     (".env.example", False), (".env.sample", False), ("id_rsa.pub", False), ("env.py", False), ("environment.md", False),
     ("/usr/bin/env", False), ("credentials.py", False), ("credentials_test.go", False), ("id_mapping.json", False),
-    ("keys.md", False), ("/h/.ssh/config", False), ("secrets.py", False), ("vite-env.d.ts", False)])
+    ("keys.md", False), ("cookies.md", False), ("/h/.ssh/config", False), ("secrets.py", False), ("vite-env.d.ts", False)])
 def test_sensitive_paths(path, expected):
     assert sensitive.is_sensitive_path(path) is expected
 
@@ -111,6 +111,7 @@ def test_what_a_call_writes_is_masked_there(main, stored, made, written):
     'echo "API_KEY=$API_KEY" >> .env', "touch .env", "cp a .env", "PORT=80 make > out.log", "echo 'PIN=tulip' > notes.txt",
     "python3 - <<'EOF'\nprint('PIN=tulip')\nEOF\ntouch .env", "node -e 'beds.map(b => b.key)'; A=beds make", "make 2>&1 > out.log",
     "python3 - <<'EOF'\nif len(beds) > one.key:\n    text = 'BED=north'\nEOF", "export PATH=/beds:$PATH; cp a .env",
+    "python3 - <<'EOF'\nprint('echo PIN=tulip > .env')\nEOF",
     'A="beds and rows"; echo "PIN=$PIN" >> .env; make BED=north'])
 def test_commands_that_write_no_secret_are_kept(main, stored, command):
     made, = main.reply(call("Bash", command=command))

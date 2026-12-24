@@ -543,6 +543,20 @@ def test_a_session_written_while_the_clock_was_ahead(home, start):
     until(lambda: states() == {session.id: "ok"}, seconds=8)
 
 
+def test_what_failed_while_the_clock_was_ahead_is_tried_when_it_is_right(home, start, fake):
+    """Both the recording and the summary; the times that were noted then are days ahead."""
+    first, second = told(home), told(home)
+    library.scan()
+    second.main.prompt("And peas?")
+    age(home, 24 * HOUR, second)
+    with db.connect() as conn:
+        conn.execute("UPDATE sessions SET summary_note = 'failed', summary_retry_at = ? WHERE id = ?", (time.time() + 10 * 86400, first.id))
+    library.index(db.set_aside, second.id, db.Aside("Permission denied", 1, time.time() + 10 * 86400))
+    settings.save("summaries", True)
+    start()
+    until(lambda: states() == {first.id: "ok", second.id: "ok"} and library.index(db.asides) == {}, seconds=10)
+
+
 # --- What is paid for is kept ---
 
 def test_when_a_new_summary_cannot_be_written_the_old_one_stays(home, fake, monkeypatch):
@@ -754,6 +768,25 @@ def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place, 
     link.symlink_to(vault)
     written = story.write(GARDEN) if link.suffix == ".md" else insight.write(None)
     assert written.path and link.is_symlink() and ("The story of garden" if link.suffix == ".md" else "Prompts") in vault.read_text()
+
+
+def test_a_summary_that_is_a_link_stays_one_and_deleting_names_the_file_behind_it(shell):
+    session = shell.session("/work/garden")
+    shell("process")
+    page, = shell.chronicle.rglob("summary.md")
+    vault = shell.root / "vault.md"
+    page.rename(vault)
+    page.symlink_to(vault)
+    before = vault.read_text()
+    vault.write_text(before + "\nMy own note.\n")
+    session.main.prompt("And onions?")
+    session.main.reply("Onions too.")
+    shell.settle(session)
+    shell("process")
+    assert page.is_symlink() and vault.read_text().endswith("\nMy own note.\n") and before not in vault.read_text()
+    said = " ".join(shell("delete", session.id, "--yes").out.split())
+    assert "What you wrote" not in said and vault.read_text().endswith("\nMy own note.\n")
+    assert f"Still tells of what you deleted: {vault.resolve()} Chronicle only had a link to it. Delete it yourself." in said
 
 
 @pytest.mark.parametrize("name", ["story.md", "summary.md"])
