@@ -580,11 +580,19 @@ def test_without_a_service_manager(computers, platform):
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
-def test_upgrade_over_ssh_prepares_the_service_for_the_next_login(computers, platform):
+@pytest.mark.parametrize("runs", [False, True])
+def test_upgrade_where_the_service_manager_cannot_be_asked(computers, platform, runs):
+    """Over ssh, where nobody is logged in, the service waits for the next login. A daemon that ran goes on running."""
     pc = computers(platform)
     pc.release("1.0.0")
     pc.old_install()
+    if not runs:
+        pc.run("launchctl", "bootout", "gui/501/com.chronicle.daemon") if platform == "darwin" else pc.run("systemctl", "--user", "stop", "x")
     pc.set_flag("no-manager")
     said = ok(pc.install())
-    assert "starts at your next login" in said
+    if runs:
+        assert "takes over when this computer starts again" in said and "was stopped" not in said
+        assert pc.daemon_env()["version"] == "1.0.0" and alive(pc.holder()) and f"on (process {pc.holder()})" in said
+    else:
+        assert "starts at your next login" in said and not alive(pc.holder())
     assert b"runtime/current/chronicle" in pc.service_file().read_bytes()

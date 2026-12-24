@@ -18,10 +18,6 @@ _SHOWN = 10  # problems
 _BUSY = "Another `chronicle` command is running. Uninstall again when it is done."
 
 
-class _Refused(Exception):
-    """Something changed since the plan was made."""
-
-
 @dataclass
 class Plan:
     """What an uninstall would remove."""
@@ -63,11 +59,13 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
     """Remove the program, and with `purge` the data `ask` agrees to. Returns the exit code."""
     home = paths.home()
     if not home.is_dir():
-        return _uninstall(purge, ask or _ask)
+        return _uninstall(purge, ask or _ask)[0]
     with locks.home_lock(alone=True) as free:
         if not free:
             return _stopped(_BUSY)
-        code = _uninstall(purge, ask or _ask)
+        code, done = _uninstall(purge, ask or _ask)
+    if not done:
+        return code
     with contextlib.suppress(OSError):
         home.rmdir()  # only if nothing is left in it
     if home.is_dir():
@@ -76,16 +74,17 @@ def uninstall(purge: bool = False, ask: Callable[[str], bool] | None = None) -> 
     return code
 
 
-def _uninstall(purge: bool, ask: Callable[[str], bool]) -> int:
+def _uninstall(purge: bool, ask: Callable[[str], bool]) -> tuple[int, bool]:
+    """Also returns whether anything was removed."""
     try:
         found = plan()
     except install_hooks.HooksError as error:
-        return _stopped(error)
+        return _stopped(error), False
     for note in found.notes:
         print(note)
     if not found.program() and not (purge and (found.data or found.old_data)):
         print("Chronicle is not installed for this user.")
-        return 0
+        return 0, False
 
     unwanted: list[tuple[belongings.Layout, list[Path]]] = []
     if purge:
@@ -97,17 +96,20 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> int:
                     unwanted.append((layout, items))
 
     before = service.remember()
-    try:
-        service.stop()
-        with locks.work_lock(wait=False) if paths.lock_file().exists() else contextlib.nullcontext(True) as free:
-            if not free:
-                raise _Refused(_BUSY)
+    with contextlib.ExitStack() as held:
+        try:
+            service.stop()
+            if paths.lock_file().exists() and not held.enter_context(locks.work_lock(wait=False)):
+                return _put_back(before, _BUSY), False
             install_hooks.remove()
             if found.service:
                 service.turn_off()
-            problems = _delete(found, [layout for layout, _ in unwanted])
-    except (_Refused, install_hooks.HooksError, service.ServiceError) as error:
-        return _put_back(before, error)
+        except (install_hooks.HooksError, service.ServiceError) as error:
+            return _put_back(before, error), False
+        except KeyboardInterrupt:
+            _put_back(before, "Interrupted.")
+            raise
+        problems = _delete(found, [layout for layout, _ in unwanted])
 
     for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
         gone = [item for item in items if not os.path.lexists(item)]
@@ -117,7 +119,7 @@ def _uninstall(purge: bool, ask: Callable[[str], bool]) -> int:
         print(f"ERROR: {problem}", file=sys.stderr)
     if len(problems) > _SHOWN:
         print(f"ERROR: and {len(problems) - _SHOWN:,} more", file=sys.stderr)
-    return 1 if problems else 0
+    return (1 if problems else 0), True
 
 
 def _delete(found: Plan, layouts: list[belongings.Layout]) -> list[str]:
@@ -133,7 +135,7 @@ def _delete(found: Plan, layouts: list[belongings.Layout]) -> list[str]:
     return problems
 
 
-def _put_back(before: service.Before, why: Exception) -> int:
+def _put_back(before: service.Before, why: object) -> int:
     try:
         service.put_back(before)
         with contextlib.suppress(install_hooks.HooksError, settings.SettingsError):

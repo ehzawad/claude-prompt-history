@@ -22,10 +22,8 @@ class AmbiguousProject(library.LibraryError):
 
 def session(text: str) -> db.Stored | legacy.Old:
     """The session that `text` names. Raises library.NotFound or library.Ambiguous."""
-    if session_id := numbered(text):
-        return next((old for old in legacy.sessions() if old.id == session_id), None) or library.resolve(text)
-    if re.fullmatch("[0-9]{1,3}", text):  # library.resolve would look for it in the titles
-        raise library.NotFound(f"number {text} is not in the last list. `chronicle list` numbers the sessions")
+    if re.fullmatch("[0-9]{1,3}", text) or numbered(text):
+        return listed(text)
     try:
         return library.resolve(text)
     except library.NotFound:
@@ -40,10 +38,17 @@ def session(text: str) -> db.Stored | legacy.Old:
                                "in them") from None
 
 
+def listed(number: str) -> db.Stored | legacy.Old:
+    """The session with this number in the last list. Raises library.NotFound."""
+    if not (session_id := numbered(number)):
+        raise library.NotFound(f"number {number} is not in the last list. `chronicle list` numbers the sessions")
+    return next((old for old in legacy.sessions() if old.id == session_id), None) or library.resolve(number)
+
+
 def numbered(text: str) -> str | None:
     """The id of the session with this number in the last list."""
-    listed = json.loads(library.index(db.get_meta, library._LISTED) or "[]")
-    return listed[int(text) - 1] if re.fullmatch("[1-9][0-9]*", text) and int(text) <= len(listed) else None
+    ids = json.loads(library.index(db.get_meta, library._LISTED) or "[]")
+    return ids[int(text) - 1] if re.fullmatch("[1-9][0-9]*", text) and int(text) <= len(ids) else None
 
 
 # --- Projects ---
@@ -99,11 +104,7 @@ def project(text: str, to_record: bool = False) -> str:
     recorded = [one for one in known.values() if one.recorded]
     if not text:
         raise library.NotFound("no project has an empty name" + _names(recorded))
-    try:
-        folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
-    except FileNotFoundError:
-        raise library.NotFound("the current folder was deleted, so nothing tells which project is meant. Name it, or go to another "
-                               "folder") from None
+    folder = Path(os.path.abspath(os.path.expanduser(text))) if text in (HERE, "..") or "/" in text or text.startswith("~") else None
     if text in known and not folder:
         found = [known[text]]
     elif folder:

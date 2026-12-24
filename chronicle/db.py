@@ -6,6 +6,7 @@ of work and close it again, so that a replaced file is noticed.
 """
 from __future__ import annotations
 
+import bisect
 import collections
 import contextlib
 import datetime
@@ -406,7 +407,7 @@ def save_session(conn: sqlite3.Connection, session: Session, entries: Iterable[E
     It is not set aside any longer then.
     """
     values = asdict(session) | {"facts": json.dumps(session.facts, ensure_ascii=False)}
-    rows = [(session.id, e.kind, e.ref, e.at, _clean(e.text)) for e in entries if e.text.strip()]
+    rows = [(session.id, e.kind, e.ref, e.at, plain(e.text)) for e in entries if e.text.strip()]
     changes = ", ".join(f"{name} = excluded.{name}" for name in _COLUMNS if name != "id")
     with writing(conn):
         if not replace and get_session(conn, session.id):
@@ -433,7 +434,7 @@ def save_summary(conn: sqlite3.Connection, session_id: str, summary: Summary, te
         if text is not None:
             conn.execute("DELETE FROM entries WHERE session_id = ? AND kind = 'summary'", (session_id,))
             conn.execute("INSERT INTO entries (session_id, kind, ref, at, text) VALUES (?, 'summary', '', ?, ?)",
-                         (session_id, summary.at, _clean(text)))
+                         (session_id, summary.at, plain(text)))
 
 
 def _set_summary(conn: sqlite3.Connection, session_id: str, summary: Summary) -> None:
@@ -497,8 +498,8 @@ def find_sessions(conn: sqlite3.Connection, text: str) -> list[Stored]:
         rows = conn.execute("SELECT * FROM sessions WHERE id GLOB ? ORDER BY ended_at DESC", (prefix + "*",)).fetchall()
         if rows:
             return [_stored(row) for row in rows]
-    words = _clean(text).casefold().split()
-    return [s for s in list_sessions(conn) if words and all(word in s.title.casefold() for word in words)]
+    words = text.split()
+    return [s for s in list_sessions(conn) if words and holds(s.title, words)]
 
 
 def forget_session(conn: sqlite3.Connection, session_id: str) -> None:
@@ -543,7 +544,7 @@ def search(conn: sqlite3.Connection, text: str, project: str | None = None,
     for term in wanted:
         if term not in long:
             where.append("folded_in(?, e.text)")
-            values.append(term.casefold())
+            values.append(folded(term))
     if project is not None:
         where.append("s.project = ?")
         values.append(project)
@@ -557,18 +558,32 @@ def search(conn: sqlite3.Connection, text: str, project: str | None = None,
 
 
 def terms(text: str) -> list[str]:
-    """What a search looks for: words, and "quoted words" together, with accents written the one way."""
-    found = (" ".join(_clean(quoted or word).split()) for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text))
-    return [term for term in found if term]
+    """What a search looks for: words, and "quoted words" together."""
+    return [term for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text) if (term := plain(quoted or word))]
+
+
+def plain(text: str) -> str:
+    """Text as it is searched: accents written the one way, and one space for any number of spaces and line breaks."""
+    return " ".join(_clean(text).split())
+
+
+def folded(text: str) -> str:
+    """Text as a search compares it, where upper and lower case are the same."""
+    return plain(text).casefold()
+
+
+def holds(text: str, terms: Iterable[str]) -> bool:
+    body = folded(text)
+    return all(folded(term) in body for term in terms)
 
 
 def snippet(text: str, term: str, around: int = 60) -> str:
     """The first place of a term, with some of what stands around it, in one line."""
-    found = re.search(re.escape(term), text, re.IGNORECASE)
-    start = max(0, (found.start() if found else 0) - around)
-    end = (found.end() if found else 0) + around
-    part = " ".join(text[start:end].split())
-    return ("…" if start else "") + part + ("…" if end < len(text) else "")
+    text = plain(text)
+    place = text.casefold().find(folded(term))
+    begin = bisect.bisect_left(range(len(text)), place, key=lambda end: len(text[:end].casefold()))  # ß was made two letters
+    start, end = max(0, begin - around), begin + len(term) + around
+    return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
 
 
 # --- Small values ---
