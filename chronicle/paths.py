@@ -88,7 +88,7 @@ def database() -> Path:
 
 def database_uri(query: str) -> str:
     """For sqlite3. Path.as_uri would load all of urllib.request."""
-    return f"file:{quote(os.fsencode(database()))}?{query}"
+    return f"file://{quote(os.fsencode(database()))}?{query}"
 
 
 LOG_MARK = "chronicle: "  # in each line, because users cut a log anywhere, and other programs have a daemon.log too
