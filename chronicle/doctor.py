@@ -53,7 +53,7 @@ def run(as_json: bool = False, verify: bool = False) -> int:
             checks += part()
         except settings.SettingsError:
             pass  # the check of the settings says so
-        except (OSError, sqlite3.Error, db.DatabaseTooNew, library.LibraryError) as error:
+        except (OSError, sqlite3.Error, db.NotUsable, library.LibraryError) as error:
             text = db.explain(error) if isinstance(error, sqlite3.Error) else str(error)
             if text not in (one.text for one in checks):
                 checks.append(Check(part.__name__.strip("_"), PROBLEM, text))

@@ -890,7 +890,8 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     home = person.computer.home / "work"
     mine = [home / name for name in ("config.json", "thesis.md", "taxes/2025.txt", "projects/boat/plan.md", "stories/novel.md",
                                      "sessions/of the choir.txt", "deleted/scenes.md", "runtime/of the film.txt", "events.jsonl",
-                                     "stories/novel/story.md", "projects/shop/insight.html")]
+                                     "stories/novel/story.md", "projects/shop/insight.html", "daemon.log", "daemon.pid", "hooked.json",
+                                     "commands.lock", "processing.lock", "hook-errors.log", "install-errors.log")]
     for file in mine:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text('{"port": 80}')

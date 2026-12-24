@@ -74,7 +74,7 @@ clean_up() {
     if [ -n "$NEW" ] && [ "$(readlink "$(dirname "$NEW")/current" || true)" != "$(basename "$NEW")" ]; then
         rm -rf "$NEW"
         if rmdir "$CHRONICLE_HOME/runtime" 2>/dev/null; then
-            rm -f "$CHRONICLE_HOME/commands.lock"
+            rm -f "$CHRONICLE_HOME/chronicle-commands.lock"
             rmdir "$CHRONICLE_HOME" 2>/dev/null || true
         fi
     fi

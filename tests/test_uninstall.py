@@ -30,7 +30,7 @@ def install(pc: Computer, old: bool = True) -> None:
     for name in NEW_DATA:
         file = pc.chronicle / name
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(f"data\n{paths.WRITTEN_AGAIN}\n")
+        file.write_text("" if name.startswith(("deleted/", "chronicle.lock")) else f"data\n{paths.WRITTEN_AGAIN}\n")
 
 
 def uninstall(pc: Computer, *args, answers: str = "") -> subprocess.CompletedProcess:
@@ -113,7 +113,7 @@ def everything(pc: Computer) -> tuple:
             data_left(pc))
 
 
-@pytest.mark.parametrize("name, mode", [("commands.lock", fcntl.LOCK_SH), ("chronicle.lock", fcntl.LOCK_EX)])
+@pytest.mark.parametrize("name, mode", [("chronicle-commands.lock", fcntl.LOCK_SH), ("chronicle.lock", fcntl.LOCK_EX)])
 def test_nothing_changes_while_another_command_runs(pc, name, mode):
     install(pc)
     before = everything(pc)

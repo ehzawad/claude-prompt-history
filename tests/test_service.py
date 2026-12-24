@@ -102,7 +102,7 @@ def test_an_upgrade_keeps_what_this_shell_lacks(pc, monkeypatch):
 
 def test_a_daemon_that_ends_at_once(pc):
     (pc.chronicle / "crash").touch()
-    (pc.chronicle / "daemon.log").write_text("old line\n")
+    (pc.chronicle / "daemon.log").write_text(f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\nold line\n")
     with pytest.raises(service.ServiceError, match="did not start.*\n.*something is wrong") as error:
         service.turn_on()
     assert "old line" not in str(error.value)
@@ -171,6 +171,23 @@ def test_a_number_in_daemon_pid_is_not_enough_to_be_killed(pc):
     assert bystander.poll() is None
     bystander.kill()
     bystander.wait()
+
+
+def test_another_program_that_locks_its_daemon_pid_goes_on(pc):
+    """In a home that was in use before."""
+    paths.daemon_pid().write_text("")
+    other = subprocess.Popen([sys.executable, "-c", "import fcntl, os, sys, time\nfile = open(sys.argv[1], 'w')\n"
+                              "fcntl.flock(file, fcntl.LOCK_EX)\nprint(os.getpid(), file=file, flush=True)\ntime.sleep(60)", paths.daemon_pid()])
+    try:
+        wait_for(lambda: paths.daemon_pid().read_text() == f"{other.pid}\n")
+        assert locks.running_daemon() is None
+        service.stop()
+        with pytest.raises(service.ServiceError, match="daemon.pid was not written by Chronicle"):
+            service.turn_on()
+        assert other.poll() is None and not pc.service_file().exists()
+    finally:
+        other.kill()
+        other.wait()
 
 
 def test_service_of_another_home_is_left_alone(pc, monkeypatch):

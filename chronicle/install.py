@@ -75,6 +75,8 @@ def install(new: Path, with_service: bool = True) -> None:
     # Who turned the service off has the command. Without it these are files from a backup.
     turned_off = old is not None and not had_service and os.path.lexists(links.command())
     wanted = with_service and not turned_off and not foreign_service
+    if wanted:
+        service.check_files()
     os.chmod(home, 0o700)
 
     with _only_installer(), _undo_on_error() as undo:
@@ -133,7 +135,7 @@ def _check_data(undo: list[Callable[[], None]]) -> None:
         daemon.first_look()
     except settings.SettingsError as error:
         raise InstallError(doctor.unusable(error)) from error
-    except (OSError, sqlite3.Error, db.DatabaseTooNew) as error:
+    except (OSError, sqlite3.Error, db.NotUsable) as error:
         raise InstallError(library.said(error)) from error
     if not had_index:
         undo.append(db.discard)

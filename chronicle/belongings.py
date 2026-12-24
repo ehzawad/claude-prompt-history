@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import links, paths, settings, sources
+from . import db, links, paths, settings, sources
 
 FILE, ALL = "file", "all"
 type Layout = dict[str, Layout | str | If]
@@ -32,14 +32,12 @@ class If:
 
 
 def _holds(sign: str | re.Pattern) -> Callable[[Path], bool]:
-    return lambda file: re.search(sign, _text(file)) is not None
-
-
-def _text(file: Path) -> str:
-    try:
-        return paths.read_edited(file)
-    except OSError:
-        return ""
+    def is_ours(file: Path) -> bool:
+        try:
+            return re.search(sign, paths.read_edited(file)) is not None
+        except OSError:
+            return False
+    return is_ours
 
 
 def is_version(name: str) -> bool:
@@ -79,12 +77,19 @@ def _is_settings(old: bool) -> Callable[[Path], bool]:
     return is_ours
 
 
+_LOG = _holds(rf"(?m)^\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d ({re.escape(paths.LOG_BEGINS)}|Started, process \d+\.)$")
+_PID = _holds(r"\A\d+\n.*\n")  # and how the daemon is
+
 RECORDED: Layout = {
     "sessions": {_PROJECT: {_ID: _SESSION}},
     "stories": {r"insight\.html": If(_INSIGHT), _PROJECT: {r"story\.md": If(_PAGE), r"insight\.html": If(_INSIGHT)}},
-    "deleted": {rf"{_ID}(\.restored)?": FILE},
+    "deleted": {rf"{_ID}(\.restored)?": If(_holds(r"\A([0-9a-f]{16})?\Z"))},
     r"config\.json": If(_is_settings(old=False)),
-    r"hooked\.json|chronicle\.(db|db-wal|db-shm|damaged|lock)|daemon\.(log|pid)": FILE}
+    r"chronicle\.db(-wal|-shm)?": If(lambda _: not db.is_of_others()),
+    r"chronicle\.lock": If(_holds(r"\A\Z")),
+    r"daemon\.log": If(_LOG),
+    r"daemon\.pid": If(_PID),
+    r"chronicle\.damaged|chronicle-hooked\.json": FILE}
 
 # By 0.6 to 0.12, which wrote X first as X.tmp.
 _OLD_SESSIONS: Layout = {r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_[^_]{1,8}(_.*)?\.md(\.tmp)?": If(_holds(r"\*\*Session\*\*: "))}
@@ -97,16 +102,31 @@ def _is_old_project(folder: Path) -> bool:
     return _holds("<!-- (/timeline|details) -->")(folder / "chronicle.md") or stored.is_dir() and has_ours(stored, _OLD_SESSIONS)
 
 
+def _was_home_of_0_12(home: Path) -> bool:
+    marked = home / ".processed"
+    return _is_packed(home / "runtime/chronicle") or marked.is_dir() and all(re.fullmatch(_MARKED, name) for name in _left(marked))
+
+
+def _by_0_12(sign: str) -> If:
+    """For what tells nothing by itself, such as a number or an empty file."""
+    return If(lambda file: _was_home_of_0_12(file.parent) and _holds(sign)(file))
+
+
+_MARKED = r"[0-9a-f]{16}(\.attempts)?"
 
 OLD: Layout = {
     "projects": {_PROJECT: If(_is_old_project, {
         r"(chronicle|story)\.md(\.tmp)?|insight\.html": FILE, "sessions": If(Path.is_dir, _OLD_SESSIONS)})},
-    r"\.processed": {r"[0-9a-f]{16}(\.attempts)?": FILE},
+    r"\.processed": {_MARKED: FILE},
     r"\.failed": {r"[0-9a-f]{16}\.json": FILE},
     r"config\.(json|tmp)": If(_is_settings(old=True)),
     r"events\.jsonl": If(lambda file: file.with_name("events.offset").exists() or _holds('"chronicle_timestamp"')(file)),
     r"events\.(offset|tmp)": If(_holds(r"\A\d+\s*\Z")),
-    r"processing\.lock|(hook|install)-errors\.log": FILE}
+    r"daemon\.log": If(lambda file: not _LOG(file) and (_holds(r"(?m)^\[chronicle\] ")(file) or _was_home_of_0_12(file.parent))),
+    r"daemon\.pid": _by_0_12(r"\A\d+\Z"),
+    r"processing\.lock": _by_0_12(r"\A\Z"),
+    r"hook-errors\.log": If(_holds(r"(?m)^--- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ---$")),
+    r"install-errors\.log": If(_holds("chronicle"))}
 
 
 def _is_packed(item: Path) -> bool:
@@ -121,6 +141,12 @@ RUNTIME: Layout = {  # 0.12 had its program directly in runtime/
     "current": If(lambda link: is_version(links.target(link) or "")), _VERSION: {_COMMANDS: FILE, "_internal": ALL}, **_PACKED}
 LEFTOVERS: Layout = {r"runtime\.(new|old)": _PACKED}  # by interrupted installs of 0.12
 PROGRAM: Layout = {"runtime": RUNTIME, **LEFTOVERS}
+
+
+def is_ours(file: Path) -> bool:
+    """Whether this file of the home has a name that Chronicle or 0.12 gave, and was made by it."""
+    kinds = [kind for layout in (RECORDED, OLD) for name, kind in layout.items() if re.fullmatch(name, file.name)]
+    return any(not isinstance(kind, If) or kind.is_ours(file) for kind in kinds)
 
 
 def ours(directory: Path, layout: Layout, alone: bool = False) -> list[tuple[Path, Layout | str]]:

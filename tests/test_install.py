@@ -303,6 +303,24 @@ def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes
     assert "service  on" in ok(pc.install())
 
 
+@pytest.mark.parametrize("name", ["daemon.log", "daemon.pid"])
+def test_a_file_of_another_daemon_is_not_written_into(computers, name):
+    """In a home that was in use before."""
+    pc = computers()
+    pc.release("1.0.0")
+    file = pc.chronicle / name
+    file.parent.mkdir()
+    file.write_text("4711\n")
+    said = failed(pc.install())
+    assert f"{file} was not written by Chronicle. Move it away" in said and "Nothing was changed." in said
+    assert not os.path.lexists(pc.command) and os.listdir(pc.chronicle) == [name]
+    ok(pc.install("--no-service"))
+    refused = pc.run(pc.command, "service", "on")
+    assert refused.returncode == 1 and f"{file} was not written by Chronicle" in refused.stderr and not pc.service_file().exists()
+    ok(pc.run(pc.command, "uninstall", "--purge", input="yes\n"))
+    assert file.read_text() == "4711\n" and os.listdir(pc.chronicle) == [name]
+
+
 @pytest.mark.parametrize("options", [[], ["--no-service"]])
 def test_a_folder_that_nothing_can_be_stored_in_refuses_a_first_install(computers, options):
     pc = computers()

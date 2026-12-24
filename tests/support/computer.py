@@ -357,7 +357,7 @@ class Computer:
             "events.jsonl": '{"hook_event_name":"Stop","session_id":"0a0a0a0a-0000-4000-8000-000000000001"}\n',
             "events.offset": "84",
             "processing.lock": "",
-            "hook-errors.log": "",
+            "hook-errors.log": "\n--- 2026-01-01T10:00:00Z ---\nTraceback (most recent call last):\n",
             "config.json": json.dumps({"processing_mode": "background" if service else "foreground", "concurrency": 5,
                                        "model": None, "skip_projects": []}, indent=2),
         }

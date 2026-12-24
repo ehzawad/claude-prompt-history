@@ -435,7 +435,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             news = _index_capture(session, now_known, captured, bool(problems))
             if problems:
                 index(db.set_aside, session.id, db.Aside(problems, tries, until))
-        except (sqlite3.OperationalError, db.DatabaseTooNew):
+        except (sqlite3.OperationalError, db.NotUsable):
             raise
         except Exception as error:
             index(db.set_aside, session.id, db.Aside(said(error), tries, until))
@@ -491,7 +491,7 @@ def said(error: Exception) -> str:
     if isinstance(error, sqlite3.OperationalError):
         return db.explain(error)
     text = " ".join(str(error).split())
-    if isinstance(error, (OSError, LibraryError, record.Damaged, db.DatabaseTooNew)):
+    if isinstance(error, (OSError, LibraryError, record.Damaged, db.NotUsable)):
         return text
     place = error.__traceback__
     while place and place.tb_next:
@@ -520,7 +520,7 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False,
 
     try:
         outcome = summary.write(directory, automatic=automatic, fresh=fresh, unwanted=unwanted, before_call=before_call)
-    except (sqlite3.Error, db.DatabaseTooNew, settings.SettingsError):
+    except (sqlite3.Error, db.NotUsable, settings.SettingsError):
         raise
     except Exception as error:
         outcome = summary.Outcome("failed", message=said(error))

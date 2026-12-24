@@ -339,16 +339,24 @@ def test_a_newer_database_is_left_alone(home, start):
     until(lambda: "newer Chronicle" in running.said())
     time.sleep(1)
     assert running.said().count("newer Chronicle") == 1 and running.process.poll() is None
-    with pytest.raises(db.DatabaseTooNew):
+    with pytest.raises(db.NotUsable):
         rows()
     for file in paths.home().glob("chronicle.db*"):
         file.unlink()
     until(captured(1))
 
 
+def test_the_daemon_pid_of_another_program_is_left_alone(home, start):
+    paths.make_dir(paths.home())
+    paths.daemon_pid().write_text("4711\n")
+    running = start()
+    assert running.process.wait(20) == 1 and "daemon.pid was not written by Chronicle" in running.said()
+    assert paths.daemon_pid().read_text() == "4711\n"
+
+
 def test_a_long_log_is_cut_in_place(home, start):
     paths.make_dir(paths.home())
-    paths.daemon_log().write_text("an old line\n" * 100_000)
+    paths.daemon_log().write_text(f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\n" + "an old line\n" * 100_000)
     before = paths.daemon_log().stat().st_ino
     running = start("daemon.LOG_BYTES, daemon.LOG_KEPT = 100_000, 20_000")
     until(lambda: paths.daemon_log().stat().st_size < 100_000)
@@ -357,7 +365,8 @@ def test_a_long_log_is_cut_in_place(home, start):
     running.stop()
     said = running.said()
     assert paths.daemon_log().stat().st_ino == before
-    assert said.startswith("an old line\n") and "\0" not in said and said.rstrip().endswith("Stopped.")
+    first, second = said.splitlines()[:2]
+    assert first.endswith(paths.LOG_BEGINS) and second == "an old line" and "\0" not in said and said.rstrip().endswith("Stopped.")
 
 
 def test_the_log_can_be_read_in_a_terminal(capsys):
