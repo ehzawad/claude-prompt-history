@@ -208,7 +208,7 @@ class Packer:
                 item = self._scrubbed(item, _name(key, value, outer), secrets)
             else:
                 item = self._scrub(item, _inherited(key, value, outer), secrets)
-            key = self._redactor.text(key, is_id=True)
+            key = self._redactor.text(key)
             while key in clean:
                 key += "'"
             clean[key] = item
