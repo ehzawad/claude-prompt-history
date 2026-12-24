@@ -1,5 +1,7 @@
 """Every command as a user types it, in its own process: what it prints, where, and how it ends."""
+import errno
 import json
+import os
 import re
 import time
 import webbrowser
@@ -7,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import __version__, commands
+from chronicle import __version__, cli, commands
 from chronicle.cli import _OLD_NAMES, COMMANDS
 from tests.support.computer import wait_for
 from tests.support.sessions import call, everything
@@ -398,6 +400,23 @@ def test_session_titles_change_the_hooks_of_claude_code(shell):
     failed = shell("config", "session_titles", "on")
     assert failed.code == 3 and "the setting is saved, but Claude Code's own settings could not be changed: " in failed.err
     assert file.read_text() == "{oops"
+
+
+@pytest.mark.parametrize("number, says", [(errno.ENOSPC, "No space left on device"), (errno.EDQUOT, os.strerror(errno.EDQUOT))])
+def test_a_full_disk_is_named_and_not_the_file_that_could_not_be_written(tmp_path, monkeypatch, capsys, number, says):
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "new"))
+
+    def full(path, *_):
+        raise OSError(number, os.strerror(number), str(path.with_name(f".{path.name}.1234.tmp")))
+
+    monkeypatch.setattr("chronicle.paths.write_atomic", full)
+    assert cli.main(["config", "effort", "low"]) == 1
+    assert capsys.readouterr().err == (f"chronicle: the disk is full, so nothing can be stored in {tmp_path / 'new'} ({says}). "
+                                       "Make room, then try again.\n")
+    monkeypatch.setattr("chronicle.paths.make_dir", lambda path: full(path / "x"))
+    assert cli.main(["process", "--no-summaries"]) == 1
+    told = capsys.readouterr().err
+    assert "the disk is full, so nothing can be stored in " in told and "Make room" in told and "Errno" not in told and ".tmp" not in told
 
 
 def test_unusable_settings(garden):

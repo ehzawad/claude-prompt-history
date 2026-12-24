@@ -238,7 +238,9 @@ def _run(words: list[str]) -> int:
         return NEEDS_USER
     except sqlite3.Error as error:
         warn(db.explain(error))
-    except (OSError, library.LibraryError, service.ServiceError, record.Damaged) as error:
+    except OSError as error:
+        warn(library.said(error))
+    except (library.LibraryError, service.ServiceError, record.Damaged) as error:
         warn(str(error))
     except Exception as error:
         warn(f"this is a mistake in Chronicle, please report it: {library.said(error)}")
