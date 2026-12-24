@@ -559,3 +559,14 @@ def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):
         for words in (["show"], ["open"], ["process", "--session"], ["delete", "--yes"]):
             done = shell(*words, one.id[:8].upper())
             assert done.code == 2 and f"chronicle: session {one.id[:8]} {says}\n" == done.err, words
+
+
+def test_no_call_is_announced_where_claude_code_is_missing(garden):
+    garden("process")
+    garden.session("/work/api", "Fix the downloader")
+    garden("process", "--no-summaries")
+    garden.without_claude()
+    for words in (["insight"], ["story", "api"]):
+        done = garden(*words)
+        assert done.code == 3 and "the claude command was not found. " in done.out and "Install Claude Code, or put" in " ".join(done.out.split())
+        assert "Asking Claude" not in done.out + done.err, words

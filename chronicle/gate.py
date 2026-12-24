@@ -139,7 +139,8 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
             return taken if reply is None or taken.outcome is Outcome.OK else reply
         result, depends_on = Result(Outcome.CANCELLED, message="stopped", called=False), _settings(config)
         try:
-            before_call()
+            if find_claude():  # else nobody is asked, as call_claude says
+                before_call()
             result = replace(result, called=True)
             result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
                                  api_key_billing=config["api_key_billing"], time_limit=time_limit)
