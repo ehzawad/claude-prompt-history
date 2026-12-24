@@ -113,6 +113,16 @@ def test_path_advice_changes_no_file(computers):
     assert "PATH" not in said
 
 
+def test_the_commands_the_installer_prints_can_be_pasted(computers):
+    pc = computers(home="First Last")
+    pc.release("1.0.0")
+    said = ok(pc.install())
+    ok(pc.run("/bin/sh", "-c", said.split("Until then, use ")[1].splitlines()[0] + " --version"))
+    refused = failed(pc.install(CHRONICLE_HOME=str(pc.root / "second")))
+    assignment = refused.split("run the installer with ")[1].split(". To replace it")[0]
+    assert pc.run("/bin/sh", "-c", f'{assignment}; printf %s "$CHRONICLE_HOME"').stdout == str(pc.chronicle)
+
+
 def test_another_chronicle_first_on_path_is_mentioned(computers):
     pc = computers()
     pc.release("1.0.0")

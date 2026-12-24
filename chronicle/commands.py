@@ -216,7 +216,7 @@ def configure(given: Namespace) -> int:
     say(f"{given.key} = {_shown(value) or '(none)'}")
     if given.key == "session_titles":
         try:
-            install_hooks.sync()
+            install_hooks.sync(here=True)
         except install_hooks.HooksError as error:
             raise install_hooks.HooksError(f"the setting is saved, but Claude Code's own settings could not be changed: {error}") from error
         say(wrap(f"Claude Code sessions that start from now on {'get' if value else 'no longer get'} the titles of earlier ones."))

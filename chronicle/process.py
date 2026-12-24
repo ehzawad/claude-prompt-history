@@ -103,7 +103,7 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
         if force or not unwanted and changed:
             skipped = pipeline.is_left_out(session, config)
             due += [] if skipped else [session]
-        left_out += bool(skipped and not state)
+        left_out += bool(skipped and changed)
     return due, left_out
 
 

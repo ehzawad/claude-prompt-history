@@ -51,14 +51,15 @@ def fits(text: str, project: str, folders: Iterable[str]) -> int:
 def places(projects: Iterable[str], folders: Iterable[str]) -> Iterator[str]:
     """Where a session has been: its folders, then those of its projects, as Claude Code names them, that none of these explains.
 
-    A folder inside an earlier one is no other project: Claude's own commands go there and come back.
+    A folder inside an earlier one is no other project unless Claude Code made it one: Claude's own commands go there and come back.
     """
-    seen: list[str] = []
+    names, seen = dict.fromkeys(projects), []
     for folder in folders:
-        if not any(_is_inside(folder, place) for place in seen):
+        if folder not in seen and (not any(_is_inside(folder, place) for place in seen)
+                                   or any(folder_of(name, [folder]) == folder for name in names)):
             seen.append(folder)
             yield folder
-    yield from (name for name in dict.fromkeys(projects) if not folder_of(name, seen))
+    yield from (name for name in names if not folder_of(name, seen))
 
 
 def leaves_out(entries: Iterable[str], places: Iterable[str]) -> bool:

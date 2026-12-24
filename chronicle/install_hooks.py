@@ -5,6 +5,7 @@ The one hook is SessionStart, and only while the setting `session_titles` is on.
 """
 from __future__ import annotations
 
+import codecs
 import contextlib
 import json
 import os
@@ -13,7 +14,7 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from . import paths, settings
+from . import links, paths, settings
 
 EVENT = "SessionStart"
 MATCHER = "startup|clear|compact"  # a resumed or forked session already holds the titles
@@ -23,24 +24,49 @@ class HooksError(RuntimeError):
     """settings.json was left as it is; the message says why."""
 
 
-def command_path() -> Path:
-    return Path.home() / ".local/bin/chronicle-hook"
+def _here() -> Path:
+    return paths.claude_root() / "settings.json"
 
 
 def settings_files() -> list[Path]:
     """Where entries may be. 0.12.x used ~/.claude even when CLAUDE_CONFIG_DIR was set."""
-    files = [paths.claude_root() / "settings.json", Path.home() / ".claude/settings.json"]
-    return list({os.path.realpath(file): file for file in reversed(files)}.values())
+    return _different([Path.home() / ".claude/settings.json", _here(), *_hooked()])
 
 
-def sync() -> int:
-    """Make the entries match the setting. Returns how many outdated entries were removed."""
+def _different(files: list[Path]) -> list[Path]:
+    """Each file once, whatever links lead to it."""
+    return list({os.path.realpath(file): file for file in files}.values())
+
+
+def _hooked() -> list[Path]:
+    """The files that sync() put the hook into: the next command may come from a shell with another CLAUDE_CONFIG_DIR."""
+    try:
+        return [Path(file) for file in json.loads(paths.hooked_file().read_bytes())]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _wanted_in() -> list[Path]:
+    """The files that should have the hook while the setting is on."""
+    return _hooked() or [_here()]
+
+
+def sync(here: bool = False) -> int:
+    """Make the entries match the setting: in the files that have the hook, and with `here` also in the
+    settings that this shell uses. Returns how many outdated entries were removed."""
     wanted = settings.load()["session_titles"]
-    current = os.path.realpath(paths.claude_root() / "settings.json")
+    if wanted and links.is_of_others(links.hook()):
+        raise HooksError(f"{links.whose(links.hook())}, and there is only one such command for each user.")
+    hooked = _different([*_wanted_in(), *([_here()] if here else [])]) if wanted else []
+    if hooked:
+        paths.make_dir(paths.home())
+        paths.write_atomic(paths.hooked_file(), json.dumps([str(file) for file in hooked], indent=2) + "\n")
     removed = 0
     for file in settings_files():
-        add = wanted and os.path.realpath(file) == current
-        removed += _edit(file, lambda hooks: _replace(hooks, [_entry_group()] if add else []))
+        if file == _here() or file.parent.is_dir():  # a directory of Claude Code that is gone does not come back
+            removed += _edit(file, lambda hooks: _replace(hooks, [_entry_group()] if file in hooked else []))
+    if not wanted:
+        paths.hooked_file().unlink(missing_ok=True)
     return removed
 
 
@@ -59,7 +85,9 @@ def problems() -> list[str]:
         wanted = settings.load()["session_titles"]
     except settings.SettingsError:
         return []  # reported by whoever checks the settings
-    current = os.path.realpath(paths.claude_root() / "settings.json")
+    if wanted and links.is_of_others(links.hook()):
+        return [f"session_titles is on, but {links.whose(links.hook())}, so the titles of this one are not shown."]
+    hooked = _wanted_in() if wanted else []
     found = []
     for file in settings_files():
         try:
@@ -69,20 +97,20 @@ def problems() -> list[str]:
             found.append(str(error))
             continue
         ours = _ours(hooks)
-        here = wanted and os.path.realpath(file) == current
+        here = file in hooked and file.parent.is_dir()
         if here and content.get("disableAllHooks"):
             found.append(f"session_titles is on, but {file} turns all hooks off (disableAllHooks).")
         if ours != ([(EVENT, _entry())] if here else []):
             found.append(f"{file} has outdated Chronicle hooks. Run `chronicle config session_titles "
                          f"{'on' if wanted else 'off'}`.")
-        elif here and not os.access(command_path(), os.X_OK):
-            found.append(f"{command_path()} is missing, so session titles are not shown. Run the installer again.")
+        elif here and not os.access(links.hook(), os.X_OK):
+            found.append(f"{links.hook()} is missing, so session titles are not shown. Run the installer again.")
     return found
 
 
 def _entry() -> dict:
     # `args` makes Claude Code start the program directly, without a shell or its PATH.
-    return {"type": "command", "command": str(command_path()), "args": [], "timeout": 5}
+    return {"type": "command", "command": str(links.hook()), "args": [], "timeout": 5}
 
 
 def _entry_group() -> dict:
@@ -93,9 +121,12 @@ def _is_ours(entry: object) -> bool:
     if not isinstance(entry, dict) or entry.get("type", "command") != "command":
         return False
     command = entry.get("command")
-    if command == "chronicle-hook":  # how 0.12.3 and older wrote it, for a shell
-        return "args" not in entry
-    return command in (str(command_path()), str(paths.runtime_dir() / "chronicle-hook"))
+    if command == str(paths.runtime_dir() / "chronicle-hook"):
+        return True
+    if links.is_of_others(links.hook()):
+        return False
+    # The second is how 0.12.3 and older wrote it, for a shell.
+    return command == str(links.hook()) or command == "chronicle-hook" and "args" not in entry
 
 
 def _ours(hooks: dict) -> list[tuple[str, dict]]:
@@ -155,7 +186,8 @@ def _edit(file: Path, change: Callable[[dict], int]) -> int:
 def _load(file: Path) -> tuple[dict, bytes]:
     try:
         raw = file.read_bytes()
-        content = json.loads(raw.decode("utf-8"), parse_constant=_refuse_constant) if raw.strip() else {}
+        text = raw.decode("utf-8-sig")  # Claude Code also reads a file that begins with a byte order mark
+        content = json.loads(text, parse_constant=_refuse_constant) if text.strip() else {}
     except (OSError, ValueError) as error:
         raise HooksError(f"cannot read {file}: {error}") from error
     if not isinstance(content, dict):
@@ -178,14 +210,15 @@ def _hooks(content: dict, file: Path) -> dict:
 
 def _dump(content: dict, before: bytes) -> bytes:
     """JSON laid out like the text it replaces."""
-    text = before.decode("utf-8")
+    encoding = "utf-8-sig" if before.startswith(codecs.BOM_UTF8) else "utf-8"
+    text = before.decode(encoding)
     indented = re.search(r"\n([ \t]+)\S", text)
     indent = indented[1] if indented else None if text.strip() and "\n" not in text.strip() else 2
     ending = text[len(text.rstrip()):] if text.strip() else "\n"
     try:
-        return (json.dumps(content, indent=indent, ensure_ascii=False) + ending).encode("utf-8")
+        return (json.dumps(content, indent=indent, ensure_ascii=False) + ending).encode(encoding)
     except UnicodeEncodeError:  # half of a surrogate pair, which only an escape can hold
-        return (json.dumps(content, indent=indent) + ending).encode("utf-8")
+        return (json.dumps(content, indent=indent) + ending).encode(encoding)
 
 
 def _write(file: Path, data: bytes, expected: bytes | None) -> None:
