@@ -276,6 +276,8 @@ def speaker(row: dict, in_agent: bool) -> tuple[frozenset, bool, str]:
         return frozenset({"midturn"} if attachment else {"typed"}), False, ""
     if kind == "task-notification" or attachment.get("commandMode") == "task-notification":
         return frozenset({"notification"}), bool(row.get("queueTranscriptOnly")), ""
+    if kind == "peer" and (attachment or row)["origin"].get("senderTaskId"):
+        return frozenset({"agent"}), False, ""
     if kind in ("peer", "coordinator"):
         return frozenset({kind}), False, ""
     if kind:

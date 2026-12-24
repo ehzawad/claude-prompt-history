@@ -16,7 +16,8 @@ from unpack import Element, drawable, in_lines, one_line
 
 # Who speaks, in the page's words. Only the first four are prompts, and those stand there whole.
 SPEAKERS = {"typed": "You", "command": "You", "midturn": "You, while Claude was working", "sdk": "Prompt from a program",
-            "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
+            "notification": "Task notification", "peer": "Message from another session",
+            "agent": "Message from an agent of this session", "coordinator": "Coordinator",
             "compaction": "Conversation compacted", "schedule": "Message", "other": "Message"}
 PROMPTS = {"typed", "command", "midturn", "sdk"}
 # How the page names what is no part of how the session ended.

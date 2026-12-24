@@ -152,7 +152,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     sha256, effort = record.sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
-    if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
+    if not digest.has_work(facts):
         return settle(Outcome("empty", old, NOTHING_DONE))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:
@@ -378,8 +378,8 @@ def _changed_files(facts: dict) -> Iterator[str]:
         return
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
-        lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        lines = counted.lines([file])
+        yield f"- {code(shown(file))}{lines and f' {lines}'}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in {PAGE}"
 
@@ -416,15 +416,16 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
     yield "Branch of", ", ".join(code(name) for name, how in facts["origins"].items() if how == "branch")
     yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])
-    failed, denied = facts["failed_calls"], facts["denied_calls"]
+    denied = facts["denied_calls"]
+    failed = facts["failed_calls"] - denied
     yield "Work", ", ".join(filter(None, (
         many(facts["prompts"], "prompt"), many(facts["steps"], "step"), many(facts["calls"], "tool call"),
         f"{failed:,} of them failed" if failed else "", f"{denied:,} denied" if denied else "")))
     yield "Agents", _outcomes(facts["agents"])
     yield "Workflows", _outcomes(facts["workflows"])
     if files := facts["files"]:
-        yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
-                                f"−{sum(file['removed'] for file in files):,}")
+        lines = counted.lines(files)
+        yield "Files changed", f"{len(files):,}" + (f", lines {lines}" if lines else "")
     if commits := facts["commits"]:
         named = [f"{code(one['hash'])} {prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""

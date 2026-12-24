@@ -106,7 +106,7 @@ def test_the_numbers_come_from_code(home, capture):
     summary.write(directory)
     text = page(directory)
     for line in ("| When | 2031-03-15 09:00 UTC to 2031-03-15 09:", "| Folder | `/work/garden` |", "| Git branches | `main` |",
-                 "| Work | 6 prompts, 37 steps, 32 tool calls, 3 of them failed, 1 denied |",
+                 "| Work | 6 prompts, 37 steps, 32 tool calls, 2 of them failed, 1 denied |",
                  "| Agents | 10: 8 completed, 1 killed, 1 running |", "| Workflows | 3: 1 completed, 1 killed, 1 running |",
                  "| Files changed | 1, lines +2 −0 |", "| Commits | 1: `1a2b3c4` Plan the beds \\| pots |",
                  "| Models | claude-test-1 (37 steps) |",
@@ -345,6 +345,49 @@ def test_nothing_to_summarize(home, capture, fake):
     assert (outcome.state, outcome.calls, outcome.stops_all) == ("empty", 0, False) and not fake.calls
     assert "There is no summary yet. Nothing was asked or done in this session." in page(directory)
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
+
+
+@pytest.mark.parametrize("failed, says", [(0, "1 tool call, 1 denied"), (1, "2 tool calls, 1 of them failed, 1 denied")])
+def test_a_call_that_was_denied_is_not_told_as_failed_too(home, capture, failed, says):
+    main = home.session().main
+    main.prompt("Clear the shed")
+    refused, *others = main.reply(*[call("Bash", command="rm -r shed")] * (1 + failed))
+    main.result(refused, "The user doesn't want to proceed with this tool use.", error=True, toolDenialKind="user")
+    for other in others:
+        main.result(other, "Exit code 1", error=True)
+    main.reply("Stopped.")
+    assert f", {says} |" in page(capture())
+
+
+def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):
+    main = home.session().main
+    main.prompt("Plan the beds")
+    made, = main.reply(call("NotebookEdit", notebook_path="/work/garden/beds.ipynb", cell_id="c1", new_source="a=1\nb=2"))
+    main.result(made, "Updated cell c1 with a=1", structured={"notebook_path": "/work/garden/beds.ipynb", "edit_mode": "replace"})
+    main.reply("Planned.")
+    directory = capture()
+    assert "| Files changed | 1 |\n" in page(directory) and "\n- `beds.ipynb`\n" in page(directory)
+    assert "most changed first: beds.ipynb (changed)\n" in digest.build(*derived(directory)).text
+
+    made, = main.reply(call("Write", file_path="/work/garden/plan.md", content="a\nb\n"))
+    main.result(made, "File created successfully", structured={
+        "type": "create", "filePath": "/work/garden/plan.md", "content": "a\nb\n", "structuredPatch": []})
+    directory = capture()
+    assert "| Files changed | 2, lines +2 −0 or more |\n" in page(directory) and "\n- `beds.ipynb`\n" in page(directory)
+
+
+def test_work_that_was_taken_back_is_something_to_summarize(home, capture, fake):
+    main = home.session().main
+    asked = main.prompt("Dig up the roses")
+    dug, = main.reply("I dig.", call("Bash", command="dig roses"))
+    main.result(dug, "ok")
+    main.reply("The roses are out.")
+    main.rewind(asked)
+    main.command("/model", "", "Set model to x")
+    directory = capture()
+    assert "Write one with `chronicle process --session" in page(directory)
+    assert digest.has_work(derived(directory)[1]) and summary.write(directory).state == "ok"
+    assert "(the user later went back to before this):\n| Dig up the roses" in fake.calls[0]["prompt"]
 
 
 def test_a_prompt_that_got_no_reply_is_summarized(home, capture, fake):

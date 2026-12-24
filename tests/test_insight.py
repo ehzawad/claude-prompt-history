@@ -171,6 +171,17 @@ def test_files_are_named_from_the_project_and_a_server_counts_as_one_tool(garden
     assert re.search(r"/ etc/ hosts 1 change .* lower/ a.py 1 change .* ~/ notes.md 1 change ", shown.text)
 
 
+@pytest.mark.parametrize("known, says", [([], ""), (["bed1.py"], ", lines +5 −2 or more")])
+def test_lines_that_nobody_counted_are_not_told_as_none(garden, fake, known, says):
+    def file(name, added, removed, exact):
+        return {"path": f"/home/kim/garden/{name}", "state": "changed", "added": added, "removed": removed, "exact": exact, "calls": ["c-1"]}
+    garden.add(0, files=[file("beds.ipynb", 0, 0, False), *(file(name, 5, 2, True) for name in known)])
+    shown = page(GARDEN)
+    assert re.search(r"beds.ipynb 1 change 1 session(?!,)", shown.text) and "+0 −0" not in shown.text
+    assert ("lines +5 −2 or more" in shown.text) is bool(known)
+    assert given(fake.calls[0]["prompt"])[0].get("Lines added and removed", "") == says.removeprefix(", lines ")
+
+
 def test_what_0_12_kept_is_only_mentioned(garden):
     garden.add(0)
     garden.add_old(-20)
@@ -181,6 +192,14 @@ def test_nothing_to_show(garden, fake):
     assert insight.write().path is None and insight.write(GARDEN).path is None
     garden.add(0, prompts=0, calls=0, models={"claude-test-1": 0})
     assert insight.write().path is None and not fake.calls and not paths.stories_dir().exists()
+
+
+def test_a_session_in_which_only_a_command_was_run_is_none(garden, fake):
+    only_opened = {"prompts": 1, "turns": {"command": 1}, "calls": 0, "failed": 0, "files": 0, "models": {"claude-test-1": 0}}
+    garden.add(0, notes=None, **only_opened)
+    assert "with anything in it to write about" in insight.write(GARDEN).message and not fake.calls
+    garden.add(1)
+    assert page().figure("Sessions") == "1" and len(fake.calls) == 1
 
 
 def test_one_session_with_one_prompt_and_no_answer(garden):

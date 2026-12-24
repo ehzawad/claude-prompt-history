@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher
 
 from . import noted, projects, pushed, sources
@@ -132,7 +132,8 @@ def _said(body: object) -> str:
 
 
 def failed(call: dict) -> bool:
-    return bool(dig(call, "result", "error"))
+    """Whether a call did not do what it was for, also because it was denied."""
+    return bool(dig(call, "result", "error") or dig(call, "permission", "denial"))
 
 
 def _tools(calls: list[dict]) -> list[dict]:
@@ -156,6 +157,13 @@ def short_path(path: str, directories: Iterable[str]) -> str:
     """The path as seen from the outermost folder of the session that holds it, or all of it when none does."""
     places = {in_repository(f"{place}/") for place in directories}
     return path[len(min((place for place in places if path.startswith(place)), key=len, default="")):]
+
+
+def lines(files: list[dict], number: Callable[[int], str] = "{:,}".format) -> str:
+    """How many lines were added to files and removed from them, or "" when that is not known of any."""
+    added, removed = (sum(file[name] for file in files) for name in ("added", "removed"))
+    is_exact = all(file["exact"] for file in files)
+    return f"+{number(added)} −{number(removed)}{'' if is_exact else ' or more'}" if added or removed or is_exact else ""
 
 
 def _files(session: Session, calls: list[dict]) -> list[dict]:

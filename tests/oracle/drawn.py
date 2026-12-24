@@ -11,6 +11,7 @@ from datetime import datetime
 
 SPEAKERS = {"typed": "You", "command": "You", "midturn": "You, while Claude was working", "sdk": "Prompt from a program",
             "notification": "Task notification", "peer": "Message from another session",
+            "agent": "Message from an agent of this session",
             "compaction": "Conversation compacted"}
 APART = {"rewound": "Rewound: no part of how it ended", "old": "No longer in the transcript, but in an earlier capture"}
 OTHERS = {"shapes": ("System prompts and tools", "set"), "model-calls": ("Claude Code\u2019s own requests", "item"),

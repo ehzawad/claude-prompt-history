@@ -45,7 +45,8 @@ _FILE = re.compile(r"files/[0-9a-f]{64}\.\w{1,8}")
 _SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
 _SPEAKERS = {
     "typed": "You", "midturn": "You, while Claude was working", "command": "You",
-    "notification": "Task notification", "peer": "Message from another session", "coordinator": "Coordinator",
+    "notification": "Task notification", "peer": "Message from another session",
+    "agent": "Message from an agent of this session", "coordinator": "Coordinator",
     "schedule": "Scheduled prompt", "sdk": "Prompt from a program", "compaction": "Conversation compacted",
     "other": "Message",
 }

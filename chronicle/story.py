@@ -21,7 +21,7 @@ from urllib.parse import quote
 from . import db, deletions, gate, legacy, library, locks, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
-from .digest import has_work
+from .listing import has_content
 from .markdown import one_line, prose
 from .redact import Redactor
 from .wording import many
@@ -181,7 +181,7 @@ def _sessions(project: str) -> list[Session]:
     found = []
     for stored in library.index(db.list_sessions, project):
         old = kept.get(stored.id)
-        if library.is_left_out(stored, config) or _is_empty(stored) and not old:
+        if library.is_left_out(stored, config) or not has_content(stored) and not old:
             continue
         session = _stored(stored, project)
         if old and not session.notes:
@@ -198,11 +198,6 @@ def _sessions(project: str) -> list[Session]:
         label = session.id[:8] if session.id[:8] not in short else session.id
         short[label] = replace(session, label=label, title=one_line(session.title)[:200] or f"Session {session.id[:8]}")
     return list(short.values())
-
-
-def _is_empty(stored: db.Stored) -> bool:
-    """Whether nothing was asked or done, so that summary.py will never have anything to write either."""
-    return stored.summary.state == "empty" or not has_work(stored.facts)
 
 
 def _stored(stored: db.Stored, project: str) -> Session:
