@@ -175,6 +175,29 @@ def test_what_code_knows_comes_first(home, build):
     assert told.text.startswith(told.facts) and not told.ids & set(digest.AN_ID.findall(told.facts))
 
 
+def test_an_answer_in_the_form_a_program_asked_for_is_the_reply(home, build):
+    main = home.session().main
+    main.prompt("Rate it", source="sdk")
+    refused, = main.reply(call("StructuredOutput", rating="four"))
+    main.result(refused, "Output does not match required schema", error=True)
+    verdict = "Ripe, and sweet. " * 60 + "Pick 17 now."
+    answer, = main.reply(call("StructuredOutput", rating=4, verdict=verdict))
+    main.result(answer, "Structured output provided successfully")
+    main.structured(answer)
+    told = build()
+    assert 'StructuredOutput: four → FAILED: Output does not match required schema' in told.text
+    assert f'CLAUDE:\n| {{"rating": 4, "verdict": "{verdict}"}}\nTHE RECORD ENDS HERE.' in told.text
+    assert told.text.endswith("THE RECORD ENDS HERE.") and {"4", "17"} <= told.numbers
+
+
+def test_a_long_answer_in_a_form_is_told_to_its_end(home, build):
+    main = home.session().main
+    main.prompt("Rate them", source="sdk")
+    answer, = main.reply(call("StructuredOutput", beds=["The bed is wet. " * 900] * 4, last="All are ripe"))
+    main.result(answer, "Structured output provided successfully")
+    assert "All are ripe" in build().text
+
+
 def test_what_claude_asked_and_the_user_answered(home, build):
     main = home.session().main
     main.prompt("Paint it")

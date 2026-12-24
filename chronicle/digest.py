@@ -191,7 +191,8 @@ class _Told:
         parents = [name for name, how in self.session.state.origins.items() if how == "branch"]
         prompts = [_text(node["body"]) for node in nodes if node.get("origin") in REQUESTS]
         if parents and prompts:
-            replies = [_text(block for block in node["blocks"] if block["t"] == "text") for node in nodes if _speaks(node)]
+            replies = ["\n".join(_said(block) or "" for block in node["blocks"] if block["t"] != "note")
+                       for node in nodes if _speaks(node)]
             self._add(f"THIS SESSION IS A BRANCH of session {_line(', '.join(parents), 200)}. What came before it there, "
                       f"{many(len(prompts), 'prompt')}, is not told here and is no work of this session. The last prompt there was:",
                       _quote(prompts[-1], self.level.note),
@@ -259,17 +260,17 @@ class _Told:
         name, undone = node["id"], node["branch"] == "rewound"
         self._commanded = False
         for block in node["blocks"]:
-            text = string(block.get("text"))
-            if block["t"] == "call":
+            text = _said(block)
+            if text is None:
                 if not undone:
                     self._call(name, block)
             elif not text.strip():
                 continue
             elif block["t"] == "note" and not undone:
                 self._say(name, "Claude's note", text, self.level.note)
-            elif block["t"] == "text":
+            elif block["t"] != "note":
                 limit = LEVELS[0].reply if name == self._last_words else self.level.reply
-                self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), text, limit)
+                self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), _gist(text, limit), limit)
 
     # --- Calls ---
 
@@ -522,13 +523,25 @@ def _tasks(text: str) -> list[tuple[dict[str, str], str]]:
             for block in NOTIFICATION.findall(text)]
 
 
+def _said(block: dict) -> str | None:
+    """The words of a block, or None for a call. A program that asks for an answer in a form gets it by a call."""
+    if _is_answer(block):
+        return dump(block["input"])
+    return None if block["t"] == "call" else string(block.get("text"))
+
+
+def _is_answer(block: dict) -> bool:
+    return block["t"] == "call" and block["tool"] == "StructuredOutput" and dig(block, "result", "error") is False
+
+
 def _speaks(node: dict) -> bool:
-    return node["t"] == "step" and any(block["t"] == "text" and string(block.get("text")).strip() for block in node["blocks"])
+    return node["t"] == "step" and any(block["t"] != "note" and (_said(block) or "").strip() for block in node["blocks"])
 
 
 def _ends_turn(node: dict) -> bool:
     """Whether Claude stopped by itself: after a call it goes on, unless something keeps it from that."""
-    return node["t"] == "step" and node["stop"] != "tool_use" and bool(node["stop"] or _speaks(node))
+    return node["t"] == "step" and (any(map(_is_answer, node["blocks"]))
+                                    or node["stop"] != "tool_use" and bool(node["stop"] or _speaks(node)))
 
 
 # --- What code knows ---
