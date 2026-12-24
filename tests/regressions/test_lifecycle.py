@@ -496,17 +496,25 @@ def test_uninstall_ends_a_service_whose_file_somebody_deleted(account, platform)
     assert not alive(daemon) and only_after_failure and person.log().endswith("Stopped.\n"), "so the manager does not start it again"
 
 
-def test_a_missing_service_is_mentioned_when_chronicle_is_installed_over_restored_data(account):
-    """~/.chronicle came back from a backup on a new computer, the service file did not."""
+def test_the_service_is_turned_on_when_chronicle_is_installed_over_restored_data(account):
+    """~/.chronicle came back from a backup on a new computer, the service file and the command did not."""
     person = account("darwin")
     person.release()
     ok(person.runs_installer())
     person.computer.run("launchctl", "bootout", "gui/501/com.chronicle.daemon")
     for path in (person.computer.service_file(), person.computer.command, person.computer.hook):
         path.unlink()
-    told = ok(person.runs_installer())
-    assert re.search(r"service  (on|off \(turn it on with `chronicle service on`\))", told)
-    assert ("service  on" in told) == (person.computer.service_pid() is not None)
+    assert "service  on" in ok(person.runs_installer()) and person.daemon_runs()
+
+
+def test_an_update_leaves_a_service_that_was_turned_off_alone(account):
+    person = account()
+    person.release()
+    ok(person.runs_installer())
+    ok(person("service", "off"))
+    person.release(NEWER)
+    assert "service  off (turn it on with `chronicle service on`)" in ok(person("update")) and not person.daemon_runs()
+    assert "service  off" in ok(person.runs_installer()) and person.computer.service_pid() is None
 
 
 def test_process_and_doctor_leave_the_service_running(account):

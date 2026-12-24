@@ -71,7 +71,9 @@ def install(new: Path, with_service: bool = True) -> None:
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
     foreign_service = service.status().installed and not had_service
-    wanted = with_service and (had_service or old is None) and not foreign_service
+    # Who turned the service off has the command. Without it these are files from a backup.
+    turned_off = old is not None and not had_service and os.path.lexists(links.command())
+    wanted = with_service and not turned_off and not foreign_service
     os.chmod(home, 0o700)
 
     with _only_installer(), _undo_on_error() as undo:
