@@ -484,7 +484,7 @@ def _entry(name: str, what: str, title: str, outcome: str, notes: list, begun: s
 # --- Facts ---
 
 def _header(session: Session, facts: dict) -> str:
-    places, cost = facts["directories"], facts["recorded_cost_usd"]
+    places, cost = counted.folders(facts), facts["recorded_cost_usd"]
     # A denied call also counts as failed there; here each is said once.
     states = Counter(_state(call) for node in session.nodes if node["branch"] == "live" for call in every_call(node))
     troubles = "".join(f' <span class="bad">{states[state]:,} {state}</span>' for state in ("failed", "denied")
@@ -570,7 +570,7 @@ def _record(session: Session, facts: dict, record_sha256: str) -> str:
         ("Came from", "<br>".join(f"<code>{_text(name)}</code>" + (f" ({_text(how)})" if how else "")
                                   for name, how in facts["origins"].items())),
         ("Other titles", "<br>".join(map(_text, facts["other_titles"]))),
-        ("Directories", "<br>".join(f"<code>{_text(place)}</code>" for place in facts["directories"])),
+        ("Directories", "<br>".join(f"<code>{_text(place)}</code>" for place in counted.folders(facts))),
         ("Claude Code", _text(", ".join(facts["versions"]))),
         ("Git branches", _text(", ".join(facts["git_branches"]))),
         ("Permission modes", _text(", ".join(facts["permission_modes"]))),

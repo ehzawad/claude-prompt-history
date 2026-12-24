@@ -302,7 +302,8 @@ def _left_out(config: dict) -> str:
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
     """Whether skip_projects means a project that a stored session is in or was in."""
-    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["directories"]))
+    names = session.project, session.facts["project"]  # it stays where it was first stored, also when Claude Code moves it
+    return projects.leaves_out(config["skip_projects"], projects.places(names, session.facts["directories"]))
 
 
 def with_named(config: dict, project: str | None) -> dict:
