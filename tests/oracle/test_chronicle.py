@@ -1,0 +1,194 @@
+"""Chronicle itself, run as a command over invented sessions, and its pages compared with what Claude Code wrote."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import invented
+from invented import Transcript, text
+from oracle import Oracle
+
+REPOSITORY = Path(__file__).parents[2]
+SECRET_FILE = "ALPHA=one and two\nBETA=three and four"
+
+
+class Person:
+    """A home with one session in it."""
+
+    def __init__(self, home: Path):
+        self.home, self.project = home, home / ".claude/projects" / invented.PROJECT
+        self.transcript = self.project / f"{invented.SESSION}.jsonl"
+
+    def writes(self, write) -> None:
+        shutil.rmtree(self.project, ignore_errors=True)
+        rows = Transcript()
+        write(rows)
+        rows.write(self.transcript)
+
+    def records(self) -> None:
+        """Run Chronicle, with nothing of the person who runs the tests."""
+        kept = {name: os.environ[name] for name in ("PATH", "TMPDIR") if name in os.environ}
+        subprocess.run([sys.executable, "-m", "chronicle", "process", "--all", "--no-summaries"], cwd=REPOSITORY, check=True,
+                       capture_output=True, env={**kept, "HOME": str(self.home), "BROWSER": "true",
+                                                 "PYTHONPATH": str(REPOSITORY), "PYTHONDONTWRITEBYTECODE": "1"})
+
+    def report(self) -> dict:
+        self.records()
+        [out] = (self.home / ".chronicle/sessions" / invented.PROJECT).iterdir()
+        return Oracle([self.transcript] if self.transcript.exists() else [], out).report()
+
+
+@pytest.fixture
+def person(tmp_path) -> Person:
+    return Person(tmp_path)
+
+
+def test_a_session_with_everything_in_it(person):
+    invented.write_session(person.project)
+    assert person.report()["faults"] == []
+
+
+@pytest.mark.parametrize("lost", ["everything", "the main transcript", "the agents"])
+def test_a_session_of_which_only_the_record_is_left(lost, person):
+    invented.write_session(person.project)
+    person.records()
+    beside = person.transcript.with_suffix("")
+    if lost != "the agents":
+        person.transcript.unlink()
+    if lost != "the main transcript":
+        shutil.rmtree(beside if lost == "everything" else beside / "subagents")
+    assert person.report()["faults"] == []
+
+
+def begun(rows: Transcript) -> tuple[str, dict, dict]:
+    """A prompt and its reply, and another two. The place after the first two, and the rows of the others."""
+    rows.typed("First question")
+    rows.reply(text("First answer."))
+    place = rows.last
+    asked = rows.typed("Second question")
+    [answered] = rows.reply(text("Second answer."))
+    return place, asked, answered
+
+
+def with_a_late_remark(rows):
+    place, _, answered = begun(rows)
+    rows.last = place
+    rows.typed("Another question")
+    rows.reply(text("Another answer."), restart=True)
+    rows.row("system", parent=answered["uuid"], subtype="informational", content="A late remark", level="info")
+
+
+def with_a_reply_made_again(rows):
+    _, asked, _ = begun(rows)
+    rows.last = asked["uuid"]
+    rows.reply(text("Second answer, made again."), ask=False)
+
+
+def with_a_prompt_in_the_middle_of_a_reply(rows):
+    begun(rows)
+    said, _ = rows.reply(text("I look at it."), rows.call("Bash", {"command": "ls"}), ask=False)
+    rows.last = said["uuid"]
+    rows.typed("Stop, do this")
+    rows.reply(text("Done."), ask=False)
+
+
+def with_a_branch_left_and_taken_again(rows):
+    place, _, answered = begun(rows)
+    rows.last = place
+    rows.typed("Another question")
+    rows.reply(text("Another answer."), ask=False)
+    rows.last = answered["uuid"]
+    rows.typed("Back to the second question")
+    rows.reply(text("Third answer."), ask=False)
+
+
+def with_equal_replies(rows):
+    for words in ("Do it", "Do it again", "Once more"):
+        rows.typed(words)
+        rows.reply(text("Done."))
+
+
+def with_copies_of_another_session(rows):
+    other = "0f7e2c1a-aaaa-4bbb-8ccc-123456789abc"
+    rows.plain("derived-from", v=1, sessions=[{"type": "claude_code_session", "id": other, "via": "branch"},
+                                              {"type": "claude_code_session", "id": other[::-1], "via": "subprocess"}])
+    begun(rows)
+    for row in rows.lines:
+        if row.get("uuid"):
+            row["forkedFrom"] = {"sessionId": other, "messageUuid": row["uuid"]}
+    rows.typed("New question")
+    rows.reply(text("New answer."))
+
+
+def with_calls_inside_a_call(rows):
+    rows.typed("Use the program")
+    program = rows.call("REPL", {"code": "await sh('ls')"})
+    rows.reply(program, stop="tool_use")
+    for number, failed in enumerate((False, True)):
+        call = {"type": "tool_use", "id": f"repl_{number}", "name": "Bash", "input": {"command": f"ls {number}"}}
+        rows.row("assistant", message={"id": rows.mint("msg_"), "model": "model-one", "role": "assistant",
+                                       "content": [call], "stop_reason": "tool_use",
+                                       "usage": {"input_tokens": 0, "output_tokens": 0}})
+        rows.row("user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"],
+                                                               "content": f"Output {number}", "is_error": failed}]})
+    rows.result(program["id"], "All done")
+    rows.reply(text("Did it."))
+
+
+def with_every_speaker(rows):
+    rows.typed("Start")
+    rows.reply(text("Started."))
+    for kind in ("auto-continuation", "coordinator", "scheduled", "cron", "peer"):
+        rows.user(f"Words of {kind}", origin={"kind": kind})
+        rows.reply(text(f"Heard {kind}."))
+    rows.user("From a program\nin two lines", promptSource="sdk")
+    rows.reply(text("Heard."), text("Twice."))
+    rows.user("Words that Claude Code added " * 20, isMeta=True)
+    rows.reply(text("Done.\n\n  indented\tand   spaced\r\nend"))
+    rows.user("[Request interrupted by user]")
+    rows.typed("A long prompt with a space at its end " * 20)
+    rows.reply(text("Done."))
+
+
+def with_a_file_of_secrets_beside_other_files(rows):
+    rows.typed("Read both")
+    secret, notes = rows.call("Read", {"file_path": "/w/.env"}), rows.call("Bash", {"command": "cat notes"})
+    rows.reply(secret, notes, stop="tool_use")
+    rows.result(secret["id"], SECRET_FILE)
+    rows.result(notes["id"], "Notes for everybody to read")
+    rows.reply(text("Both read."))
+
+
+SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
+            with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
+            with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files)
+
+
+@pytest.mark.parametrize("write", SESSIONS, ids=lambda write: write.__name__)
+def test_a_session(write, person):
+    person.writes(write)
+    report = person.report()
+    assert report["faults"] == [], json.dumps(report["faults"], indent=1)
+
+
+def test_a_transcript_that_was_written_anew(person):
+    person.writes(begun)
+    person.records()
+    person.writes(with_equal_replies)
+    assert person.report()["faults"] == []
+
+
+def test_a_transcript_that_went_on(person):
+    invented.write_session(person.project)
+    lines = person.transcript.read_bytes().splitlines(keepends=True)
+    person.transcript.write_bytes(b"".join(lines[:60]))
+    person.records()
+    person.transcript.write_bytes(b"".join(lines))
+    assert person.report()["faults"] == []
