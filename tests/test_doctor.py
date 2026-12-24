@@ -161,6 +161,31 @@ def test_pauses_of_claude(shell):
     assert "wait until Claude accepts your login again (`chronicle process` tries at once): " in doctor(shell, problems=["calls"])["calls"]
 
 
+@pytest.mark.parametrize("mode, says", [
+    ("signed_out", "Not logged in · Please run /login. Sign in with `claude auth login`"),
+    ("bad_model", "There's an issue with the selected model"), ("crash", "the last 4 questions to Claude failed")])
+def test_what_made_the_last_command_fail_is_told_without_automatic_summaries(shell, mode, says):
+    for number in range(2):
+        shell.session(f"/work/shed-{number}")
+    shell.claude.plan(*[mode] * 4)
+    assert shell("process").code and shell.claude.calls
+    told = doctor(shell, problems=["calls"])["calls"]
+    assert f"problem: Claude could not be used the last time: {says}" in told and told.endswith(". `chronicle process` tries again.\n")
+    shell.claude.plan("ok")
+    assert shell("process").code == 0 and "calls" not in doctor(shell)
+
+
+def test_a_model_that_was_corrected_is_no_problem_any_more(shell):
+    for key, value in (("model", "nope"), ("summaries", "on")):
+        shell("config", key, value)
+    shell.claude.plan("bad_model")
+    shell("process")
+    assert "There's an issue with the selected model" in doctor(shell, problems=["calls"])["calls"]
+    assert "They wait until " in shell("service").out
+    shell("config", "model", "sonnet")
+    assert doctor(shell)["calls"] == "ok: 0 of at most 40 automatic Claude calls made today\n" and "wait" not in shell("service").out
+
+
 def test_verify_reads_every_record(shell):
     assert "ok: 2 of 2 records complete and undamaged" in doctor(shell, "--verify")["records"]
     record = next((shell.chronicle / "sessions/-work-api").glob("*/record.jsonl.gz"))

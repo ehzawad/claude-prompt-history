@@ -102,6 +102,8 @@ def test_the_numbers_are_those_of_the_sessions(garden):
     assert re.search(r"claude-test-2 100 900K 50K 1,000 20K claude-test-1 41 369K 20.5K 410 8,200", shown.text)
     assert re.search(r"garden 8 prompts 2 sessions, last on 2 March 2031, Claude worked 1 h 30 min shed 1 prompt 1 session", shown.text)
     assert re.search(r"bed0.py 2 changes garden, 2 sessions, lines \+10 −4 bed1.py 1 change garden, 1 session", shown.text)
+    garden.add(3, calls=10, failed=1, denied_calls=2, tools=[{"tool": "Bash", "calls": 10, "failed": 3}])
+    assert "2 of 1,020 tool calls failed (0.2%), 2 were denied." in page().text
 
 
 def test_a_page_of_one_project(garden):
@@ -267,7 +269,7 @@ def test_a_stored_answer_keeps_the_day_it_was_given(garden, fake, monkeypatch):
     assert today in page().text
     monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
     monkeypatch.setattr(insight, "date", type("Later", (date,), {"today": classmethod(lambda cls: date.today() + timedelta(days=40))}))
-    assert today in page().text and len(fake.calls) == 1
+    assert f"on {today} from the figures" in page().text and len(fake.calls) == 1
 
 
 def test_only_useless_observations(garden, fake):

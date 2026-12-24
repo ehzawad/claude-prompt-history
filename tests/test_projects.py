@@ -52,7 +52,8 @@ def test_the_name_of_a_long_folder_ends_with_a_hash_of_it(folder, end):
     ("~/api", "/home/dana/api", True), ("~", "/home/dana/api", True), ("~", "/home/dan", False),
     ("/work/" + "a" * 220, "/work/" + "a" * 220, True), ("/work/" + "a" * 220, "/work/" + "a" * 221, False),
     ("/with\0nothing", "/work/api", False), ("/lone\ud800", "/work/api", False), ("x" * 5000, "/work/api", False),
-    *((nothing, folder, False) for nothing in ("", " ", ".", "..", "-", "--", "/", "//", "_", "…", "~nobody") for folder in ("/work/.api_x-y", "/"))])
+    *((nothing, folder, False) for nothing in ("", " ", ".", "..", "-", "--", "_", "…", "~nobody") for folder in ("/work/.api_x-y", "/")),
+    *((everything, folder, True) for everything in ("/", "//", "/.") for folder in ("/work/.api_x-y", "/", "-work-api", "tenant"))])
 def test_what_an_entry_leaves_out(entry, folder, expected):
     assert bool(left_out(entry, folder)) == expected
 
@@ -100,6 +101,13 @@ def test_the_folders_that_a_project_may_be_named_after(project, folders, expecte
 def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():
     for entry, expected in (("/work/my_api", True), ("my-api", True), ("my_api", False), ("家", False)):
         assert projects.leaves_out([entry], projects.places(["-work-my-api"], [])) == expected, entry
+
+
+@pytest.mark.parametrize("entry, name, expected", [
+    (LONG, NAME, True), (LONG, OLDER, True), (LONG, paths.project_of(f"{LONG}/deep"), True), (LONG, paths.project_of("/work/" + "b" * 220), False),
+    ("/w/" + "b" * 197, paths.project_of("/w/" + "b" * 198), False), ("/work/api", "-work-api-deep", False)])
+def test_the_name_of_a_project_with_a_long_folder_that_is_unknown_is_left_out_with_all_that_it_may_mean(entry, name, expected):
+    assert projects.leaves_out([entry], projects.places(["-work-garden", name], ["/work/garden"])) == expected
 
 
 def test_an_entry_that_looks_at_nothing_asks_for_no_place():

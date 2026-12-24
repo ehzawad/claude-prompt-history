@@ -152,7 +152,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
     if not digest.has_work(facts):
-        return settle(Outcome("empty", old, NOTHING_DONE))
+        return settle(Outcome("empty", old))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:
         return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
@@ -316,7 +316,6 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
 _FILES_SHOWN = 15
 
 NONE_YET = "There is no summary yet."
-NOTHING_DONE = "nothing was asked or done in this session"
 PAGE = "[the detail page](detail.html)"
 
 
@@ -328,9 +327,10 @@ def render(data: dict | None, facts: dict, why: str = "") -> str:
 def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
         yield f"# {prose(facts['name'] or f'Session {facts['session'][:8]}')}"
-        why = why or (f"write one with `chronicle process --session {facts['session'][:8]}`" if digest.has_work(facts) else NOTHING_DONE)
+        why = why or f"write one with `chronicle process --session {facts['session'][:8]}`"
         reason = prose(sentence(why[:1].upper() + why[1:]))
-        yield f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n"
+        yield (f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n" if digest.has_work(facts) else
+               f"\nNothing was asked or done in this session, so it needs no summary. What was recorded of it is in {PAGE}.\n")
         yield from _table(facts)
         return
     yield f"# {prose(data['title'])}\n\n{prose(data['outcome'])}\n"
@@ -414,8 +414,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
     yield "Branch of", ", ".join(code(name) for name, how in facts["origins"].items() if how == "branch")
     yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])
-    denied = facts["denied_calls"]
-    failed = facts["failed_calls"] - denied
+    failed, denied = facts["failed_calls"], facts["denied_calls"]
     yield "Work", ", ".join(filter(None, (
         many(facts["prompts"], "prompt"), many(facts["steps"], "step"), many(facts["calls"], "tool call"),
         f"{failed:,} of them failed" if failed else "", f"{denied:,} denied" if denied else "")))

@@ -41,7 +41,7 @@ def test_records_everything_then_summarizes_and_says_so(shell):
 
 def test_the_newest_first_up_to_the_limit(shell):
     done = shell("process", "--limit", 1)
-    assert "then writing up to 1 summary, one Claude call each." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
+    assert "then writing up to 1 summary, one Claude call." in said(done) and "Wrote 1 summary with 1 Claude call." in done.out
     assert "summary ok: -work-shed/" in done.out
     assert "Skipped 2 sessions without an up-to-date summary, to stay within the limit of 1. `chronicle process --all` summarizes them too" in said(done)
     assert "to stay within the limit of 1. `chronicle process --all` summarizes it too, one Claude call" in said(shell("process", "--limit", 1))
@@ -174,7 +174,7 @@ def test_a_named_session_of_a_project_that_is_left_out(shell):
 def test_force_looks_into_everything_again(shell):
     shell("process")
     done = shell("process", "--force", "--limit", 1)
-    assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call each. "
+    assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call. "
                                  "Nothing new: every session is recorded already (4). Writing 1 summary")
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
     assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes them again too, one Claude call" in said(done)
@@ -268,3 +268,27 @@ def test_waits_for_another_process_and_says_so(shell):
         lines = [process.stdout.readline() for _ in range(2)]
         assert lines[1].startswith(b"Another Chronicle process, perhaps the background service, is recording.")
     assert process.stdout.read().endswith(b"Recorded 4 sessions: 4 new.\n") and process.wait(10) == 0
+
+
+def test_after_everything_was_deleted_nothing_is_said_to_be_done(tmp_path):
+    shell = Shell(tmp_path)
+    for number in range(2):
+        shell.session("/work/garden", f"Dig bed {number}")
+    shell("process", "--no-summaries")
+    shell("delete", "bed 0", "--yes")
+    assert said(shell("process", "--no-summaries")) == "Nothing new: every session is recorded already (1)."
+    shell("delete", "bed 1", "--yes")
+    for words in (["process"], ["process", "--no-summaries"], ["process", "--failed"], ["list"]):
+        done = shell(*words)
+        assert done.code == 0 and said(done) == (
+            "Nothing is recorded, and nothing waits to be. Claude Code has 2 sessions here; 2 were deleted from Chronicle, and "
+            "`chronicle restore` lists them."), words
+
+
+def test_sessions_without_content_have_no_summary(tmp_path):
+    shell = Shell(tmp_path)
+    empty = shell.home.session()
+    empty.bookkeeping()
+    shell.settle(empty)
+    shell("process", "--no-summaries")
+    assert shell("process").out.endswith("\nNo summary to write.\nSkipped 1 session in which nothing was asked or done.\n")

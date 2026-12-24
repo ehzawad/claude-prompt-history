@@ -34,10 +34,43 @@ def session(text: str) -> db.Stored | legacy.Old:
             raise library.Ambiguous(text, found) from None
         if found:
             return found[0]
+        if why := _why_not_recorded(text):
+            raise library.NotFound(why) from None
         if not library.index(db.list_sessions):
             raise library.NotFound("nothing is recorded yet. See `chronicle list`") from None
         raise library.NotFound(f"no recorded session fits {text!r}. `chronicle list` shows them, `chronicle search` finds words "
                                "in them") from None
+
+
+def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
+    """Like `session`, but where that finds nothing that 1.0 recorded, the one of Claude Code's that will be recorded now."""
+    try:
+        named = session(text)
+        if isinstance(named, db.Stored):
+            return named
+        start, unknown = named.id, library.NotFound(_why_not_recorded(named.id) or f"session {named.id[:8]} is known from Chronicle "
+                                                    "0.12 only, and Claude Code no longer has it")
+    except library.NotFound as error:
+        start, unknown = text.strip().lower(), error
+    config, removed = settings.load(), library.removed()
+    waiting = [one for one in found if len(start) >= 4 and one.id.startswith(start) and one.id not in removed]
+    if len(waiting) != 1 or pipeline.is_left_out(waiting[0], config):
+        raise unknown
+    return waiting[0]
+
+
+def _why_not_recorded(start: str) -> str:
+    """Why nothing is recorded of the session whose id starts so, and what to do. "" if no such session is known."""
+    if not re.fullmatch("[0-9a-f-]{4,36}", start := start.strip().lower()):
+        return ""
+    if deleted := next((one for one in library.removed() if one.startswith(start)), None):
+        return f"session {deleted[:8]} was deleted. `chronicle restore {deleted[:8]}` records it again"
+    session = next((one for one in sources.discover() if one.id.startswith(start)), None)
+    if session is None:
+        return ""
+    if pipeline.is_left_out(session, settings.load()):
+        return f"session {session.id[:8]} is not recorded, because the setting skip_projects leaves it out"
+    return f"session {session.id[:8]} is not recorded yet. `chronicle process --no-summaries` records what is new"
 
 
 def listed(number: str) -> db.Stored | legacy.Old:
@@ -149,16 +182,19 @@ def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Proj
     above = takewhile(lambda place: place not in (Path.home(), Path("/")), folder.parents)
     around = [projects.spelled(str(place)) for place in (folder, *above)]
     for spellings in around:
-        if found := ([known[name] for name in sorted(known.keys() & map(paths.project_of, spellings))]
+        names = set(map(paths.project_of, spellings))
+        if found := ([one for one in every if one.name in names or spellings.intersection(one.homes)]
                      or [one for one in every if spellings.intersection(one.homes or one.folders)]):
             return found
     return next(filter(None, ([one for one in every if spellings.intersection(chain(*one.ways))] for spellings in around)), [])
 
 
 def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
+    folders = [max(one.folders, key=one.folders.count, default="") for one in found]
     longest = max(len(one.name) for one in found)
-    choices = "".join(f"\n  {one.name:{longest}}  {max(one.folders, key=one.folders.count, default='')}".rstrip() for one in found)
-    return AmbiguousProject(f"{text!r} fits {len(found)} projects. Give the whole name or the folder of one:{choices}")
+    choices = "".join(f"\n  {one.name:{longest}}  {folder}".rstrip() for one, folder in zip(found, folders))
+    how = "the whole name or the folder" if len(set(folders)) == len(found) else "the whole name"
+    return AmbiguousProject(f"{text!r} fits {len(found)} projects. Give {how} of one:{choices}")
 
 
 def _why_not(found: list[Project]) -> str:

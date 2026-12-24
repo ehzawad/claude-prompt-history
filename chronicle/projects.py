@@ -94,21 +94,27 @@ def leaves_out(entries: Iterable[str], places: Iterable[tuple[str, bool]], from_
 
     It is also left out `from_record`, unless it is only a word that means a folder which the user may not have chosen.
     """
-    meant = [entry for entry in map(os.path.expanduser, entries) if _SAYS_SOMETHING.search(entry)]
+    meant = [entry for entry in map(os.path.expanduser, entries) if entry.startswith("/") or _SAYS_SOMETHING.search(entry)]
     return bool(meant) and any(_means(entry, place) for place, chosen in places for entry in meant  # places may take long to find
                                if chosen or "/" in entry or not from_record)
 
 
 def _means(entry: str, place: str) -> bool:
-    """A path means the folder with all that is in it, a word every folder with this word in its path."""
+    """A path means the folder with all that is in it, a word every folder with this word in its path.
+
+    Nothing tells which folder the hash in a long name is of, so such a name counts for all that it may stand for.
+    """
     if "/" not in entry:
         return fits(entry, paths.project_of(place)[:paths.PROJECT_LENGTH], [place]) != NO
     if not entry.startswith("/"):
         return f"/{_plain(entry).strip('/')}/" in f"{_plain(place)}/"
     spellings = spelled(entry)
+    if "/" in spellings:  # that is everywhere, also in a project that only has Claude Code's name
+        return True
     if place.startswith("/"):
         return any(_is_inside(_plain(place), _plain(folder)) for folder in spellings)
-    return place in map(paths.project_of, spellings)
+    cut = paths.PROJECT_LENGTH + 1
+    return any(place[:cut] == paths.project_of(folder)[:cut] for folder in spellings)
 
 
 def spelled(folder: str) -> set[str]:
