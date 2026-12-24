@@ -13,16 +13,18 @@ import os
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from . import db, locks, paths, settings
-from .claude_cli import TIME_LIMIT, Outcome, Result, call_claude, stopping
+from .claude_cli import CHANGE_SETUP, TIME_LIMIT, Outcome, Result, call_claude, stopping
 
 DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
 LONGEST_LIMIT_PAUSE = 8 * 86400
 SETUP_PAUSE = 6 * 60 * 60           # automatic calls, while the user has to sign in or change something
 TROUBLE_PAUSE = 10 * 60             # automatic calls, after a network or server failure
 RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repeats one that failed
+GENERAL = 4                         # so many questions that fail one after the other are not to blame themselves
 POLL = 0.3                          # while somebody else asks the same thing
 
 _trying = threading.Lock()  # held during the trial call, so that the rest of a batch waits for its answer
@@ -264,25 +266,35 @@ def _finish(call_id: int, call: dict, result: Result, trial: bool) -> None:
             if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
                 # Claude answered, or named another time: what was known of the limit is out of date.
                 conn.execute("DELETE FROM pauses WHERE kind = 'limit'")
-            for pause in _pauses_after(result, call["settings"], now):
+            for pause in _pauses_after(conn, result, call["settings"], now):
                 conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
-                             "until = max(until, excluded.until), settings = excluded.settings, "
-                             "message = excluded.message, hint = excluded.hint", pause)
+                             "until = excluded.until, settings = excluded.settings, message = excluded.message, "
+                             "hint = excluded.hint WHERE excluded.until >= until", pause)
     except (sqlite3.Error, OSError):  # the answer is worth more than its bookkeeping
         _unwritten[call_id] = (call_id, call, result, trial)
     else:
         _unwritten.pop(call_id, None)
 
 
-def _pauses_after(result: Result, settings_used: str, now: float) -> list[tuple]:
+def _pauses_after(conn: sqlite3.Connection, result: Result, settings_used: str, now: float) -> Iterator[tuple]:
     if result.outcome in (Outcome.AUTH, Outcome.CONFIG):
         only_for = settings_used if result.outcome is Outcome.CONFIG else ""
-        return [(result.outcome, True, now + SETUP_PAUSE, only_for, result.message, result.hint)]
-    if result.outcome is Outcome.TRANSIENT and not result.spent:
-        return [("transient", True, now + TROUBLE_PAUSE, "", result.message, "")]
-    if result.limit_reached:
+        yield result.outcome, True, now + SETUP_PAUSE, only_for, result.message, result.hint
+    elif result.outcome is Outcome.TRANSIENT and not result.spent:
+        yield "transient", True, now + TROUBLE_PAUSE, "", result.message, ""
+    elif result.outcome is Outcome.TRANSIENT and _all_fail(conn):
+        yield ("transient", True, now + SETUP_PAUSE, "",
+               f"the last {GENERAL} questions to Claude failed, the latest with: {result.message}", CHANGE_SETUP)
+    elif result.limit_reached:
         until = min(max(result.resets_at or now + DEFAULT_LIMIT_PAUSE, now + 60), now + LONGEST_LIMIT_PAUSE)
         if result.outcome is Outcome.OK:
-            return [("extra", True, until, "", "your plan's usage is used up; more calls would be billed as extra usage", "")]
-        return [("limit", False, until, "", result.message, "")]
-    return []
+            yield "extra", True, until, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
+        else:
+            yield "limit", False, until, "", result.message, ""
+
+
+def _all_fail(conn: sqlite3.Connection) -> bool:
+    """Whether Claude was asked different things and none of it worked, whatever the reason is."""
+    last = conn.execute("SELECT outcome FROM calls WHERE id IN (SELECT max(id) FROM calls WHERE spent AND "
+                        "outcome NOT IN ('cancelled', 'lost') GROUP BY key) ORDER BY id DESC LIMIT ?", (GENERAL,)).fetchall()
+    return len(last) == GENERAL and all(row["outcome"] == Outcome.TRANSIENT for row in last)
