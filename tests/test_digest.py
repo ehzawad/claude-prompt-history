@@ -546,6 +546,67 @@ def test_what_an_agent_wrote_is_told_as_its_transcript_has_it_now(home, build):
     assert "| I counted ten good rose." in build().text
 
 
+def test_what_a_foreground_agent_returned_is_told_as_it_is_now(home, build):
+    """All rows change, that of the call too, and no request says which reply was sent."""
+    session = home.session(requests=False)
+    session.main.prompt("Count pots")
+    made, = session.main.reply(call("Agent", description="Count", prompt="Count twelve old pots"))
+    session.finish_agent(made, session.agent(made, background=False), "There are twelve old pots.")
+    session.main.reply("Counted.")
+    before = build().text
+    main = session.main.path
+    main.write_bytes(main.read_bytes().replace(b"twelve old", b"thirty new").replace(b"2.1.357", b"2.1.358"))
+    told = build().text
+    assert told == before.replace("twelve old", "thirty new") and "AGENT ENDED, completed: Count. It reported:\n| There are thirty new pots." in told
+
+
+@pytest.mark.parametrize("requests", [False, True])
+def test_a_session_whose_files_were_all_rewritten_is_told_like_a_new_one(home, tmp_path, requests):
+    session = sessions.everything(home, requests=requests)
+    main = session.main
+    main.prompt("Look for new pots")
+    main.reply({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "pots"}},
+               {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [text("Red pots")]}, "Found red pots.")
+    code, = main.reply(call("REPL", code="count(pots)"))
+    inner, = main.reply(sessions.Call("Bash", {"command": "ls pots"}, id="repl_1"))
+    main.result(inner, "red pots")
+    main.result(code, "1")
+    main.linked("system", subtype="turn_duration", durationMs=4_000)
+    made, = main.reply(call("Agent", description="Buy pots", prompt="Buy pots"))
+    buyer = session.agent(made)
+    main.notification(buyer.agent_id, result="Bought pots.", tool_use_id=made.id)
+    again = session.resume(buyer, "Buy more pots")
+    main.notification(buyer.agent_id, result="Bought more pots.", tool_use_id=again.id)
+    lost, = main.reply("Now the pots go out.", call("Agent", description="Paint pots", prompt="Paint pots"))
+    session.agent(lost, fork=True)  # its transcript begins with a copy of this one, and it wrote nothing yet
+    derive(home, tmp_path / "out")
+    for path in home.projects.rglob("*.jsonl"):
+        path.write_bytes(path.read_bytes().replace(b"pots", b"jars").replace(b"}\n", b',"rewritten":true}\n'))
+    kept, new = derive(home, tmp_path / "out"), derive(home, tmp_path / "new")
+    told, wanted = (digest.build(one, facts.compute(one)) for one in (kept, new))
+    assert [one for one in entries(told) if "(no longer in the transcript)" not in one] == entries(wanted)
+    assert "web_search: jars → Red jars" in wanted.text and "in it: Bash: ls jars → red jars" in wanted.text and "red pots" not in told.text
+    assert [[run.started for run in agent.runs] for agent in kept.agents] == [[run.started for run in agent.runs] for agent in new.agents]
+    assert kept.state.worked_ms == new.state.worked_ms == 4_000 and kept.state.model_calls == new.state.model_calls != []
+    pages = [[{name: value for name, value in node.items() if name != "request"} for node in one.nodes if node["branch"] != "old"]
+             for one in (kept, new)]
+    assert pages[0] == pages[1]
+
+
+def test_a_call_that_code_made_is_told_once_after_only_its_row_was_rewritten(home, tmp_path):
+    main = home.session(requests=False).main
+    main.prompt("Count pots")
+    code, = main.reply(call("REPL", code="count()"))
+    inner, = main.reply(sessions.Call("Bash", {"command": "ls old"}, id="repl_1"))
+    main.result(inner, "red pots")
+    main.result(code, "1")
+    derive(home, tmp_path / "out")
+    main.path.write_bytes(main.path.read_bytes().replace(b"ls old", b"ls new"))
+    session = derive(home, tmp_path / "out")
+    told, counted = digest.build(session, facts.compute(session)).text, facts.compute(session)
+    assert "in it: Bash: ls new → red pots" in told and "ls old" not in told and counted["calls"] == 2
+
+
 def test_a_message_that_was_rewritten_later_is_told_once(home, build):
     main = home.session().main
     main.prompt("Plant beans")

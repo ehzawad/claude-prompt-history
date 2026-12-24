@@ -128,6 +128,30 @@ def test_headings_that_claude_quotes_in_a_block_of_code_do_not_end_what_it_wrote
     assert "quoted here" not in legacy.written(old) and legacy.text(old) == old.path.read_text("utf-8")
 
 
+HEADING = "\n## Turn-by-turn log\n"
+LOGS = {  # as the versions wrote them, from a text that somebody said
+    "0.12": lambda said: f"### Turn index\n\n- `T001` · 10:00:00 · USER #1 — x\n\n### Full chronological log\n\n<details><summary>x</summary>\n\n"
+                         f"T001 · [10:00:00] · USER #1\n\n`````\n{said}\n`````\n\n</details>\n",
+    "0.10": lambda said: f"\n[10:00:00] USER #1:\n  Print it\n\n[10:00:05] TOOL OUTPUT:\n`````\n{said}\n`````\n",
+    "0.9": lambda said: "````\n\n[10:00:00] USER #1:\n  " + said.replace("\n", "\n  ") + "\n````\n",
+    "other": lambda said: f"### Full chronological log\n\n`````\n{said}\n`````\n"}
+
+
+@pytest.mark.parametrize("version", LOGS)
+@pytest.mark.parametrize("said", [f"# Old notes\n{HEADING}", f"# Old notes\n{HEADING}\n{LOGS['0.12']('a')}", "Dig", "```\nnever closed\n\n"])
+@pytest.mark.parametrize("asked", ["Which line opens the block? ```", "Which ends it? ``` ## Turn-by-turn log ```",
+                                   "Which ends it? ``` ## Turn-by-turn log ``` Or this? ```"])
+def test_what_claude_wrote_ends_where_the_log_begins(garden, version, said, asked):
+    """Claude left a block of code open or quoted the heading in one, and the log tells of a file with that heading."""
+    garden.add_old(1, written="## Open questions\n\n- " + asked.replace(" ``` ", "\n```\n").replace(" ```", "\n```") + "\n")
+    path = legacy.sessions()[0].path
+    head, _, end = path.read_text("utf-8").rpartition("\n---\n")
+    path.write_text(f"{head[:head.rindex(HEADING)]}{HEADING}\n{LOGS[version](said)}\n---\n{end}", "utf-8")
+    old, = legacy.sessions()
+    assert legacy.digest(old)["open_items"] == [asked]
+    assert legacy.written(old).endswith(asked.split()[-1]) and legacy.text(old) == path.read_text("utf-8")
+
+
 def test_the_notes_have_the_names_of_a_summary(garden):
     garden.add_old(1, "Dig &lt;details&gt; bed")
     assert legacy.digest(legacy.sessions()[0]) == {

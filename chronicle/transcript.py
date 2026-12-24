@@ -77,10 +77,10 @@ class Transcript:
         self.strays: list[tuple[dict, Event, dict]] = []  # results whose call is not here
         self.times: list[float] = []  # when its own rows were written
         self.worked_ms = 0  # how long the turns took, as Claude Code measured them
-        self.wakes: list[float] = []  # when a message woke this agent for another run
+        self.wakes: dict[str, float] = {}  # when a message, by its id, woke this agent for another run
         self.model_calls: list[dict] = []  # requests of Claude Code's own, such as for a compaction
-        self._turn: dict | None = None
-        self._repl: Call | None = None
+        self._turns: dict[bool, dict] = {}  # the last turn before a row, by whether the row is old: those of now follow no old one
+        self._repl: dict[bool, Call] = {}  # the last such call, by whether it is old
         self._shown: dict[int, list[dict]] = {}  # position of a row -> what it became
         self._by_uuid: dict[str, list[dict]] = {}
         self._texts = Texts()
@@ -132,7 +132,9 @@ class Transcript:
             if _is_reply(row):
                 replies.append(event)
             elif row.get("type") == "api-request":
-                self._requests.setdefault(string(row.get("id")), event)
+                name = string(row.get("id"))
+                if name not in self._requests or self._requests[name].old and not event.old:
+                    self._requests[name] = event
             elif row.get("type") == "call-started":
                 self._started[string(row.get("toolUseId"))] = seconds(row.get("timestamp"))
         self._own_uuids = {link.uuid for link in links}
@@ -166,12 +168,15 @@ class Transcript:
             return "inherited"
         if event.old:
             return "old"
-        if string(row.get("uuid")) in self.shared.uuids or _is_reply(row) \
-                and row["message"]["id"] in self.shared.messages:
+        if self._is_elsewhere(row):
             return "inherited"
         if self.set_aside:
             return "old"
         return "rewound" if self._position[id(event)] in self._gone else "live"
+
+    def _is_elsewhere(self, row: dict) -> bool:
+        """Whether another transcript has the row too, perhaps in another version."""
+        return string(row.get("uuid")) in self.shared.uuids or _is_reply(row) and row["message"]["id"] in self.shared.messages
 
     # --- Reading ---
 
@@ -184,7 +189,8 @@ class Transcript:
             self._shown[position] = first
             return
         kind = row.get("type") if isinstance(row, dict) else None
-        if isinstance(row, dict) and self._branch(event) != "inherited" and (at := seconds(row.get("timestamp"))):
+        if isinstance(row, dict) and self._branch(event) != "inherited" and not self._is_elsewhere(row) \
+                and (at := seconds(row.get("timestamp"))):
             self.times.append(at)
         if _is_reply(row):
             key = self._reply_of(event)
@@ -220,12 +226,12 @@ class Transcript:
         said = speaker.read(row, self.in_agent)
         if said.label == "pr-link" and self._branch(event) == "inherited":
             said = speaker.as_it_is(row)  # the facts name only the pull requests of this session
-        attachment, is_own = dig(row, "attachment"), not copied_from(row, self.shared.record, self.in_agent)
+        attachment, counts = dig(row, "attachment"), self._branch(event) not in ("old", "inherited")
         if dig(attachment, "type") == "structured_output" and string(dig(attachment, "toolUseID")) in self._known_calls:
             said = speaker.Said("state", "structured output, repeats its call")
         if said.what == "state":
             self.shared.rows[f"state: {said.label}"] += 1
-            if said.label == "system/turn_duration" and isinstance(row.get("durationMs"), int) and is_own:
+            if said.label == "system/turn_duration" and isinstance(row.get("durationMs"), int) and counts:
                 self.worked_ms += row["durationMs"]
             return
         self.shared.rows[said.what] += 1
@@ -234,7 +240,7 @@ class Transcript:
             facts = {key: value for key, value in fields(row.get("compactMetadata")).items()
                      if isinstance(value, (str, int, float))}
             parts += [{"text": dump(facts)}] if facts else []
-        if dig(attachment, "type") == "model_call" and is_own:
+        if dig(attachment, "type") == "model_call" and counts:
             self.model_calls.append(clean(attachment))
         node = self._node(said.what, event, {"origin" if said.what == "turn" else "kind": said.label}, parts)
         rendered = dig(row, "rendered")
@@ -246,10 +252,10 @@ class Transcript:
             node["unsent"] = body(unsent)
         self._show(event, node)
         if said.what == "turn":
-            self._turn = node
+            self._turns |= {True: node} if event.old else {True: node, False: node}
             if said.label == "coordinator" and row.get("type") == "user" and row.get("isMeta") \
-                    and node["branch"] != "inherited" and (at := seconds(node["at"])):
-                self.wakes.append(at)
+                    and node["branch"] != "inherited" and not self._is_elsewhere(row) and (at := seconds(node["at"])):
+                self.wakes[node["id"]] = at
         for block in sent:
             self._texts.add(string(block.get("text")), self._position[id(event)], node)
 
@@ -290,7 +296,7 @@ class Transcript:
         if key is None:
             params, branch = event.row.get("params"), self._branch_here(event)
             self.nodes.append({
-                "t": "step", "id": name or event.h, "turn": self._turn, "thread": self.thread,
+                "t": "step", "id": name or event.h, "turn": self._turns.get(event.old), "thread": self.thread,
                 "at": _time(event.row), "model": string(dig(params, "model")) or None,
                 "effort": dig(params, "output_config", "effort"),
                 "stop": None, "usage": None, "branch": branch, "src": [[self.path, event.n]],
@@ -392,14 +398,14 @@ class Transcript:
             for event in reply:
                 self._show(event, self._node("notice", event, {"kind": kind}, body(event.row["message"]["content"])))
             return
-        branch = self._branch(reply[0])
+        branch, turn, repl = self._branch(reply[0]), self._turns.get(reply[0].old), self._repl.get(reply[0].old)
         node = {
-            "t": "step", "id": key[0], "turn": self._turn, "thread": self.thread,
+            "t": "step", "id": key[0], "turn": turn, "thread": self.thread,
             "at": (request and _time(request.row)) or _time(first), "model": string(message.get("model")) or None,
             "effort": first.get("effort"), "stop": message.get("stop_reason"), "usage": _usage(message.get("usage")),
             "branch": branch, "src": [[self.path, event.n] for event in ([request] if request else []) + reply],
             "request": self._request(request, branch), "blocks": []}
-        inside = self._repl if self._repl and not self._repl.answered and self._repl.step["turn"] is self._turn else None
+        inside = repl if repl and not repl.answered and repl.step["turn"] is turn else None
         for event in reply:
             wire = event.row.get("wireToolInputs")
             for block in event.row["message"]["content"]:
@@ -430,7 +436,7 @@ class Transcript:
             return {"t": "note" if note else "reasoning", "text": note}
         if kind in _CALLS:
             return self._call(block, wire, step, event)
-        call = next(iter(self.calls.get(string(dig(block, "tool_use_id")), ())), None)
+        call = next(reversed(self.calls.get(string(dig(block, "tool_use_id")), ())), None)  # of the reply that it stands in
         if call and not call.answered:
             self._answer(call, event, block)
             return None
@@ -445,7 +451,7 @@ class Transcript:
         call = Call(made, step, event.row.get("uuid"), event.old, seconds(event.row.get("timestamp")))
         self.calls[made["id"]].append(call)
         if made["tool"] == "REPL":
-            self._repl = call
+            self._repl[event.old] = call
         return made
 
     # --- Results ---
@@ -546,6 +552,9 @@ class Transcript:
                 self.shared.outputs[source] = node
                 self.nodes.append(node)
             place = self.shared.outputs[source]
+            if place["branch"] == "old" and not event.old and any(node is place for node in self.nodes):
+                self.nodes = [*(node for node in self.nodes if node is not place), place]  # beside the result that is there now
+                place["branch"] = self._branch(event)
         return {"file": place, "bytes": line["bytes"], "complete": not is_cut(line)}
 
 
