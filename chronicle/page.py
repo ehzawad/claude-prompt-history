@@ -492,7 +492,7 @@ def _header(session: Session, facts: dict) -> str:
     into, how = counted.input_tokens(facts["usage"])
     tokens = [("Input tokens", f"{into:,} <small>{how}</small>" if into else "0"),
               ("Output tokens", _number(facts["usage"]["output_tokens"])),
-              ("Cost", f"${cost:,.2f} <small>estimated by Claude Code</small>" if isinstance(cost, (int, float)) else "0")]
+              ("Cost", f"${cost:,.2f} <small>Claude Code's own estimate</small>" if isinstance(cost, (int, float)) else "0")]
     shown, spent = ([(name, value) for name, value in row if value != "0"] for row in (figures, tokens))
     start, end = seconds(facts["started"]), seconds(facts["ended"])
     when = [_time(facts["started"], full=True)] if start else []
