@@ -11,6 +11,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -317,6 +318,8 @@ def test_a_computer_that_is_short_of_something_needs_no_repair_of_claude(fake, m
     monkeypatch.setattr(subprocess, "Popen", start)
     result = call()
     assert (result.outcome, result.spent, result.hint) == (Outcome.TRANSIENT, False, "")
+    full = f"the disk is full, so nothing can be stored in {tempfile.gettempdir()} (No space left on device). Make room, then try again."
+    assert result.message.endswith(full) == (number == errno.ENOSPC)
 
 
 def test_every_command_says_so_when_claude_cannot_run(shell):

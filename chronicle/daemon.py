@@ -36,7 +36,7 @@ def run() -> int:
         service.check_files(paths.daemon_pid())
         lock = locks.DaemonLock.acquire()
     except (service.ServiceError, OSError) as error:
-        _say(f"Cannot start: {error}")
+        _say(f"Cannot start: {paths.told(error)}")
         return 1
     if lock is None:
         _say("Another daemon runs already.")

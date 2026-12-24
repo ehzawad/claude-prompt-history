@@ -1,5 +1,6 @@
 """`chronicle doctor`: one line for everything that can be wrong, and exit code 1 only when something is."""
 import json
+import os
 import re
 import sqlite3
 import time
@@ -47,6 +48,14 @@ def test_nothing_wrong(shell):
 def test_before_anything_was_recorded(tmp_path):
     checks = doctor(Shell(tmp_path))
     assert checks["index"].startswith("ok: 0 sessions recorded") and "Claude Code" in checks["sessions"]
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root may write everywhere")
+def test_a_home_that_cannot_be_made(shell):
+    closed = shell.root / "closed"
+    closed.mkdir(mode=0o500)
+    checks = doctor(shell, env={"CHRONICLE_HOME": str(closed / "chronicle")}, problems=["index"])
+    assert "Permission denied" in checks["index"] and "GB free" in checks["disk"]
 
 
 def test_what_skip_projects_leaves_out_is_said(shell):

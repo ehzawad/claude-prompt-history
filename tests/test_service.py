@@ -1,10 +1,13 @@
+import errno
 import json
 import os
 import plistlib
+import re
 import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -17,7 +20,7 @@ sys.path.insert(0, REPO)
 from chronicle import paths
 from chronicle.locks import DaemonLock
 if (paths.home() / "crash").exists():
-    print("something is wrong")
+    print((paths.home() / "crash").read_text())
     sys.exit(1)
 lock = DaemonLock.acquire()
 (paths.home() / "daemon-env.json").write_text(json.dumps(dict(os.environ)))
@@ -101,12 +104,28 @@ def test_an_upgrade_keeps_what_this_shell_lacks(pc, monkeypatch):
 
 
 def test_a_daemon_that_ends_at_once(pc):
-    (pc.chronicle / "crash").touch()
+    (pc.chronicle / "crash").write_text("something is wrong")
     (pc.chronicle / "daemon.log").write_text(service.log_line("old line"))
     with pytest.raises(service.ServiceError, match="did not start.*\n.*something is wrong") as error:
         service.turn_on()
     assert "old line" not in str(error.value)
     assert any("no daemon is running" in p or "not loaded" in p for p in service.problems())
+
+
+def test_a_full_disk_is_named_and_not_a_temporary_file(pc, monkeypatch):
+    def full(*given, **options):
+        raise OSError(errno.ENOSPC, "No space left on device", *given[:1])
+
+    says = r"the disk is full, so nothing can be stored in {} \(No space left on device\)\. Make room, then try again\.$"
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", lambda file: full())
+        with pytest.raises(service.ServiceError, match=f"^cannot write {pc.service_file()}: {says.format(pc.service_file().parent)}"):
+            service.turn_on()
+    (pc.chronicle / "crash").touch()
+    monkeypatch.setattr(tempfile, "TemporaryFile", full)
+    with pytest.raises(OSError) as error:
+        service.turn_on()
+    assert re.match(says.format(pc.chronicle), paths.told(error.value))
 
 
 def test_service_rejected_by_the_manager(pc):

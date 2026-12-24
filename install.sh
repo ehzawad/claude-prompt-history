@@ -135,8 +135,8 @@ main() {
         fail "The download is damaged: its SHA-256 is $actual, not ${expected:-given}. Nothing was changed."
     fi
 
-    mkdir -p "$CHRONICLE_HOME/runtime"
-    NEW="$(mktemp -d "$CHRONICLE_HOME/runtime/${version#v}-XXXXXX")"
+    { mkdir -p "$CHRONICLE_HOME/runtime" && NEW="$(mktemp -d "$CHRONICLE_HOME/runtime/${version#v}-XXXXXX")"; } \
+        || fail "Cannot make a folder in $CHRONICLE_HOME/runtime. Nothing was changed. On a full disk, make room, then try again."
     tar -xzf "$DOWNLOAD/$name" -C "$NEW" --strip-components 1 || fail "Cannot unpack the download. Nothing was changed."
     if [ "$target" = darwin-arm64 ]; then
         xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true

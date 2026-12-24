@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import chronicle
 from chronicle import record
 from tests.scenarios.checks import facts, is_quiet_failure, is_whole, listed, said
 from tests.scenarios.person import Person
@@ -117,6 +118,41 @@ def test_the_very_first_commands_on_a_full_disk(crowded, small_disk):
         done = crowded(*words)
         assert is_quiet_failure(done) and "the disk is full" in said(done) and "Make room, then try again." in said(done), done
         assert "[Errno" not in done.err, done
+
+
+@pytest.fixture
+def cramped(small_disk, tmp_path):
+    """Somebody whose whole HOME is on that disk."""
+    person = Person(small_disk / "pc")
+    person.computer.state = tmp_path / "state"
+    person.computer.state.mkdir()
+    person.env["FAKE_STATE"] = str(person.computer.state)
+    person.installs()
+    yield person
+    person.shut_down()
+
+
+@pytest.mark.parametrize("left", [0, 12_000])
+def test_setting_up_on_a_full_disk(cramped, small_disk, left):
+    before = sorted(cramped.chronicle.glob("runtime/*"))
+    filler = fill(small_disk, left)
+    for words in (("service", "on"), ("update", chronicle.__version__), ("doctor",)):
+        done = cramped(*words)
+        assert is_quiet_failure(done) and "full" in said(done) and "ake room, then try again." in said(done), (words, done)
+        assert "[Errno" not in done.out + done.err, (words, done)
+    assert sorted(cramped.chronicle.glob("runtime/*")) == before
+    filler.unlink()
+    assert cramped("service", "on").code == 0
+
+
+def test_the_service_says_that_the_disk_is_full_when_the_daemon_cannot(crowded, small_disk):
+    assert crowded("service", "on").code == crowded("service", "off").code == 0
+    log = crowded.chronicle / "daemon.log"
+    fill(small_disk, 0)
+    with contextlib.suppress(OSError), open(log, "ab", buffering=0) as out:
+        out.write(b"\n" * 4096)  # what was free behind its end
+    done = crowded("service", "on")
+    assert is_quiet_failure(done) and "the disk is full" in said(done) and "Make room, then try again." in said(done), done
 
 
 def test_looking_things_up_while_the_disk_is_nearly_full(crowded, small_disk):

@@ -144,7 +144,8 @@ def _sessions() -> Iterator[Check]:
 
 
 def _space() -> Iterator[Check]:
-    free = shutil.disk_usage(paths.home()).free
+    home = paths.home()
+    free = shutil.disk_usage(next(folder for folder in (home, *home.parents) if folder.exists())).free
     yield Check("disk", PROBLEM if free < LEAST_SPACE else OK, f"{free / 1e9:,.1f} GB free where Chronicle keeps its data")
 
 
