@@ -675,7 +675,8 @@ def test_an_underscored_name_at_the_end_of_an_old_decision_is_no_status(shell, m
 def test_records_from_before_0_10_belong_to_the_same_project(shell):
     old(shell, notes.WRITTEN, "/work/garden", key="-work-garden")  # up to 0.9.1 the first dash was kept
     recorded(shell, "/work/garden")
-    assert len(rows(shell("list", "--project", "garden"))) == 2
+    assert len(rows(shell("list", "--project", "/work/garden"))) == 3
+    assert len(rows(shell("list", "--project", "/.work/garden"))) == 1
 
 
 def test_settings_that_an_old_version_wrote_by_itself_do_not_choose_the_model(shell):
@@ -698,6 +699,8 @@ def test_project_folders_behind_links_are_shown_like_others(shell):
     elsewhere.mkdir()
     for folder in ("sessions/-work-shop", "projects/work-shed"):
         moved = shutil.move(shell.chronicle / folder, elsewhere / folder.replace("/", "-"))
+    old(shell, notes.WRITTEN, "/work/garden/beds", key="work-garden", letter="0b")
+    old(shell, notes.WRITTEN, "/.work/garden", key="-work-garden", letter="0c")  # later
         (shell.chronicle / folder).symlink_to(moved)
     for _ in range(2):
         assert len(rows(shell("list"))) == 3
