@@ -3,6 +3,7 @@
 A test that needs another `claude` than tests/support/fake_claude.py makes it here with `says` or `with_settings`.
 """
 import contextlib
+import errno
 import html
 import json
 import os
@@ -273,6 +274,16 @@ def test_a_claude_that_cannot_run_is_something_for_the_user_to_repair(fake, cont
     result = call()
     assert (result.outcome, result.spent) == (Outcome.CONFIG, False), result.message
     assert str(fake.command) in result.message and "claude --version" in result.hint
+
+
+@pytest.mark.parametrize("number", [errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENOSPC, errno.ETXTBSY], ids=errno.errorcode.get)
+def test_a_computer_that_is_short_of_something_needs_no_repair_of_claude(fake, monkeypatch, number):
+    def start(*given, **options):
+        raise OSError(number, os.strerror(number))
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    result = call()
+    assert (result.outcome, result.spent, result.hint) == (Outcome.TRANSIENT, False, "")
 
 
 def test_every_command_says_so_when_claude_cannot_run(shell):

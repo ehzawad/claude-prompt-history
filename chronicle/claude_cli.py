@@ -171,6 +171,11 @@ def environment(api_key_billing: bool) -> dict[str, str]:
 
 # --- The call ---
 
+# Trouble of the computer that ends by itself. Every other error at the start is about the program, and systems have
+# numbers of their own for those.
+_PASSING = {errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE, errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EINTR, errno.ETXTBSY}
+
+
 def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
                 api_key_billing: bool = False, time_limit: float = TIME_LIMIT) -> Result:
     """Ask Claude for an answer that matches `schema`. Expected failures are returned, not raised."""
@@ -194,7 +199,7 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
         try:
             return _run(command, prompt, schema, environment(api_key_billing), time_limit, api_key_billing)
         except OSError as error:
-            broken = error.errno in (errno.ENOENT, errno.EACCES, errno.EPERM, errno.ENOEXEC)
+            broken = error.errno not in _PASSING
             return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",
                           hint="Check that `claude --version` works." if broken else "", spent=False)
 
