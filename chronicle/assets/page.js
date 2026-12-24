@@ -705,7 +705,7 @@ function openAround(element) {
   for (let outer = element.closest("details"); outer; outer = outer.parentElement.closest("details")) outer.open = true;
 }
 
-// Shows the node, call, agent or section with this id; `seek` is what was searched for and where it was found.
+// Shows the node, call, agent or section with this id; `seek` is what was searched for and the part it was found in.
 async function reveal(id, seek) {
   const target = document.getElementById(id) ?? await unfold(id);
   if (!target) return say(`Nothing on this page has the id ${id}.`);
@@ -721,7 +721,7 @@ async function reveal(id, seek) {
   document.querySelectorAll(".here").forEach(one => one.classList.remove("here"));
   target.classList.add("here");
   target.focus({preventScroll: true});
-  const range = seek?.pattern ? await highlight(target, seek.pattern) : null;
+  const range = seek?.query ? await highlight(target, seek.query) : null;
   range?.startContainer.parentElement.closest(".tall")?.nextElementSibling.click();
   scrollTo(range ?? target, Boolean(range));
   // Images and closed parts above may still change the place.
@@ -734,17 +734,32 @@ function scrollTo(place, centered) {
   window.scrollBy({top: box.top - bar - (centered ? room / 3 : 12), behavior: "instant"});
 }
 
-async function highlight(element, pattern) {
-  let ranges = matches(element, pattern);
-  if (!ranges.length) {
-    for (const more of element.querySelectorAll(".more")) more.click();
-    for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
-    ranges = matches(element, pattern);
-  }
-  // The words were found with their Markdown.
-  if (!ranges.length) ranges = matches(element, pattern, true);
+async function highlight(element, {pattern, raw}) {
+  // Values inside others are shown packed.
+  const ranges = await lookFor(element, pattern) ?? await lookFor(element, new RegExp(raw, "giu")) ?? [];
   if (globalThis.Highlight) CSS.highlights.set("found", new Highlight(...ranges));
   return ranges[0];
+}
+
+// Where the words are, first in what is open and then in one closed part after the other. The right one stays open.
+async function lookFor(element, pattern) {
+  const marked = area => [false, true].map(hasMarks => matches(area, pattern, hasMarks)).find(ranges => ranges.length);
+  const whole = area => {
+    for (const more of area.querySelectorAll(".more")) more.click();
+    return marked(area);
+  };
+  let ranges = marked(element);
+  if (ranges) return ranges;
+  for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
+  ranges = whole(element);
+  for (const part of ranges ? [] : element.querySelectorAll(".plain")) {
+    const state = folds.get(part);
+    if (state.isOpen) continue;
+    await state.open();
+    if ((ranges = whole(part))) break;
+    state.close();
+  }
+  return ranges;
 }
 
 // The text in an element as it reads, or with the marks of its Markdown, and where in it each text node begins.
@@ -774,11 +789,14 @@ function matches(element, pattern, hasMarks) {
   const ranges = [];
   pattern.lastIndex = 0;
   for (const match of text.matchAll(pattern)) {
-    const range = new Range();
-    range.setStart(...at(match.index));
+    if (!match[0]) continue;
+    const range = new Range(), [start, from] = at(match.index);
+    range.setStart(start, from);
     const [node, offset] = at(match.index + match[0].length - 1);
     range.setEnd(node, offset + 1);
-    if (range.getClientRects().length) ranges.push(range);
+    // A line that ends in "…" may hide them; what it opens has them in full.
+    const line = start.parentElement.closest(".gist, .tool");
+    if (range.getClientRects().length && !(line?.scrollWidth > line?.clientWidth)) ranges.push(range);
     if (ranges.length === 500) break;
   }
   return ranges;
@@ -889,7 +907,7 @@ async function runSearch() {
   current = -1;
   CSS.highlights?.clear();
   if (!query && !chosen.size) return closeSearch();
-  const run = search = {stopped: false, stop() { this.stopped = true; }, pattern: query?.pattern};
+  const run = search = {stopped: false, stop() { this.stopped = true; }, query};
   document.body.classList.add("finding");
   tools.found.hidden = false;
   tools.cancel.hidden = tools.progress.hidden = false;
@@ -957,7 +975,7 @@ async function goTo(number) {
   say(`Result ${number + 1} of ${hits.length.toLocaleString("en")}`);
   const hit = hits[number];
   history.pushState(null, "", `#${encodeURIComponent(hit.id)}`);
-  await reveal(hit.id, {pattern: search.pattern, part: hit.part});
+  await reveal(hit.id, {query: search.query, part: hit.part});
 }
 
 function closeSearch() {

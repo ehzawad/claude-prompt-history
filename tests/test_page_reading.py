@@ -145,3 +145,28 @@ def test_search_finds_the_words_as_they_read(home, made):
     assert [bare(results[place]) for place in range(7, len(results) - 6, 7)] == [bare(words) for words in wanted]
     assert (results[-4], results[-1]) == ("Nothing found", "Nothing found")
     assert log == []
+
+
+def test_a_result_opens_the_closed_part_that_holds_the_words(home, made, monkeypatch):
+    monkeypatch.setattr(sessions, "TOOLS", [
+        *sessions.TOOLS,
+        {"name": "Feed", "description": "Feed the animals of the garden. " * 4 + "Never feed the wombat.\n" + "Close the gate. " * 200, "input_schema": {
+            "type": "object", "properties": {name: {"type": "string", "description": f"What the {name} eats"} for name in "abcdefghijkl"}
+            | {"last": {"type": "string", "description": 'Not "for"\nthe numbat'}}}},
+        {"name": "Rake", "description": "Rake the beds"}])
+    main = home.session().main
+    main.prompt("Go")
+    main.result(*main.reply(call("Bash", command="echo tidy", wire={"command": "echo   tidy # quokka"})), "tidy")
+    main.reply("Done.")
+    _, address = made()
+    steps = []
+    for words in ("quokka", "wombat", "numbat", '"for" the numbat'):
+        steps += [*search(words), {"click": "#found a"}, {"until": f"!/nothing|out of/.test({MARKED})", "within": 3000}, {"run": MARKED},
+                  {"run": "[...document.querySelectorAll('.plain')].filter(one => one.querySelector('.inside')).map(one => one.querySelector('.opener').textContent.slice(0, 9))"},
+                  {"press": "Escape"}, {"run": "document.querySelectorAll('.opener[aria-expanded=true]').forEach(one => one.click())"}]
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *steps)
+    found = [results[place + 2:place + 7] for place in range(2, len(results), 9)]
+    assert [(one[0], one[3], one[4]) for one in found] == [
+        ("1 result", "quokka", ["The input"]), ("1 result", "wombat", ["FeedFeed "]), ("1 result", "numbat", ["FeedFeed "]),
+        ("1 result", '\\"for\\"\\nthe numbat', ["FeedFeed "])]
+    assert log == []
