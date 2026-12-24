@@ -518,7 +518,8 @@ class Nodes(Beside):
             beside = any(block.get("type") != "tool_result" for block in self.blocks_of(self.session.row(source, position)))
             return "beside a result" if beside else "another result"
         if row.type != "user":
-            return "unreadable row" if row.type == "unparsed" else row.type.rpartition("/")[2] if row.want != "queue" else None
+            name = row.type.removeprefix("attachment/").removeprefix("system/")
+            return "unreadable row" if row.type == "unparsed" else name if row.want != "queue" else None
         value = self.session.row(source, position)
         text = plain(value["message"].get("content"))
         if "notification" in row.origins:
