@@ -221,7 +221,8 @@ def test_ctrl_c_as_the_program_loads(shell):
         time.sleep(delay)
         process.send_signal(signal.SIGINT)
         _, err = process.communicate(timeout=20)
-        codes.add(process.returncode)
+        if process.returncode != 1 or b"site-packages" not in err:  # what a virtual environment runs before Chronicle
+            codes.add(process.returncode)
         assert b"chronicle/cli.py" not in err
     assert codes <= {0, 130, -signal.SIGINT}  # the last while Python itself starts
 
