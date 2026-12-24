@@ -10,6 +10,7 @@ from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
 from .digest import has_work
 from .facts import output
+from .markdown import unmarked
 from .speaker import as_typed
 from .story import many
 from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn, width, wrap
@@ -199,7 +200,6 @@ def _by_0_12(old: legacy.Old) -> str:
 
 
 _EVIDENCE = re.compile(r" \((?:\[[^\]]+\]\(detail\.html#[^)]*\)(?:, )?)+\)$")  # nothing can be clicked here
-_INLINE = re.compile(r"(?P<fence>`+)(?P<code>.+?)(?P=fence)|\\(?P<character>.)|\[(?P<label>(?:\\.|[^\]\\])+)\]\([^)]*\)|\*\*")
 
 
 def plain(markdown: str) -> str:
@@ -209,21 +209,13 @@ def plain(markdown: str) -> str:
         if line in ("| Facts | |", "|---|---|", "---"):
             continue
         if row := re.fullmatch(r"\| ([^|]+) \| (.*) \|", line):
-            lines.append(wrap(_unmarked(row[2].replace("\\|", "|"), code=""), f"{row[1]:14} "))
+            lines.append(wrap(unmarked(row[2].replace("\\|", "|"), ticks=False), f"{row[1]:14} "))
         elif line.startswith("## "):
             lines.append(line[3:].upper())
         else:
             begin = "- " if line.startswith("- ") else ""
-            lines.append(wrap(_unmarked(_EVIDENCE.sub("", line).removeprefix("# ").removeprefix(begin)), begin))
+            lines.append(wrap(unmarked(_EVIDENCE.sub("", line).removeprefix("# ").removeprefix(begin)), begin))
     return "\n".join(lines).strip()
-
-
-def _unmarked(text: str, code: str = "`") -> str:
-    def shown(found: re.Match) -> str:
-        if found["code"]:
-            return f"{code}{found['code'].strip()}{code}"
-        return found["character"] or (_unmarked(found["label"], code) if found["label"] else "")
-    return _INLINE.sub(shown, text)
 
 
 # --- show --diff ---

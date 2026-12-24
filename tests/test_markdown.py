@@ -1,7 +1,7 @@
 """Text from a session as Markdown: it is shown as it was written, and nothing in it becomes Markdown of its own."""
 import pytest
 
-from chronicle.markdown import code, prose, sentence
+from chronicle.markdown import code, one_line, prose, sentence, unmarked
 
 
 @pytest.mark.parametrize(("given", "shown"), [
@@ -12,7 +12,7 @@ from chronicle.markdown import code, prose, sentence
     ("* a", r"\* a"), ("a *", r"a \*"), ("*`a`*_`b`_", r"\*`a`\*\_`b`\_"), ("``a` b", r"\`\`a\` b"), ("C #", r"C \#"), ("C#", "C#"),
     ("``a ` b`` c`", r"``a ` b`` c\`"), ("a \\ b\x1b[31m\u2028c", r"a \\ b \[31m c"), ("", "")])
 def test_prose(given, shown):
-    assert prose(given) == shown
+    assert prose(given) == shown and unmarked(shown) == one_line(given)
 
 
 # A reader that makes a link of a bare address takes a backslash for a part of it: "\~kim" leads to "%5C~kim".
@@ -23,10 +23,11 @@ def test_prose(given, shown):
     ("https://example.com/wiki/_Bean_(plant), or not", "<https://example.com/wiki/_Bean_(plant)>, or not"),
     ("**https://example.com/a**: b", r"\*\*<https://example.com/a>\*\*: b"), ("<https://example.com/a>", r"\<<https://example.com/a>>"),
     ("https://example.com/`a`", "<https://example.com/>`a`"), ("`https://example.com/~kim`", "`https://example.com/~kim`"),
-    ("https://example.com/~kim。待つ", "<https://example.com/~kim>。待つ"),
+    ("https://example.com/~kim。待つ", "<https://example.com/~kim>。待つ"), ("https://_", r"<https://>\_"),
+    ("https://example.com/**/x", "<https://example.com/**/x>"), ("https://e.test/a[1](2)", "<https://e.test/a[1](2)>"),
     ("www.example.com/~kim", r"www\.example.com/\~kim"), ("ahttps://_a", r"ahttps://\_a"), ("a_b@example.com", "a_b@example.com")])
 def test_an_address_stays_whole(given, shown):
-    assert prose(given) == shown
+    assert prose(given) == shown and unmarked(shown) == given
 
 
 @pytest.mark.parametrize("text", [
@@ -44,4 +45,4 @@ def test_a_text_without_an_end_gets_one(text):
 @pytest.mark.parametrize(("given", "shown"), [
     ("a_b", "`a_b`"), ("a`b", "``a`b``"), ("`a``b", "``` `a``b ```"), ("a\n<b>", "`a <b>`")])
 def test_code(given, shown):
-    assert code(given) == shown
+    assert code(given) == shown and unmarked(shown, ticks=False) == one_line(given)

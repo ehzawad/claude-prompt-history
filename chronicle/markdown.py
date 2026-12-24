@@ -14,6 +14,7 @@ _ADDRESS = (r"(?<![A-Za-z])(?=(?P<word>(?i:(?:https?|ftp)://|www\.)\S{,2000}))(?
 _MARK = re.compile(r"[\\`\[\]]|\*(?!\s)|(?<!\s)\*|~(?=~)|(?<=\S)~|(?<![^\W_])_|_(?![^\W_])|<(?=[A-Za-z/!?])|&(?=#?\w+;)|(?<=\s)#(?=#*\Z)")
 _NOT_BARE = re.compile(rf"{_MARK.pattern}|[>|]")
 _MEANING = re.compile(f"{_CODE_SPAN}|{_ADDRESS}|{_MARK.pattern}")
+_WRITTEN = re.compile(rf"{_CODE_SPAN}|<(?P<address>(?i:https?|ftp)://[^\s<>]*)>|\\(?P<sign>.)|\[(?P<label>[^]\\]+)\]\([^)]*\)|\*\*")
 _LIST_NUMBER = re.compile(r"\A(\d+)(?=[.)](?:\s|$))")
 _BLOCK_START = re.compile(r"\A(?=[#>+=|-])")
 _ENDS = re.compile(r"FULL STOP|QUESTION MARK|EXCLAMATION|INTERROBANG|ELLIPSIS|DANDA|\bSHAD\b|SIGN (?:KHAN|SECTION)|MUCAAD|CHEIKHEI")
@@ -52,3 +53,12 @@ def code(text: str) -> str:
     fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
     pad = " " if text.startswith("`") or text.endswith("`") else ""
     return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def unmarked(line: str, ticks: bool = True) -> str:
+    """A line of the Markdown that `prose`, `code` and summary.render make, as it reads without the marks; `ticks` keeps those of code."""
+    def shown(found: re.Match) -> str:
+        if found["ticks"]:
+            return found[0] if ticks else found[0].strip("`").strip()
+        return found["address"] or found["sign"] or found["label"] or ""
+    return _WRITTEN.sub(shown, line)

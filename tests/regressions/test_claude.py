@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from chronicle import claude_cli, daemon, db, gate, hook, insight, library, paths, settings, story, summary
+from chronicle import claude_cli, daemon, db, gate, hook, insight, library, listing, paths, settings, story, summary
 from chronicle.claude_cli import Outcome
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
@@ -578,7 +578,8 @@ def test_a_code_block_at_the_start_of_any_field_leaves_the_rest_of_the_page_alon
 
 PROSE = ["Fix __init__.py", "Rename ~~old~~ to new", "Show < as &lt; and & as &amp;", "Delete build/*.o and lib/*.a", "Return Result<Order> from load()",
          "Replace <pre> with <textarea>", "# A line that begins so", "See ![x](https://example.test/p.png)",
-         "* A line that begins so", "Write *`x`* there", "Open https://example.test/~kim/_next/Bean_(plant), please", "Keep `Vec<Item>` && `a &amp; b`"]
+         "* A line that begins so", "Write *`x`* there", "Open https://example.test/~kim/_next/Bean_(plant), please", "Keep `Vec<Item>` && `a &amp; b`",
+         "See https://example.test/~kim/notes now", "https://example.test/**/x", "https://example.test/a[1](2)", "Write `a` and **bold** [x](y)"]
 
 
 @pytest.mark.parametrize("text", PROSE)
@@ -593,6 +594,8 @@ def test_the_page_shows_what_was_written_and_not_what_markdown_makes_of_it(home,
     page = (directory / paths.SUMMARY_NAME).read_text()
     assert seen(page.splitlines()[0].removeprefix("# ")) == shown
     assert shown in [seen(line.removeprefix("- ")) for line in page.splitlines()]
+    in_a_terminal = [" ".join(part.split()) for part in re.split(r"\n(?=- |\n)|\n\n", listing.plain(page))]
+    assert in_a_terminal[0] == text and f"- {text}" in in_a_terminal
 
 
 @pytest.mark.parametrize("text", PROSE)
