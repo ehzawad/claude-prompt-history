@@ -428,11 +428,11 @@ class _Systemd:
             "[Install]",
             "WantedBy=default.target",
         ]
-        return ("\n".join(lines) + "\n").encode()
+        return os.fsencode("\n".join(lines) + "\n")  # the bytes of a path are the same in every locale
 
     @staticmethod
     def parse(content: bytes) -> tuple[list[str], dict[str, str]]:
-        text = content.decode()
+        text = os.fsdecode(content)
         start = re.search(r"^ExecStart=(.+)$", text, re.M)
         if not start:
             raise ValueError("no ExecStart")

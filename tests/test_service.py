@@ -215,6 +215,14 @@ def test_any_path_survives(manager, tmp_path, monkeypatch):
     assert manager.parse(manager.render(command, env)) == (command, env)
 
 
+def test_a_path_that_is_not_utf_8_survives_in_a_unit(tmp_path, monkeypatch):
+    """A folder that was named in another locale."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    command, env = [os.fsdecode(b"/opt/caf\xe9/chronicle"), "daemon"], {"CHRONICLE_HOME": os.fsdecode(b"/srv/caf\xe9")}
+    content = service._Systemd.render(command, env)
+    assert b"/opt/caf\xe9/chronicle" in content and service._Systemd.parse(content) == (command, env)
+
+
 def test_unit_as_another_parser_reads_it(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", f"{tmp_path}/a b%c")
     monkeypatch.delenv("CHRONICLE_HOME", raising=False)

@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import install_hooks, links, paths, service, settings
+from . import install_hooks, links, paths, service, settings, terminal
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -46,6 +46,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="chronicle finish-install")
     parser.add_argument("--no-service", action="store_true")
     options = parser.parse_args(argv)
+    terminal.replace_what_the_locale_lacks()
     new = Path(sys.executable).resolve().parent
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, _interrupt)

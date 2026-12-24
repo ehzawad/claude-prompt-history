@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, naming, paths, process, record, removing,
                service, settings, uninstall, update)
-from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, say, warn, wrap
+from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
 
 LISTED = 25  # sessions, when the user names no number
 
@@ -171,9 +171,7 @@ def _help() -> str:
 
 def main(words: list[str]) -> int:
     """Run one command line. Returns the exit code."""
-    for stream in (sys.stdout, sys.stderr):
-        if stream:
-            stream.reconfigure(errors="replace")  # a character the user's locale lacks must not end the command
+    replace_what_the_locale_lacks()
     code = OK
     try:
         code = _run(words)

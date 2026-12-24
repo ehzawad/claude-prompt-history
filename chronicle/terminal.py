@@ -110,6 +110,13 @@ def is_terminal() -> bool:
     return sys.stdout is not None and sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb"
 
 
+def replace_what_the_locale_lacks() -> None:
+    """A character that the user's locale does not know must not end a command."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream:
+            stream.reconfigure(errors="replace")
+
+
 def say(text: str = "") -> None:
     print(clean(text), flush=True)
 
