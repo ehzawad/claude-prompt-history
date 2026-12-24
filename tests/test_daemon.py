@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import daemon, db, gate, library, locks, page, paths, record, settings
+from chronicle import belongings, daemon, db, gate, library, locks, page, paths, record, settings
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.library import age, home, rows, stored  # noqa: F401
@@ -356,7 +356,7 @@ def test_the_daemon_pid_of_another_program_is_left_alone(home, start):
 
 def test_a_long_log_is_cut_in_place(home, start):
     paths.make_dir(paths.home())
-    paths.daemon_log().write_text(f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\n" + "an old line\n" * 100_000)
+    paths.daemon_log().write_text("an old line\n" * 100_000)
     before = paths.daemon_log().stat().st_ino
     running = start("daemon.LOG_BYTES, daemon.LOG_KEPT = 100_000, 20_000")
     until(lambda: paths.daemon_log().stat().st_size < 100_000)
@@ -365,13 +365,26 @@ def test_a_long_log_is_cut_in_place(home, start):
     running.stop()
     said = running.said()
     assert paths.daemon_log().stat().st_ino == before
-    first, second = said.splitlines()[:2]
-    assert first.endswith(paths.LOG_BEGINS) and second == "an old line" and "\0" not in said and said.rstrip().endswith("Stopped.")
+    assert said.startswith("an old line\n") and "\0" not in said and said.rstrip().endswith("Stopped.")
+
+
+def test_whatever_is_left_of_a_log_that_was_cut_tells_whose_it_is(home, start):
+    """Also after a mistake in a child of the daemon."""
+    sessions.small(home)
+    age(home, HOUR)
+    running = start("def broken(): raise SystemExit('beans')\ndaemon._scan = broken")
+    until(lambda: "ended before it was done" in running.said())
+    running.stop()
+    said = running.said().splitlines(keepends=True)
+    assert any(line.endswith(" SystemExit: beans\n") for line in said)
+    for line in said:
+        paths.daemon_log().write_text(line)
+        assert belongings.is_ours(paths.daemon_log()), line
 
 
 def test_the_log_can_be_read_in_a_terminal(capsys):
     daemon._say("failed: \x1b[2Jbeans\u202e\nand\rpeas")
-    assert re.fullmatch(r"[-0-9]{10} [:0-9]{8} failed: beans andpeas\n", capsys.readouterr().err)
+    assert re.fullmatch(r"[-0-9]{10} [:0-9]{8} chronicle: failed: beans andpeas\n", capsys.readouterr().err)
 
 
 # --- Summaries ---

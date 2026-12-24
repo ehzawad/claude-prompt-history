@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from chronicle import belongings, db, paths
+from chronicle import belongings, db, paths, service
 from chronicle.belongings import OLD, PROGRAM, RECORDED
 
 ID = "11111111-1111-4111-8111-111111111111"
@@ -126,7 +126,9 @@ def test_what_the_daemon_wrote_goes(home):
         pass
     write(home / "chronicle.lock", text="")
     write(home / "daemon.pid", text="4711\nworking\n")
-    for text in (f"2026-01-01 10:00:00 {paths.LOG_BEGINS}\nTraceback\n", "[chronicle] daemon stopped\n2026-01-01 10:00:00 Started, process 4711.\n"):
+    said = service.log_line("Working again.")
+    for text in (f"{said}cannot load a library\n", f"[chronicle] daemon stopped\n{said}", f"cut in the middle of a line\n{said}", "", "\n",
+                 "chronicle: a file in the way\n"):
         write(home / "daemon.log", text=text)
         assert belongings.found(OLD) == [] and home / "daemon.log" in belongings.found(RECORDED)
     assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []

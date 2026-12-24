@@ -85,7 +85,7 @@ def database() -> Path:
     return home() / "chronicle.db"
 
 
-LOG_BEGINS = "This is the log of Chronicle's daemon."  # which tells it from a daemon.log of another program
+LOG_MARK = "chronicle: "  # in each line, because users cut a log anywhere, and other programs have a daemon.log too
 
 
 def daemon_log() -> Path:

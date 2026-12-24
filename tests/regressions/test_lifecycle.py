@@ -522,6 +522,39 @@ def test_an_update_leaves_a_service_that_was_turned_off_alone(account):
     assert "service  off" in ok(person.runs_installer()) and person.computer.service_pid() is None
 
 
+@pytest.mark.parametrize("cut", ["emptied", "the last line kept", "emptied while the service was off"])
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_log_that_the_user_cut_is_still_that_of_chronicle(account, platform, cut):
+    """In place, as `: > daemon.log` and logrotate do it."""
+    person = account(platform)
+    person.release()
+    ok(person.runs_installer())
+    log = person.chronicle / "daemon.log"
+
+    def shorten() -> None:
+        log.write_text("" if "emptied" in cut else log.read_text().splitlines(keepends=True)[-1])
+
+    if "off" not in cut:
+        shorten()
+        config = person.chronicle / "config.json"
+        config.write_text("{")
+        person.wait_for(lambda: "Nothing is captured until this is repaired" in person.log(), 30)
+        config.unlink()
+    person.release(NEWER)
+    ok(person("update"))
+    assert person.daemon_runs() and person("--version").out == f"chronicle {NEWER}\n"
+    shorten()
+    ok(person("service", "off"))
+    if "off" in cut:
+        shorten()
+    ok(person("service", "on"))
+    assert person.daemon_runs()
+    ok(person("service", "off"))
+    shorten()
+    done = person("uninstall", "--purge", input="yes\n")
+    assert str(log) in ok(done) and not person.chronicle.exists(), done.out
+
+
 def test_a_service_that_records_nothing_is_not_called_on(account):
     """It lives, so that it goes on by itself once the file is repaired."""
     person = account()

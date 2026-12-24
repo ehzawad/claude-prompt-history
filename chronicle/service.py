@@ -197,17 +197,17 @@ def check_files(*files: Path) -> None:
 
 
 def _begin_log() -> tuple[Path, int]:
-    """The log, which is Chronicle's from its first line on, and where it ends now."""
+    """The log, which is marked as Chronicle's before a program that may not even start writes into it, and where it ends now."""
     log = paths.daemon_log()
     check_files(log)
     with open(log, "ab", opener=paths.private) as file:
         if not file.tell():
-            file.write(first_line_of_log())
+            file.write(log_line("This is the log of Chronicle's daemon.").encode())
         return log, file.tell()
 
 
-def first_line_of_log() -> bytes:
-    return f"{time.strftime('%Y-%m-%d %H:%M:%S')} {paths.LOG_BEGINS}\n".encode()
+def log_line(text: str) -> str:
+    return f"{time.strftime('%Y-%m-%d %H:%M:%S')} {paths.LOG_MARK}{text}\n"
 
 
 @dataclass(frozen=True)
