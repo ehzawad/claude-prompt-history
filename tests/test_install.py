@@ -586,6 +586,23 @@ def test_daemon_that_does_not_start_is_rolled_back(computers, platform, state):
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("daemon, flag", [("crash", ""), ("ok", "reject")])
+def test_a_first_install_that_is_undone_leaves_nothing(computers, platform, daemon, flag):
+    pc = computers(platform)
+    pc.release("1.0.0", daemon=daemon)
+    pc.set_flag(flag or "nothing")
+    before = sorted(pc.home.rglob("*"))
+    assert "The installation was undone; everything is as it was before." in failed(pc.install())
+    assert sorted(pc.home.rglob("*")) == before
+    mine = pc.chronicle / "notes.txt"
+    mine.parent.mkdir()
+    mine.touch()
+    before = sorted(pc.home.rglob("*"))
+    failed(pc.install())
+    assert sorted(pc.home.rglob("*")) == before, "in a folder that was in use"
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
 def test_a_service_file_that_cannot_be_replaced_leaves_the_old_daemon_running(computers, platform):
     pc = computers(platform)
     start_with(pc, "new")

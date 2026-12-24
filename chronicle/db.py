@@ -356,13 +356,6 @@ def tomorrow() -> float:
     return datetime.datetime.combine(datetime.date.today() + datetime.timedelta(days=1), datetime.time()).timestamp()
 
 
-def discard() -> None:
-    """Take the database away again, for whoever just made it and does not need it after all."""
-    with locks.directory_lock(paths.home()):
-        for file in _files(paths.database()):
-            file.unlink(missing_ok=True)
-
-
 def _files(path: Path) -> list[Path]:
     return [path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")]
 

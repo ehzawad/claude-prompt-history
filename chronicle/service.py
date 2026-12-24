@@ -5,6 +5,7 @@ works for, so a second Chronicle never stops or replaces the service of the firs
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import plistlib
 import re
@@ -487,7 +488,10 @@ class _Systemd:
 
     @classmethod
     def forget(cls) -> None:
-        (service_file().parent / "default.target.wants" / UNIT).unlink(missing_ok=True)
+        wants = service_file().parent / "default.target.wants"
+        (wants / UNIT).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # as systemctl does when it was the last one
+            wants.rmdir()
         try:
             cls._call("daemon-reload")
         except ManagerUnavailable:
