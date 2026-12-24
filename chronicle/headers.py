@@ -16,7 +16,7 @@ _VALUE = r"(?=\S{6})[A-Za-z0-9._~+/=\-]++(?::[A-Za-z0-9._~+/=\-]++)?+(?![(\[{])"
 _ALONE = re.compile(rf"\s*({_VALUE})")
 _END = re.compile(r"[ \t]*(?:[\r\n\"'`,;]|\\+[nr\"']|$)")
 _AFTER_SCHEME = re.compile(rf"\s*([A-Za-z][\w-]*):?\s+({_VALUE})")
-_QUOTED_PARAMETER = re.compile(r"[\w-]{1,30}=\\{0,16}\"\w")
+_QUOTED_PARAMETER = re.compile(r"[A-Za-z_-]{1,30}=\\{0,16}\"")
 _PARAMETER = re.compile(r"(?i)\b(?:response|signature|oauth_token|mac)=\\{0,16}\"?([^\s\",\\]{12,})")
 # A cookie holds no brackets, code around the word cookie does.
 _COOKIE_PAIR = re.compile(r"(?<![^\s;,\"'\\])([\w.$!%*-]+)=([^\s;,\"'\\()\[\]{}<>]+)(?=[\s;,\"'\\]|$)")
