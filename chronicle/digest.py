@@ -18,7 +18,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 
-from .agents import Agent, Run, Workflow
+from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string
 from .claude_cli import estimate_tokens
 from .facts import PROMPTS, output
@@ -93,7 +93,6 @@ _NOTICES = {  # not the recap that Claude Code writes when the user is away: it 
     "interrupted": "USER INTERRUPTED CLAUDE", "API error": "API ERROR",
 }
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
-_TASK = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
 _INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
@@ -150,9 +149,8 @@ class _Told:
                     self._back[run.notice].append((agent, run))
         main = [node for node in session.threads[0].nodes
                 if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
-        self._announced = {name for node in main if node.get("origin") == "notification"
-                           for block in _TASK.findall(_text(node["body"])) for tag, name in _TAG.findall(block)
-                           if tag == "task-id"}
+        self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
+                           for tags, _ in _tasks(_text(node["body"]))}
         self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node)), None)
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
@@ -355,17 +353,18 @@ class _Told:
     def _notification(self, node: dict, text: str) -> None:
         for agent, run in self._back.get(node["id"], ()):
             self._agent_ended(agent, run)
-        for block in _TASK.findall(text) or [text]:
-            tags = dict(_TAG.findall(block))
+        for tags, result in _tasks(text) or [({"summary": text}, "")]:
             name = tags.get("task-id", "")
             if flow := self._tasks.get(name):
                 if flow.id not in self._done:
                     self._workflow_ended(flow)
             elif f"a-{name}" not in self._agents:
                 self._run()
-                said = _line(tags.get("summary") or block, self.level.error)
+                said = _line(tags.get("summary") or f"Task {name}", self.level.error)
                 event = _line(tags.get("event", ""), self.level.output)
-                self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else ""))
+                report = _gist(result, self.level.report)
+                self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else "")
+                          + (" It reported:" if report else ""), _quote(report, self.level.report))
 
     def _others(self, main: list[dict]) -> None:
         """Agents and workflows that the main thread did not start, such as those of other agents."""
@@ -398,6 +397,12 @@ def _ended(outcome: str) -> str:
 
 def _items(value: object) -> list:
     return value if isinstance(value, list) else []
+
+
+def _tasks(text: str) -> list[tuple[dict[str, str], str]]:
+    """The tags and the report of every task notification in a text."""
+    return [(dict(_TAG.findall(block.split("<result>")[0])), result[1] if (result := RESULT.search(block)) else "")
+            for block in NOTIFICATION.findall(text)]
 
 
 def _is_reply(node: dict) -> bool:
