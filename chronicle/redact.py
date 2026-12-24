@@ -47,8 +47,8 @@ _FORM = re.compile("|".join(
 _RUN = 20
 _IN_RUN = bytes(97 if code < 128 and (chr(code).isalnum() or chr(code) in "_-.") else 32 for code in range(256))
 
-_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-_PEM_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+_PEM_BEGIN = re.compile(r"----[- ]BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?[- ]----|Private-Lines: \d+(?=\s)")  # the last one of PuTTY
+_PEM_END = re.compile(r"----[- ]END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?[- ]----")
 # Before a line of a key may stand what a tool puts there: its number, or the name of the file.
 _PEM_LINE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/=]{32,})[^\w+/=]*$")
 # Or its lines stand in one, as a shell prints them that takes the breaks away.
@@ -59,6 +59,8 @@ _NO_WORD = re.compile(r"[\d+/=]|[a-z][A-Z]|[A-Z]{2}.*[a-z]")
 _PEM_HEADER = re.compile(r"\b[A-Z][A-Za-z]+(?:-[A-Z][A-Za-z]+)*: ")
 _LETTER = re.compile(r"[A-Za-z]")
 _LONGEST_KEY = 40_000
+_LONGEST_LINE = 400
+_KEY_MARKS = ("PRIVATE KEY", "Private-Lines")
 
 # --- Addresses ---
 
@@ -71,7 +73,7 @@ _HOOK = re.compile(
     r"|/(?:hooks?|(?:\w*|incoming[_-])webhooks?(?:b2|-test)?|with/key)/|ifttt\.com/use/)"
     r"(?!(?:[^/\s]+/){0,3}(?:blob|commits?|tree|raw|compare|pull|issues|releases)/)")
 _HOOK_MARKS = (b"hook", b"/with/key/", b"/use/")
-_HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?![\w\-]|\.\w)")
+_HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}+(?!\.\w)")
 _PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature|hmac))=([^\s&;#\"'<>`\\()*|]{12,1000}+)(?!\()")
 _SIG = re.compile(r"(?i)(?:(?<![\w.$-])sig|(?<=[?&])signature)=([^\s&;#\"'<>`\\()*|]{12,1000}+)(?!\()")
 _SHORTEST = 6
@@ -97,7 +99,7 @@ class Redactor:
     def suspicious(self, text: str) -> bool:
         """Whether JSON text may hold a secret; wrong only by saying yes."""
         text, _ = plain(text)
-        if "PRIVATE KEY" in text or next(self._known(text), None):
+        if any(mark in text for mark in _KEY_MARKS) or next(self._known(text), None):
             return True
         flat_text = flat(text)
         lower = flat_text.lower()
@@ -161,12 +163,31 @@ def _all_spans(text: str) -> Iterator[Span]:
 
 def _keys(text: str) -> Iterator[Span]:
     """The private keys, also those that are cut off."""
-    begin = _PEM_BEGIN.search(text) if "PRIVATE KEY" in text else None
+    if not any(mark in text for mark in _KEY_MARKS):
+        return
+    begin = _PEM_BEGIN.search(text)
     while begin:
         stop = _end_of_key(text, begin.end())
         if stop:
             yield begin.start(), stop, "private-key"
         begin = _PEM_BEGIN.search(text, stop or begin.end())
+    for end in _PEM_END.finditer(text):  # what tail shows of a key
+        if (start := _start_of_key(text, end.start())) < end.start():
+            yield start, end.end(), "private-key"
+
+
+def _start_of_key(text: str, end: int) -> int:
+    """Where the lines of a key begin that stand before its end, or `end` when there are none."""
+    start, line_end, is_last = end, text.rfind("\n", max(0, end - _LONGEST_LINE), end), True
+    while line_end > 0:
+        before = text.rfind("\n", max(0, line_end - _LONGEST_LINE), line_end)
+        line = text[before + 1:line_end] if before >= 0 or line_end <= _LONGEST_LINE else ""
+        if (found := _PEM_LINE.search(line)) and _is_key(found[1]):
+            start = before + 1
+        elif not is_last or not _PEM_REST.fullmatch(line):
+            break
+        line_end, is_last = before, False
+    return start
 
 
 def _end_of_key(text: str, at: int) -> int:
