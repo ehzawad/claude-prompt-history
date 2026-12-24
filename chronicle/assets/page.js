@@ -6,6 +6,7 @@ const CHUNK = 100;          // nodes shown at once when a run of work is long
 const CLIP_LINES = 30;
 const CLIP_CHARACTERS = 2500;
 const KEPT_SEGMENTS = 8;
+const ROOM = 150000;        // elements that opening everything may add before the page gets slow
 const PROMPTS = new Set(["typed", "midturn", "command", "sdk"]);
 const SPEAKERS = {
   typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
@@ -61,8 +62,8 @@ const clocks = {
   short: new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}),
   full: new Intl.DateTimeFormat(undefined, {dateStyle: "long", timeStyle: "medium"}),
   second: new Intl.DateTimeFormat(undefined, {timeStyle: "medium"}),
-};
   minute: new Intl.DateTimeFormat(undefined, {timeStyle: "short"}),
+};
 
 function clock(at, form) {
   const time = new Date(at ?? NaN);
@@ -283,9 +284,9 @@ function aboutReply(node) {
     : block.t === "call" ? callRow(block) : null), aboutStep(node));
 }
 
-function aboutStep(node) {
 const INPUT = {cache_read_input_tokens: "from the cache", cache_creation_input_tokens: "written to the cache", input_tokens: "not cached"};
 
+function aboutStep(node) {
   const {request, usage} = node;
   const said = count => count.toLocaleString("en");
   const into = Object.entries(INPUT).filter(([name]) => usage?.[name]);
@@ -940,7 +941,7 @@ function buildBar() {
     h("button", {type: "button", "aria-label": "Next result", onclick: () => goTo(current + 1)}, "↓"),
     h("button", {type: "button", class: "list", onclick: () => { tools.found.hidden = !tools.found.hidden; }}, "Results"),
     h("button", {type: "button", onclick: closeSearch}, "Close"));
-  tools.all = h("button", {type: "button", class: "all", onclick: toggleAll}, "Open all steps");
+  tools.all = h("button", {type: "button", class: "all", onclick: () => isOpen ? closeAll() : openAll()}, OPEN_ALL);
   tools.list = h("ol");
   tools.found = document.getElementById("found");
   tools.more = h("button", {type: "button", class: "more", hidden: true, onclick: () => showHits(listed + 200)});
@@ -951,14 +952,40 @@ function buildBar() {
   bar.hidden = false;
 }
 
-async function toggleAll() {
-  const runs = works.filter(one => one.closest("#conversation") && !one.classList.contains("about"));
-  const opening = tools.all.textContent.startsWith("Open");
-  tools.all.textContent = opening ? "Close all" : "Open all steps";
-  for (const run of runs) {
-    if (!opening) folds.get(run).close();
-    else if (tools.all.textContent === "Close all") await folds.get(run).open();
+const OPEN_ALL = "Open all steps and calls";
+let isOpen = false;         // by the button for everything
+// Runs of steps, and final replies that hold more than how they were made.
+const runsIn = area => works.filter(one => one.closest(area) && (!one.matches(".about") || one.querySelector(".opener > span + span")));
+
+// The conversation first and then the agents, each time the steps before their calls, as long as there is room.
+async function openAll() {
+  isOpen = true;
+  tools.all.textContent = "Close all";
+  const elements = document.getElementsByTagName("*"), most = elements.length + ROOM;
+  let rested = performance.now();
+  const open = async some => {
+    for (const one of some) {
+      if (!isOpen || elements.length > most) return;
+      openAround(one);
+      await folds.get(one).open();
+      if (one.matches(".work")) await open(one.querySelectorAll(":scope > .inside > .part"));
+      if (performance.now() - rested < 100) continue;
+      await new Promise(later => setTimeout(later));
+      rested = performance.now();
+    }
+  };
+  for (const area of ["#conversation", "#agents"]) {
+    await open(runsIn(area));
+    await open(document.querySelectorAll(`${area} .call`));
   }
+  if (isOpen && elements.length > most) say("This is as much as the page can hold open; the rest opens one at a time.");
+}
+
+function closeAll() {
+  isOpen = false;
+  tools.all.textContent = OPEN_ALL;
+  say("");
+  for (const run of ["#conversation", "#agents"].flatMap(runsIn)) folds.get(run).close();
 }
 
 function keyboard() {

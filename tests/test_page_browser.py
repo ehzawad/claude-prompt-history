@@ -414,6 +414,44 @@ def test_markdown_is_styled_and_keeps_every_character(home, made):
     assert log == []
 
 
+def test_everything_opens_and_closes_with_one_button(home, made):
+    sessions.everything(home)
+    _, address = made()
+    button = "document.querySelector('.all')"
+    closed = """[...document.querySelectorAll('.step > .blocks > .call > .opener, .reply .call > .opener, #agents > ul > li > .work > .opener')]
+        .filter(one => one.getAttribute('aria-expanded') === 'false').length"""
+    count = "document.querySelectorAll('.call').length"
+    results, log = drive(
+        {"open": address}, {"run": f"{button}.textContent"}, {"run": f"{button}.click()"}, {"run": """(async () => {
+            for (let before = -1, now = 0; before !== now || document.querySelector('[aria-busy]');) {
+              await new Promise(later => setTimeout(later, 300));
+              [before, now] = [now, document.querySelectorAll('*').length];
+            } })()"""},
+        {"run": f"[{button}.textContent, {closed}, {count} > 20, document.querySelectorAll('#agents .call').length > 5]"},
+        {"run": f"{button}.click()"}, {"run": f"[{button}.textContent, {count}]"})
+    assert results[1] == "Open all steps and calls"
+    assert results[4] == ["Close all", 0, True, True]
+    assert results[6] == ["Open all steps and calls", 0]
+    assert log == []
+
+
+def test_a_page_that_is_too_long_opens_as_far_as_it_stays_quick(home, made):
+    main = home.session().main
+    for number in range(6):
+        main.prompt(f"Bed {number}")
+        main.result(*main.reply(call("Bash", command="dig")), "dug")
+        main.reply("Done.")
+    _, address = made()
+    results, log = drive(
+        {"open": address}, {"run": """{ const all = document.getElementsByTagName("*"); let asked = 0;
+            document.getElementsByTagName = () => ({get length() { return all.length + 40000 * asked++; }}); }"""},
+        {"run": "document.querySelector('.all').click()"}, {"until": STATUS}, {"run": STATUS},
+        {"run": "document.querySelectorAll('#conversation .inside').length"})
+    assert results[4] == "This is as much as the page can hold open; the rest opens one at a time."
+    assert 0 < results[5] < 6
+    assert log == []
+
+
 def test_copy_gives_the_whole_text(home, made):
     main = home.session().main
     main.prompt("Look")
@@ -484,6 +522,17 @@ CONTRAST = """(() => {
 })()"""
 
 
+def test_links_in_a_row_say_the_day_once(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    for content in ("one", "two"):
+        main.result(*main.reply(call("Edit", file_path="/bed", old_string="", new_string=content)), "ok")
+    _, address = made()
+    results, _ = drive({"open": address}, {"run": "[...document.querySelectorAll('td time')].map(one => one.textContent)"})
+    first, second = results[1]
+    assert first.endswith(second) and re.search("[A-Z][a-z]{2}", first) and not re.search("[A-Z][a-z]{2}", second)
+
+
 def test_a_damaged_segment_costs_only_itself(home, made, tmp_path):
     sessions.everything(home)
     _, address = made()
@@ -536,14 +585,3 @@ def test_the_browser_loads_nothing_but_stored_files(home, made):
     assert all("/files/" in name and name.startswith("file:") for name in results[2])
     assert results[3] == "refused"
     assert any("Content Security Policy" in line for line in log)
-def test_links_in_a_row_say_the_day_once(home, made):
-    main = home.session().main
-    main.prompt("Plant")
-    for content in ("one", "two"):
-        main.result(*main.reply(call("Edit", file_path="/bed", old_string="", new_string=content)), "ok")
-    _, address = made()
-    results, _ = drive({"open": address}, {"run": "[...document.querySelectorAll('td time')].map(one => one.textContent)"})
-    first, second = results[1]
-    assert first.endswith(second) and re.search("[A-Z][a-z]{2}", first) and not re.search("[A-Z][a-z]{2}", second)
-
-
