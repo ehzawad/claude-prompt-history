@@ -31,7 +31,7 @@ GENERAL = 4                         # so many questions that fail one after the 
 POLL = 0.3                          # while somebody else asks the same thing
 
 # A pause that ends later than any can was noted while the clock was ahead.
-_BELIEVED = f"until <= ? + iif(kind IN ('limit', 'extra'), {LONGEST_LIMIT_PAUSE}, {SETUP_PAUSE})"
+_BELIEVED = f"until <= ? + iif(kind IN ('auth', 'config', 'transient'), {SETUP_PAUSE}, {LONGEST_LIMIT_PAUSE})"
 
 _GONE = "a session that this tells of was deleted meanwhile"
 

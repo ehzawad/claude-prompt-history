@@ -73,7 +73,7 @@ def test_restore_what_cannot_come_back(person):
     session = person.works("Plant beans")
     person("process", "--no-summaries")
     warned = person("delete", session.id[:8], input="no\n")
-    assert "Nothing was deleted." in warned.out and "`chronicle restore ID` can record a session again" in said(warned)
+    assert "Nothing was deleted." in warned.out and "even if it goes on, until you type `chronicle restore ID`" in said(warned)
     person("delete", session.id[:8], "--yes")
     session.main.path.unlink()
     assert "cannot come back: Claude Code no longer has its transcript" in person("restore").out

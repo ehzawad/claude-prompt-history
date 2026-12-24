@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, facts as counted, paths
+from . import __version__, facts as counted, paths, redact
 from .agents import Agent, Workflow
 from .bodies import dig, iso, seconds, string
 from .model import FILES, MAIN, MODEL_CALLS, Session, every_call
@@ -185,6 +185,7 @@ def _head(record_sha256: str) -> str:
         '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         '<meta name="color-scheme" content="light dark">\n<meta name="referrer" content="no-referrer">\n'
         f'<meta name="generator" content="Chronicle {__version__}">\n'
+        f'<meta name="chronicle-redaction" content="{redact.VERSION}">\n'
         f'<meta name="chronicle-record" content="{record_sha256}">\n')
 
 
