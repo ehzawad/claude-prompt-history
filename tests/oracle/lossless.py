@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hashlib
 import json
 
 from placing import Placing
-from rawsession import Source, parse
+from rawsession import Source, as_blocks, parse
 from recorded import LEFT_OUT
 from textmatch import Span, hidden_in
 
 
 class Lossless(Placing):
     def check_what_stands_there(self) -> None:
-        """No secret that shows itself by its form, on the page or in the record."""
+        """The page is whole, and no secret that shows itself by its form is on it or in the record."""
+        if not self.page.is_whole():
+            self.fault("page-hash", "the end of the page")
         for part, forms in [*self.page.unmasked.items(), *([("record.jsonl.gz", self.record.unmasked)] if self.record else [])]:
             for form, times in forms.items():
                 self.fault("secret-shown", part, form=form, times=times)
@@ -32,6 +35,7 @@ class Lossless(Placing):
             source = self.source_named(item["path"])
             if source and source.name in self.compared_files:
                 self.check_source(item, source)
+                self.check_proofs(item["i"], source)
         for item in self.record.lines():
             if item.get("k") != "event" or item.get("old"):
                 continue
@@ -48,7 +52,29 @@ class Lossless(Placing):
             if spans is None:
                 self.fault("record-row-changed", (source, number))
             for span in spans or []:
-                self.judge_mask(*span, source.name)
+                self.judge_mask(span, source.name)
+
+    def check_proofs(self, number: int, source: Source) -> None:
+        """What the record says of each request, which is all that is left when the transcript is gone."""
+        for request in source.requests.values():
+            proof = self.session.proof_of(request, source)
+            sent, named = self.session.sent_rows(source, request), proof.get("sent") or []
+            if (proof.get("s"), proof.get("request")) != (number, request.id) or request.proven and (
+                    proof.get("result") != "verified" or len(sent) != len(named) or
+                    any(ours != theirs and self.message_in(ours) != self.message_in(theirs)
+                        for ours, theirs in zip(sent, named))):
+                self.fault("record-proof", (source, request.n + 1))
+
+    @functools.cached_property
+    def by_digest(self) -> dict[str, tuple[Source, int]]:
+        return {row.digest: (source, position) for source in self.session.sources.values()
+                for position, row in enumerate(source.rows)}
+
+    def message_in(self, digests: list[str]) -> list[tuple]:
+        """What the rows of a message say. One message may be in several places, and be sent with other inputs."""
+        rows = [self.session.row(*self.by_digest[digest]) for digest in digests if digest in self.by_digest]
+        return [(block["type"], block.get("id") or block.get("tool_use_id") or block.get(block["type"]))
+                for row in rows if isinstance(row.get("message"), dict) for block in as_blocks(row["message"].get("content"))]
 
     def check_source(self, item: dict, source: Source) -> None:
         """What the record says of a file: its size, its rows, and which of them cannot be read."""

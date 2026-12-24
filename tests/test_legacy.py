@@ -118,6 +118,16 @@ def test_a_block_of_code_right_behind_a_label_hides_its_own_headings_only(garden
     assert told["open_items"] == ["``` - one ```", "two", "``` never closed", "three"]
 
 
+def test_headings_that_claude_quotes_in_a_block_of_code_do_not_end_what_it_wrote(garden):
+    garden.add_old(1, written="## Key decisions\n\n### Fold the log\n**Rationale**: It writes\n\n```\n## Turn-by-turn log\n\n"
+                              "<details><summary>User prompts (verbatim)</summary>\n```\n\n### Number the prompts\n**Rationale**: Short\n\n"
+                              "## Open questions\n\n- Which beans?\n")
+    old, = legacy.sessions()
+    told = legacy.digest(old)
+    assert [one["what"] for one in told["decisions"]] == ["Fold the log", "Number the prompts"] and told["open_items"] == ["Which beans?"]
+    assert "quoted here" not in legacy.written(old) and legacy.text(old) == old.path.read_text("utf-8")
+
+
 def test_the_notes_have_the_names_of_a_summary(garden):
     garden.add_old(1, "Dig &lt;details&gt; bed")
     assert legacy.digest(legacy.sessions()[0]) == {
@@ -195,4 +205,4 @@ def test_a_file_that_cannot_be_read_hides_no_other(garden, capsys):
 def test_accents_are_found_in_either_form(garden):
     session = garden.add_old(1, "Open the cafe\u0301")
     for wanted in ("caf\u00e9", "cafe\u0301", '"the  CAF\u00c9"'):
-        assert [hit.session_id for hit in legacy.search(wanted)] == [session]
+        assert [hit.session_id for hit in legacy.search(wanted)] == [old.id for old in legacy.find(wanted.strip('"'))] == [session]

@@ -20,7 +20,7 @@ from urllib.parse import quote
 from . import claude_cli, deletions, digest, facts as counted, gate, locks, model, paths, record, settings
 from .bodies import iso, seconds
 from .digest import Digest
-from .markdown import code, one_line, prose
+from .markdown import code, one_line, prose, sentence
 
 SCHEMA_VERSION = 1
 
@@ -283,8 +283,8 @@ def _retold(answer: dict, told: Digest) -> str:
     answer = _checked(answer, told)
     lines = [f"Outcome: {answer['outcome']}", "Decisions:"]
     for one in answer["decisions"]:
-        others = f" Alternatives: {_ended('; '.join(one['alternatives']))}" if one["alternatives"] else ""
-        lines.append(f"- {_ended(one['what'])} Why: {_ended(one['why'] or 'not said')}{others} [{', '.join(one['evidence'])}]")
+        others = f" Alternatives: {sentence('; '.join(one['alternatives']))}" if one["alternatives"] else ""
+        lines.append(f"- {sentence(one['what'])} Why: {sentence(one['why'] or 'not said')}{others} [{', '.join(one['evidence'])}]")
     lines += ["Open at its end:", *(f"- {item}" for item in answer["open_items"])]
     return "\n".join((*lines, "What happened, in order:", *(f"- {point}" for point in answer["what_happened"])))
 
@@ -315,8 +315,6 @@ def _unknown_numbers(answer: dict, told: Digest) -> int:
 # --- Markdown ---
 
 _FILES_SHOWN = 15
-_ENDED = re.compile(r"""[.!?…]["'”’)]*\Z""")
-
 
 NONE_YET = "There is no summary yet."
 NOTHING_DONE = "nothing was asked or done in this session"
@@ -332,7 +330,7 @@ def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
         yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
         why = why or (f"write one with `chronicle process --session {facts['session'][:8]}`" if digest.has_work(facts) else NOTHING_DONE)
-        reason = prose(why[:1].upper() + why[1:]).rstrip(".") + "."
+        reason = prose(sentence(why[:1].upper() + why[1:]))
         yield f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n"
         yield from _table(facts)
         return
@@ -356,17 +354,14 @@ def _open_items(data: dict | None) -> Iterator[str]:
 
 
 def _decision(one: dict) -> str:
-    text = f"- **{_ended(prose(one['what']))}**"
+    text = f"- **{prose(sentence(one['what']))}**"
     if one["why"]:
-        text += f" {_ended(prose(one['why']))}"
+        text += f" {prose(sentence(one['why']))}"
     if one["alternatives"]:
-        text += f" Instead of: {_ended('; '.join(map(prose, one['alternatives'])))}"
+        *others, last = one["alternatives"]
+        text += f" Instead of: {'; '.join(map(prose, (*others, sentence(last))))}"
     links = ", ".join(f"[{name}](detail.html#{quote(name)})" for name in one["evidence"])
     return f"{text} ({links})" if links else text
-
-
-def _ended(text: str) -> str:
-    return text if _ENDED.search(text) else f"{text}."
 
 
 def _changed_files(facts: dict) -> Iterator[str]:
@@ -401,7 +396,12 @@ def _table(facts: dict) -> Iterator[str]:
     yield "|---|---|"
     for name, value in _facts_said(facts):
         if value:
-            yield f"| {name} | {value.replace('|', '\\|')} |"
+            yield f"| {name} | {_in_cell(value)} |"
+
+
+def _in_cell(text: str) -> str:
+    """Markdown for a cell of a table, which an upright line that is not escaped yet would end."""
+    return re.sub(r"\\.|\|", lambda sign: "\\|" if sign[0] == "|" else sign[0], text)
 
 
 def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:

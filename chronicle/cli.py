@@ -139,7 +139,7 @@ _OLD_NAMES = {
 
 
 def _renamed(words: list[str]) -> tuple[list[str], str]:
-    """The command line in today's words, and the number in it that today's command has no use for."""
+    """The command line in today's words, and the number of a session in it, which today's command may have no use for."""
     for old, new in _OLD_NAMES.items():
         pattern = old.split()
         begin = words[:len(pattern)]
@@ -147,7 +147,7 @@ def _renamed(words: list[str]) -> tuple[list[str], str]:
             number = next((given for known, given in zip(pattern, begin) if known == "N"), "")
             now = [number if word == "N" else word for word in new.split()]
             warn(f"`{' '.join(['chronicle', *begin])}` is now `{' '.join(['chronicle', *now])}`.")
-            return now + words[len(pattern):], "" if "N" in new.split() else number
+            return now + words[len(pattern):], number
     return words, ""
 
 
@@ -219,7 +219,7 @@ def _run(words: list[str]) -> int:
             if name not in _WITHOUT_INDEX:
                 _fill_index()
             if number:
-                naming.session(number)  # an old command with a number that no session has did nothing either
+                naming.listed(number)  # an old command with a number that no session has did nothing either
             return COMMANDS[name].run(given)
     except SystemExit as end:  # argparse
         return end.code
@@ -242,6 +242,9 @@ def _run(words: list[str]) -> int:
     except sqlite3.Error as error:
         warn(db.explain(error))
     except (OSError, library.LibraryError, service.ServiceError, record.Damaged) as error:
+        if isinstance(error, FileNotFoundError) and error.filename is None:  # only the current folder is missing without a name
+            warn("the current folder was deleted, so nothing tells which project or folder is meant. Name it, or go to another folder")
+            return USAGE
         warn(str(error))
     except Exception as error:
         warn(f"this is a mistake in Chronicle, please report it: {library.said(error)}")

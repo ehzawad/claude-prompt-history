@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import signal
 import subprocess
 
 import pytest
@@ -146,6 +147,23 @@ def test_the_daemon_runs_again_when_the_hooks_cannot_be_changed(pc, by_hand):
     assert by_hand and pc.service_pid() is None or everything(pc) == before and pc.service_pid() == pc.holder()
 
 
+def test_an_interrupted_uninstall_changes_nothing(pc):
+    """Control-C while it waits for a daemon that is slow to stop."""
+    install(pc)
+    before, daemon = everything(pc), pc.holder()
+    pc.set_flag("calls.log", False)
+    os.kill(daemon, signal.SIGSTOP)
+    going = subprocess.Popen([pc.command, "uninstall"], env=pc.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+    asked = "launchctl bootout" if pc.platform == "darwin" else "systemctl --user stop"
+    wait_for(lambda: asked in pc.calls())
+    os.killpg(going.pid, signal.SIGINT)
+    os.kill(daemon, signal.SIGCONT)
+    said = going.communicate(timeout=30)
+    assert going.returncode != 0 and "Interrupted" in said[1] and "still here" in said[1] and "Still in" not in said[0], said
+    assert everything(pc) == before and pc.service_pid() == pc.holder() is not None
+
+
 def test_twice(pc):
     install(pc, old=False)
     program = (pc.chronicle / "runtime/current/chronicle").resolve()
@@ -156,6 +174,10 @@ def test_twice(pc):
     assert uninstall(pc, "--purge", answers="yes\n").returncode == 0
     result = pc.run(copy, "uninstall")
     assert result.returncode == 0 and "not installed" in result.stdout
+    pc.chronicle.mkdir()
+    (pc.chronicle / "mine").touch()
+    result = pc.run(copy, "uninstall")
+    assert result.stdout == "Chronicle is not installed for this user.\n" and os.listdir(pc.chronicle) == ["mine"]
 
 
 def test_what_cannot_be_deleted_is_reported(pc):

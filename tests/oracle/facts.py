@@ -18,8 +18,10 @@ AMOUNT = re.compile(r"([+\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?![\d.])\s*([^\d\s,;+
 INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
          "input_tokens": "not cached"}
 MODEL_TABLE = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
+SHA = re.compile(r"[0-9a-f]{64}")
 TITLES = {"ai-title": "aiTitle", "custom-title": "customTitle", "agent-name": "agentName"}
 MISSING = {"saved": "saved outputs", "queued": "queued texts", "calls": "calls without a result", "unreadable": "rows",
+           "requests": "requests not recorded",
            "unlisted": "commands whose changes to files are not known"}
 
 
@@ -55,16 +57,16 @@ class Facts(Reported):
                     self.prompts += bool(row.origins & OWN_WORDS) and not row.may_be_notice
                 elif row.want == "step" and row.inside and row.branch == "live":
                     self.live_calls += [(source, call) for call in row.ids]
-                elif row.want == "step" and not row.inside and self.steps[source.name, row.message][0] == position:
-                    self.count_step(source, row.message, counted)
+                elif row.want == "step" and not row.inside and self.parts_of(source, position)[0] == position:
+                    self.count_step(source, self.parts_of(source, position), counted)
                 elif row.want == "request" and row.branch == "live" and not source.requests[row.text].answered:
                     self.live_steps += 1
                     model = (self.session.row(source, position).get("params") or {}).get("model")
                     for name in (str(model), "All agents") if source.agent else (str(model),):
                         self.usage[name]["steps"] += 1
 
-    def count_step(self, source: Source, message: str, counted: set[str]) -> None:
-        places = self.steps[source.name, message]
+    def count_step(self, source: Source, places: list[int], counted: set[str]) -> None:
+        message = source.rows[places[0]].message
         answer = self.session.row(source, places[-1])["message"]
         if source.rows[places[0]].may_be_notice:
             return
@@ -100,10 +102,9 @@ class Facts(Reported):
     def values_of(self, field: str) -> list[str]:
         """The values a field of the main transcript took on, in the order they came up."""
         found = []
-        for source in self.session.sources.values():
-            if source.kind == "main" and not source.old:
-                rows = [self.session.row(source, p) for p, row in enumerate(source.rows) if row.uuid and row.first == p]
-                found += [row[field] for row in rows if row.get(field)]
+        for source in self.session.mains:
+            rows = [self.session.row(source, p) for p, row in enumerate(source.rows) if row.uuid and row.first == p]
+            found += [row[field] for row in rows if row.get(field)]
         return list(dict.fromkeys(found))
 
     def origins(self) -> dict[str, str]:
@@ -114,24 +115,29 @@ class Facts(Reported):
             for position, row in enumerate(source.rows if source.kind == "main" else ()):
                 if row.type == "derived-from":
                     found |= {one["id"]: one["via"] for one in self.session.row(source, position)["sessions"]}
-                elif row.branch == "inherited":
-                    found.setdefault(self.session.row(source, position)["forkedFrom"]["sessionId"], "branch")
+                elif row.branch == "inherited" and (fork := self.session.row(source, position).get("forkedFrom")):
+                    found.setdefault(fork["sessionId"], "branch")
         return {session: way for session, way in found.items() if session not in own}
 
     def last_of(self, kind: str) -> dict | None:
-        rows = [(source, p) for source in self.session.sources.values() if source.kind == "main"
-                for p, row in enumerate(source.rows) if row.type == kind]
+        old = [source for source in self.session.transcripts if source.old and source.kind == "main"]
+        rows = [(source, p) for source in [*old, *self.session.mains] for p, row in enumerate(source.rows) if row.type == kind]
         return self.session.row(*rows[-1]) if rows else None
 
     def bad_calls(self) -> Counter:
         return Counter(source.worked.bad[call] for source, call in self.live_calls if call in source.worked.bad)
 
     def changed_files(self) -> dict[str, list[tuple[str, Change]]]:
+        """Every change of each file with its call, in the order of time."""
         found: dict[str, list[tuple[str, Change]]] = defaultdict(list)
-        for source, call in self.live_calls:
-            for change in source.worked.changes.get(call, ()):
+        for source, call in sorted((one for one in self.live_calls if one[1] in one[0].worked.changes), key=self.answered_at):
+            for change in source.worked.changes[call]:
                 found[in_repository(change.path)].append((call, change))
         return found
+
+    def answered_at(self, place: tuple[Source, str]) -> str:
+        source, call = place
+        return source.rows[self.results[source.name, call]].when or ""
 
     # The figures
 
@@ -154,11 +160,12 @@ class Facts(Reported):
         self.figure("Models and tokens", {"": sum(not name.startswith(("All agents", "Not counted", "Claude Code's"))
                                                   for name in self.usage)})
         self.figure("Prompts sent", dict(self.sent_status))
+        self.unlisted = sum(call in source.worked.unlisted for source, call in self.live_calls)
         self.figure("Not there", {MISSING["saved"]: self.lost_outputs, MISSING["queued"]: self.queued_lost,
                                   MISSING["calls"]: sum((source.name, call) not in self.results
                                                         for source, call in self.live_calls),
-                                  MISSING["unlisted"]: sum(call in source.worked.unlisted
-                                                           for source, call in self.live_calls),
+                                  MISSING["requests"]: self.sent_status["not recorded"],
+                                  MISSING["unlisted"]: self.unlisted,
                                   MISSING["unreadable"]: sum(
                                       row.type == "unparsed" for source in self.session.sources.values()
                                       if source.kind != "side" for row in source.rows)})
@@ -196,22 +203,23 @@ class Facts(Reported):
 
     def check_words(self) -> None:
         """Facts that are words: names, versions, folders, the cost."""
-        main = next(source for source in self.session.sources.values() if source.kind == "main")
-        project, session = self.session.folders[0].split("/", 1)
+        # A session that has moved has more than one folder, and any of them is right.
+        projects, session = zip(*(folder.split("/", 1) for folder in self.session.folders))
+        project = max(projects, key=lambda name: name == self.page_figures.get("Project folder"))
         title = (self.last_of("custom-title") or {}).get("customTitle") or \
             (self.last_of("ai-title") or {}).get("aiTitle")
         title = title and drawable(one_line(title))
-        rows = [self.session.row(main, p) for p, row in enumerate(main.rows)
+        rows = [self.session.row(main, p) for main in self.session.mains for p, row in enumerate(main.rows)
                 if row.type in (*TITLES, "permission-mode") or row.want == "turn" and row.type == "user"]
         titles = {drawable(one_line(str(row[TITLES[row["type"]]]))) for row in rows if row["type"] in TITLES}
         modes = {row["permissionMode"] for row in rows if row.get("permissionMode")}
         if title and hidden(self.page.static.title, title) is None:
             self.fault("wrong-fact", "title")
-        versions = {value for source in self.session.transcripts if source.kind == main.kind or source.agent
+        versions = {value for source in self.session.transcripts if source.kind == "main" or source.agent
                     for value in self.versions(source)}
         cost = (self.last_of("cost-state") or {}).get("totalCostUSD")
         branches = [name for name in self.values_of("gitBranch") if name != "HEAD"]  # what git says when there is none
-        for label, wanted in {"Session": [session], "Project folder": [project], "Claude Code": sorted(versions),
+        for label, wanted in {"Session": [session[0]], "Project folder": [project], "Claude Code": sorted(versions),
                               "Git branches": branches, "Directories": self.values_of("cwd"),
                               "Permission modes": sorted(modes),
                               "Came from": [f"{one} ({way})" for one, way in self.origins().items()],
@@ -239,7 +247,8 @@ class Facts(Reported):
         if shift is None or shift % 900 or abs(shift) > 14 * 3600 or \
                 amounts(when.partition(",")[2].replace("capture", "")).get("") != self.record.header.get("capture"):
             self.fault("wrong-fact", "Captured")
-        if digest != self.record_digest():
+        stated = [element.attrs.get("content", "") for element in self.page.static.elements if element.tag == "meta"]
+        if {digest, *filter(SHA.fullmatch, stated)} != {self.record_digest()}:
             self.fault("wrong-fact", "Record")
 
     def versions(self, source: Source) -> set[str]:
@@ -263,8 +272,7 @@ class Facts(Reported):
                 found[name] = rows
         for name, (_, check) in checks.items():
             check(found[name])
-        if found["Commits"] or found["Pushes"]:
-            self.check_quiet()
+        self.check_what_a_list_lacks(found)
 
     def same_rows(self, table: str, shown: dict, wanted: dict) -> None:
         for name in shown.keys() | wanted.keys():
@@ -313,16 +321,10 @@ class Facts(Reported):
             if len(beside) != len(places) or any(
                     all(hidden(line, place) is None for place in places) for line in beside):
                 self.fault("wrong-table", "Files changed", why="other worktrees")
-            total = in_all(changes)
+            *total, sure = in_all(changes)
             stated = [shown.get("+", 0), shown.get("\u2212", 0)]
-            if not {"+", "\u2212"} <= shown.keys():
-                right = False
-            elif any(change.lines is None for change in changes):
-                self.unknown("changed_lines_not_known", "Files changed")
-                right = stated == total and lines.endswith(" or more")
-            else:
-                right = stated == total and "more" not in lines
-            if not right:
+            self.unknown("changed_lines_not_known", "Files changed", not sure)
+            if not {"+", "\u2212"} <= shown.keys() or stated != total or lines.endswith(" or more") == sure:
                 self.fault("wrong-table", "Files changed", why="changed", source=str(total), page=lines[:30])
         if left:
             self.fault("wrong-table", "Files changed", why="missing", files=len(left))

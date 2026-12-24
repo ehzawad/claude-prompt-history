@@ -21,7 +21,7 @@ NAMES = {"record.jsonl.gz", "detail.html", "summary.md", "summary.json", "files"
 def is_whole(person: Person, session: Session, transcripts: list[Path] | None = None) -> None:
     """One directory, whose files belong together, and in which the oracle finds everything Claude Code wrote.
 
-    `transcripts` are the session's when they are not where it began, or empty when nothing is left to compare.
+    `transcripts` are the session's when they are not where it began, or empty when only the record is left.
     """
     directory = person.stored(session)
     left = {path.name for path in directory.iterdir()} - NAMES
@@ -39,10 +39,9 @@ def is_whole(person: Person, session: Session, transcripts: list[Path] | None = 
     if (directory / "summary.json").exists():
         assert json.loads((directory / "summary.json").read_text())["session"] == session.id
     transcripts = [session.main.path] if transcripts is None else transcripts
-    if transcripts:
-        tasks = sorted(session.home.tasks.glob(f"*/{session.id}/tasks/*.output"))
-        report = Oracle(transcripts, directory, 1, tasks).report()
-        assert report["ok"], json.dumps(report, indent=1)
+    tasks = sorted(session.home.tasks.glob(f"*/{session.id}/tasks/*.output"))
+    report = Oracle(transcripts, directory, 1, tasks).report()
+    assert report["ok"], json.dumps(report, indent=1)
 
 
 def row(person: Person, session: Session) -> sqlite3.Row:

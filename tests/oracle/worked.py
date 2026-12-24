@@ -5,8 +5,6 @@ The facts of a page add these up, and nothing in its nodes does, so they need a 
 
 from __future__ import annotations
 
-import functools
-import operator
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -20,9 +18,11 @@ WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?=/)")
 @dataclass(slots=True)
 class Change:
     path: str
-    # Lines added and removed, each with its sign, or None when the row does not say, as for one written over.
-    lines: Counter | None
+    # Lines added and removed, each with its sign, by hunks, or None when the row does not say, as for one written over.
+    hunks: list[Counter] | None
     fate: str = ""
+    # By a shell command, which may bring what was changed in another worktree.
+    by_command: bool = False
 
 
 @dataclass
@@ -88,18 +88,17 @@ def edited(name: str, given: dict, details: dict, text: str) -> list[Change]:
     if name not in EDITORS or not isinstance(path, str):
         return []
     made = details.get("type") == "create" or name == "Write" and text.startswith("File created successfully")
-    lines = None
     if details.get("structuredPatch"):
-        lines = of_hunks(details["structuredPatch"])
+        hunks = of_hunks(details["structuredPatch"])
     elif made:
         # What ended up in the file, which a hook may have formatted, else what was asked for.
-        lines = Counter(f"+{line}" for line in str(details.get("content") or given.get("content") or "").splitlines())
+        hunks = [Counter(f"+{line}" for line in str(details.get("content") or given.get("content") or "").splitlines())]
     else:
-        lines = of_input(given)
-    return [Change(path, lines, "created" if made else "")]
+        hunks = of_input(given)
+    return [Change(path, hunks, "created" if made else "")]
 
 
-def of_input(given: dict) -> Counter | None:
+def of_input(given: dict) -> list[Counter] | None:
     """What an edit asked for: the lines of the new text that the old one lacks, and the other way round."""
     edits = [edit for edit in given.get("edits") or [given] if isinstance(edit, dict)]
     if any(edit.get("replace_all") or not {"old_string", "new_string"} <= edit.keys() for edit in edits):
@@ -109,7 +108,7 @@ def of_input(given: dict) -> Counter | None:
         old, new = (Counter(str(edit[key]).splitlines()) for key in ("old_string", "new_string"))
         found.update({**{f"+{line}": times for line, times in (new - old).items()},
                       **{f"-{line}": times for line, times in (old - new).items()}})
-    return found
+    return [found]
 
 
 def edited_by_command(details: dict) -> list[Change]:
@@ -119,22 +118,31 @@ def edited_by_command(details: dict) -> list[Change]:
         return []
     made, gone = seen.get("createdFiles") or [], seen.get("deletedFiles") or []
     found = [Change(item["filePath"], of_hunks(item.get("hunks") or []),
-                    "created" if item.get("created") else "deleted" if item.get("deleted") else "")
+                    "created" if item.get("created") else "deleted" if item.get("deleted") else "", True)
              for item in seen.get("files") or [] if isinstance(item, dict) and item.get("filePath")]
     named = {change.path for change in found}
-    return found + [Change(path, None, "created" if path in made else "deleted" if path in gone else "")
+    return found + [Change(path, None, "created" if path in made else "deleted" if path in gone else "", True)
                     for path in dict.fromkeys([*(seen.get("changedFiles") or []), *made, *gone]) if path not in named]
 
 
-def of_hunks(hunks: list) -> Counter:
-    lines = [str(line) for hunk in hunks if isinstance(hunk, dict) for line in hunk.get("lines") or []]
-    return Counter(line for line in lines if line.startswith(("+", "-")))
+def of_hunks(hunks: list) -> list[Counter]:
+    return [Counter(line for line in map(str, hunk.get("lines") or []) if line.startswith(("+", "-")))
+            for hunk in hunks if isinstance(hunk, dict)]
 
 
-def in_all(changes: list[Change]) -> list[int]:
-    """[lines added, lines removed]. What was changed in a worktree and then merged is one change."""
-    places: dict[str, Counter] = defaultdict(Counter)
+def in_all(changes: list[Change]) -> tuple[int, int, bool]:
+    """(lines added, lines removed, whether it was no more) of the changes of one file, given in the order of time.
+
+    A command that merges brings what was changed in another worktree, and that was one change. Where a hunk has other
+    lines too, those it has in common may be a merge or its own.
+    """
+    whole, places, sure = Counter(), defaultdict(Counter), True
     for change in changes:
-        places[change.path] += change.lines or Counter()
-    whole = functools.reduce(operator.or_, places.values(), Counter())
-    return [sum(times for line, times in whole.items() if line.startswith(sign)) for sign in "+-"]
+        sure = sure and change.hunks is not None
+        for hunk in change.hunks or []:
+            brought = Counter({line: times for line in hunk if change.by_command and (
+                times := min(hunk[line], whole[line] - places[change.path][line])) > 0})
+            sure = sure and brought.total() in (0, hunk.total())
+            whole.update(hunk - brought)
+            places[change.path].update(hunk)
+    return *(sum(times for line, times in whole.items() if line.startswith(sign)) for sign in "+-"), sure

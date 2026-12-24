@@ -78,6 +78,8 @@ def test_a_key_is_masked_by_its_form(rule, around):
     # Addresses and commands that look alike
     "postgres://app_4a0c7538:${PW}@db/x", 'wp-mongo: ["-p", "127.0.0.1:5000:27017"]', "docker run -p 127.0.0.1:80:80 mongo",
     "docker run -e PASSWORD=pw garden/garden-server:25.8 -d", "echo $KEY | gh secret set API_KEY", "gh secret set API_KEY < key.txt",
+    'password=${1:-}', "password: Optional[str] = Field(default=None)", 'log.info("token=%s", "missing")',
+    "The password on the box is required.", "sqlplus dana@garden", "redis-cli AUTH $PW", "echo $KEY | vercel env add API_KEY",
     "https://h/x?sig=<signature>", "Bearer eyJhbGciOiJIUzI1NiIs...", "htpasswd -b users dana $PW"])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})

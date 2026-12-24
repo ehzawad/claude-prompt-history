@@ -241,6 +241,8 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         agent.parent, agent.call = flow.parent, next(iter(flow.calls), None)
 
     nodes = [node for one in own for node in one.nodes if node["branch"] != "inherited"]
+    now = {node["id"] for node in nodes if node["branch"] != "old"}
+    nodes = [node for node in nodes if node["branch"] != "old" or node["id"] not in now]
     agent.task = body(dig(launch.block["input"], "prompt")) if launch else _task(nodes)
     ran = dict.fromkeys(node["model"] for node in nodes if node["t"] == "step" and node["blocks"] and node["model"])
     agent.model = ", ".join(ran) or string(launch and launch.details.get("resolvedModel")) or agent.model
@@ -315,7 +317,8 @@ def _finish(run: Run, launch: Call | None, told: _Told | None, returned: object)
 
 
 def _last_words(steps: list[dict]) -> tuple[list[dict], str | None]:
-    """What an agent handed back in these steps, or else the last text it wrote."""
+    """What an agent handed back in these steps, or else the last text it wrote; first in those still in its transcript."""
+    steps = sorted(steps, key=lambda step: step["branch"] != "old")
     for step in reversed(steps):
         for block in reversed(step["blocks"]):
             if block["t"] == "call" and block["tool"] == "SubagentHandback":

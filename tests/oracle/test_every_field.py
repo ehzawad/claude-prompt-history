@@ -16,9 +16,13 @@ import oracle
 from test_oracle import correct, read_nodes, write_index, write_nodes  # noqa: F401
 from unpack import Page
 
-STATIC = {"figure": re.compile(r"(?<=<dt>)([^<]*)(</dt><dd>)([^<]+)"), "cell": re.compile(r"(?<=<td>)()()([^<]+)"),
-          "card": re.compile(r"(?<=id=')([aw]-)([^']*'>)([^<]+)"), "title": re.compile(r"(?<=<title>)()()([^<]+)")}
-NOT_NOTICED = {"notice.kind (str) changed": "the page's own word for a type of row; what the row holds is compared"}
+STATIC = re.compile(r"""<(script|style).*?</\1>|>(?P<text>[^<]*[^<\s][^<]*)(?=<)|\s(?P<name>[\w-]+)=(["'])(?P<value>.*?)\4""", re.S)
+PARTS = 6
+NOT_NOTICED = {"notice.kind (str) changed": "the page's own word for a type of row; what the row holds is compared",
+               "class=changed": "how it looks", "class=removed": "how it looks",
+               "No longer in the transcript, but in an earlier capture changed": "its first words are compared",
+               "Rewound: no part of how it ended changed": "its first word is compared",
+               "Quiet commits and pushes, which report nothing, are only in the calls. changed": "what it names is compared"}
 
 
 def other(value):
@@ -75,19 +79,23 @@ def in_index(out: Path, kind: str):
                 yield name + (" removed" if remove else " changed")
 
 
-def in_static(out: Path, kind: str):
-    whole = (out / "detail.html").read_text()
-    for found in STATIC[kind].finditer(whole):
-        number = re.search(r"\d+", found[3])
-        text = found[3].replace(number[0], str(int(number[0]) + 1), 1) if number else f"{found[3]}x"
-        for how, words in ("changed", text), ("removed", ""):
-            (out / "detail.html").write_text(whole[:found.start(3)] + words + whole[found.end(3):])
-            yield f"{kind} {found[1] or found[3]} {how}"
+def in_static(out: Path, part: int):
+    """Every text and every attribute that shows without a script, one in PARTS of them. Prose is also taken away."""
+    page = out / "detail.html"
+    whole = page.read_text()
+    for found in list(STATIC.finditer(whole))[part::PARTS]:
+        start, end = found.span("text" if found["text"] else "value")
+        if found["text"] or found["value"]:
+            number = re.search(r"\d+", whole[start:end])
+            said = whole[start:end].replace(number[0], str(int(number[0]) + 1), 1) if number else f"{whole[start:end]}x"
+            for how, words in [("changed", said), ("removed", "")][:1 if number else 2]:
+                page.write_text(whole[:start] + words + whole[end:])
+                yield f"{found['name']}={how}" if found["name"] else f"{whole[start:end]} {how}"
 
 
 @pytest.mark.parametrize("kind, damage", [
     *((kind, in_nodes) for kind in ("turn", "step", "notice", "shape")), *((kind, in_index) for kind in ("a", "w", "")),
-    *((kind, in_static) for kind in STATIC)])
+    *((part, in_static) for part in range(PARTS))])
 def test_every_field_is_read(kind, damage, correct, tmp_path):  # noqa: F811
     transcript, out = correct
     shutil.copytree(out, tmp_path / "out")
@@ -95,6 +103,9 @@ def test_every_field_is_read(kind, damage, correct, tmp_path):  # noqa: F811
     missed = []
     for name in damage(tmp_path / "out", kind):
         report = oracle.Oracle([transcript], tmp_path / "out").report()
-        if not report["faults"] and report["gaps"] == usual:
+        # The outline is drawn anew from the damaged nodes, so it must not be what gives them away.
+        named = report["faults"] if damage is in_static else \
+            [fault for fault in report["faults"] if not fault["code"].startswith("static-")]
+        if not named and report["gaps"] == usual:
             missed.append(name)
     assert [name for name in missed if name not in NOT_NOTICED] == []

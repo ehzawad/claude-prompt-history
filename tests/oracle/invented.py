@@ -14,6 +14,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from rawsession import Kept, line_digest
+
 PROJECT, SESSION = "project", "00000000-1111-4222-8333-444444444444"
 SECRET = "zz-9f8e7d6c5b4a39281706"
 ENV_FILE = "ALPHA=one and two\nBETA=three and four\nGAMMA=five and six"
@@ -283,8 +285,9 @@ def write_session(project: Path) -> Path:
     secret_read = main.call("Read", {"file_path": "/invented/.env"})
     big = main.call("Bash", {"command": "cat big"})
     swept = main.call("Bash", {"command": "cat swept"})
-    main.reply(secret_read, big, swept, stop="tool_use")
+    main.reply(secret_read, stop="tool_use")
     main.result(secret_read["id"], ENV_FILE)
+    main.reply(big, swept, stop="tool_use")
     saved = ("<persisted-output>\nOutput too large. Full output saved to: /invented/tool-results/{}\n\n"
              "Preview\n</persisted-output>")
     main.result(big["id"], saved.format("big1.txt"))
@@ -533,8 +536,12 @@ def write_meta(folder: Path, agent: str, **fields) -> None:
         "agentType": "invented", "spawnDepth": 1, "model": "model-one", **fields}))
 
 
-def old_rows() -> dict[str, list[tuple[int, dict]]]:
-    """Rows that an earlier capture saw in the main transcript and that are no longer there, by number."""
+def as_kept(*rows: dict) -> list[Kept]:
+    return [Kept(number, row, line_digest(json.dumps(row).encode())) for number, row in enumerate(rows, 1)]
+
+
+def old_rows() -> dict[str, list[Kept]]:
+    """Rows that an earlier capture saw in the main transcript and that are no longer there."""
     prompt = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000001", "timestamp": "2030-01-02T03:00:00.000Z",
               "origin": {"kind": "human"}, "message": {"role": "user", "content": "An old prompt. " * 20}}
     reply = {"type": "assistant", "uuid": "eeeeeeee-0000-4000-8000-000000000002", "effort": "high",
@@ -543,13 +550,13 @@ def old_rows() -> dict[str, list[tuple[int, dict]]]:
                          "content": [text("An old answer")],
                          "usage": dict.fromkeys(("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                                  "cache_read_input_tokens"), 5000)}}
-    return {f"{PROJECT}/{SESSION}.jsonl": [(1, prompt), (2, reply)]}
+    return {f"{PROJECT}/{SESSION}.jsonl": as_kept(prompt, reply)}
 
 
-def gone_files() -> dict[str, list[tuple[int, dict]]]:
+def gone_files() -> dict[str, list[Kept]]:
     """The rows of an agent whose files an earlier capture saw."""
     task = {"type": "user", "uuid": "eeeeeeee-0000-4000-8000-000000000003", "timestamp": "2030-01-02T03:00:02.000Z",
             "message": {"role": "user", "content": "The task of an agent whose file is gone"}}
     name = f"{PROJECT}/{SESSION}/subagents/agent-a6666666666666666"
-    return {f"{name}.jsonl": [(1, task)],
-            f"{name}.meta.json": [(1, {"agentType": "invented", "description": "Lost", "spawnDepth": 1})]}
+    return {f"{name}.jsonl": as_kept(task),
+            f"{name}.meta.json": as_kept({"agentType": "invented", "description": "Lost", "spawnDepth": 1})}

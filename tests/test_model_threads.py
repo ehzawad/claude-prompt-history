@@ -430,29 +430,45 @@ def test_an_output_that_was_replaced_keeps_its_old_text(home, out):
 def test_a_path_that_output_merely_mentions_is_no_saved_output(home, out):
     main = home.session().main
     main.prompt("Search")
-    water, grep, read, cat, fetch = main.reply(
+    water, grep, read, cat, fetch, found, line, wide = main.reply(
         call("Bash", command="water"), call("Bash", command="grep -r saved"), call("Read", file_path="/notes"),
-        call("Bash", command="cat notes"), call("WebFetch", url="https://example.test"))
+        call("Bash", command="cat notes"), call("WebFetch", url="https://example.test"), call("Grep", pattern="saved"),
+        call("Read", file_path="/notes", limit=1), call("WebFetch", url="https://example.test/wide"))
     main.persisted(water, "a drop\n" * 9000)
     said = main.rows[-1]["message"]["content"][0]["content"]
     place = main.rows[-1]["toolUseResult"]["persistedOutputPath"]
-    main.result(grep, f"notes: {said}")
-    main.result(read, f"1\tFull output saved to: {place}\n2\t[Binary content (application/pdf, 1KB) also saved to {place}]\n3\t")
+    main.result(grep, f"notes: {said}", structured={})
+    main.result(read, f"1\tFull output saved to: {place}\n2\t[Binary content (application/pdf, 1KB) also saved to {place}]\n3\t", structured={})
     main.result(cat, said, structured={"stdout": said, "stderr": ""})
-    main.result(fetch, f"A page about [Binary content (application/pdf) saved to {place}] and more")
+    main.result(fetch, f"A page about [Binary content (application/pdf) saved to {place}] and more", structured={})
+    fetched = f"[Binary content (application/pdf, 1KB) also saved to {place}]"
+    main.result(found, f"3:{fetched}", structured={})
+    main.result(line, f"1\t{fetched}", structured={})
+    main.result(wide, f"The page ends with {fetched}", structured={})
     kept, *others = (one["result"]["saved"] for one in calls(derive(home, out)))
-    assert (kept["file"][:2], kept["complete"], others) == ("n-", True, [None] * 4)
+    assert (kept["file"][:2], kept["complete"], others) == ("n-", True, [None] * 7)
 
 
-@pytest.mark.parametrize("said", [
-    "<persisted-output>\nOutput too large (9KB). Full output saved to: {}\n\nPreview (first 2KB):\ndrop\n</persisted-output>",
-    "Error: result (90,000 characters across 9 lines) exceeds maximum allowed tokens. Output has been saved to {}.\nFormat: text",
-    "Two pots.\n\n[Binary content (application/pdf, 1KB) also saved to {}]\n",
+def test_a_line_that_only_webfetch_writes_is_a_quotation_everywhere_else(home, out):
+    main = home.session().main
+    main.prompt("Look")
+    place = main.session.write("tool-results/other.txt", "of another call")
+    for tool in ("Bash", "Grep", "mcp__shed__look"):
+        main.result(*main.reply(call(tool)), f"[Binary content (application/pdf, 1KB) also saved to {place}]",
+                    structured={})
+    assert [one["result"]["saved"] for one in calls(derive(home, out))] == [None] * 3
+
+
+@pytest.mark.parametrize("tool, said", [
+    ("Bash", "<persisted-output>\nOutput too large (9KB). Full output saved to: {}\n\nPreview (first 2KB):\ndrop\n</persisted-output>"),
+    ("mcp__shed__look", "Error: result (90,000 characters across 9 lines) exceeds maximum allowed tokens. Output has been saved to {}."
+                        "\nFormat: text"),
+    ("WebFetch", "Two pots.\n\n[Binary content (application/pdf, 1KB) also saved to {}]\n"),
 ])
-def test_a_result_that_says_where_the_rest_was_saved_leads_to_it(home, out, said):
+def test_a_result_that_says_where_the_rest_was_saved_leads_to_it(home, out, tool, said):
     session = home.session()
     session.main.prompt("Look")
-    made, lost = session.main.reply(call("mcp__shed__look"), call("mcp__shed__look"))
+    made, lost = session.main.reply(call(tool), call(tool))
     place = session.write("tool-results/mcp-shed-1.txt", "twelve pots")
     session.main.result(made, said.format(place), structured={})
     session.main.result(lost, said.format(place.with_name("mcp-shed-2.txt")), structured={})
