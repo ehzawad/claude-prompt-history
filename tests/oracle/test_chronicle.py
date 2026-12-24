@@ -251,6 +251,26 @@ def test_a_session(write, person):
     assert report["faults"] == [], json.dumps(report["faults"], indent=1)
 
 
+def test_files_too_long_to_be_kept_whole(person):
+    def write(rows):
+        rows.typed("Count far")
+        far = rows.call("Bash", {"command": "seq 9999999"})
+        rows.reply(far, stop="tool_use")
+        rows.result(far["id"], f"<persisted-output>\nOutput too large (68MB). Full output saved to: {beside}/tool-results/far.txt\n\n"
+                               "Preview (first 2KB):\n1\n</persisted-output>")
+        rows.reply(text("Counted."))
+
+    beside = person.transcript.with_suffix("")
+    person.writes(write)
+    for name in ("tool-results/far.txt", "notes/nobody-names-it.txt"):
+        (beside / name).parent.mkdir(parents=True)
+        (beside / name).write_bytes(b"one and one\n" * 5_700_000)
+    assert person.report()["faults"] == []
+    page = person.stored() / "detail.html"
+    page.write_bytes(page.read_bytes().replace(b"2 files of which only the start was kept", b""))
+    assert "wrong-fact" in Oracle([person.transcript], person.stored()).report()["faults_by_code"]
+
+
 def test_a_transcript_that_was_written_anew(person):
     person.writes(begun)
     person.records()

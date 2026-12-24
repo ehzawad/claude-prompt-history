@@ -37,7 +37,7 @@ from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
 from .record import Event, File, Record, tally
 from .speaker import as_typed
-from .transcript import Shared, Transcript, copied_from, copied_rows
+from .transcript import Shared, Transcript, copied_from
 
 MAIN, FILES, MODEL_CALLS = "main", "files", "model-calls"
 
@@ -332,13 +332,13 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
     state, last, titles = State(), {}, {}
     seen: dict[str, dict[str, None]] = {"cwd": {}, "gitBranch": {}, "version": {}, "permissionMode": {}}
     pulls: dict[str, dict] = {}
-    mains = [events[index] for index in kinds["main"]]
-    rows = [event.row for part in mains for event in part if isinstance(event.row, dict)]
+    rows = [event.row for index in kinds["main"] for event in events[index] if isinstance(event.row, dict)]
     state.origins = {other: "branch" for row in rows if (other := copied_from(row, record))}
-    times = [at for part in mains for event in part[copied_rows(part, record):] if (at := seconds(dig(event.row, "timestamp")))
-             and not copied_from(event.row, record)]
-    own = [row for row in rows if not copied_from(row, record)] if times else rows
-    times = times or [at for row in rows if (at := seconds(row.get("timestamp")))]
+    own = [row for row in rows if not copied_from(row, record)]
+    # In a branch the rows without a uuid do not say whether they were copied.
+    times = [at for row in own if (row.get("uuid") or not state.origins) and (at := seconds(row.get("timestamp")))]
+    if not times:
+        own, times = rows, [at for row in rows if (at := seconds(row.get("timestamp")))]
     for row in own:
         for name, values in seen.items():
             if string(row.get(name)):

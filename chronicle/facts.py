@@ -299,7 +299,7 @@ def _missing(session: Session, steps: list[dict], calls: list[dict]) -> dict:
         "requests not recorded": sum(step["request"]["status"] == "not recorded" for step in steps),
         "calls without a result": sum(call["result"] is None for call in calls),
         "saved outputs that are gone": sum(one["file"] is None for one in saved),
-        "saved outputs that were cut": sum(one["file"] is not None and not one["complete"] for one in saved),
+        "files of which only the start was kept": sum(map(is_cut, session.sources)),
         "queued texts of unknown fate": sum(node.get("kind") == "queued, delivery unknown" and node["branch"] != "inherited"
                                             for node in session.nodes),
         "agents without a transcript": sum(not agent.recorded and not agent.copied for agent in session.agents),

@@ -49,7 +49,8 @@ _SPEAKERS = {
 }
 _ONE = {  # of the things that facts.compute may call missing
     "requests not recorded": "request not recorded", "calls without a result": "call without a result",
-    "saved outputs that are gone": "saved output that is gone", "saved outputs that were cut": "saved output that was cut",
+    "saved outputs that are gone": "saved output that is gone",
+    "files of which only the start was kept": "file of which only the start was kept",
     "queued texts of unknown fate": "queued text of unknown fate", "agents without a transcript": "agent without a transcript",
     "commands whose changes to files are not known": "command whose changes to files are not known",
     "unreadable rows": "unreadable row",

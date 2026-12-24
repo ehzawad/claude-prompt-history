@@ -282,6 +282,8 @@ def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
     session = home.session(requests=False)
     main = session.main
     main.prompt("Plant")
+    for number in range(times - 1):
+        session.write(f"notes/seeds{number}.txt", "seed\n" * 9000)  # that no call names
     for number in range(times):
         gone, cut, unlisted, helper = main.reply(*(call("Bash", command=f"./{name}") for name in ("gone", "cut", "dig")), call("Agent", prompt="Dig"))
         main.persisted(gone, "drop\n", keep=False)
@@ -297,7 +299,7 @@ def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
     shown = re.search("Not there(.*?)</div>", render(model, out), re.S)[1]
     for many, one in page._ONE.items():
         assert f"{found[many]} {one if found[many] == 1 else many}<" in shown
-    assert found["saved outputs that were cut"] == found["unreadable rows"] == times
+    assert (found["files of which only the start was kept"], found["unreadable rows"]) == (2 * times - 1, times)
 
 
 def test_facts_say_which_commits_and_pushes_are_listed(home, out):

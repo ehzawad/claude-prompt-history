@@ -183,7 +183,9 @@ def test_an_output_that_was_cut_is_no_unreadable_row(home, out, monkeypatch):
     main = home.session().main
     main.prompt("Go")
     main.persisted(*main.reply(call("Bash", command="./drip")), "drip\n" * 9000)
-    assert facts.compute(derive(home, out))["missing"] == {"saved outputs that were cut": 1}
+    main.session.write("notes/seeds.txt", "seed\n" * 9000)  # that no call names
+    main.session.write("notes/beds.txt", "bed\n")
+    assert facts.compute(derive(home, out))["missing"] == {"files of which only the start was kept": 2}
 
 
 def test_changes_of_a_command_that_claude_code_could_not_tell(home, out):
