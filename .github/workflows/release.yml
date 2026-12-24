@@ -1,15 +1,13 @@
 name: Release
 
+# A tag v1.2.3 publishes that version. Started by hand, on any branch, it does all the same but the publishing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   version:
@@ -17,7 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - env:
+      - if: github.ref_type == 'tag'
+        env:
           TAG: ${{ github.ref_name }}
         run: |
           version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' chronicle/__init__.py)"
@@ -28,9 +27,28 @@ jobs:
     needs: version
     uses: ./.github/workflows/ci.yml
 
-  publish:
+  files:
+    name: Check the files
     needs: ci
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - run: packaging/release.sh check release
+
+  publish:
+    name: Publish
+    if: github.event_name == 'push'
+    needs: files
+    runs-on: ubuntu-latest
+    # One after the other, because each looks which release is the newest.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -38,32 +56,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release
           merge-multiple: true
-      - name: Check the files
-        working-directory: release
-        run: |
-          files=(*)
-          printf '%s\n' "${files[@]}"
-          test "${#files[@]}" = 5
-          sha256sum --check --strict ./*.sha256
-          grep -qx "RELEASE=\"$TAG\"" install.sh
-      - name: Upload them to a draft
-        run: |
-          state="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
-          if [ "$state" = false ]; then echo "$TAG is already published"; exit 1; fi
-          if [ "$state" = true ]; then gh release delete "$TAG" --yes; fi
-          gh release create "$TAG" release/* --draft --verify-tag --generate-notes --title "Chronicle ${TAG#v}"
-      - name: Compare what GitHub stored with what was tested
-        run: |
-          gh release download "$TAG" --dir stored
-          diff -r release stored
-      - name: Publish
-        run: |
-          case "$TAG" in
-            *-* | *rc* | *a[0-9]* | *b[0-9]*) gh release edit "$TAG" --draft=false --prerelease ;;
-            *) gh release edit "$TAG" --draft=false --latest ;;
-          esac
+      - run: packaging/release.sh publish release "$TAG"
