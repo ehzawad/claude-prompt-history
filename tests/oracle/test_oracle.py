@@ -521,6 +521,11 @@ def open_request_without_a_reason(nodes, out):
     step(nodes, "All read.")["request"]["status"] = "unresolved"
 
 
+@fault("request-status")
+def proven_request_shown_as_open(nodes, out):
+    step(nodes, "All read.")["request"] |= {"status": "unresolved", "why": "a message is missing"}
+
+
 @fault("request-text")
 def verified_request_without_its_text(nodes, out):
     step(nodes, "I will look at both")["request"]["added"] = []
@@ -559,6 +564,11 @@ def own_reply_missing_from_the_next_request(nodes, out):
 @fault("request-text", "request-text-invented")
 def request_refers_to_another_step(nodes, out):
     once_more(nodes)[place(nodes, step(nodes, "All read."))]["ref"] = step(nodes, "One page.")["id"]
+
+
+@fault("request-text", "request-text-invented")
+def request_refers_to_an_earlier_prompt(nodes, out):
+    once_more(nodes)[place(nodes, turn(nodes, "Edit it and use"))]["ref"] = turn(nodes, "Say it all once more")["id"]
 
 
 @fault("request-text", "request-text-invented")
