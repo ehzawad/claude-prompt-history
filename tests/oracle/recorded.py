@@ -14,6 +14,8 @@ from unmasked import forms_in
 
 MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF8": "image/gif",
          b"%PDF": "application/pdf"}
+# What tells the lines of a kind apart. Of the others there is one, except of events, which their numbers tell apart.
+ONE_BY = {"source": ("i",), "value": ("id",), "proof": ("s", "request", "h")}
 # Fields the record leaves out, each with the reason it gives.
 LEFT_OUT = {"signature": "thinking signature", **dict.fromkeys((
     "account", "accountUuid", "bridgeSessionId", "credential", "organizationUuid", "ownerAccountUuid",
@@ -74,9 +76,9 @@ class Record:
         self.unmasked: Counter = Counter()
         for item in self.lines(lambda line: self.unmasked.update(forms_in(line))):
             kind = item.get("k")
-            name = (kind, item.get("i" if kind == "source" else "id"))
-            if kind in ("header", "source", "value", "end") and name in once:
-                self.damaged.append((str(name[1] or kind), "twice"))
+            name = (kind, *map(item.get, ONE_BY.get(kind, ())))
+            if kind != "event" and name in once:
+                self.damaged.append((" ".join(map(str, name)), "twice"))
             once.add(name)
             if kind == "header":
                 self.header = item
