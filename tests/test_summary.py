@@ -347,6 +347,20 @@ def test_nothing_to_summarize(home, capture, fake):
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
 
 
+def test_work_that_was_taken_back_is_something_to_summarize(home, capture, fake):
+    main = home.session().main
+    asked = main.prompt("Dig up the roses")
+    dug, = main.reply("I dig.", call("Bash", command="dig roses"))
+    main.result(dug, "ok")
+    main.reply("The roses are out.")
+    main.rewind(asked)
+    main.command("/model", "", "Set model to x")
+    directory = capture()
+    assert "Write one with `chronicle process --session" in page(directory)
+    assert digest.has_work(derived(directory)[1]) and summary.write(directory).state == "ok"
+    assert "(the user later went back to before this):\n| Dig up the roses" in fake.calls[0]["prompt"]
+
+
 def test_a_prompt_that_got_no_reply_is_summarized(home, capture, fake):
     home.session().main.prompt("Anybody there?")
     assert summary.write(capture()).state == "ok"

@@ -115,8 +115,8 @@ _INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U00
 
 
 def has_work(facts: dict) -> bool:
-    """Whether anything was asked or done, so that there is something to tell."""
-    return bool(facts["steps"] or facts["turns"].keys() & set(REQUESTS))
+    """Whether anything was asked or done, so that there is something to tell, also if it was taken back later."""
+    return bool(facts["steps"] or facts["turns"].keys() & set(REQUESTS) or facts["not_counted"].keys() - {"inherited"})
 
 
 def build(session: Session, facts: dict) -> Digest:

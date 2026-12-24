@@ -152,7 +152,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     sha256, effort = record.sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
-    if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
+    if not digest.has_work(facts):
         return settle(Outcome("empty", old, NOTHING_DONE))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:

@@ -62,7 +62,7 @@ class Project:
             "files": [{"path": f"{self.directory}/bed{number}.py", "state": "changed", "added": 5, "removed": 2, "exact": True,
                        "calls": [f"c-{number}"]} for number in range(files)],
             "commits": [], "pushes": [], "pull_requests": [], "agents": {"count": 0, "in_workflows": 0, "outcomes": {}},
-            "workflows": {"count": 0, "outcomes": {}}, "missing": {}} | facts
+            "workflows": {"count": 0, "outcomes": {}}, "missing": {}, "not_counted": {}} | facts
         given = made_up(title) if notes == "made up" else notes
         row = db.Session(session, self.name, self.directory, title, started, ended, ended, prompts=prompts, tool_calls=calls,
                          facts=facts, record_sha256="ab" * 32)
