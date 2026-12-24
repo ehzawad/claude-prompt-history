@@ -524,6 +524,28 @@ def test_a_row_that_was_rewritten_later_is_told_as_it_is_now(home, build):
     assert "Bash: ls → two new tulip" in told and "| I counted two new rose." in told and "one old" not in told
 
 
+def test_what_an_agent_wrote_is_told_as_its_transcript_has_it_now(home, build):
+    """Nothing but its own transcript says what it reported: no result, no notification."""
+    session = home.session()
+    session.main.prompt("Count flowers")
+    count, weed = session.main.reply(call("Agent", description="Count", prompt="Count"), call("Agent", description="Weed", prompt="Weed"))
+    counting, weeding = session.agent(count), session.agent(weed)
+    counting.reply("I counted one old rose.")
+    handed, = weeding.reply(call("SubagentHandback", message="I pulled one old weed."))
+    weeding.result(handed, "Handed back")
+    _, sowing = session.workflow("sow", ["beans", "peas"], status=None).agents
+    sowing.reply("I sowed one old bean.")
+    session.main.reply("Started.")
+    assert build().text.count("one old") == 3
+    for words, now in ((b"one old", b"two new"), (b"two new", b"ten good")):
+        for agent in (counting, weeding, sowing):
+            agent.path.write_bytes(agent.path.read_bytes().replace(words, now))
+        told = build().text
+        assert told.count(now.decode()) == 3 and words.decode() not in told
+    counting.path.unlink()
+    assert "| I counted ten good rose." in build().text
+
+
 def test_every_call_of_the_main_thread_has_its_line(home, tmp_path):
     sessions.everything(home)
     session = derive(home, tmp_path / "out")
