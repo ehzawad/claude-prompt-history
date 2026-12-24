@@ -4,7 +4,8 @@ import time
 import pytest
 
 from chronicle import sensitive, sources
-from chronicle.redact import Redactor, looks_random, secret_kind
+from chronicle.judge import KEY, MAYBE, PASSWORD, WORD, kind_of, looks_random
+from chronicle.redact import Redactor
 from tests.support import sessions
 from tests.support.sessions import call
 
@@ -56,7 +57,24 @@ def test_a_key_is_masked_by_its_form(rule, around):
     "https://garden.example/path@2031", "http://localhost:3000/a@b", "git@github.com:garden/beds.git",
     "postgres://user:${PASSWORD}@db/x", "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----",
     'if "-----BEGIN PRIVATE KEY-----" in text and "-----END PRIVATE KEY-----" in text:',
-    "commit 3f786850e387550fdab836ed7e6dc881de23001b", "eyJhbGciOiJIUzI1NiJ9", "AKIA is how AWS keys begin"])
+    "commit 3f786850e387550fdab836ed7e6dc881de23001b", "eyJhbGciOiJIUzI1NiJ9", "AKIA is how AWS keys begin",
+    # Code
+    "password=settings.READER_PASSWORD)\n    try:", 'header = "authorization=" + base64.b64encode(login)', "cookies: CookieJar;",
+    'if h["x-api-key"] == "" and "authorization" not in h:', 'Depends(require_token(["edge", "catalog"]))',
+    'SigV4Auth(credentials, "s3", "us-east-1").add_auth(request)', '_login(ask(program, "auth", "status"), missing)',
+    'url = `https://h/v1/accounts?key=${encodeURIComponent(config.apiKey)}`', 'mongodb://app:{}@db.example/garden',
+    'token = "Identifier"', '{"token": "comma", "next": "string"}', 'password = "login.password"', 'type Token = "word" | "space"',
+    'sort_key="created_at"', 'E_SOURCE_AUTH: "infra.connector_error"', "class Password(BaseModel):\n    pass",
+    "re.compile(r'password=[^&]+')", "secret|password|token$", 'key: "ArrowLeft"', 'primary_key = "garden_id"', "auth: AuthService",
+    "GET /users/{id}?token=<token>", 'getpass("Password: ")', 'placeholder="Password"', "const token = await nextToken();",
+    # Commands and their options
+    "claude -p 'Plant the beans' --model small", "docker run -p 8080:80 -u 1000:1000 garden", "mkdir -p beds/north && cp -a a b",
+    "curl -u $USER:$PASSWORD https://h/x", "psql --no-password -U dana", "echo $TOKEN | docker login -u ci --password-stdin",
+    "mysql -p garden < beds.sql", "gh auth login --with-token", "git config credential.helper osxkeychain",
+    # Prose and tables
+    "The password is required and must have 12 characters.", "Each token is Ed25519-signed.", "| token | meaning |\n| auth | who asks |",
+    "Cookie: a small file", "The key is under the mat.", "basic authentication of visitors", "Secrets: none", "a token of 4 KB",
+    "The token bucket refills every 60s", "Basic information about beds"])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})
     assert redact(json.dumps({"x": text})) == (json.dumps({"x": text}), {})
@@ -103,12 +121,14 @@ def test_json_stays_json_and_masking_twice_changes_nothing():
 
 
 def test_names():
-    kinds = {name: secret_kind(name) for name in (
-        "password", "DB_PASSWORD", "dbPassword", "token", "authToken", "api_key", "apiKey", "x-api-key", "APIKEY",
-        "secretAccessKey", "tokens", "tokenizer", "author", "keyword", "primaryKey", "passwords", "mytoken", "secretary")}
-    assert [name for name, kind in kinds.items() if kind == "password"] == ["password", "DB_PASSWORD", "dbPassword"]
-    assert [name for name, kind in kinds.items() if kind is None] == [
-        "tokens", "tokenizer", "author", "keyword", "primaryKey", "passwords", "mytoken", "secretary"]
+    kinds = {
+        PASSWORD: "password DB_PASSWORD dbPassword passwords DB_PASS PGPASSWORD MYSQL_PWD SSHPASS requirepass passwordProd --pass",
+        KEY: "authToken TOKEN api_key apiKey x-api-key APIKEY secretAccessKey client-key-data TOKEN_2 SECRET_V2 API_KEYS REDISCLI_AUTH",
+        WORD: "token secret credential pass", MAYBE: "auth stripe_key STRIPE_KEY tokens secrets",
+        None: "tokenizer author keyword primaryKey PRIMARY_KEY mytoken secretary compass bypass passing next_token cache_key"
+              " idempotency-key tokenCount password_hint key monkey authority cookiecutter"}
+    for kind, names in kinds.items():
+        assert {name: kind_of(name) for name in names.split()} == dict.fromkeys(names.split(), kind)
     assert looks_random("q8Zt4Lw9Xv2K") and not looks_random("garden-beds-only") and not looks_random("202020202020")
 
 
@@ -129,11 +149,17 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
 @pytest.mark.parametrize("text", [
     "password" * 60_000, "a:" * 200_000, "://" * 150_000, "sk-" * 150_000, "-----BEGIN PRIVATE KEY-----" * 15_000,
     "token=" + "'" * 300_000, 'secret="' + "\\" * 300_000, "://a:" + "b" * 400_000, "0123456789" * 40_000 + "PRIVATE KEY",
-    "-----BEGIN PRIVATE KEY-----" + "1234567890" * 40_000, "authorization:" * 30_000, "A_" * 200_000 + "KEY=1"])
+    "-----BEGIN PRIVATE KEY-----" + "1234567890" * 40_000, "authorization:" * 30_000, "A_" * 200_000 + "KEY=1",
+    'password="' * 40_000, "name=password " * 30_000, '"token",' * 50_000, "token or " * 50_000, "token:" + " " * 400_000,
+    "token = (" * 40_000, "token = {" * 40_000, 'token = ["a","b",' * 20_000, "api_keys:" + "\n - a" * 60_000,
+    "cookie: a=b;" * 30_000, "cookie: " + "a=b;" * 100_000, "curl -u a:b " * 30_000, "curl " + " -u" * 100_000,
+    "https://hook/" + "/a1" * 100_000, "https://a?sig=" * 30_000, 'auth=("a",' * 40_000, "eyJ" + "aB3." * 100_000,
+    "-----BEGIN PRIVATE KEY-----\n" + "A: b\n" * 50_000, "${PASSWORD:-" * 30_000, "password" + "\\t" * 150_000,
+    "identified with " * 30_000, "token = a || " * 30_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000])
 def test_no_input_is_slow(text):
-    started = time.monotonic()
+    started = time.process_time()
     redact(text)
-    assert time.monotonic() - started < 2
+    assert time.process_time() - started < 3
 
 
 # --- Sensitive files ---

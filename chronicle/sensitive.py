@@ -10,7 +10,8 @@ import re
 from collections.abc import Iterable
 
 from . import rows, sources
-from .redact import QUOTED, is_unmistakable
+from .judge import MIXED, PASSWORD, is_credential, is_secret, kind_of
+from .named import QUOTED
 
 _SENSITIVE_NAME = re.compile(
     r"(?i)\.env(?:rc|\.(?!(?:example|sample|template|dist|defaults?)$)[\w.-]+)?|.+\.env"
@@ -110,9 +111,16 @@ def pieces(text: str, how: str = "whole") -> set[str]:
     """The parts of a sensitive file's text to mask wherever they occur."""
     plain = _LINE_NUMBER.sub("", text)
     found = {text.strip(), plain.strip()} if how == "whole" else set()
-    found |= {value for name, value in _NAME_VALUE.findall(plain) if is_unmistakable(name, value)}
+    found |= {value for name, value in _NAME_VALUE.findall(plain) if _is_unmistakable(name, value)}
     found |= {json.dumps(part, ensure_ascii=False)[1:-1] for part in found}
     return {part for part in found if len("".join(part.split())) >= _SHORTEST}
+
+
+def _is_unmistakable(name: str, value: str) -> bool:
+    """Whether a value is safe to mask on sight, without its name beside it."""
+    if len(value) < 8 or value.isalpha() or value.startswith("---"):
+        return False
+    return is_credential(value) or kind_of(name) == PASSWORD and is_secret(name, value, MIXED)
 
 
 def collect(files: Iterable[sources.SourceFile]) -> set[str]:

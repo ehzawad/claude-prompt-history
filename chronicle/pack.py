@@ -14,7 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import paths, rows
-from .redact import Redactor, secret_kind
+from .judge import kind_of
+from .redact import Redactor
 
 LONG = 200
 DEEPEST = 200  # levels; a row nested deeper is kept as text, so that every reader can walk rows
@@ -155,8 +156,8 @@ class Packer:
     def _string(self, key: str, text: str) -> dict | str:
         if len(text) <= LONG:
             return text
-        if key and secret_kind(key):
-            return self.text(self._redactor.value(key, text))
+        if key and kind_of(key):
+            return self.text(self._redactor.text(text, key))
         name = hashlib.sha256(text.encode()).hexdigest()
         known = self._known.get(name)
         if known is None:
@@ -180,7 +181,7 @@ class Packer:
 
     def _scrub(self, key: str, value: object) -> object:
         if isinstance(value, str):
-            return self.text(self._redactor.value(key, value) if key else self._redactor.text(value))
+            return self.text(self._redactor.text(value, key))
         if isinstance(value, list):
             return [self._scrub("", item) for item in value]
         if not isinstance(value, dict):
