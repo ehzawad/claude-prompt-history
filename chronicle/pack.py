@@ -14,7 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import paths, rows
-from .redact import Redactor, secret_kind
+from .judge import kind_of
+from .redact import Redactor
 
 LONG = 200
 DEEPEST = 200  # levels; a row nested deeper is kept as text, so that every reader can walk rows
@@ -27,8 +28,19 @@ _LABELS = {
     "bridge-session": ("bridgeSessionId", "ownerAccountUuid", "ownerOrganizationUuid"),
     "credential_org": ("organizationUuid",),
 }
-_OPAQUE = {"thinking": ("signature", "thinking signature"), "redacted_thinking": ("data", "encrypted thinking")}
-_ENCRYPTED = ("encrypted_content", "encryptedContent")
+# Fields that nobody can read, by the type of the object that holds them.
+_OPAQUE = {
+    "signature": ("thinking", "thinking signature"), "data": ("redacted_thinking", "encrypted thinking"),
+    "encrypted_content": ("", "encrypted content"), "encryptedContent": ("", "encrypted content"),
+}
+# Fields that tell what another field of the same object is: {"name": "API_KEY", "value": "..."}.
+_NAMING = ("name", "key", "variable", "header", "Name", "Key", "ParameterKey")
+_NAMED = frozenset(("value", "Value", "default", "ParameterValue"))
+# Fields by which Claude Code's rows refer to each other.
+_IDS = frozenset(
+    "id uuid parentUuid logicalParentUuid leafUuid sessionId promptId messageId requestId agentId tool_use_id toolUseId"
+    " toolUseID parentToolUseID sourceToolUseID sourceToolAssistantUUID hash shapeHash requestDigest base type"
+    " role".split())
 
 _MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
@@ -52,9 +64,12 @@ def file_type(data: bytes) -> tuple[str, str]:
     return "bin", "application/octet-stream"
 
 
-def omitted(reason: str, value: object) -> dict:
-    size = len(value.encode("utf-8", "replace")) if isinstance(value, str) else len(rows.encode(value))
-    return {"$omitted": reason, "bytes": size}
+class _Omitted(dict):
+    """What is stored in place of a field that is left out. The packer takes it as it is."""
+
+    def __init__(self, reason: str, value: object):
+        size = len(value.encode("utf-8", "replace")) if isinstance(value, str) else len(rows.encode(value))
+        super().__init__({"$omitted": reason, "bytes": size})
 
 
 class Packer:
@@ -72,9 +87,7 @@ class Packer:
         """The stored form of a row, as JSON."""
         if isinstance(row, str):
             return self.finish(self._string("", row))
-        packed = self._dict(row, 1)
-        _hide_labels(row, packed)
-        return self.finish(packed)
+        return self.finish(self._dict(_without_labels(row), 1))
 
     def finish(self, packed: object) -> bytes:
         """Mask what is left in short strings and encode."""
@@ -116,22 +129,16 @@ class Packer:
         packed = {}
         for key, value in source.items():
             kind = type(value)
-            if kind is str:
+            if key in _OPAQUE and value and _OPAQUE[key][0] in ("", source.get("type")):
+                value = _Omitted(_OPAQUE[key][1], value)
+            elif kind is str:
                 if len(value) > LONG:
-                    value = self._embedded(key, value, source) or self._string(key, value)
+                    value = self._embedded(key, value, source) or self._string(_name(key, source), value)
             elif kind is dict:
                 value = self._dict(value, depth + 1)
             elif kind is list:
                 value = self._list(value, depth + 1)
             packed[key] = value
-        kind = source.get("type")
-        if type(kind) is str and kind in _OPAQUE:
-            name, reason = _OPAQUE[kind]
-            if source.get(name):
-                packed[name] = omitted(reason, source[name])
-        for name in _ENCRYPTED:
-            if name in source and source[name]:
-                packed[name] = omitted("encrypted content", source[name])
         if len(source) <= 2 and any(map(_MARKER.fullmatch, source)):
             packed = {f"${key}" if _MARKER.fullmatch(key) else key: value for key, value in packed.items()}
         return packed
@@ -140,11 +147,11 @@ class Packer:
         if depth > DEEPEST:
             raise RecursionError
         packed = []
-        for value in source:
+        for at, value in enumerate(source):
             kind = type(value)
             if kind is str:
                 if len(value) > LONG:
-                    value = self._string("", value)
+                    value = self._string(_option(source[at - 1]) if at else "", value)
             elif kind is dict:
                 value = self._dict(value, depth + 1)
             elif kind is list:
@@ -155,8 +162,8 @@ class Packer:
     def _string(self, key: str, text: str) -> dict | str:
         if len(text) <= LONG:
             return text
-        if key and secret_kind(key):
-            return self.text(self._redactor.value(key, text))
+        if key and kind_of(key):
+            return self.text(self._redactor.text(text, key))
         name = hashlib.sha256(text.encode()).hexdigest()
         known = self._known.get(name)
         if known is None:
@@ -180,30 +187,42 @@ class Packer:
 
     def _scrub(self, key: str, value: object) -> object:
         if isinstance(value, str):
-            return self.text(self._redactor.value(key, value) if key else self._redactor.text(value))
+            return self.text(self._redactor.text(value, key, is_id=key in _IDS))
         if isinstance(value, list):
-            return [self._scrub("", item) for item in value]
-        if not isinstance(value, dict):
+            return [self._scrub(_option(before), item) for before, item in zip(("", *value), value)]
+        if not isinstance(value, dict) or value.keys() == {"$v"}:
             return value
         clean: dict = {}
         for name, item in value.items():
-            item = self._scrub(name, item)
-            name = self._redactor.text(name)
+            item = self._scrub(_name(name, value), item)
+            name = self._redactor.text(name, is_id=True)
             while name in clean:
                 name += "'"
             clean[name] = item
         return clean
 
 
-def _hide_labels(row: dict, packed: dict) -> None:
+def _name(key: str, holder: dict) -> str:
+    """The name of what stands under a key: of the value in {"name": "API_KEY", "value": "..."} that is API_KEY."""
+    if key in _NAMED:
+        names = (holder.get(name) for name in _NAMING)
+        return next((name for name in names if isinstance(name, str) and kind_of(name)), key)
+    return key
+
+
+def _option(before: object) -> str:
+    """The name of an item in the list of a command's arguments: that of the option before it."""
+    return before if isinstance(before, str) and before.startswith("--") and kind_of(before) else ""
+
+
+def _without_labels(row: dict) -> dict:
     kind = row.get("type")
-    if not isinstance(kind, str):
-        return
-    names = _LABELS.get(kind, ())
+    names = _LABELS.get(kind, ()) if isinstance(kind, str) else ()
+    clean = {name: _Omitted("account label", row[name]) for name in names if row.get(name)}
     if kind == "attachment" and isinstance(row.get("attachment"), dict):
-        _hide_labels(row["attachment"], packed["attachment"])
+        clean["attachment"] = _without_labels(row["attachment"])
     elif kind == "system" and isinstance(row.get("compactMetadata"), dict):
-        row, packed, names = row["compactMetadata"], packed["compactMetadata"], ("preCompactOrganizations",)
-    for name in names:
-        if row.get(name):
-            packed[name] = omitted("account label", row[name])
+        inner, name = row["compactMetadata"], "preCompactOrganizations"
+        if inner.get(name):
+            clean["compactMetadata"] = {**inner, name: _Omitted("account label", inner[name])}
+    return {**row, **clean} if clean else row

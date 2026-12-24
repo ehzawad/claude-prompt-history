@@ -2,6 +2,7 @@ import gzip
 import json
 import os
 import shutil
+from dataclasses import replace
 
 import pytest
 
@@ -274,7 +275,7 @@ def test_a_new_redaction_version_masks_what_is_already_stored(home, out, monkeyp
     made.main.path.write_text("")
     monkeypatch.setattr(redact, "VERSION", 2)
     collect = record.sensitive.collect
-    monkeypatch.setattr(record.sensitive, "collect", lambda files: collect(files) | {"marigold"})
+    monkeypatch.setattr(record.sensitive, "collect", lambda files: replace(collect(files), values={"marigold"}))
     result = capture(home, out)
     assert (result.status, result.old) == ("written", 2)
     assert b"marigold" not in gzip.decompress((out / paths.RECORD_NAME).read_bytes())
