@@ -131,6 +131,21 @@ def test_what_claude_asked_and_the_user_answered(home, build):
              "CLAUDE proposed a plan:\n| 1. Sand\n| 2. Paint\nAnswer:\n| User has approved your plan", "| Painted.")
 
 
+@pytest.mark.parametrize("answers", [{"Which beans?": "Red"}, {"Which beans?": "Red", "Should I delete the old beds?": "No"}])
+def test_every_question_is_told_as_one_of_claude(home, build, answers):
+    main = home.session().main
+    main.prompt("Plant beans")
+    asked, = main.reply(call("AskUserQuestion", questions=[
+        {"question": "Which beans?", "options": [{"label": "Red"}, {"label": "White"}]},
+        {"question": "Should I delete the old beds?", "options": [{"label": "Yes"}, {"label": "No"}]}]))
+    main.result(asked, "User has answered", structured={"answers": answers})
+    main.reply("Planted.")
+    told = build().text
+    assert ("CLAUDE ASKED THE USER:\n| Which beans?\nThe options: Red; White\nTHE USER ANSWERED:\n| Red\n"
+            "CLAUDE ALSO ASKED:\n| Should I delete the old beds?\nThe options: Yes; No\n") in told
+    assert told.count("THE USER ANSWERED:") == len(answers)
+
+
 def test_calls_say_what_they_did(home, build):
     main = home.session().main
     main.prompt("Look")

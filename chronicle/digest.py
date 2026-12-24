@@ -366,10 +366,11 @@ class _Told:
         self._run()
         asked = [question for question in _items(dig(call["input"], "questions")) if isinstance(question, dict)]
         answers = dig(self.session.details.get(call["id"]), "answers")
-        lines = [f"{self._id(call['id'])} CLAUDE ASKED THE USER:"]
-        for question in asked:
+        lines, label = [], f"{self._id(call['id'])} CLAUDE ASKED THE USER:"
+        for question in asked or [{}]:
             text = string(question.get("question"))
-            lines.append(_quote(text, self.level.reply))
+            lines += [label, _quote(text, self.level.reply)]
+            label = "CLAUDE ALSO ASKED:"
             options = "; ".join(filter(None, (_line(dig(option, "label"), 200) for option in _items(question.get("options")))))
             lines.append(f"The options: {options}" if options else "")
             if chosen := dig(answers, text):
