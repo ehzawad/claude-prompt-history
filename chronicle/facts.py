@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from difflib import SequenceMatcher
 
-from . import noted, projects, sources
+from . import noted, projects, pushed, sources
 from .bodies import dig, fields, seconds, string
 from .model import MAIN, Session, every_call
 from .record import is_cut
@@ -18,11 +18,8 @@ from .record import is_cut
 TOKENS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 PROMPTS = ("typed", "midturn", "command", "sdk")
 
-# Lines that git itself prints: "[main 1a2b3c4] Plant beans", and "   1a2b3c4..2b3c4d5  main -> main" below "To <where>".
+# The line that git itself prints: "[main 1a2b3c4] Plant beans".
 _COMMITTED = re.compile(r"^\[([^][\n]+?) (?:\(root-commit\) )?([0-9a-f]{7,40})\] (.*)$", re.M)
-_WHERE = re.compile(r"(To|From) \S")
-_REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+|branch|tag)\s+(\S+)(\s+)-> (\S+)( *)")
-
 
 # What a request holds. Most of it was sent before and comes from a cache, which the API counts apart.
 INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
@@ -260,52 +257,10 @@ def _pushes(shell: list[tuple[dict, str, dict]]) -> list[dict]:
     found = []
     for call, printed, git in shell:
         command = call["input"]["command"]
-        refs = _pushed(printed, command) if re.search(r"\b(?:git|gh)\b", command) else []
+        refs = pushed.refs(printed, command) if re.search(r"\b(?:git|gh)\b", command) else []
         noted_branch = string(dig(git, "push", "branch"))
         found += [{"ref": ref, "call": call["id"]} for ref in refs or filter(None, [noted_branch])]
     return found
-
-
-def _pushed(printed: str, command: str) -> list[str]:
-    """The refs that a push changed. A fetch prints such lines too, below "From <where>".
-
-    A fetch fills up its names to one width, of ten bytes or more, and puts two spaces before a remark; a push does
-    neither. So only the line of a long name can be of either, when it does not follow the first line of its block. Then
-    the command tells, if it speaks of one of the two alone, or else the target: a fetch writes to "<remote>/<name>".
-    """
-    pushes, fetches = (re.search(rf"\b(?:{words})\b", command) for words in ("push", "fetch|pull|remote update"))
-    refs, above = {}, ""
-    column = 0  # the width of the names in a fetch that was told what to get, until it comes to "<remote>/<name>"
-    for line in printed.splitlines():
-        if where := _WHERE.match(line):
-            above, column = where[1], 0
-        elif ref := _REF.match(line):
-            what, name, gap, target, space = ref.groups()
-            size = len((name + gap).encode()) - 1
-            tracks = target.endswith(f"/{name}") or what == "[new tag]" and above == "fetched"
-            named = target == "FETCH_HEAD"  # by a fetch that was told what to get, which brings no tags beside it
-            if named or len(gap) > 1 or len(space) > 1 or what == "[new ref]":
-                fetched = True
-            elif size < 10 or space:
-                fetched = False
-            elif above in ("From", "To"):
-                fetched = above == "From"
-            elif 10 < size == column or fetches and not pushes:
-                fetched = True
-            elif pushes and not fetches and above in ("", "pushed"):
-                fetched = False
-            else:
-                fetched = tracks
-            if fetched:
-                above = "fetched" if above in ("From", "fetched") and not named else "named"
-                column = 0 if tracks else size if len(gap) > 1 else column
-            else:
-                above, column = "pushed", 0
-                if ".." in what or what.startswith("[new "):
-                    refs[target] = None
-        elif not line[:1].isspace():
-            above, column = "", 0
-    return list(refs)
 
 
 def _pull_requests(session: Session, calls: list[dict]) -> list[dict]:
