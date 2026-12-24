@@ -247,3 +247,19 @@ def test_a_stopped_search_fits_a_phone(home, made, monkeypatch, width):
       }})()"""})
     assert results[2] == ["N results so far; the search was stopped", width, True]
     assert log == []
+
+
+def test_what_is_closed_from_below_stays_in_sight(home, made):
+    main = home.session().main
+    main.prompt("Dig")
+    for number in range(60):
+        main.result(*main.reply(call("Bash", command=f"dig {number}")), "dug")
+    main.reply("The bed is dug.\n" * 80)
+    _, address = made()
+    opener = "document.querySelector('.work > .opener')"
+    results, log = drive({"open": address}, {"run": f"{opener}.click()"}, {"until": "document.querySelectorAll('.call').length === 60"},
+                         {"run": f"scrollTo(0, 1500); {opener}.focus({{preventScroll: true}})"}, {"press": "Enter"},
+                         {"until": f"{opener}.getAttribute('aria-expanded') === 'false'"},
+                         {"run": f"(() => {{ const box = {opener}.getBoundingClientRect(); return {opener}.contains(document.elementFromPoint(box.left + 5, box.top + 5)); }})()"})
+    assert results[-1] is True
+    assert log == []

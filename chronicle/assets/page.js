@@ -163,7 +163,7 @@ function foldable(box, button, fill) {
       inside?.remove();
       inside = filled = null;
       button.setAttribute("aria-expanded", "false");
-      if (button.getBoundingClientRect().top < barHeight()) button.scrollIntoView({block: "start"});
+      if (button.getBoundingClientRect().top < barHeight()) scrollTo(button);
     },
     get isOpen() { return inside !== null; },
   };
