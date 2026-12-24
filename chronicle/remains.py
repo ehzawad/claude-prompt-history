@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 
-from . import db, library, model, paths, record, sources
+from . import db, legacy, library, model, paths, record, sources
 from .bodies import string
 from .speaker import as_typed
 
@@ -34,6 +34,8 @@ def why_not_empty(session_id: str) -> str:
         return "its record cannot be read"
     if any(map(_says_something, nodes)) or any(_was_typed_last(event.row) for event in held.events):
         return "something was said or done in it"
+    if session_id in legacy.by_id():
+        return "Chronicle 0.12 wrote a summary of it, which would no longer be shown"
     return "you wrote something below its summary" if notes(stored) else ""
 
 

@@ -200,7 +200,9 @@ def _summarize_one(busy: list[str]) -> dict:
     config = settings.load()
     lacking = [session for session in library.index(db.list_sessions, states=("none", "stale"))
                if (session.prompts or session.replies) and session.id not in busy and not library.is_left_out(session, config)]
-    session = next((session for session in lacking if session.summary.retry_at <= time.time()), None)
+    now = time.time()
+    session = next((session for session in lacking if (at := session.summary.retry_at) <= now
+                    or now + gate.RETRY_DELAYS[-1] < at < math.inf), None)  # so late only if the clock was ahead when it was noted
     if session is None:
         return {"next": min((session.summary.retry_at for session in lacking), default=math.inf)}
     outcome = library.summarize(paths.sessions_dir() / session.project / session.id, automatic=True)

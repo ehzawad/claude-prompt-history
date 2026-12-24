@@ -21,7 +21,7 @@ from urllib.parse import quote
 from . import db, deletions, gate, legacy, library, locks, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
-from .digest import REQUESTS
+from .digest import has_work
 from .markdown import one_line, prose
 from .redact import Redactor
 
@@ -102,7 +102,7 @@ def write(project: str, before_call: Callable[[], None] = lambda: None) -> Writt
 
     def put(sessions: list[Session], story: Story | None, reply: gate.Reply | None) -> Written:
         if not sessions:
-            return Written(None, message=f"no session of {project} with anything in it is stored")
+            return Written(None, message=f"there is no session of {project} with anything in it to write about")
         outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
         said = [f"Claude did not write the text: {reply.message}"] if reply and not story else []
         if not story and _keep(path):
@@ -205,7 +205,7 @@ def _sessions(project: str) -> list[Session]:
 
 def _is_empty(stored: db.Stored) -> bool:
     """Whether nothing was asked or done, so that summary.py will never have anything to write either."""
-    return stored.summary.state == "empty" or not (stored.facts["steps"] or stored.facts["turns"].keys() & set(REQUESTS))
+    return stored.summary.state == "empty" or not has_work(stored.facts)
 
 
 def _stored(stored: db.Stored, project: str) -> Session:

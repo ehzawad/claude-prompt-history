@@ -100,7 +100,8 @@ def test_the_user_is_told_that_the_disk_is_full(crowded, small_disk, left):
     assert "No space left on device" in said(done) or "disk is full" in said(done), done
     for words in (("list",), ("show", "beans"), ("search", "beans"), ("config", "effort", "low"), ("doctor",)):
         done = person(*words)
-        assert done.code == 0 or is_quiet_failure(done) and "isk is full" in said(done) or "No space left" in said(done), (words, done)
+        about_the_disk = any(text in said(done) for text in ("disk is full", "No space left on device", "0.0 GB free where Chronicle keeps"))
+        assert (done.code, done.err) == (0, "") or is_quiet_failure(done) and about_the_disk, (words, done)
 
 
 def test_looking_things_up_while_the_disk_is_nearly_full(crowded, small_disk):

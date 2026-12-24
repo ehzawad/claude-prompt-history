@@ -24,7 +24,10 @@ _FORMS = (
     ("anthropic-key", r"sk-ant-[A-Za-z0-9_\-]{20,}"),
     ("api-key", r"sk-(?:proj|svcacct|admin|or-v1|None)-[A-Za-z0-9_\-]{24,}|sk-(?=[A-Za-z]*[0-9])[A-Za-z0-9]{32,}"
                 r"|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{60,}|dop_v1_[0-9a-f]{64}"
-                r"|SG\.[A-Za-z0-9_\-]{20,24}\.[A-Za-z0-9_\-]{39,50}|AGE-SECRET-KEY-1[0-9A-Z]{50,}"),
+                r"|SG\.[A-Za-z0-9_\-]{20,24}\.[A-Za-z0-9_\-]{39,50}|AGE-SECRET-KEY-1[0-9A-Z]{50,}"
+                r"|(?:dckr_pat|lin_api|figd|glsa|sntry[su]|ntn|nvapi|pplx|tvly|PMAK)[_\-][A-Za-z0-9_\-]{24,}"
+                r"|hv[sb]\.[A-Za-z0-9_\-]{24,}|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}|r8_[A-Za-z0-9]{37}|sbp_[0-9a-f]{40}"
+                r"|dapi[0-9a-f]{32}"),
     ("github-token", r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}"),
     ("gitlab-token", r"glpat-[A-Za-z0-9_\-]{20,}"),
     ("slack-token", r"xox[abeoprs]-[A-Za-z0-9\-]{15,}|xapp-[0-9]-[A-Za-z0-9\-]{20,}"),
@@ -55,39 +58,49 @@ _PEM_BODY = re.compile(
 # --- Addresses, headers and commands ---
 
 _ADDRESS_STARTS = (b"://", b"hooks.")
-_LOGIN = re.compile(r"://(?:[^\s:/@\"'<>`\\]*:([^\s/\"'<>`\\]+)|([A-Za-z0-9_\-]{12,}))@(?=[\w\[.\-$\{])")
+_LOGIN = re.compile(r"://([^\s:/@\"'<>`\\]*)(?::([^\s/\"'<>`\\]+))?@(?=[\w\[.\-$\{])")
 _ADDRESS = re.compile(r"[^\s\"'<>`\\]{1,4000}")
 _BOT = re.compile(r"/bot\d+:([A-Za-z0-9_\-]{20,})")
 _HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?=[/?#.,;:!)]|$)")
-_SIGNATURE = re.compile(r"(?i)[?&;](?:[\w\-]*[_\-])?(?:sig|signature|key)=([^&;#]{12,})")
-_BEARER = re.compile(r"(?i)bearer\s+([A-Za-z0-9._~+/=\-]{16,})")
+_SIGNATURE = re.compile(r"(?i)[?&;](?:[\w\-]*[_\-])?(?:signature|key)=([^&;#]{12,})")
+_SIG = re.compile(r"(?i)(?<![a-z])sig=([^\s&;#\"'<>`\\]{12,1000})")
+_BEARER = re.compile(r"(?i)bearer(?:\\{0,16}[\"'])?(?:\s+|\s?[:=]\s?)(?:\\{0,16}[\"'])?([A-Za-z0-9._~+/=\-]{8,})")
 _BASIC = re.compile(r"(?i)basic\s+([A-Za-z0-9+/]{8,}={0,2})(?!\w)")
 _SHORTEST = 6
 
 _ARGUMENT = r"[=\s,\"'`\\]{0,12}"
 _SECRET = r"([^\s\"'`\\]{4,200})"
 _WEB = r"\b(?:curl|wget|https?|xh)\b"
+_KEY_ALONE = rf"{_ARGUMENT}([^\s:\"'`\\]{{8,200}}):(?=[\"'\s\\]|$)"
 _USER = rf"{_ARGUMENT}[^\s:\"'`\\]{{1,80}}:{_SECRET}"
 _AFTER = rf"{_ARGUMENT}{_SECRET}"
 # Options that hold a secret and do not say so: the commands, what follows the option, what it is.
 _OPTIONS = {option: [(re.compile(commands), re.compile(follows), name) for commands, follows, name in rows]
             for option, rows in {
-    "-u": [(_WEB, _USER, "password")],
-    "--user": [(_WEB, _USER, "password")],
+    "-u": [(_WEB, _USER, "password"), (_WEB, _KEY_ALONE, "auth")],
+    "--user": [(_WEB, _USER, "password"), (_WEB, _KEY_ALONE, "auth")],
     "-a": [(_WEB, _USER, "password"), (r"\bredis-cli\b", _AFTER, "password")],
     "-b": [(_WEB, rf"{_ARGUMENT}([^\s=\"'`\\]+=[^\n\"'`\\]+)", "cookie")],
     "-p": [(r"\b(?:mysql\w*|mariadb[\w-]*|mycli|sshpass|7za?|unrar)\b", rf"\\{{0,16}}[\"']?{_SECRET}", "password"),
            (r"\bopenssl\b", rf"ass{_ARGUMENT}pass:{_SECRET}", "password"),
-           (r"\bsshpass\b|\b(?:docker|podman|nerdctl|helm|crane|skopeo|oras|az)\s(?:[\w-]+\s)?login\b", _AFTER,
-            "password")],
-    "-P": [(r"\b(?:un)?zip\b", _AFTER, "password")],
-    "-w": [(r"\bldap\w+\b", _AFTER, "password")]}.items()}
-# echo ... | docker login --password-stdin
+           (r"\bsshpass\b|\b(?:docker|podman|nerdctl|helm|crane|skopeo|oras|az)\s(?:[\w-]+\s)?login\b"
+            r"|(?<![\w-])(?:mongo(?:sh|dump|restore|export|import|\s+-)|user(?:add|mod)\b)", _AFTER, "password")],
+    "-P": [(r"\b(?:(?:un)?zip|sqlcmd|bcp)\b", _AFTER, "password")],
+    "-U": [(r"\b(?:smb\w+|rpcclient|net)\b", rf"{_ARGUMENT}[^\s%\"'`\\]{{1,80}}%{_SECRET}", "password")],
+    "-w": [(r"\bldap\w+\b|\bsecurity\s+add-", _AFTER, "password")]}.items()}
+# What reads a secret from its input: echo ... | docker login --password-stdin, sudo -S <<< ...
+_READERS = (b" --password-stdin", b"chpasswd", b"secret put ", b"secret set ", b"env add ", b"sudo -S ")
 _PIPED = re.compile(
     r"(?:\b|(?<=\\n))(?:echo|printf)\s+(?:-n\s+|[\"'\\]*%s[\"'\\]*\s+)?"
-    r"[\"'\\]*([^\s\"'`$|\\]{4,200})[\"'\\]*\s*\|[^\n|;&]*$")
+    r"[\"'\\]*(?:\w{1,40}:)?([^\s\"'`$|\\]{4,200})[\"'\\]*\s*\|[^\n|;&]*$")
+_HERE = re.compile(r"[^\n|;&<]{0,200}<<<\s*[\"'\\]*(?:\w{1,40}:)?([^\s\"'`$|;&\\]{4,200})")
+# Commands that take a secret as an argument: htpasswd -b FILE USER ..., htpasswd -nb USER ..., sqlplus USER/...
+_TAKERS = tuple((name, re.compile(f"{name.decode()}{given}[\"']?([^\\s\"'`\\\\;&|@]{{4,200}})")) for name, given in {
+    b"htpasswd": r"\s+(?:-\w+\s+)*?(?:-(?:\w*n\w*b|\w*b\w*n)\w*|-\w*b\w*\s+\S+)\s+\S+\s+",
+    b"redis-cli": r"\b[^\n|;&]{0,200}?\s(?:AUTH|auth) +(?:\w+ +)?",
+    b"sqlplus": r"\s+(?:-\w+\s+)*\w+/"}.items())
 # One search finds them all: every letter of an option becomes "u", and what may stand before an option a space.
-_ANY_OPTION = bytes(32 if chr(code) in "\t\"'`,[" else 117 if chr(code) in "uabpPw" else code for code in range(256))
+_ANY_OPTION = bytes(32 if chr(code) in "\t\"'`,[" else 117 if chr(code) in "uabpPwU" else code for code in range(256))
 
 
 class Redactor:
@@ -183,24 +196,40 @@ def _spans(text: str, flat: bytes, lower: bytes) -> Iterator[tuple[int, int, str
     for mark in _ADDRESS_STARTS:
         end = 0
         for at in _find(flat, mark):
-            if (match := _LOGIN.match(text, at)) and _is_login(match):
-                yield *match.span(match.lastindex), "url-password"
+            if match := _LOGIN.match(text, at):
+                if match[2] and not is_placeholder(match[2]):
+                    yield *match.span(2), "url-password"
+                if len(match[2] or "") < 4 or match[2] == "x-oauth-basic":  # a token stands where the user does
+                    if is_credential(match[1]):
+                        yield *match.span(1), "url-password"
             if at >= end:
                 end = _ADDRESS.match(text, at).end()
                 yield from ((*span, "address") for span in _in_address(text, at, end))
-    for at in _find(lower, b"bearer "):
+    for at in _find(lower, b"sig="):
+        if (match := _SIG.match(text, at)) and is_credential(match[1]):
+            yield *match.span(1), "address"
+    for at in _find(lower, b"bearer"):
         if (match := _BEARER.match(text, at)) and is_credential(match[1], MIXED):
             yield *match.span(1), "authorization"
     for at in _find(lower, b"basic "):
         if (match := _BASIC.match(text, at)) and named.is_login(match[1]):
             yield *match.span(1), "authorization"
+    if b"passw" in lower or b"secret " in lower or b"sudo -S " in flat or b"env add " in flat:
+        for mark in _READERS:
+            for at in _find(flat, mark):
+                yield from _alone(_PIPED.search(text, max(0, at - 400), at) or _HERE.match(text, at))
+    for name, takes in _TAKERS:
+        for at in _find(flat, name):
+            yield from _alone(takes.match(text, at))
     yield from _in_options(text, flat)
 
 
+def _alone(match: re.Match | None) -> Iterator[tuple[int, int, str]]:
+    if match and not is_placeholder(match[1]):
+        yield *match.span(1), "named-secret"
+
+
 def _in_options(text: str, flat: bytes) -> Iterator[tuple[int, int, str]]:
-    for at in _find(flat, b" --password-stdin"):
-        if match := _PIPED.search(text, max(0, at - 400), at):
-            yield *match.span(1), "named-secret"
     marked = flat.translate(_ANY_OPTION)
     for mark, size in ((b" -u", 2), (b" --user", 6)):
         for at in _find(marked, mark):
@@ -209,11 +238,6 @@ def _in_options(text: str, flat: bytes) -> Iterator[tuple[int, int, str]]:
                 if match and commands.search(re.split(r"[\n|;&]|\\+[nr]", text[max(0, at - 300):at])[-1]):
                     yield from ((match.start(1) + start, match.start(1) + end, rule)
                                 for start, end, rule in named.spans_of(name, match[1]))
-
-
-def _is_login(match: re.Match) -> bool:
-    """Whether what stands before the @ of an address holds a password, or a token alone."""
-    return not is_placeholder(match[1]) if match[1] else is_credential(match[2])
 
 
 def _in_address(text: str, at: int, end: int) -> Iterator[tuple[int, int]]:

@@ -231,7 +231,9 @@ def test_ctrl_c_as_the_program_loads(shell):
 def test_sigterm_ends_process_like_ctrl_c(shell):
     shell.claude.plan("hangs")
     process = shell.start("process", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    end = time.monotonic() + 30
     while not shell.claude.calls:
+        assert process.poll() is None and time.monotonic() < end
         time.sleep(0.05)
     process.send_signal(signal.SIGTERM)
     out, err = process.communicate(timeout=30)

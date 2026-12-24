@@ -71,7 +71,16 @@ def test_a_key_is_masked_by_its_form(rule, around):
     # Prose and tables
     "The password is required and must have 12 characters.", "Each token is Ed25519-signed.", "| token | meaning |\n| auth | who asks |",
     "Cookie: a small file", "The key is under the mat.", "basic authentication of visitors", "Secrets: none", "a token of 4 KB",
-    "The token bucket refills every 60s", "Basic information about beds"])
+    "The token bucket refills every 60s", "Basic information about beds",
+    'say "API key" or "x-api-key" there', "The api key is required.", "You log in with Google / GitHub here.",
+    "| password | the word of a user |\n| address2 | the second line of an address |", "password,\nstep2, step3x",
+    "  12\tpassword\n  13\tfrom beds2 import rows\n  14\trows()", "INSERT INTO words (key, token) VALUES (1, 'Identifier')",
+    # Addresses and commands that look alike
+    "postgres://app_4a0c7538:${PW}@db/x", 'wp-mongo: ["-p", "127.0.0.1:5000:27017"]', "docker run -p 127.0.0.1:80:80 mongo",
+    "docker run -e PASSWORD=pw garden/garden-server:25.8 -d", "echo $KEY | gh secret set API_KEY", "gh secret set API_KEY < key.txt",
+    'password=${1:-}', "password: Optional[str] = Field(default=None)", 'log.info("token=%s", "missing")',
+    "The password on the box is required.", "sqlplus dana@garden", "redis-cli AUTH $PW", "echo $KEY | vercel env add API_KEY",
+    "https://h/x?sig=<signature>", "Bearer eyJhbGciOiJIUzI1NiIs...", "htpasswd -b users dana $PW"])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})
     assert redact(json.dumps({"x": text})) == (json.dumps({"x": text}), {})

@@ -124,11 +124,36 @@ def test_dry_run_changes_nothing(shell):
 
 def test_what_goes_on_waits_unless_forced(shell):
     shell("process")
-    shell.session("/work/now", "Work on this now", hours=0)
+    now = shell.session("/work/now", "Work on this now", hours=0)
     done = shell("process")
     assert done.code == 0 and "Recorded 1 session: 1 new.\nNo summary to write.\nSkipped 1 session written to in the last 5 minutes" in done.out
-    assert "`chronicle process --force --limit 1` does not wait." in said(done)
-    assert "Wrote 1 summary" in shell("process", "--force", "--limit", 1).out
+    assert f"`chronicle process --session {now.id[:8]}` does not wait." in said(done)
+    assert f"summary ok: -work-now/{now.id}" in shell("process", "--session", now.id[:8]).out and len(shell.claude.calls) == 4
+
+
+def test_one_session_can_be_named(shell):
+    shell("process", "--no-summaries")
+    assert "Then up to 1 summary would be written" in said(shell("process", "--session", "on the api", "--dry-run"))
+    shell.claude.plan("refusal", "ok")
+    assert shell("process", "--session", "on the api").code == 1
+    again = shell("process", "--session", "on the api")
+    assert again.code == 0 and "summary ok: -work-api/" in again.out and "Wrote 1 summary with 1 Claude call.\n" in again.out
+    nothing = shell("process", "--session", "on the api")
+    assert nothing.code == 0 and nothing.out.endswith("The session has its summary.\n") and len(shell.claude.calls) == 2
+    assert "Wrote 1 summary with 1 Claude call.\n" in shell("process", "--session", "on the api", "--force").out
+    empty = next((shell.chronicle / "sessions/-work-empty").iterdir()).name
+    assert shell("process", "--session", empty).out.endswith("No summary to write.\nSkipped 1 session in which nothing was asked or done.\n")
+    for words, says in ((["cellar"], "no recorded session fits 'cellar'"), (["on the"], "fits 3 sessions"), (["on the api", "--limit", 2], "not allowed with argument")):
+        done = shell("process", "--session", *words)
+        assert done.code == 2 and says in done.err and "Record" not in done.out, words
+    assert len(shell.claude.calls) == 3
+
+
+def test_a_named_session_of_a_project_that_is_left_out(shell):
+    shell("process", "--no-summaries")
+    shell("config", "skip_projects", "api")
+    done = shell("process", "--session", "on the api")
+    assert "The setting skip_projects leaves out api." in said(done) and "because you named it" in said(done) and "Wrote 1 summary" in done.out
 
 
 def test_force_looks_into_everything_again(shell):

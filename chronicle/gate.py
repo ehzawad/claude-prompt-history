@@ -30,6 +30,9 @@ RETRY_DELAYS = (10 * 60, 60 * 60, 6 * 60 * 60)  # before an automatic call repea
 GENERAL = 4                         # so many questions that fail one after the other are not to blame themselves
 POLL = 0.3                          # while somebody else asks the same thing
 
+# A pause that ends later than any can was noted while the clock was ahead.
+_BELIEVED = f"until <= ? + iif(kind IN ('auth', 'config', 'transient'), {SETUP_PAUSE}, {LONGEST_LIMIT_PAUSE})"
+
 _GONE = "a session that this tells of was deleted meanwhile"
 
 _trying = threading.Lock()  # held during the trial call, so that the rest of a batch waits for its answer
@@ -239,16 +242,17 @@ def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: d
 def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now: str | None = None) -> list[sqlite3.Row]:
     """The pauses that apply, the longest first. Without `settings_now`, also those for other settings."""
     return conn.execute(
-        "SELECT * FROM pauses WHERE (? OR NOT automatic_only) "
-        "AND (kind = 'auth' OR until > ? AND (settings = '' OR ? IS NULL OR settings = ?)) ORDER BY until DESC",
-        (automatic, now, settings_now, settings_now)).fetchall()
+        f"SELECT * FROM pauses WHERE (? OR NOT automatic_only) AND (kind = 'auth' OR until > ? AND {_BELIEVED} "
+        "AND (settings = '' OR ? IS NULL OR settings = ?)) ORDER BY until DESC",
+        (automatic, now, now, settings_now, settings_now)).fetchall()
 
 
 def _look_for_a_login(config: dict) -> None:
     """End the pause after a login that failed if there is another one now. Nothing is sent to Claude to find out."""
     now = time.time()
     with db.connect() as conn:
-        failed = conn.execute("SELECT settings FROM pauses WHERE kind = 'auth' AND until <= ?", (now,)).fetchone()
+        failed = conn.execute("SELECT settings FROM pauses WHERE kind = 'auth' AND until NOT BETWEEN ? AND ?",
+                              (now, now + LOGIN_LOOK)).fetchone()
     if failed is None:
         return
     login = _login(config)
@@ -285,7 +289,7 @@ def _not_again(history: list[sqlite3.Row], now: float) -> Reply | None:
         return _no_call(Outcome.TRANSIENT, f"failed {len(failed)} times: {failed[0]['message']}")
     if failed:
         again = failed[0]["ended_at"] + RETRY_DELAYS[min(len(failed), len(RETRY_DELAYS)) - 1]
-        if now < again:
+        if now < again and failed[0]["ended_at"] <= now:  # else the clock was ahead then
             return _no_call(Outcome.TRANSIENT, failed[0]["message"], not_before=again)
     return None
 
@@ -323,6 +327,7 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
             if trial and (result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer or result.resets_at):
                 # Claude answered, or named another time: what was known of the limit is out of date.
                 conn.execute("DELETE FROM pauses WHERE kind = 'limit'")
+            conn.execute(f"DELETE FROM pauses WHERE kind != 'auth' AND NOT {_BELIEVED}", (now,))
             for pause in _pauses_after(conn, result, depends_on, now):
                 conn.execute("INSERT INTO pauses VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind) DO UPDATE SET "
                              "until = excluded.until, settings = excluded.settings, message = excluded.message, "

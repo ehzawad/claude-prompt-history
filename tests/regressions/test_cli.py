@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -71,17 +72,17 @@ def digest(shell, monkeypatch) -> dict:
 
 
 def claude_codes_name(folder: str) -> str:
-    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with a hash."""
+    """The name Claude Code gives a project: composed letters, a dash for each UTF-16 unit, cut after 200 with some hash."""
     units = unicodedata.normalize("NFC", folder).encode("utf-16-le")
     name = re.sub("[^a-zA-Z0-9]", "-", "".join(chr(int.from_bytes(units[at:at + 2], "little")) for at in range(0, len(units), 2)))
-    return name if len(name) <= 200 else name[:200] + "-1x2y3z"
+    return name if len(name) <= 200 else f"{name[:200]}-{zlib.crc32(folder.encode()):x}"
 
 
-def works_in(shell, folder: Path) -> None:
+def works_in(shell, folder: Path, prompt: str = "Which seeds do we have?") -> None:
     """Make the folder, and a session in it as Claude Code stores it."""
     folder.mkdir(parents=True, exist_ok=True)
     session = shell.home.session(project=claude_codes_name(str(folder)))
-    session.main.prompt("Which seeds do we have?")
+    session.main.prompt(prompt)
     session.main.reply("Beans and peas.")
     shell.settle(session, unicodedata.normalize("NFC", str(folder)))
 
@@ -218,6 +219,24 @@ def test_a_folder_with_an_unusual_name_can_be_chosen_for_its_first_recording(she
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out, done.err
 
 
+def test_folders_whose_long_names_begin_alike_are_not_taken_for_each_other(shell):
+    one, two = (shell.root / ODD["long"] / name for name in ("one", "two"))
+    works_in(shell, one, "Dig the first bed")
+    (two / "deep").mkdir(parents=True)
+    (one / "deep").mkdir()
+    shell("process", "--no-summaries")
+    for words, cwd in ((["list", "--project"], two), (["list", "--project", two], None), (["process", "--project"], two / "deep"), (["story"], two)):
+        done = shell(*words, cwd=cwd or shell.root)
+        assert (done.code, done.out) == (2, "") and "no session of " in done.err, words
+    assert not shell.claude.calls
+    works_in(shell, two, "Dig the second bed")
+    assert "summary ok" in shell("process", "--project", cwd=two / "deep").out and len(shell.claude.calls) == 1
+    for folder, title in ((one, "Dig the first bed"), (two, "Dig the second bed")):
+        for words, cwd in ((["list", "--project"], folder), (["list", "--project"], folder / "deep"), (["list", "--project", folder], None)):
+            row, = rows(shell(*words, cwd=cwd or shell.root))
+            assert title in row or "invented" in row, words
+
+
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
     recorded(shell, "/work/家計簿", "/work/shop")
     assert " 家計簿 " in shell("list").out
@@ -230,13 +249,16 @@ def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
 
 @pytest.mark.parametrize("folder", ["/__w/shop/shop", "/.config/nvim", "/srv"])
 def test_a_printed_name_that_starts_with_dashes_is_accepted(shell, folder):
+    shell.session(folder, "Work here too", hours=50)
     recorded(shell, folder, "/work/web")
     key = re.sub("[^a-zA-Z0-9]", "-", folder)
-    row, = rows(shell("list", f"--project={key}"))
-    assert f"Work in {folder}" in row
-    assert "Wrote 1 summary" in shell(*suggested(shell("story", folder), "process")).out
-    deleted = shell("delete", next((shell.chronicle / "sessions" / key).iterdir()).name, "--yes")  # it says how to write the story again
-    assert "unrecognized arguments" not in shell(*suggested(deleted, "story")).err
+    row, second = rows(shell("list", f"--project={key}"))
+    assert f"Work in {folder}" in row and "Work here too" in second
+    assert "Wrote 2 summaries" in shell(*suggested(shell("story", folder), "process")).out
+    first, last = (one.name for one in (shell.chronicle / "sessions" / key).iterdir())
+    again = shell(*suggested(shell("delete", first, "--yes"), "story"))
+    assert f"/stories/{key}/story.md" in again.out
+    assert "chronicle story" not in said(shell("delete", last, "--yes"))  # there is nothing left to tell
 
 
 def test_every_name_that_an_ambiguous_one_lists_is_accepted(shell):
@@ -284,6 +306,17 @@ def test_a_mistyped_option_is_not_a_project(shell):
     for words in (["list", "--al"], ["process", "--dry"], ["process", "--project", "shop", "--fore"], ["story", "--shop"], ["insight", "--al"]):
         done = shell(*words)
         assert done.code == 2 and words[-1] in done.err and not shell.claude.calls, words
+
+
+def test_a_mistyped_option_is_no_part_of_a_project_name(shell):
+    recorded(shell, "/work/api", "/work/.allotment")
+    for words in (["insight", "-a"], ["story", "-a"], ["insight", "--all"], ["story", "--all"], ["process", "--project", "--all-of-it"], ["list", "--project", "-a"],
+                  ["process", "--project", "--al"]):
+        done = shell(*words)
+        assert (done.code, done.out) == (2, "") and f"unrecognized arguments: {words[-1]}" in done.err, words
+    assert not shell.claude.calls and not (shell.chronicle / "stories").exists()
+    for name in ("-work-api", "-WORK-API"):  # but the whole name is one, as it is printed
+        assert "/stories/-work-api/story.md" in shell("story", name).out
 
 
 def test_a_name_that_claude_code_was_given_for_every_project_is_understood(shell):
@@ -382,14 +415,26 @@ def test_the_command_suggested_for_one_session_summarizes_only_that(shell):
     assert done.code == 0 and len(shell.claude.calls) == 1 and "ok: -work-shop/" in done.out
 
 
-def test_the_command_suggested_for_an_older_session_says_which_others_it_pays_for(shell):
-    for hours, prompt in ((50, "Dig the first bed"), (40, "Dig the second bed"), (30, "Dig the third bed")):
+@pytest.mark.parametrize("newer", [30, 0], ids=["recorded later", "still written to"])
+def test_the_command_suggested_for_an_older_session_pays_for_no_other(shell, newer):
+    for hours, prompt in ((50, "Dig the first bed"), (40, "Dig the second bed"), (35, "Dig the third bed")):
         shell.session("/work/shop", prompt, hours=hours)
     recorded(shell, "/work/web")
-    told = shell("show", "second bed")
-    assert "together with those of 1 newer session." in said(told)
-    assert "Wrote 2 summaries with 2 Claude calls." in shell(*suggested(told, "process")).out
-    assert "There is no summary" in shell("show", "first bed").out and "There is no summary" not in shell("show", "second bed").out
+    shell.session("/work/shop", "Dig the newest bed", hours=newer)
+    done = shell(*suggested(shell("show", "second bed"), "process"))
+    assert "Recorded 1 session: 1 new." in done.out and "Wrote 1 summary with 1 Claude call." in done.out and len(shell.claude.calls) == 1
+    assert "There is no summary" not in shell("show", re.search(r"summary ok: \S+/(\S+):", done.out)[1]).out
+    assert "Dig the second bed" in shell.claude.calls[0]["prompt"]
+
+
+def test_no_command_is_suggested_for_a_session_in_which_nothing_was_done(shell):
+    session = shell.home.session(project="-work-shop")
+    session.main.command("/exit")
+    shell.settle(session, "/work/shop")
+    recorded(shell, "/work/web", "/work/api")
+    page = shell.chronicle / "sessions/-work-shop" / session.id / "summary.md"
+    for text in (said(shell("show", session.id)), " ".join(page.read_text().split())):
+        assert "There is no summary yet. Nothing was asked or done in this session." in text and "chronicle process" not in text
 
 
 @pytest.mark.parametrize("look", ["story", "show"])
@@ -451,7 +496,16 @@ def test_only_the_project_that_is_meant_is_left_out(shell, name):
     assert here.code == 2 and f"nothing of {name} is recorded, because the setting skip_projects leaves it out." in said(here)
 
 
-def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell):
+def test_no_call_is_announced_where_everything_is_left_out(shell):
+    recorded(shell, "/work/private-notes")
+    shell("config", "skip_projects", "private-notes")
+    done = shell("insight")
+    assert done.code == 0 and done.out.replace("\n", " ") == ("Without 1 session that the setting skip_projects keeps from Claude. "
+                                                              "There is no session with anything in it to write about. ")
+    assert "Asking Claude" not in done.out and not shell.claude.calls
+
+
+def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell, monkeypatch):
     recorded(shell, "/work/private-notes", "/work/shop")
     moved = shell.session("/work/shop", "Dear diary, before the shop")
     moved.main.path.write_text(moved.main.path.read_text().replace('"cwd":"/work/shop"', '"cwd":"/work/private-notes"', 1))
@@ -465,7 +519,25 @@ def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell
     assert "Without 2 sessions that the setting skip_projects keeps from Claude." in said(shell("insight"))
     assert len(shell.claude.calls) >= 3
     assert not [one for one in shell.claude.calls if "private-notes" in one["prompt"] or "diary" in one["prompt"]]
+    shell("config", "session_titles", "on")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    text = hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": "/work/shop",
+                         "transcript_path": str(shell.home.root / "projects/-work-shop/x.jsonl")})
+    assert "- Work in /work/shop" in text and "diary" not in text
     assert len(rows(shell("list"))) == 3  # it stays recorded, and is seen by its owner
+
+
+def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_later(shell):
+    session = shell.session("/work/shop", "Work in /work/shop")
+    shell("process", "--no-summaries")
+    session.main.prompt("Dear diary")
+    inside = shell.home.root / "projects/-work-shop-diary" / session.main.path.name  # where /cd takes it
+    inside.parent.mkdir()
+    session.main.path = session.main.path.rename(inside)
+    shell.settle(session, "/work/shop/diary")
+    assert "1 changed" in shell("process", "--no-summaries").out
+    shell("config", "skip_projects", "/work/shop/diary")
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
 
 
 def test_what_is_new_in_a_session_that_is_left_out_later_is_announced_as_not_recorded(shell):

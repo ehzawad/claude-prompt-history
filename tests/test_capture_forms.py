@@ -310,6 +310,299 @@ variable "db_password" {\n  default = "{}"\n}
 {"db_password": {"type": "string", "default": "{}"}}
 Authorization: Digest username="dana", realm="g", nonce="x", response="{H}"
 printf '%s' {} | docker login -u ci --password-stdin
+os.Setenv("API_KEY", "{}")
+props.put("password", "{}")
+{"Password", "{}"}
+define('DB_PASSWORD', '{}');
+cmd.env("API_KEY", "{}")
+password = "{}".toCharArray()
+dict(password="{}")
+password = """{}"""
+- DB_PASSWORD={}
+      - API_KEY={}
+docker run -e DB_PASSWORD={} img
+docker run --env API_KEY={} img
+docker build --build-arg TOKEN={} .
+db.password: {}
+git -c http.extraheader="AUTHORIZATION: bearer {}" clone x
+curl --oauth2-bearer {} https://h
+"set-cookie": ["session={L}; Path=/"]
+localStorage.setItem("token", "{}")
+$env:TOKEN='{}'
+set -x API_KEY {}
+set -gx API_KEY {}
+set -Ux API_KEY "{}"
+heroku config:set API_KEY={}
+wrangler secret put API_KEY <<< {}
+echo {} | gh secret set API_KEY
+echo "{}" | npx wrangler secret put API_KEY
+aws ssm put-parameter --name /db/password --type SecureString --value {}
+aws ssm put-parameter --name "/db/password" --value "{}" --type SecureString
+aws secretsmanager create-secret --name db --secret-string {}
+aws secretsmanager put-secret-value --secret-id db --secret-string '{}'
+security add-generic-password -a x -s y -w {}
+psql "host=h password={}"
+mongosh -u a -p {}
+mysqladmin -u root password {}
+sqlcmd -S h -U sa -P {}
+smbclient -U user%{} //h/s
+htpasswd -b file user {}
+htpasswd -bc .htpasswd dana '{}'
+echo "dana:{}" | chpasswd
+useradd -p {} dana
+sudo -S <<< {}
+SharedAccessSignature sr=x&sig={L}&se=1
+/files/a?sv=1&sig={L}
+"bearer": "{}"
+data:\n  password: {}
+session_secret: {}
+COOKIE_SECRET={}
+webhook_secret = "{}"
+WEBHOOK_SIGNING_SECRET={}
+encryptionKey: '{}'
+JWT_SECRET="{}"
+jwtSecret: "{}"
+NEXTAUTH_SECRET={}
+SECRET_KEY='{}'
+"secretKey": "{}"
+"accessKeyId": "x", "secretAccessKey": "{}"
+aws_session_token = {}
+AWS_SESSION_TOKEN={}
+"client_id": "x", "client_secret": "{}"
+clientSecret={}
+auth_token = "{}"
+authToken: {}
+"bearerToken": "{}"
+bearer_token={}
+Bearer {}
+bearer {L}
+"Bearer {}"
+password={}&user=dana
+passwd: {}
+root_password: "{}"
+ROOT_PASSWORD={}
+MYSQL_ROOT_PASSWORD: {}
+MYSQL_ROOT_PASSWORD: "{}"
+POSTGRES_PASSWORD={} docker compose up
+the api key is {}
+my api key: {}
+API key: {}
+API token: {}
+Secret: {}
+Token: {}
+Your password: {}
+New password: {}
+temporary password is {}
+Password for dana: {}
+password for dana is {}
+use password {} for dana
+log in with dana / {}
+login dana/{}
+username=dana password={}
+user: dana, password: {}
+(user: dana, password: {})
+[password: {}]
+"password={}"
+'password={}'
+`password={}`
+`PASSWORD={}`
+**password**: {}
+- password: {}
+* Password: {}
+1. Password: {}
+> password: {}
+//password: {}
+# password: {}
+password : {}
+password:{}
+password:"{}"
+password='{}'
+password=r"{}"
+password=b"{}"
+password=f"{}"
+password=u'{}'
+{password:'{}'}
+{'password':'{}'}
+<input name="password" type="password" value="{}"/>
+<Secret>{}</Secret>
+<secretKey>{}</secretKey>
+<entry key="password">{}</entry>
+<property name="hibernate.connection.password">{}</property>
+<Parameter name="password" value="{}"/>
+<param name="token">{}</param>
+<variable name="DB_PASSWORD" value='{}' />
+<add key="Password" value="{}"></add>
+<password>\n  {}\n</password>
+{"name":"password","in":"query","value":"{}"}
+{ name: 'API_KEY', value: '{}' }
+{name: "API_KEY", value: "{}"}
+{"key": "API_KEY", "value": "{}", "type": "text", "enabled": true}
+- name: API_KEY\n  value: {}
+- name: API_KEY\n  valueFrom: x\n- name: DB_PASSWORD\n  value: {}
+name: password\nvalue: {}
+[[env]]\nname = "API_KEY"\nvalue = "{}"
+env = { API_KEY = "{}" }
+[env]\nAPI_KEY = "{}"
+environment = { "API_KEY": "{}" }
+env: {API_KEY: {}}
+ALTER USER 'app'@'%' IDENTIFIED BY '{}';
+GRANT ALL ON g.* TO 'a'@'%' IDENTIFIED BY '{}';
+CREATE LOGIN app WITH PASSWORD = '{}';
+create user app password "{}";
+\password {}
+SELECT set_config('app.jwt_secret', '{}', true);
+INSERT INTO users (name, password) VALUES ('dana', '{}');
+expect(login("dana", "{}")).toBe(true)
+await page.fill("#password", "{}")
+await page.fill('input[name="password"]', '{}')
+page.getByLabel("Password").fill("{}")
+cy.get('#password').type('{}')
+driver.find_element(By.ID, "password").send_keys("{}")
+client = Client(api_key="{}")
+openai.api_key = '{}'
+stripe.api_key = "{}"
+boto3.client("s3", aws_access_key_id="x", aws_secret_access_key="{}")
+axios.defaults.headers.common['Authorization'] = 'Bearer {}'
+headers['X-Api-Key'] = '{}'
+-H 'Authorization: token {}'
+-H "Authorization: Bearer {}"
+-H Authorization:"Bearer {}"
+--header="PRIVATE-TOKEN: {}"
+http h/x "Authorization: Bearer {}"
+http h/x X-Api-Key:{}
+Authorization=Bearer {}
+"authorization": "Bearer {}"
+"Authorization":["Bearer {}"]
+authorization: `Bearer {}`
+curl -u '{R}:' https://h
+curl -u {R}: https://h
+curl https://{R}:x@h/x
+https://x-access-token:{}@github.com/a/b
+https://oauth2:{}@gitlab.com/a/b
+ftp://dana:{}@h/
+smtp://dana%40garden.example:{}@smtp.example:587
+mongodb://dana:{}@a:1,b:2/x?y=z
+postgresql+asyncpg://dana:{}@h/x
+amqps://dana:{}@h//
+DATABASE_URL="postgres://dana:{}@h/x"
+sqlserver://h:1433;user=sa;password={}
+Data Source=h;User ID=sa;Pwd={};
+Server=h;Uid=sa;Pwd={}
+INSERT INTO users (name, password, age) VALUES ('dana', '{}', 3), ('lee', '{}', 4);
+INSERT INTO `users` (`name`, `password`)\n  VALUES (lower('Dana, L.'), '{}');
+ name | password \n------+----------\n dana | {}\n lee  | {}\n(2 rows)
++------+----------+\n| name | password |\n+------+----------+\n| dana | {} |\n+------+----------+
+| User | Password |\n|---|---|\n| dana | `{}` |
+name,password,age\ndana,{},3\nlee,"{}",4
+name\tpassword\ndana\t{}
+https://{R}:x-oauth-basic@h/x
+"name","password"\n"dana","{}"
+sign in as dana@garden.example / {}
+credentials: dana / {}
+htpasswd -nbB dana {}
+password => '{}'
+:password => "{}"
+password := `{}`
+password: Optional[str] = Field(default="{}")
+password = os.getenv("DB_PASSWORD", "{}")
+password = os.environ.get('DB_PASSWORD') or '{}'
+const { password = "{}" } = opts
+let password: String = "{}".to_string();
+let password = String::from("{}");
+public const string Password = "{}";
+static let apiKey = "{}"
+val password = "{}"
+var password = "{}"
+#define DB_PASSWORD "{}"
+DB_PASSWORD ?= {}
+password=${1:-{}}
+echo "password: {}"
+echo "Password is {}"
+print("password:", "{}")
+console.log("token", "{}")
+logger.info("token=%s", "{}")
+curl "https://h/x?api_key={}"
+curl "https://h/x?token={}&y=1"
+curl https://h/x -d '{"password":"{}"}'
+curl https://h/x -d "password={}"
+curl https://h/x -F password={}
+curl https://h/x --data-urlencode 'password={}'
+curl -H "X-Auth-Token: {}" https://h
+curl -H "Api-Key: {}" https://h
+curl -H "X-API-Key:{}" https://h
+curl --cookie "sessionid={L}" https://h
+Set-Cookie: session={L}; HttpOnly
+Cookie: a=1; auth_token={}; b=2
+gcloud sql users set-password dana --password={}
+az sql server create --admin-password {}
+kubectl create secret generic x --from-literal=password={}
+kubectl create secret generic x --from-literal password='{}'
+helm install x --set db.password={}
+helm install x --set-string auth.password={}
+terraform apply -var="db_password={}"
+terraform apply -var 'db_password={}'
+ansible-playbook x.yml -e "ansible_password={}"
+npm login --auth-token {}
+git remote add o https://dana:{}@github.com/a/b.git
+export GH_TOKEN={}
+$env:GH_TOKEN="{}"
+set GH_TOKEN={}
+setx GH_TOKEN {}
+flyctl secrets set API_KEY={}
+vercel env add API_KEY production <<< "{}"
+printf '{}' | vercel env add API_KEY production
+consul kv put db/password {}
+redis-cli -h h -a '{}' ping
+redis-cli --pass {} ping
+redis-cli AUTH {}
+psql postgresql://dana:{}@h/db
+PGPASSWORD='{}' pg_dump
+pg_restore --dbname=postgres://dana:{}@h/x
+sqlplus dana/{}@h
+mysql --user=dana --password='{}'
+mysql -udana -p{} x
+mariadb -p{} x
+ftp: user dana password {}
+"auth": {"user": "dana", "pass": "{}"}
+"username": "dana", "password": "{}"
+username: dana\npassword: {}
+smtp_pass = "{}"
+SMTP_PASS={}
+email_password: {}
+admin_password = "{}"
+"adminPassword": "{}"
+default_password="{}"
+"x-amz-security-token": "{L}"
+DefaultEndpointsProtocol=https;AccountName=g;AccountKey={L}==;EndpointSuffix=x
+"connectionString": "Server=h;Password={};"
+Password={};Server=h
+"apikey":"{}"
+apikey: {}
+API-KEY: {}
+X-Token: {}
+x_api_key={}
+pin_code_token: {}
+webhook: https://outlook.office.com/webhook/{L}/IncomingWebhook/{L}/x
+https://discord.com/api/webhooks/123456789/{L}
+https://api.telegram.org/bot123456:{L}/sendMessage
+https://hooks.slack.com/services/T000/B000/{L}
+https://hooks.zapier.com/hooks/catch/123/{L}
+otpauth://totp/x?secret={L}
+wifi password is {}
+the root password on the box is {}
+pw: {}
+PW={}
+pwd = '{}'
+pass: {}
+pass = "{}"
+passphrase: "{}"
+Passcode: {}
+Passwort: {}
+password: "${DB_PW:-{}}"
+password: SecretStr = Field(default="{}")
+hvs.{L}
+pplx-{L}
+dckr_pat_{L}
 '''.strip().splitlines()
 
 

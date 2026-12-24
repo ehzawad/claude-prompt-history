@@ -180,7 +180,7 @@ def test_project_of_the_current_folder(shell):
 def test_show_prints_facts_and_later_the_summary(garden):
     before = garden("show", 2)
     assert before.code == 0 and "Fix the retry loop in the uploader" in before.out
-    assert "There is no summary yet. Write one with `chronicle process --project=-work-api --limit 1`." in " ".join(before.out.split())
+    assert f"There is no summary yet. Write one with `chronicle process --session {garden.uploader.id[:8]}`." in " ".join(before.out.split())
     assert re.search(r"^Folder +/work/api$", before.out, re.M) and garden.uploader.id in before.out
     way_in = re.search(r"in the detail page, which `chronicle (open \S+)` opens", " ".join(before.out.split()))[1]
     assert f"/{garden.uploader.id}/detail.html" in garden(*way_in.split()).out
@@ -358,7 +358,7 @@ def test_delete_warns_of_what_cannot_come_back_and_what_still_tells(garden):
     garden.uploader.main.path.unlink()
     said = " ".join(garden("delete", 2, "--yes").out.split())
     assert f"No transcript is left of {garden.uploader.id[:8]}: deleting it cannot be undone." in said
-    assert "stories/-work-api/story.md Delete this file, or write it again with `chronicle story -work-api`." in said
+    assert "stories/-work-api/story.md Delete this file. " in said  # no session is left to write it again from
     assert f"{old} Chronicle 0.12 wrote this file" in said and old.exists()
 
 
@@ -472,7 +472,9 @@ def test_sessions_of_0_12_can_be_read_and_nothing_else(garden):
     assert "\x1b" not in garden("show", "paint shed").out
     assert re.search(r"^  0\.12 +.*then a pause\.$", garden("search", "pause").out, re.M)
     for words, code, says in ((["open", 6], 1, "0.12 made no page"), (["delete", 6, "--yes"], 1, f"Delete it yourself: {first}"),
-                              (["show", 6, "--diff"], 2, "0.12 kept no figures"), (["show", 2, "--diff", 6], 2, "0.12 kept no figures")):
+                              (["show", 6, "--diff"], 2, "0.12 kept no figures"),
+                              (["show", 2, "--diff", 6], 2, "0.12 kept no figures"),
+                              (["process", "--session", 6], 2, "is known from Chronicle 0.12 only")):
         done = garden(*words)
         assert done.code == code and says in done.err, words
     assert "0.12" in garden("list", "--project", "shed").out

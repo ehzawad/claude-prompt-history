@@ -28,12 +28,23 @@ def folder_of(project: str, folders: Iterable[str]) -> str:
                  if paths.project_of(str(place)) == project[:paths.PROJECT_LENGTH]), "")
 
 
+def is_named_after(place: str, project: str, folders: Iterable[str]) -> bool:
+    """Whether the project is that of this folder. Of a long name Claude Code keeps only the beginning, and the folders of its sessions tell."""
+    if paths.project_of(place) != project[:paths.PROJECT_LENGTH]:
+        return False
+    return len(project) <= paths.PROJECT_LENGTH or place == folder_of(project, _most_common(folders))
+
+
+def _most_common(folders: Iterable[str]) -> list[str]:
+    return [folder for folder, _ in Counter(filter(None, folders)).most_common()]
+
+
 def called(project: str, folders: Iterable[str]) -> str:
     """What a person calls the project: the last part of its folder, or the name that CLAUDE_CODE_PROJECT_DIR_NAME gave it.
 
     Where its folder is not among `folders`, the one that is there most often stands in.
     """
-    known = [folder for folder, _ in Counter(filter(None, folders)).most_common()]
+    known = _most_common(folders)
     folder = folder_of(project, known) or (known[0] if known and project.startswith("-") else "")
     return Path(folder).name or folder or project
 
@@ -54,9 +65,13 @@ def places(projects: Iterable[str], folders: Iterable[str]) -> Iterator[str]:
     A folder inside an earlier one is no other project unless Claude Code made it one: Claude's own commands go there and come back.
     """
     names, seen = dict.fromkeys(projects), []
+    unexplained = list(names)  # a long name also fits the folders inside its own, but is that of only one
     for folder in folders:
-        if folder not in seen and (not any(_is_inside(folder, place) for place in seen)
-                                   or any(folder_of(name, [folder]) == folder for name in names)):
+        if folder in seen:
+            continue
+        own = next((name for name in unexplained if folder_of(name, [folder]) == folder), "")
+        if own or not any(_is_inside(folder, place) for place in seen):
+            unexplained = [name for name in unexplained if name != own]
             seen.append(folder)
             yield folder
     yield from (name for name in names if not folder_of(name, seen))
@@ -81,11 +96,12 @@ def _means(entry: str, place: str) -> bool:
 
 
 def spelled(folder: str) -> set[str]:
-    """A folder as it was written and as it is behind links, which is how Claude Code notes it."""
+    """A folder as it was written and as it is behind links, which is how Claude Code notes it, both in composed letters."""
     folder = os.path.normpath(folder)
+    spellings = {folder}
     with contextlib.suppress(ValueError):  # characters that no path can have
-        return {folder, os.path.realpath(folder)}
-    return {folder}
+        spellings.add(os.path.realpath(folder))
+    return {unicodedata.normalize("NFC", one) for one in spellings}
 
 
 def _is_inside(folder: str, other: str) -> bool:
