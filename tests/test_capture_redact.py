@@ -105,12 +105,23 @@ def test_a_key_is_masked_by_its_form(rule, around):
     'LETTERS_PAT = r"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789._"', 'r"beds://[^ ]*secret=[A-Z2-7]{16,}"', "bed_key_value: int|str|float|bytes|list|Flower",
     "name: Required. The name of the API key of the shop.\n  value: Garden-specific words", "password = row.password2", "'--auth-token':\n  'garden.bedToken.accountEmail,'\n  'garden.bed'",
     "password varchar(20) NOT NULL", "API_KEYS = {'provider': 'openai-2'}", 'auth: ["basic", "bearer"]', 'config.get("db", "host", fallback="db2.example")',
-    "token:\n  description: The token2 of the shop\n  required: true", "PASS: test_beds2\nFAIL: test_rows2", "<tr><td>test_beds</td><td>PASS</td><td>took-2x</td></tr>",
+    "token:\n  description: The token2 of the shop\n  required: true", "PASS: test_beds2\nFAIL: test_rows2",
+    "BUILD: ok2\nPASS: x86_64-linux\nFAIL: arm64-darwin", "PASS: check1\nPASS: check2\nTOTAL: 2", "STATUS: ok\nPASS: beds-2031-ok",
+    "=== RUN   TestBeds/case_1\n    --- PASS: TestBeds/case_1 (0.00s)\nPASS\nok  \texample/beds\t0.2s", "--- PASS: TestBeds/ipv6+zone_2 (0.00s)",
+    "<tr><td>test_beds</td><td>PASS</td><td>took-2x</td></tr>",
     "{ password: value2, user: dana }", "samesite: 'lax2'", "secrets:\n  shop: db-password2\n  inherit: true",
     '{"type":"token","value":"beds2"}', "connect(host, password=password2)", "docker run -p 8080:80 img-2",
     'res.cookie("theme", "dark-2")', "--set auth.enabled=true,image.tag=v2.3.1", "https://h.example/hooks/use-garden-state-2031-v2",
     # Words of a page about a password, also in other languages
-    '"password": "At least 8 characters"', '"password": "Mot de passe"', '"token": "Jeton d\'acc\u00e8s"', '"newPassword": "Neues Passwort"'])
+    '"password": "At least 8 characters"', '"password": "Mot de passe"', '"token": "Jeton d\'acc\u00e8s"', '"newPassword": "Neues Passwort"',
+    'password="Sign in"', '{"label":"Password rules","text":"Use 8 or more"}', '{"name":"Password","type":"button","value":"Reset2"}',
+    '<button name="reset-password" value="Send2">Reset</button>',
+    # Values of code, patterns and names of secrets
+    "password = form_data", "password = hash", "password: hashed", "x = 1\npassword = other\ny = 2", "password: /^.{8,}$/",
+    "the password is hashed&salted2", "The password is optional2", "password: PasswordField2,", "password: !Ref DbPassword2",
+    "+----------+----------+\n| column   | type     |\n+----------+----------+\n| password | varchar2 |\n+----------+----------+",
+    'PASSWORD_FIELDS = ["password1", "password2"]', 'secrets = ["db-password", "api-token2"]', 'getSecret("db-password2", "latest")',
+    "from beds import token\ns = s.replace('''    token''', '''\n    BusEventSink2,\n    HttpConnectors,\n''')"])
 def test_ordinary_text_survives(text):
     assert redact(text) == (text, {})
     assert redact(json.dumps({"x": text})) == (json.dumps({"x": text}), {})
@@ -235,6 +246,9 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
     "identified with " * 30_000, "token = a || " * 30_000, "\\n" * 200_000, "%26" * 100_000, "\x1b[3" * 100_000, "https%3A%2F%2F" * 30_000,
     "PASS: a\n" * 50_000, "password = a\n" * 30_000, "echo a | docker login --password-stdin " * 10_000, " -uuuuuuuu" * 40_000, 'set_password("a","b",' * 20_000,
     "-Dpassword=a " * 30_000, "password:\n  a: b\n" * 20_000, '{"value":"a","httpOnly":true}' * 10_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000,
+    "password: " + "a b " * 100_000, 'password = """' * 30_000,
+    'password = ' + '"a" + ' * 50_000, "- value: a\n" * 30_000 + "name: password", 'cookies = dict(a="b",' * 20_000, "password\xa0" * 40_000,
+    "password=a&" * 40_000, "[a]\npassword = b\n" * 20_000, "<password " * 30_000, "password: A[B[" * 30_000,
     "-----BEGIN PRIVATE KEY----- " + "abcd " * 60_000,
     # Short, but there are more ways to read them than time to try each
     "insert into a (password) values (" + "f(a)," * 40 + "x", "insert into a (password) values (" + "a" * 60 + ";"])

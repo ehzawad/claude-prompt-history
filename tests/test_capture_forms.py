@@ -1009,8 +1009,71 @@ sh """\n  docker login \\\n    -u ci \\\n    -p {}\n"""
 ^[[32mTOKEN^[[0m={}
 API_KEY\xa0=\xa0"{}"
 password:\xa0{}
+password = 2031!{}
+password = 12!{}
+password: 7&{}
+Password: 7!{}
+DB_PASSWORD=9!{}
+DB_PASSWORD=7:{}
+DB_PASSWORD=7%{}
+DB_PASSWORD=7~{}
+BOT_TOKEN=123456789:{L}
+--token=123456789:{L}
+API_KEY=12345|{L}
+rabbitmq.default_pass = {W}
+bind_password = {O}
 [client]\nuser = root\npassword = {O}\nhost = db
-'''.strip().splitlines()
+user = root\npassword = {O}
+psk={W}
+masterauth {W}
+The password is "{P}"
+The password is "{P}".
+password: {P}
+DB_PASSWORD={P}
+passphrase: {P}\nuser: dana
+password: Annotated[str, Field(min_length=8)] = "{}"
+api_key: Annotated[str, Field(min_length=8)] = "{}"
+password = """\n  {}\n  """
+password = %q({})
+password = r#"{}"#
+Password: pointer.To("{}"),
+const password = <string>"{}"
+password: !!str {}
+password: !!str "{}"
+password ← {}
+password.equals("{}")
+expect(password).toBe("{}")
+session.cookies.update({"sid": "{L}"})
+session.cookies.set("sid", "{L}")
+cookies = dict(sessionid='{L}')
+"Authorization": "Bearer " + "{}"
+Authorization: 'Bearer ' + '{}',
+headers["Authorization"] = "Bearer " + "{}"
+"Ocp-Apim-Subscription-Key": "{}"
+fs.azure.account.key.garden.blob.core.windows.net={L}{L}==
+<name>fs.azure.account.key.garden.blob.core.windows.net</name>\n<value>{L}{L}==</value>
+spark.conf.set("fs.azure.account.key.garden.blob.core.windows.net", "{L}{L}==")
+<password value="{}"/>
+{"key": "API_KEY", "val": "{}"}
+{"k": "API_KEY", "v": "{}"}
+- value: {}\n  name: DB_PASSWORD
+env:\n- value: {}\n  name: DB_PASSWORD\n- name: BEDS\n  value: "3"
+{"element":"The \"Password\" text box","ref":"e1","text":"{}"}
+{"element":"'Password' field","ref":"e1","text":"{}"}
+{"uid":"3","description":"password","value":"{}"}
+client.login("dana", "{}")
+api.login("dana", "{W}")
+client.login("{L}")
+client.auth = ("dana", "{}")
+client.auth("dana", "{}")
+api.credentials = ("dana", "{}")
+password={C}, user=dana
+password: {C}, user: dana
+id|password\n1|{C}
+TOKEN=${API_KEY:-"{}"}
+export TOKEN=${API_KEY:-'{}'}
+export TOKEN="${API_KEY:-"{}"}"
+'''.strip().splitlines() + ["password = '''\\n{}\\n'''", "password = %q{{}}"]
 
 
 @pytest.mark.parametrize("form", FORMS)

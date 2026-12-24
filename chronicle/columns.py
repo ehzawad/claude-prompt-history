@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from itertools import chain
 
 from .judge import ANY, MIXED, ODD, PASSWORD, RANDOM, kind_of
-from .syntax import CLOSE, QUOTED
+from .syntax import CLOSE, QUOTED, inside
 
 _INSERTED = re.compile(rf"(?i){CLOSE}(?:,[^()]{{0,400}})?\)\s{{0,20}}values(?=\s{{0,20}}\()")
 _STRING = r"'(?:[^'\\]|\\.)*'"
@@ -37,7 +37,7 @@ def inserted(text: str, start: int, end: int) -> Iterator[Value]:
     while row := _ROW.match(text, at):
         cells = list(_CELL.finditer(text, *row.span(1)))
         if place < len(cells):
-            yield from ((*quoted.span(2 if quoted[1] else 4), ANY) for quoted in QUOTED.finditer(text, *cells[place].span()))
+            yield from ((*inside(quoted), ANY) for quoted in QUOTED.finditer(text, *cells[place].span()))
         at = row.end()
 
 
@@ -67,7 +67,7 @@ def _separated(text: str, start: int, size: int, head: str, separator: str, end:
         row = line.split(separator)
         if _RULE.fullmatch(line):
             ruled = True
-        elif len(row) != len(cells) or not ruled and separator in "|\u2502" and " " in line or kind_of(row[place]):
+        elif len(row) != len(cells) or not ruled and separator in "|\u2502" and " " in line.strip() or kind_of(row[place]):
             return  # the end of the table, or the name is no head
         elif value := _TEXT_END.split(row[place].strip(_AROUND))[0]:
             at += sum(map(len, row[:place])) + place * len(separator) + row[place].index(value)

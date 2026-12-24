@@ -112,7 +112,8 @@ def test_a_token_without_a_scheme_is_masked_whatever_follows_it(leaks, form, sec
 
 
 @forms(names='PASSWORD="Violet harbor {}"', words_of_a_sentence='PASSWORD="walk to the {} barn"', another_name='JWT_SECRET="walk to the {} barn"',
-       everyday_words='export DB_PASSWORD="my {} is at home"', full_stop='PASSWORD="correct horse {}."')
+       everyday_words='export DB_PASSWORD="my {} is at home"', full_stop='PASSWORD="correct horse {}."',
+       sentence='The password is "walk to the {} barn"', settings="user: dana\npassword: walk to the {} barn", variable="DB_PASSWORD=walk to the {} barn")
 def test_a_passphrase_with_spaces_is_masked_to_its_end(leaks, form):
     assert leaks(form, "Lanternfish") == []
 
@@ -130,8 +131,15 @@ def test_a_password_without_quotes_is_masked_in_settings(leaks, form, secret):
     assert leaks(form, secret) == []
 
 
+@pytest.mark.parametrize("form, secret", [("password = {}", "2031!Summer"), ("DB_PASSWORD={}", "9!xKq2LmZ4"), ("password: {}", "7&roses-Bloom"),
+                                          ("BOT_TOKEN=123456789:{}", LETTERS)])
+def test_a_password_that_begins_with_digits_is_masked(leaks, form, secret):
+    assert leaks(form, secret) == []
+
+
 @forms(set='config.set("db", "password", "{}")', prose="The password is {}.", markdown="**Password:** `{}`",
-       psql=" name | password \n------+--------------\n dana | {}\n(1 row)\n")
+       psql=" name | password \n------+--------------\n dana | {}\n(1 row)\n", another_setting_behind_it="password={}, user=dana",
+       another_field_behind_it="{password: {}, user: dana}", sqlite="id|password\n1|{}")
 def test_a_password_of_special_characters_is_masked(leaks, form):
     assert leaks(form, "aB3$kL9xZ!q") == []
 
@@ -152,16 +160,19 @@ def test_a_token_without_a_name_is_masked_by_its_form(leaks, prefix, rest):
        cut_pgp="-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n{}",
        cut_pgp_with_a_version="-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n{}",
        cut_openssh="-----BEGIN OPENSSH PRIVATE KEY-----\n{}",
+       key_in_one_line='PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY----- {} -----END RSA PRIVATE KEY-----"',
        cut_with_a_passphrase="-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n{}")
 def test_a_private_key_is_masked_also_when_it_is_cut_off(main, tell, form):
-    everywhere(main, form.replace("{}", KEY), form.replace("{}", KEY) + "\nplain words follow")
+    key = KEY.replace("\n", " ") if form.endswith('-----"') else KEY
+    everywhere(main, form.replace("{}", key), form.replace("{}", key) + "\nplain words follow")
     told = tell()
     assert [place for place in ("record", "page", "digest") if LETTERS in getattr(told, place)] == []
 
 
 @forms(go='token := "{}"', ruby=':password => "{}"', python='API_KEY: str = "{}"', typescript='const password: string = "{}"',
        yaml="password: |\n  {}\nuser: dana", go_bytes='password := []byte("{}")', rust='let password = String::from("{}");',
-       node='password: Buffer.from("{}"),', python_type='password = SecretStr("{}")')
+       node='password: Buffer.from("{}"),', python_type='password = SecretStr("{}")', go_pointer='Password: pointer.To("{}"),',
+       annotated='api_key: Annotated[str, Field(min_length=8)] = "{}"', lines_of_python="password = '''\n{}\n'''", quoted_by_ruby="password = %q({})")
 def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
@@ -171,7 +182,7 @@ def test_a_secret_is_masked_whatever_stands_between_it_and_its_name(leaks, form)
        mysql_in_the_next_line="mysql -h db.example \\\n  -p{} \\\n  garden", docker_in_the_next_line="docker login \\\n  -u ci \\\n  -p {}",
        powershell="curl -s `\n  -u admin:{} `\n  https://api.example", tabs="curl \\\n\t-u admin:{} \\\n\thttps://api.example",
        option_behind_a_tab="docker login \\\n\t-p {}", joined_options="curl -su admin:{} https://api.example",
-       in_a_step_of_a_build='sh """\n  curl \\\\\n    -u admin:{} \\\\\n    https://h.example\n"""')
+       in_a_step_of_a_build='sh """\n  curl \\\\\n    -u admin:{} \\\\\n    https://h.example\n"""',)
 def test_a_secret_given_as_an_option_is_masked(leaks, form):
     assert leaks(form, NAMELIKE) == []
 
@@ -184,6 +195,8 @@ def test_a_secret_under_a_name_in_camel_case_or_with_a_hyphen_is_masked(leaks, f
 @pytest.mark.parametrize("form, secret", [
     pytest.param('{"x-api-key": "{}"}', NAMELIKE, id="key"), pytest.param('{"Authorization": "Basic {}"}', "ZGFuYTp0dWxpcHM=", id="basic"),
     pytest.param("Authorization: Basic {}", "ZGFuYTpaZWJyYQ==", id="basic_without_a_digit"),
+    pytest.param('"Authorization": "Bearer " + "{}"', NAMELIKE, id="joined"), pytest.param('session.cookies.update({"sid": "{}"})', LETTERS, id="requests"),
+    pytest.param("cookies = dict(sessionid='{}')", LETTERS, id="dict"),
     pytest.param('{"Cookie": "session={}"}', LETTERS, id="cookie"), pytest.param("curl -H 'Cookie: session={}'", LETTERS, id="cookie_of_curl")])
 def test_a_header_that_signs_in_is_masked(leaks, form, secret):
     assert leaks(form, secret) == []
@@ -204,6 +217,12 @@ def test_a_secret_in_xml_or_netrc_is_masked(leaks, form):
     assert leaks(form) == []
 
 
+@forms(spark="fs.azure.account.key.garden.blob.core.windows.net={}", hadoop="<name>fs.azure.account.key.garden.blob.core.windows.net</name><value>{}</value>",
+       python='spark.conf.set("fs.azure.account.key.garden.blob.core.windows.net", "{}")')
+def test_the_key_of_a_store_is_masked_under_its_long_name(leaks, form):
+    assert leaks(form, LETTERS + LETTERS[:38] + "aBcD12==") == []
+
+
 @forms(aws="https://b.s3.example/beds.csv?X-Amz-Expires=600&X-Amz-Signature={}", google="https://s.example/beds.csv?X-Goog-Signature={}",
        azure="https://b.blob.example/beds.csv?sv=2031-01-01&sig={}", encoded="https://b.blob.example/x?a=1%26sig={}",
        encoded_name="https://b.s3.example/x?a=1%26X-Amz-Signature%3D{}", log="GET /x?X-Amz-Expires=600&X-Amz-Signature={} HTTP/1.1",
@@ -218,6 +237,7 @@ def test_the_signature_of_an_address_is_masked(leaks, form):
        words_about_it='{"name":"API_KEY","description":"Stripe key for payments","value":"{}"}', inside='{"secret":{"value":"{}"}}',
        form='{"fields":[{"name":"Your password","type":"textbox","ref":"e3","value":"{}"}]}', form_of_a_key='{"name":"API key","type":"textbox","value":"{}"}',
        default="Parameters:\n  DbPassword:\n    Type: String\n    Default: {}", hadoop="<property><name>fs.s3a.secret.key</name><value>{}</value></property>",
+       in_short='{"key": "API_KEY", "val": "{}"}', value_first="env:\n- value: {}\n  name: DB_PASSWORD\n- name: BEDS\n  value: 12",
        net='<add key="smtp:Password" value="{}"/>', compose='environment:\n  USER: shop\n  PASS: "{}"', compose_without_quotes="environment:\n  USER: shop\n  PASS: {}")
 def test_a_secret_whose_name_stands_in_a_field_of_its_own_is_masked(leaks, form):
     assert leaks(form) == []
@@ -239,7 +259,8 @@ def test_a_secret_is_masked_without_an_equals_sign_after_its_name(leaks, form):
        default_after_a_type='config("SECRET_KEY", cast=str, default="{}")', fallback='config.get("db", "password", fallback="{}")',
        set='API_KEYS = {"{}", "Xv2Kq8Zt4Lw9"}', java='String[] API_KEYS = {"Xv2Kq8Zt4Lw9", "{}"};', typed_list='API_KEYS: list[str] = ["{}", "Xv2Kq8Zt4Lw9"]',
        property_of_net='public string Password { get; set; } = "{}";', added_to_a_makefile="DB_PASSWORD ?= {}", keys_of_a_container="docker run -e API_KEYS=first,{} img",
-       keys_of_an_option="serve --api-keys first,{}")
+       keys_of_an_option="serve --api-keys first,{}", mail='client.login("dana", "{}")', method='client.auth("dana", "{}")',
+       attribute='api.credentials = ("dana", "{}")', shell='TOKEN=${API_KEY:-"{}"}')
 def test_a_secret_is_masked_where_it_is_not_the_first_word(leaks, form):
     assert leaks(form) == []
 
@@ -403,6 +424,9 @@ def test_ordinary_text_is_kept_word_for_word(main, tell, form):
 
 @forms(added="password += character", python_type="password: bool", typescript_type="const auth: Auth2Options | null = null",
        negated="accessToken: !!options.accessToken,", argument="connect(user, password=password2)",
+       hash="password = hash", form="password = form_data", pattern="password: /^.{8,}$/", rules='{"label":"Password rules","text":"Use 8 or more"}',
+       parts_of_a_build="BUILD: ok2\nPASS: x86_64-linux\nFAIL: arm64-darwin", checks="PASS: check1\nPASS: check2\nTOTAL: 2", name_of_a_type='token="Identifier"',
+       button='password="Sign in"',
        tests_of_go="--- PASS: TestBeds/case_1 (0.00s)", tests_of_python="PASS: test_beds2", tests_of_git="PASS: t0012-help.sh",
        other_parts_of_an_address="https://h.example/x?idempotency_key=3f786850-e387-550f-dab8-36ed7e6dc881&cache_key=3f786850e387550fdab836ed7e6dc881",
        signing="sig=computeSignature2(x)", commit=f"https://github.com/acme/react-hooks/blob/{HEX[:40]}/src/use.ts",

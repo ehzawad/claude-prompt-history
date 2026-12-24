@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from .plain import places
-from .syntax import QUOTE, QUOTED
+from .syntax import QUOTE, QUOTED, inside
 
 Span = tuple[int, int]
 
@@ -106,7 +106,7 @@ def _argument_of(text: str, at: int, end: int, is_joined: bool) -> Span | None:
         while text[at - 1:at] == "\\":
             at -= 1
         whole = QUOTED.match(text, at)
-        return (end, whole.end(2 if whole[1] else 4)) if whole and whole.end() > end + 1 else None
+        return (end, inside(whole)[1]) if whole and whole.end() > end + 1 else None
     return _argument(text, end)
 
 
@@ -114,8 +114,8 @@ def _argument(text: str, at: int) -> Span | None:
     """What stands at `at` up to the end of its quotes, or to the next space."""
     start = end = at
     while part := QUOTED.match(text, end) or (end == at or text[end:end + 1] not in ",]}") and _BARE.match(text, end):
-        inside = part.span() if part.re is _BARE else part.span(2 if part[1] else 4)
-        start, stop, end = inside[0] if end == at else start, inside[1], part.end()
+        first, stop = part.span() if part.re is _BARE else inside(part)
+        start, end = first if end == at else start, part.end()
     return (start, stop) if end > at else None
 
 
