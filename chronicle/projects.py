@@ -12,7 +12,6 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from functools import reduce
 from itertools import chain, islice
 from pathlib import Path
 
@@ -27,15 +26,14 @@ _SAYS_SOMETHING = re.compile(rf"[^\W_]|[^\x00-\x7f{CUT}]")  # punctuation alone 
 def homes(project: str, folders: Iterable[str]) -> list[str]:
     """The folder that Claude Code named a project after, among those where a session was, in their order, and those around them.
 
-    A long name fits several, because Claude Code keeps only its beginning. The likeliest is first: the last that is not
-    inside one before, because Claude's own commands go deeper and come back, and the user moves a session anywhere with /cd.
+    A long name fits several, because Claude Code keeps only its beginning. Then it may be each that the session was still in
+    at the end, because only the user takes a session elsewhere, with /cd. The outermost is first: Claude's own commands go deeper.
     """
     fitting = (home for folder in folders if folder and (home := _named_so(project, folder)))
     if len(project) <= paths.PROJECT_LENGTH:
         return list(islice(fitting, 1))
-    found = list(dict.fromkeys(fitting))
-    likeliest = reduce(lambda one, other: one if one and _is_inside(other, one) else other, found, "")
-    return sorted(found, key=lambda home: home != likeliest)
+    found = list(fitting)
+    return sorted({home for home in found if _is_inside(found[-1], home)}, key=len)
 
 
 def _named_so(project: str, folder: str) -> str:
@@ -75,25 +73,29 @@ def fits(text: str, project: str, folders: Iterable[str]) -> int:
     return PART if says_something and any(word in _plain(place) for place in (project, *folders)) else NO
 
 
-def places(projects: Iterable[str], folders: Iterable[str]) -> Iterator[str]:
-    """Where a session has been: its folders, then those of its projects, as Claude Code names them, that none of these explains.
+def places(projects: Iterable[str], folders: Iterable[str]) -> Iterator[tuple[str, bool]]:
+    """Where a session has been: its folders, then those of its projects, or Claude Code's name of one that none of these explains.
 
-    A folder inside an earlier one is no other project unless Claude Code made it one: Claude's own commands go there and come back.
-    One to which Claude Code may have given the project's long name counts too, so that nothing goes to Claude that may be left out.
+    With each, whether the user chose it. To a folder inside an earlier one, only a command of Claude's may have gone.
     """
-    names, seen = dict.fromkeys(projects), []
-    for folder in folders:
-        if folder not in seen and (not any(_is_inside(folder, place) for place in seen)
-                                   or any(_named_so(name, folder) == folder for name in names)):
-            seen.append(folder)
-            yield folder
-    yield from (name for name in names if not folder_of(name, seen))
+    seen, last = [], ""
+    for last in folders:
+        if last not in seen:
+            inside = any(_is_inside(last, place) for place in seen)
+            seen.append(last)
+            yield last, not inside
+    for name in dict.fromkeys(projects):
+        yield from ((place, True) for place in homes(name, [*seen, last]) or [name])
 
 
-def leaves_out(entries: Iterable[str], places: Iterable[str]) -> bool:
-    """Whether an entry of the setting skip_projects means one of these places."""
+def leaves_out(entries: Iterable[str], places: Iterable[tuple[str, bool]], from_record: bool = False) -> bool:
+    """Whether an entry of the setting skip_projects means one of these places, so that nothing of the session goes to Claude.
+
+    It is also left out `from_record`, unless it is only a word that means a folder which the user may not have chosen.
+    """
     meant = [entry for entry in map(os.path.expanduser, entries) if _SAYS_SOMETHING.search(entry)]
-    return bool(meant) and any(_means(entry, place) for place in places for entry in meant)  # places may take long to find
+    return bool(meant) and any(_means(entry, place) for place, chosen in places for entry in meant  # places may take long to find
+                               if chosen or "/" in entry or not from_record)
 
 
 def _means(entry: str, place: str) -> bool:

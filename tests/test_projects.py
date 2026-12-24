@@ -55,20 +55,32 @@ def test_a_folder_behind_a_link_is_left_out(tmp_path):
     assert left_out(str(tmp_path / "link"), real, f"{real}/deep", f"{real}er") == [real, f"{real}/deep"]
 
 
-@pytest.mark.parametrize("names, folders, expected", [
-    (["-work-api"], ["/work/api", "/work/api/deep", "/work/api"], ["/work/api"]), (["-work-my-api"], ["/work", "/work/my_api"], ["/work", "/work/my_api"]),
-    (["-work-api"], ["/", "/work/other"], ["/", "-work-api"]), (["-work-api", "-work-web"], ["/work/api/deep"], ["/work/api/deep", "-work-web"]),
-    (["tenant"], ["/srv/jobs/17"], ["/srv/jobs/17", "tenant"]), (["-work-api"], [], ["-work-api"]),
-    ([named(LONG)], [LONG, f"{LONG}/deep", "/work/api"], [LONG, f"{LONG}/deep", "/work/api"]),  # the name fits both
-    ([named(LONG), named(f"{LONG}/deep", "4x5y6z")], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"])])
-def test_the_places_of_a_session(names, folders, expected):
-    assert list(projects.places(iter(names), iter(folders))) == expected
+@pytest.mark.parametrize("names, folders, chosen, passed", [
+    (["-work-api"], ["/work/api", "/work/api/deep", "/work/api"], ["/work/api"], ["/work/api/deep"]),
+    (["-work-my-api"], ["/work", "/work/my_api", "/work/shed"], ["/work", "/work/my_api"], ["/work/shed"]),
+    (["-work-api"], ["/", "/work/other"], ["/", "-work-api"], ["/work/other"]), (["-work-api"], [], ["-work-api"], []),
+    (["-work-api", "-work-web"], ["/work/api/deep"], ["/work/api/deep", "/work/api", "-work-web"], []), (["tenant"], ["/srv/jobs/17"], ["/srv/jobs/17", "tenant"], []),
+    (["-work", "-work-api"], ["/work", "/work/api"], ["/work", "/work/api"], []), ([named(LONG)], [LONG, f"{LONG}/deep", LONG], [LONG], [f"{LONG}/deep"]),
+    ([named(LONG)], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"], []),
+    ([named(LONG), named(f"{LONG}/deep", "4x5y6z")], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"], [])])
+def test_the_places_of_a_session(names, folders, chosen, passed):
+    found = list(projects.places(iter(names), iter(folders)))
+    by_the_user = [place for place, is_chosen in found if is_chosen]
+    assert sorted({*by_the_user}) == sorted(chosen) and [place for place, _ in found if place not in by_the_user] == passed
+
+
+@pytest.mark.parametrize("entry, for_claude, from_record", [
+    ("/work/shop/diary", True, True), ("shop/diary", True, True), ("diary", True, False), ("shop", True, True), ("garden", False, False)])
+def test_a_word_alone_does_not_keep_a_session_out_of_the_record_because_of_a_folder_where_claude_went(entry, for_claude, from_record):
+    been = list(projects.places(["-work-shop"], ["/work/shop", "/work/shop/diary", "/work/shop"]))
+    assert (projects.leaves_out([entry], been), projects.leaves_out([entry], been, from_record=True)) == (for_claude, from_record)
 
 
 @pytest.mark.parametrize("project, folders, expected", [
     ("-work-shop-web", ["/work", "/work/shop-web/src", "/work/shop/web"], ["/work/shop-web"]), ("-work-shop-web", ["/work", "/work/shop"], []), ("-work", [], []),
-    (named(LONG), [LONG, f"{LONG}/deep", "/work", LONG], [LONG, f"{LONG}/deep"]), (named(LONG), [f"{LONG}/deep", LONG], [LONG, f"{LONG}/deep"]),
-    (named(LONG), [f"{LONG}/one", f"{LONG}/two", f"{LONG}/two/deep"], [f"{LONG}/two", f"{LONG}/one", f"{LONG}/two/deep"]), (named(LONG), ["", "/work"], [])])
+    (named(LONG), [LONG, f"{LONG}/deep", "/work", LONG], [LONG]), (named(LONG), [f"{LONG}/deep", LONG], [LONG]), (named(LONG), ["", "/work"], []),
+    (named(LONG), [f"{LONG}/deep", LONG, f"{LONG}/deep", "/work"], [LONG, f"{LONG}/deep"]),
+    (named(LONG), [f"{LONG}/one", f"{LONG}/two", f"{LONG}/two/deep"], [f"{LONG}/two", f"{LONG}/two/deep"])])
 def test_the_folders_that_a_project_may_be_named_after(project, folders, expected):
     assert projects.homes(project, iter(folders)) == expected
     assert projects.folder_of(project, folders) == next(iter(expected), "")
@@ -77,7 +89,7 @@ def test_the_folders_that_a_project_may_be_named_after(project, folders, expecte
 
 def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():
     for entry, expected in (("/work/my_api", True), ("my-api", True), ("my_api", False), ("家", False)):
-        assert projects.leaves_out([entry], ["-work-my-api"]) == expected, entry
+        assert projects.leaves_out([entry], projects.places(["-work-my-api"], [])) == expected, entry
 
 
 def test_an_entry_that_looks_at_nothing_asks_for_no_place():
