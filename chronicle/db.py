@@ -169,6 +169,11 @@ class Summary:
     retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
 
     @property
+    def failed(self) -> bool:
+        """Whether the last attempt failed. After a limit or without a login, which stop every session, there is no time to wait for."""
+        return bool(self.note and self.retry_at)
+
+    @property
     def given_up(self) -> bool:
         """Whether Claude could not write it and is asked again only when somebody says so."""
         return bool(self.note) and self.retry_at == math.inf

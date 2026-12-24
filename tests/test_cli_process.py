@@ -195,6 +195,18 @@ def test_only_what_failed_is_tried_again(shell):
     assert nothing.code == 0 and nothing.out.endswith("No summary to write.\n") and len(shell.claude.calls) == calls + 3
 
 
+def test_what_the_list_calls_failed_is_tried_again(shell):
+    """Also what plain `chronicle process` would try by itself."""
+    shell.claude.plan("offline")
+    shell("process")
+    assert shell("list").out.count("  failed  ") == 3
+    shell.session("/work/yard", "Sweep the yard")
+    shell.claude.plan("ok")
+    done = shell("process", "--failed")
+    assert done.code == 0 and "Wrote 3 summaries with 3 Claude calls." in done.out and "-work-yard/" not in done.out.partition("Writing")[2]
+    assert "failed" not in shell("list").out
+
+
 def test_a_changed_session_gets_a_new_summary(shell):
     session = shell.session("/work/yard", "Sweep the yard")
     shell("process")
