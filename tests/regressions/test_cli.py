@@ -415,14 +415,26 @@ def test_the_command_suggested_for_one_session_summarizes_only_that(shell):
     assert done.code == 0 and len(shell.claude.calls) == 1 and "ok: -work-shop/" in done.out
 
 
-def test_the_command_suggested_for_an_older_session_says_which_others_it_pays_for(shell):
-    for hours, prompt in ((50, "Dig the first bed"), (40, "Dig the second bed"), (30, "Dig the third bed")):
+@pytest.mark.parametrize("newer", [30, 0], ids=["recorded later", "still written to"])
+def test_the_command_suggested_for_an_older_session_pays_for_no_other(shell, newer):
+    for hours, prompt in ((50, "Dig the first bed"), (40, "Dig the second bed"), (35, "Dig the third bed")):
         shell.session("/work/shop", prompt, hours=hours)
     recorded(shell, "/work/web")
-    told = shell("show", "second bed")
-    assert "together with those of 1 newer session." in said(told)
-    assert "Wrote 2 summaries with 2 Claude calls." in shell(*suggested(told, "process")).out
-    assert "There is no summary" in shell("show", "first bed").out and "There is no summary" not in shell("show", "second bed").out
+    shell.session("/work/shop", "Dig the newest bed", hours=newer)
+    done = shell(*suggested(shell("show", "second bed"), "process"))
+    assert "Recorded 1 session: 1 new." in done.out and "Wrote 1 summary with 1 Claude call." in done.out and len(shell.claude.calls) == 1
+    assert "There is no summary" not in shell("show", re.search(r"summary ok: \S+/(\S+):", done.out)[1]).out
+    assert "Dig the second bed" in shell.claude.calls[0]["prompt"]
+
+
+def test_no_command_is_suggested_for_a_session_in_which_nothing_was_done(shell):
+    session = shell.home.session(project="-work-shop")
+    session.main.command("/exit")
+    shell.settle(session, "/work/shop")
+    recorded(shell, "/work/web", "/work/api")
+    page = shell.chronicle / "sessions/-work-shop" / session.id / "summary.md"
+    for text in (said(shell("show", session.id)), " ".join(page.read_text().split())):
+        assert "There is no summary yet. Nothing was asked or done in this session." in text and "chronicle process" not in text
 
 
 @pytest.mark.parametrize("look", ["story", "show"])

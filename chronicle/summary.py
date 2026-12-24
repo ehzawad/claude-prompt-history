@@ -152,7 +152,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
     if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
-        return settle(Outcome("empty", old, "nothing was asked or done in this session"))
+        return settle(Outcome("empty", old, NOTHING_DONE))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:
         return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
@@ -319,6 +319,7 @@ _ENDED = re.compile(r"""[.!?…]["'”’)]*\Z""")
 
 
 NONE_YET = "There is no summary yet."
+NOTHING_DONE = "nothing was asked or done in this session"
 PAGE = "[the detail page](detail.html)"
 
 
@@ -330,7 +331,8 @@ def render(data: dict | None, facts: dict, why: str = "") -> str:
 def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
         yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
-        reason = prose(why[:1].upper() + why[1:]).rstrip(".") + "." if why else "Write one with `chronicle process`."
+        why = why or (f"write one with `chronicle process --session {facts['session'][:8]}`" if digest.has_work(facts) else NOTHING_DONE)
+        reason = prose(why[:1].upper() + why[1:]).rstrip(".") + "."
         yield f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n"
         yield from _table(facts)
         return
