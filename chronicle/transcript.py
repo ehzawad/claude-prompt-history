@@ -226,12 +226,12 @@ class Transcript:
         said = speaker.read(row, self.in_agent)
         if said.label == "pr-link" and self._branch(event) == "inherited":
             said = speaker.as_it_is(row)  # the facts name only the pull requests of this session
-        attachment, is_own = dig(row, "attachment"), not copied_from(row, self.shared.record, self.in_agent)
+        attachment, counts = dig(row, "attachment"), self._branch(event) not in ("old", "inherited")
         if dig(attachment, "type") == "structured_output" and string(dig(attachment, "toolUseID")) in self._known_calls:
             said = speaker.Said("state", "structured output, repeats its call")
         if said.what == "state":
             self.shared.rows[f"state: {said.label}"] += 1
-            if said.label == "system/turn_duration" and isinstance(row.get("durationMs"), int) and is_own:
+            if said.label == "system/turn_duration" and isinstance(row.get("durationMs"), int) and counts:
                 self.worked_ms += row["durationMs"]
             return
         self.shared.rows[said.what] += 1
@@ -240,7 +240,7 @@ class Transcript:
             facts = {key: value for key, value in fields(row.get("compactMetadata")).items()
                      if isinstance(value, (str, int, float))}
             parts += [{"text": dump(facts)}] if facts else []
-        if dig(attachment, "type") == "model_call" and is_own:
+        if dig(attachment, "type") == "model_call" and counts:
             self.model_calls.append(clean(attachment))
         node = self._node(said.what, event, {"origin" if said.what == "turn" else "kind": said.label}, parts)
         rendered = dig(row, "rendered")
