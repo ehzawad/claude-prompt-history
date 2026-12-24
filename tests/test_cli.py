@@ -62,7 +62,7 @@ def test_help_shows_every_command_in_80_columns(shell):
     assert len({done.out for done in texts}) == 1
     for name, command in COMMANDS.items():
         assert (f"\n  {name} " in texts[0].out) == bool(command.group), name
-    assert max(map(len, texts[0].lines)) <= 80
+    assert max(map(len, texts[0].lines)) <= 80 and "words of its title in quotes" in texts[0].out
 
 
 @pytest.mark.parametrize("name", COMMANDS)
@@ -81,6 +81,10 @@ def test_h_only_prints_help(shell, name):
     (["--verbose"], "there is no command '--verbose'"),
     (["show"], "the following arguments are required: ID\nSee `chronicle show -h`."),
     (["list", "--foo"], "unrecognized arguments: --foo\nSee `chronicle list -h`."),
+    (["show", "gate", "worktree"], "unrecognized arguments: worktree. A title or name of several words needs quotes\nSee `chronicle show -h`."),
+    (["process", "--session", "gate", "worktree"], "A title or name of several words needs quotes"),
+    (["story", "my", "shop"], "A title or name of several words needs quotes"),
+    (["config", "effort", "low", "high"], "unrecognized arguments: high\nSee `chronicle config -h`."),
     (["process", "--limit", "0"], "'0' is not a whole number of 1 or more"),
     (["process", "--limit", "many"], "'many' is not a whole number of 1 or more"),
     (["service", "up"], "invalid choice: 'up' (choose from 'on', 'off', 'status')"),
@@ -580,3 +584,29 @@ def test_old_names_that_start_the_service(shell):
 def test_h_after_an_old_name_only_prints_help(shell, old):
     done = shell(*old.replace("N", "1").split(), "-h")
     assert done.code == 0 and done.out.startswith("usage: chronicle ") and not shell.chronicle.exists()
+
+
+def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):
+    first = shell.session("/work/garden")
+    assert "is not recorded yet. `chronicle process --no-summaries`" in shell("show", first.id[:8]).err, "where nothing is"
+    shell("process", "--no-summaries")
+    new, secret = shell.session("/work/kitchen", "Oil the pans"), shell.session("/work/diary", "Dear diary")
+    shell("config", "skip_projects", "diary")
+    shell("delete", first.id, "--yes")
+    for one, says in ((new, "is not recorded yet. `chronicle process --no-summaries` records what is new"),
+                      (secret, "is not recorded, because the setting skip_projects leaves it out"),
+                      (first, f"was deleted. `chronicle restore {first.id[:8]}` records it again")):
+        for words in (["show"], ["open"], ["delete", "--yes"], *([] if one is new else [["process", "--session"]])):  # which records it
+            done = shell(*words, one.id[:8].upper())
+            assert done.code == 2 and f"chronicle: session {one.id[:8]} {says}\n" == done.err, words
+
+
+def test_no_call_is_announced_where_claude_code_is_missing(garden):
+    garden("process")
+    garden.session("/work/api", "Fix the downloader")
+    garden("process", "--no-summaries")
+    garden.without_claude()
+    for words in (["insight"], ["story", "api"]):
+        done = garden(*words)
+        assert done.code == 3 and "the claude command was not found. " in done.out and "Install Claude Code, or put" in " ".join(done.out.split())
+        assert "Asking Claude" not in done.out + done.err, words

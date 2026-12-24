@@ -248,6 +248,45 @@ def test_calls_say_what_they_did(home, build):
     assert "Bash: sleep 9 → no result recorded" in text
 
 
+def test_what_a_monitor_saw_is_told_in_a_long_session_too(home, build):
+    main = home.session().main
+    for number in range(45):
+        main.prompt(f"Water bed {number}. " + "It must stay moist until the evening. " * 260)
+        main.reply("Watered.")
+    seen = "The north pump stopped: no water since 09:12"
+    main.prompt(f'<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "Watering progress"</summary>\n<event>{seen}</event>\n'
+                "</task-notification>", origin="task-notification", source="system")
+    main.reply("The pump stopped, I look at it.")
+    told = build().text
+    assert "characters left out here" in told  # there was no room for everything
+    assert f'NOTICE: Monitor event: "Watering progress" → {seen}\n' in told
+
+
+def test_every_kind_of_line_break_keeps_words_apart(home, build):
+    main = home.session().main
+    main.prompt("Please do this:\u2028Dig the north bed\u2028Plant 12 beans\u202820 peas\x0bfor the south bed")
+    main.prompt("<bash-input>fetch\rseeds</bash-input>")
+    main.prompt("<bash-stdout>Fetched 10%\rFetched 50%\rFetched 100%\r\nSaved 12</bash-stdout><bash-stderr></bash-stderr>")
+    made, = main.reply(call("Bash", command="count\u2028all"))
+    main.result(made, "1 of 2\r2 of 2\r\nDone")
+    told = build()
+    assert "| Please do this:\n| Dig the north bed\n| Plant 12 beans\n| 20 peas\n| for the south bed\n" in told.text
+    assert "Fetched 10%\n| Fetched 50%\n| Fetched 100%\n| Saved 12" in told.text
+    assert "Bash: count all → 1 of 2 2 of 2 Done\n" in told.text and {"12", "20"} <= told.numbers
+
+
+def test_nothing_is_left_of_what_only_a_terminal_reads(home, build):
+    main = home.session().main
+    main.prompt("Run the tests")
+    made, = main.reply(call("Bash", command="test"))
+    main.result(made, "\x1b[31m✗ 3 failed\x1b[0m\n\x1b[1mTests:\x1b[22m 3 failed, 12 passed\x1b]0;tests\x07", error=True)
+    main.command("/model", "", "Set model to \x1b[1mOpus\x1b[22m")
+    main.reply("\x1b]0;three\nThree failed.")
+    told = build()
+    assert "→ FAILED: ✗ 3 failed Tests: 3 failed, 12 passed\n" in told.text and "| Set model to Opus\n" in told.text
+    assert "CLAUDE:\n| Three failed.\n" in told.text and "22" not in told.numbers
+
+
 @pytest.mark.parametrize("folder, command", [
     ("/work/garden", "rsync -a /work/garden/ /mnt/disk/"), ("/work/garden", "rm -rf /work/garden/"),
     ("/work/garden", "find /srv/work/garden/ -name '*.txt'"), ("/work/garden", "cd /tmp && rm -r /work/garden/* host:/work/garden/x"),
@@ -403,9 +442,9 @@ def test_numbers_are_the_same_however_they_are_written(home, build):
     assert digest.digits("03") == "3" and digest.digits("0") == "0" and digest.digits("১২") == "12"
     main = home.session().main
     main.prompt("There are 1,804 beans in 07 sacks, version 2.5.1")
-    main.reply("Yes.")
+    main.reply("Yes, 12 500 more.")
     told = build()
-    assert {"1804", "7", "251"} <= told.numbers
+    assert {"1804", "7", "251", "12500", "500"} <= told.numbers
     assert not any(name.partition("-")[2] in told.numbers for name in told.ids)
 
 

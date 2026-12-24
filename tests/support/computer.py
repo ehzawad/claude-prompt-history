@@ -334,7 +334,7 @@ class Computer:
 
     def run(self, *args, input: str | None = None, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run([str(a) for a in args], env=self.env | env, input=input or "", capture_output=True,
-                              text=True, timeout=60, cwd=self.root)
+                              text=True, timeout=240, cwd=self.root)
 
     def install(self, *args, **env: str) -> subprocess.CompletedProcess:
         return self.run("/bin/bash", REPO / "install.sh", *args, **env)

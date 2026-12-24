@@ -145,10 +145,10 @@ def test_resolve(home):
     ids = [sessions.small(home).id for _ in range(3)]
     library.scan()
     with db.connect() as conn:
-        for number, title in enumerate(("Plant beans", "Plant peas", "Buy a spade")):
+        for number, title in enumerate(("Plant beans", "Plant peas", "Buy a gro\u0308ße spade")):
             conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, ids[number]))
     assert library.resolve(ids[0][:4]).id == library.resolve(f" {ids[0].upper()} ").id == ids[0]
-    assert library.resolve("spade buy").id == ids[2]
+    assert library.resolve("spade größe").id == ids[2]
     library.remember([ids[2], ids[0]])
     assert (library.resolve("1").id, library.resolve("2").id) == (ids[2], ids[0])
     with pytest.raises(library.Ambiguous, match="fits 2 sessions") as raised:

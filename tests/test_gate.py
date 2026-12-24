@@ -82,7 +82,7 @@ def test_a_call_is_written_down(fake):
 def test_the_same_question_is_paid_once(fake):
     first = ask()
     again = auto()
-    assert again.answer == first.answer and not again.called and again.model == first.model
+    assert again.answer == first.answer and not again.called and again.model == first.model and again.at == rows()[0]["ended_at"]
     assert ask(fresh=True).called and ask("Summarize: something else.").called
     settings.save("effort", "low")
     assert ask().called

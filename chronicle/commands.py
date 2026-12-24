@@ -54,8 +54,7 @@ def _nothing_yet() -> str:
     waiting, left_out = process.look(found, settings.load())
     there = len(waiting)
     if not there:
-        return wrap(f"Nothing is recorded, and nothing waits to be. Claude Code has {many(len(found), 'session')} here"
-                    + (f"; the setting skip_projects leaves out {left_out:,}." if left_out else "."))
+        return process.nothing_waits(found, left_out)
     if service.status().pid:
         return wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here. The background service "
                     "records them within a minute, or `chronicle process --no-summaries` does so now.")
@@ -105,15 +104,21 @@ def search(given: Namespace) -> int:
     if not db.terms(text):
         raise library.NotFound("there is nothing to look for")
     project = naming.project(given.project) if given.project is not None else None
-    if found := listing.hits(text, project, given.full):
-        say("\n" + wrap(f"{many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
+    found, without_page = listing.hits(text, project, given.full)
+    if found:
+        told = [f"{many(found, 'session')}."]
+        if found > without_page:
+            told.append("`chronicle open ID` opens one; the page has a search of its own.")
+            told += [f"{without_page:,} of them {'has' if without_page == 1 else 'have'} no page:"] if without_page else []
+        told += ["`chronicle show ID` prints what Chronicle 0.12 wrote."] if without_page else []
+        say("\n" + wrap(" ".join(told)))
         return OK
     if not library.index(db.list_sessions):
         say(_nothing_yet())
         return OK
-    say(f"Nothing found for {text}.")
+    say(wrap(f"Nothing found for {text}."))
     if len(given.text) == 1 and '"' in text:
-        say("Without the quotes, the words need not stand together.")
+        say(wrap("Without the quotes, the words need not stand together."))
     if not given.full:
         say(wrap("`--full` also looks through what tools printed and what Claude noted for itself."))
     return OK
@@ -185,7 +190,7 @@ def delete(given: Namespace) -> int:
 
 def switch_service(given: Namespace) -> int:
     if given.state == "off":
-        say("The background service is off. `chronicle process --no-summaries` records sessions." if service.turn_off() else
+        say(wrap("The background service is off. `chronicle process --no-summaries` records sessions.") if service.turn_off() else
             "The background service was not on.")
         return OK
     if given.state == "on":
@@ -205,10 +210,11 @@ def switch_service(given: Namespace) -> int:
         say(wrap(f"The background service is on (process {now.pid}). It records sessions on this computer as they go quiet and starts "
                  "again when you log in."))
     elif now.pid:
-        say(f"The background service is on (process {now.pid})." if now.installed else f"The service is off, but a daemon runs (process {now.pid}).")
+        say(wrap(f"The background service is on (process {now.pid})." if now.installed else
+                 f"The service is off, but a daemon runs (process {now.pid})."))
         say(f"What it does is in {paths.daemon_log()}")
     else:
-        say("The background service is off. `chronicle service on` turns it on.")
+        say(wrap("The background service is off. `chronicle service on` turns it on."))
     _say_summaries()
     return OK
 
@@ -218,7 +224,7 @@ def _say_summaries() -> None:
         say(wrap("Automatic summaries are off. `chronicle config summaries on` turns them on; they use your Claude plan."))
         return
     state = gate.status()
-    say(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today.")
+    say(wrap(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today."))
     for pause in state.pauses:
         say(wrap(f"They {doctor.waiting(pause)}"))
     if lacking := doctor.lacking():
@@ -255,7 +261,7 @@ def configure(given: Namespace) -> int:
         say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {many(cap, 'Claude call')} a day "
                  "(`chronicle config daily_cap N`)."))
         if not service.status().pid:
-            say("The service is off now: `chronicle service on` turns it on.")
+            say(wrap("The service is off now: `chronicle service on` turns it on."))
         if lacking := doctor.lacking():
             say(wrap(lacking))
     return OK

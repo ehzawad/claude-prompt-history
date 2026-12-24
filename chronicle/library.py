@@ -357,6 +357,12 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
     return state.look_at or math.inf
 
 
+def is_busy(session: sources.Session) -> bool:
+    """Whether the session is or was just being written to, so that a summary of it can wait."""
+    now = time.time()
+    return _written_at(session, now) + QUIET_SECONDS > now
+
+
 def _written_at(session: sources.Session, now: float) -> float:
     """When the session was last written to, as far as that can be known."""
     return max((_believed(file.mtime_ns / 1e9, now) for file in session.files), default=0)
@@ -585,7 +591,7 @@ def remember(ids: Iterable[str]) -> None:
 
 def resolve(text: str) -> db.Stored:
     """The stored session that `text` names: a number from the last list, the start of an id
-    (4 characters or more), or words of a title. Raises NotFound or Ambiguous."""
+    (4 characters or more), or words of its own title or of that of its summary. Raises NotFound or Ambiguous."""
     text = text.strip()
     listed = json.loads(index(db.get_meta, _LISTED) or "[]")
     if re.fullmatch(r"[1-9][0-9]*", text) and int(text) <= len(listed):
@@ -593,12 +599,21 @@ def resolve(text: str) -> db.Stored:
         if not found:
             raise NotFound(f"number {text} of the last list is not stored any more")
         return found
-    candidates = index(db.find_sessions, text)
+    words = text.split()
+    candidates = index(db.sessions_by_id, text) or [one for one in index(db.list_sessions) if words and any(
+        db.holds(title, words) for title in _titles(one))]
     if not candidates:
         raise NotFound(f"no session fits {text!r}")
     if len(candidates) > 1:
         raise Ambiguous(text, candidates)
     return candidates[0]
+
+
+def _titles(session: db.Stored) -> Iterator[str]:
+    yield session.called
+    with contextlib.suppress(OSError):  # one that cannot be read keeps no other session from being found
+        if written := summary.read(paths.sessions_dir() / session.project / session.id):
+            yield written["title"]
 
 
 # --- Removing ---

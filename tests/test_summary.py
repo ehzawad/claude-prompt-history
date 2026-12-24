@@ -1,10 +1,12 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
 import json
 import re
+import time
 
 import pytest
 
 from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
+from chronicle.bodies import seconds
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -343,7 +345,8 @@ def test_nothing_to_summarize(home, capture, fake):
     directory = capture()
     outcome = summary.write(directory)
     assert (outcome.state, outcome.calls, outcome.stops_all) == ("empty", 0, False) and not fake.calls
-    assert "There is no summary yet. Nothing was asked or done in this session." in page(directory)
+    assert "\nNothing was asked or done in this session, so it needs no summary. What was recorded of it is in" in page(directory)
+    assert "There is no summary" not in page(directory) and "Everything that was said" not in page(directory)
     assert not (directory / paths.SUMMARY_DATA_NAME).exists()
 
 
@@ -357,6 +360,28 @@ def test_a_call_that_was_denied_is_not_told_as_failed_too(home, capture, failed,
         main.result(other, "Exit code 1", error=True)
     main.reply("Stopped.")
     assert f", {says} |" in page(capture())
+
+
+@pytest.mark.parametrize("outcome, unknown", [
+    ("Les 1\u202f804 haricots et 12\u00a0500 pois sont plantés.", 0), ("1'804 Bohnen und 12’500 Erbsen", 0), ("1.804 y 12 500,00", 0),
+    ("Le lit 7 a 250 haricots, 7 250 en tout", 0), ("1\u202f805 haricots et 1 805 pois", 1), ("12\u202f500\u202f000 pois", 1),
+    ("At 09:15 500 beans, 7 rows", 1)])
+def test_a_number_is_known_however_its_thousands_stand_apart(home, capture, fake, outcome, unknown):
+    main = home.session().main
+    main.prompt("Plante 1804 haricots et 12500 pois.")
+    main.reply("C'est fait : 1804 haricots, 12500,00 pois, 250 au lit 7 à 09:15.")
+    fake.answer = ANSWER | {"outcome": outcome}
+    assert summary.write(capture()).data["unknown_numbers"] == unknown
+
+
+def test_a_stored_answer_keeps_the_time_it_was_given(home, capture, fake, monkeypatch):
+    home.session().main.prompt("Plant beans")
+    directory = capture()
+    written, now = summary.write(directory).data["at"], time.time()
+    (directory / paths.SUMMARY_DATA_NAME).unlink()
+    monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
+    again = summary.write(directory).data["at"]
+    assert seconds(again) - seconds(written) < 60 and len(fake.calls) == 1
 
 
 def test_lines_that_nobody_counted_are_not_told_as_none(home, capture):

@@ -37,9 +37,17 @@ def test_a_sentence_with_an_end_gets_no_other(text):
     assert sentence(text) == text
 
 
-@pytest.mark.parametrize("text", ["Wait", "Rows (long ones)", "Run `make.`", "待つ", "a, b,", "§ 3", ""])
+@pytest.mark.parametrize("text", ["Wait", "Rows (long ones)", "Run `make.`", "a, b,", "§ 3", "", "Use `待つ`", "انتظر", "기다려"])
 def test_a_text_without_an_end_gets_one(text):
     assert sentence(text) == f"{text}."
+
+
+@pytest.mark.parametrize(("text", "end"), [
+    ("短い畝にする", "。"), ("柵が短い", "。"), ("待つ", "。"), ("サーバー", "。"), ("等待", "。"), ("短い畝 (3)", "。"), ("`make` を使う `x`", "。"),
+    ("छोटी कतारें", "।"), ("সোজা সারি", "।"), ("ปลูกแถวสั้น", ""), ("Սպասիր", "։"), ("ጠብቅ", "።"), ("រង់ចាំ", "។"), ("စောင့်ပါ", "။"),
+    ("སྒུག", "།")])
+def test_the_end_is_that_of_the_script(text, end):
+    assert sentence(text) == text + end
 
 
 @pytest.mark.parametrize(("given", "shown"), [

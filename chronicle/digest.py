@@ -24,11 +24,13 @@ from .claude_cli import estimate_tokens
 from .facts import PROMPTS, folders, lines as changed_lines, output, short_path
 from .model import MAIN, Session, every_call, is_repeated
 from .speaker import as_typed
+from .terminal import ESCAPES
 from .wording import many
 
 PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
-NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
+_GROUPED = re.compile(r"(?<![\d.,:])\d{1,3}(?:[ \u00a0\u2009\u202f'’]\d{3})+(?:[.,]\d+)?(?!\d)")  # 12 500, or two numbers
 REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer
 
 
@@ -49,8 +51,17 @@ class Digest:
     @cached_property
     def numbers(self) -> frozenset[str]:
         """Every number in the text, as `digits` gives them, and its beginnings: 2.1 is there when 2.1.357 is."""
-        found = set(NUMBER.findall(AN_ID.sub("", self.text)))
+        text = AN_ID.sub("", self.text)
+        found = {*_NUMBER.findall(text), *_GROUPED.findall(text)}
         return frozenset(digits(number[:end.end()]) for number in found for end in re.finditer(r"\d+", number))
+
+    def unknown_numbers(self, text: str) -> int:
+        """How many numbers of a text are not in this one, however they are written."""
+        text = AN_ID.sub("", text)
+        apart = {digits(number) for number in _NUMBER.findall(_GROUPED.sub(" ", text))}
+        grouped = {digits(group) for group in _GROUPED.findall(text)
+                   if not {digits(number) for number in _NUMBER.findall(group)} <= self.numbers}
+        return len((apart | grouped) - self.numbers)
 
 
 @dataclass(frozen=True)
@@ -111,7 +122,8 @@ _ROUTINE = re.compile(  # what Claude Code adds by itself: reminders, the names 
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
-_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
+_BREAK = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1f\x85\u2028\u2029]")
+_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\U000e0000-\U000e007f]")
 
 
 def has_work(facts: dict) -> bool:
@@ -473,7 +485,7 @@ class _Told:
             elif f"a-{name}" not in self._agents:
                 self._run()
                 said = _line(tags.get("summary") or f"Task {name}", self.level.error)
-                event = _line(tags.get("event", ""), self.level.output)
+                event = _line(tags.get("event", ""), self.level.error)
                 report = _gist(result, self.level.report)
                 self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else "")
                           + (" It reported:" if report else ""), _quote(report, self.level.report))
@@ -569,7 +581,7 @@ def _about(session: Session, facts: dict) -> str:
 # --- Text ---
 
 def digits(number: str) -> str:
-    """The digits of a number, however it is written: 1,804 and 1.804 are the same, and so are 03 and 3."""
+    """The digits of a number, however it is written: 1,804 and 1 804 are the same, and so are 03 and 3."""
     return "".join(str(unicodedata.decimal(sign)) for sign in number if sign.isdecimal()).lstrip("0") or "0"
 
 
@@ -590,8 +602,15 @@ def _files(parts: Iterable[dict]) -> str:
 
 
 def _quote(text: str, limit: int) -> str:
-    lines = _INVISIBLE.sub("", _cut(text.strip("\n").rstrip(), limit)).split("\n")
+    lines = _cut(_clean(text).strip("\n").rstrip(), limit).split("\n")
     return "\n".join(f"| {line.rstrip()}" for line in lines if line.strip())
+
+
+def _clean(text: str) -> str:
+    """What a person sees of a text, and one kind of line break: a terminal wrote its progress over one line with others."""
+    if text.isprintable():  # which most of the short ones are
+        return text
+    return _INVISIBLE.sub("", _BREAK.sub("\n", ESCAPES.sub("", text)))
 
 
 def _cut(text: str, limit: int) -> str:
@@ -606,7 +625,7 @@ def _line(text: object, limit: int, tail: bool = False) -> str:
     """The start, or the tail, of a text as one line."""
     text = string(text)
     cut = text[-limit * 4:] if tail else text[:limit * 4]
-    line = _INVISIBLE.sub("", " ".join(cut.split()))
+    line = " ".join(_clean(cut).split())
     if len(line) <= limit and len(cut) == len(text):
         return line
     return "…" + line[-limit:].lstrip() if tail else line[:limit].rstrip() + "…"

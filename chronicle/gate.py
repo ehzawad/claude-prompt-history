@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from . import db, locks, settings
 from .claude_cli import (
@@ -55,6 +55,7 @@ class Reply(Result):
     """A result, or the reason no call was made (`called` is False then)."""
     not_before: float | None = None  # when to try again, if that can be known; infinite: not by itself
     calls: int = 0                   # how many were started for it
+    at: float = field(default_factory=time.time)  # when the answer was given: a stored one is older
 
 
 @dataclass(frozen=True)
@@ -143,7 +144,8 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
             return taken if reply is None or taken.outcome is Outcome.OK else reply
         result, depends_on = Result(Outcome.CANCELLED, message="stopped", called=False), _settings(config)
         try:
-            before_call()
+            if find_claude():  # else nobody is asked, as call_claude says
+                before_call()
             result = replace(result, called=True)
             result = call_claude(prompt, schema, model=config["model"], effort=config["effort"],
                                  api_key_billing=config["api_key_billing"], time_limit=time_limit)
@@ -162,11 +164,11 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
 
 def status() -> Status:
     """For `service status` and `doctor`."""
-    now = time.time()
+    config = settings.load()
     with db.connect() as conn:
-        return Status(_automatic_today(conn), settings.load()["daily_cap"],
+        return Status(_automatic_today(conn), config["daily_cap"],
                       [Pause(row["kind"], row["until"], bool(row["guessed"]), bool(row["automatic_only"]), row["message"], row["hint"])
-                       for row in _pauses(conn, now, automatic=True)])
+                       for row in _pauses(conn, time.time(), True, config)])
 
 
 def blocked(automatic: bool = False) -> Reply | None:
@@ -209,7 +211,7 @@ def _reserve(question: dict, time_limit: float, config: dict, oldest: float, awa
         history = conn.execute("SELECT * FROM calls WHERE key = ? ORDER BY id DESC", (question["key"],)).fetchall()
         for row in history:
             if row["id"] >= oldest and row["outcome"] == "ok" and row["answer"]:
-                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False)
+                return Reply(Outcome.OK, answer=json.loads(row["answer"]), model=row["model"], called=False, at=row["ended_at"])
             if row["id"] == awaited and row["outcome"] == "ok":
                 return _no_call(Outcome.CANCELLED, _GONE)
         for row in history:
@@ -251,7 +253,7 @@ def _was_there(pid: int, at: float) -> bool:
 
 
 def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: dict, trial: Outcome | None) -> Reply | None:
-    for row in _pauses(conn, now, automatic, _settings(config)):
+    for row in _pauses(conn, now, automatic, config):
         if row["kind"] == trial:
             continue
         outcome = Outcome(row["kind"]) if row["kind"] in ("auth", "config", "transient") else Outcome.LIMIT
@@ -262,12 +264,11 @@ def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: d
     return None
 
 
-def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, settings_now: str | None = None) -> list[sqlite3.Row]:
-    """The pauses that apply, the longest first. Without `settings_now`, also those for other settings."""
+def _pauses(conn: sqlite3.Connection, now: float, automatic: bool, config: dict) -> list[sqlite3.Row]:
+    """The pauses that apply with these settings, the longest first."""
     return conn.execute(
         f"SELECT * FROM pauses WHERE (? OR NOT automatic_only) AND (kind = 'auth' OR until > ? AND {_BELIEVED} "
-        "AND (settings = '' OR ? IS NULL OR settings = ?)) ORDER BY until DESC",
-        (automatic, now, now, settings_now, settings_now)).fetchall()
+        "AND settings IN ('', ?)) ORDER BY until DESC", (automatic, now, now, _settings(config))).fetchall()
 
 
 def _try_the_login(config: dict) -> bool:

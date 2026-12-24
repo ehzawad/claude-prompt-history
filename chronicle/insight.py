@@ -55,7 +55,7 @@ def write(project: str | None = None, before_call: Callable[[], None] = lambda: 
             return Written(None, message=f"there is no session{f' of {project}' if project else ''} with anything in it to write about")
         used = Use(sessions, project)
         if seen:
-            kept, why = {"on": long_date(date.today()), "model": reply.model, "observations": seen}, ""
+            kept, why = {"on": long_date(date.fromtimestamp(reply.at)), "model": reply.model, "observations": seen}, ""
         else:
             kept = _kept(path, _figures(used))
             why = f"Claude did not write {'new observations' if kept else 'observations'}: {reply.message}"
@@ -112,7 +112,7 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
             page = paths.sessions_dir() / stored.project / stored.id / paths.DETAIL_NAME
             found.append(Session(
-                stored.id, stored.project, stored.cwd, " ".join(stored.title.split())[:200] or f"Session {stored.id[:8]}",
+                stored.id, stored.project, stored.cwd, " ".join(stored.called.split())[:200],
                 quote(os.path.relpath(page, base)), stored.facts, begun, asked, active[stored.id] or Counter([begun.date()])))
     return sorted(found, key=lambda session: (session.begun, session.id))
 
@@ -253,7 +253,7 @@ def _figures(used: Use) -> list[Figure]:
 
 
 def _named(used: Use) -> Iterator[tuple[str, str]]:
-    calls, failed = used.total("calls"), used.total("failed_calls")
+    calls, failed = used.total("calls"), used.total("failed_calls") + used.total("denied_calls")
     yield "Sessions", f"{len(used.sessions):,}"
     yield "First day", long_date(used.first)
     yield "Last day", long_date(used.last)
@@ -307,7 +307,7 @@ def _lately(used: Use) -> Iterator[tuple[str, str]]:
     if (used.last - used.first).days < 45:
         return
     for what, days in (("Prompts", used.prompts),
-                       ("Failed or denied tool calls", used.by_day(lambda one: one.facts["failed_calls"])),
+                       ("Failed or denied tool calls", used.by_day(lambda one: one.facts["failed_calls"] + one.facts["denied_calls"])),
                        ("Output tokens", used.by_day(lambda one: one.facts["usage"]["output_tokens"]))):
         last, before = (sum(count for day, count in days.items() if start <= (used.last - day).days < start + 30)
                         for start in (0, 30))
@@ -458,20 +458,20 @@ def _cost(used: Use) -> str:
 
 
 def _used_tools(used: Use, axis: Axis) -> str:
-    calls, failed, denied = used.total("calls"), used.total("failed_calls"), used.total("denied_calls")
+    calls, failed, denied = (used.total(name) for name in ("calls", "failed_calls", "denied_calls"))
     errors = used.total("api_errors")
     if not calls and not errors:
         return ""
     said = f"{failed:,} of {many(calls, 'tool call')} failed ({share(failed, calls)})" + (
-        f", {denied:,} of them because {'it was' if denied == 1 else 'they were'} denied." if denied else ".")
+        f", {denied:,} {'was' if denied == 1 else 'were'} denied." if denied else ".")
     if errors:
         said += f" Claude's servers answered with an error {many(errors, 'time')}."
-    rows = [Row(escape(name), count, f"{count:,}", f"{bad:,} failed, {share(bad, count)}" if bad else "", bad)
+    rows = [Row(escape(name), count, f"{count:,}", f"{bad:,} failed or denied, {share(bad, count)}" if bad else "", bad)
             for name, count, bad in used.tools]
     troubles = axis.sums(used.by_day(lambda session: session.facts["failed_calls"] + session.facts["api_errors"]))
     chart = f"<h3>Failed calls and API errors by {axis.unit}</h3>\n" + charts.columns(
         axis, [Series("Failures", "failed", troubles)], "failure") if any(troubles) else ""
-    key = charts.legend((("Calls", "one"), ("Failed or denied", "failed"))) if failed else ""
+    key = charts.legend((("Calls", "one"), ("Failed or denied", "failed"))) if failed or denied else ""
     return f"<p>{said}</p>\n<h3>Calls by tool</h3>\n{key}{charts.ranking(rows, _SHOWN, _MOST)}{chart}"
 
 
