@@ -65,11 +65,12 @@ _BOT = re.compile(r"/bot\d+:([A-Za-z0-9_\-]{20,})")
 # https://hooks.example/..., /api/webhooks/...: who knows the rest may post there. Below blob/ or commit/ it is code.
 _HOOK = re.compile(
     r"(?i)(?:(?:://(?:[\w-]+\.)*|(?<![\w./-]))(?:web)?hooks?\.[\w.:-]+/"
-    r"|/(?:hooks?|(?:\w*|incoming[_-])webhooks?(?:b2|-test)?|with/key)/)"
+    r"|/(?:hooks?|(?:\w*|incoming[_-])webhooks?(?:b2|-test)?|with/key)/|ifttt\.com/use/)"
     r"(?!(?:[^/\s]+/){0,3}(?:blob|commits?|tree|raw|compare|pull|issues|releases)/)")
-_HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?=[/?#,;:!)]|\.?$)")
-_PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature))=([^\s&;#\"'<>`\\()]{12,1000}+)(?!\()")
-_SIG = re.compile(r"(?i)(?<![\w.$-])sig=([^\s&;#\"'<>`\\()]{12,1000}+)(?!\()")
+_HOOK_MARKS = (b"hook", b"/with/key/", b"/use/")
+_HOOK_PART = re.compile(r"(?<=/)[A-Za-z0-9_\-]{16,}(?![\w\-]|\.\w)")
+_PARAMETER = re.compile(r"(?<=[?&;])([\w\-.]{0,60}?(?i:key|sig|signature|hmac))=([^\s&;#\"'<>`\\()*|]{12,1000}+)(?!\()")
+_SIG = re.compile(r"(?i)(?:(?<![\w.$-])sig|(?<=[?&])signature)=([^\s&;#\"'<>`\\()*|]{12,1000}+)(?!\()")
 _SHORTEST = 6
 
 Span = tuple[int, int, str]
@@ -217,11 +218,11 @@ def _in_addresses(text: str, flat_text: bytes, lower: bytes) -> Iterator[Span]:
         for match in _PARAMETER.finditer(text, at, stop):
             if _is_open(match[1]) and is_credential(match[2]):
                 yield *match.span(2), "address"
-        if lower.find(b"hook", at, stop) >= 0 and (hook := _HOOK.search(text, at, stop)):
+        if any(lower.find(mark, at, stop) >= 0 for mark in _HOOK_MARKS) and (hook := _HOOK.search(text, at, stop)):
             for match in _HOOK_PART.finditer(text, hook.end() - 1, stop):
                 if is_credential(match[0]):
                     yield *match.span(), "address"
-    for at in places(lower, b"sig="):
+    for at in (*places(lower, b"sig="), *places(lower, b"signature=")):
         if (match := _SIG.match(text, at)) and is_credential(match[1]):
             yield *match.span(1), "address"
 

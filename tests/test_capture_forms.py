@@ -700,6 +700,17 @@ spark.conf.set("fs.s3a.secret.key", "{}")
 api.key={}
 stripe.api.key={}
 <property name="smtp:password">{}</property>
+https://b.blob.example/x?a=1%26sig={H}
+https://x.example/r?u=https%3A%2F%2Fb.s3.example%2Fx%3FX-Amz-Expires%3D600%26X-Amz-Signature%3D{H}
+GET /x?X-Amz-Expires=600&X-Amz-Signature={H} HTTP/1.1
+{"X-Amz-Signature":"{H}"}
+x\?X-Amz-Expires=600\&X-Amz-Signature={H}
+X-Amz-Signature={H}
+X-Amz-Signature: {H}
+'X-Goog-Signature': '{H}'
+https://b.s3.example/x?X-Amz-Expires=600%2526X-Amz-Signature%253D{H}
+/x?Expires=1&Signature={H}
+X-Amz-Signature = {H}
 {"fields":[{"name":"Your password","type":"textbox","ref":"e3","value":"{}"}]}
 Parameters:\n  DbPassword:\n    Type: String\n    Default: {}
 DbPassword:\n  Type: String\n  NoEcho: true\n  Default: {}\n
@@ -748,6 +759,24 @@ API_KEYS = {"{}", "Xv2Kq8Zt4Lw9"}
 API_KEYS = {"Xv2Kq8Zt4Lw9", "{}"}
 String[] API_KEYS = {"Xv2Kq8Zt4Lw9", "{}"};
 int_password = getattr(settings, "PASSWORD", "{}")
+**https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}**
+<https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}|the hook>
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}\x1b[0m
+\x1b[32mhttps://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}\x1b[0m
+https://maker.ifttt.com/trigger/door/with/key/{L}
+https://maker.ifttt.com/trigger/door/json/with/key/{L}
+https://maker.ifttt.com/use/{L}
+[https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}]
+{https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}}
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}]
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}}
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}…
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}。
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}%20
+https%3A%2F%2Fhooks.slack.com%2Fservices%2FT0AAAAAAA%2FB0AAAAAAA%2F{L}
+~~https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}~~
+https://discord.com/api/webhooks/123456789012345678/{L}*
+https://hook.eu1.make.com/{L}*
 \t\tcurl -s -u admin:{} https://h
 if true; then\n\tcurl -u admin:{} https://h\nfi
 deploy:\n\tdocker login -u ci -p {}\n
@@ -895,6 +924,22 @@ GITHUB_PAT={}
 <setting name="smtp:Password">{}</setting>
 <entry><string>password</string><string>{}</string></entry>
 <systemPropertyVariables><db.password>{}</db.password></systemPropertyVariables>
+https://b/x?a=1%26Signature%3D{H}
+https%3A%2F%2Fb.example%2Fx%3Fsig%3D{H}
+u=https%3A%2F%2Fb%2Fx%3FX-Goog-Signature%3D{H}%26a%3D1
+"GET /b/x?X-Amz-Signature={H} HTTP/1.1" 200
+PUT /b/x?X-Amz-Signature={H}
+curl https://b/x?X-Amz-Expires=6\&X-Amz-Signature={H}
+'X-Amz-Signature': "{H}"
+"x-amz-signature":"{H}"
+x-amz-signature={H}
+https://b/x?hmac={H}
+X-Amz-Signature%3D{H}
+?X-Amz-Signature={H}
+fields["X-Amz-Signature"] = "{H}"
+<input name="X-Amz-Signature" value="{H}">
+-F X-Amz-Signature={H}
+{"name":"X-Amz-Signature","value":"{H}"}
 {"name":"Enter your password","value":"{}"}
 {"name":"Confirm password","value":"{}"}
 {"name":"Secret access key","value":"{}"}
@@ -938,6 +983,8 @@ const char *passwords[] = { "{}", "x" };
 auth: ["dana", "{}"]
 UsernamePasswordCredentials("dana", "{}")
 basicAuth: "dana:{}"
+<https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}|x>
+https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{L}&x=1
 '''.strip().splitlines()
 
 

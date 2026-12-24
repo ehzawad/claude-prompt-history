@@ -204,7 +204,9 @@ def test_a_secret_in_xml_or_netrc_is_masked(leaks, form):
 
 
 @forms(aws="https://b.s3.example/beds.csv?X-Amz-Expires=600&X-Amz-Signature={}", google="https://s.example/beds.csv?X-Goog-Signature={}",
-       azure="https://b.blob.example/beds.csv?sv=2031-01-01&sig={}",
+       azure="https://b.blob.example/beds.csv?sv=2031-01-01&sig={}", encoded="https://b.blob.example/x?a=1%26sig={}",
+       encoded_name="https://b.s3.example/x?a=1%26X-Amz-Signature%3D{}", log="GET /x?X-Amz-Expires=600&X-Amz-Signature={} HTTP/1.1",
+       field='{"X-Amz-Signature":"{}"}', shell=r"x\?X-Amz-Expires=600\&X-Amz-Signature={}",
        json=r'{"url":"https://b.s3.example/x?X-Amz-Expires=600\u0026X-Amz-Signature={}"}', html="https://b.s3.example/x?X-Amz-Expires=600&amp;X-Amz-Signature={}")
 def test_the_signature_of_an_address_is_masked(leaks, form):
     assert leaks(form, HEX) == []
@@ -244,6 +246,10 @@ def test_a_secret_is_masked_where_it_is_not_the_first_word(leaks, form):
 @pytest.mark.parametrize("form, secret", [
     pytest.param("https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{}", LETTERS[:24], id="slack"),
     pytest.param(r'{"url":"https:\/\/hooks.slack.com\/services\/T0AAAAAAA\/B0AAAAAAA\/{}"}', LETTERS[:24], id="slack_in_json"),
+    pytest.param("**https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{}**", LETTERS[:24], id="bold"),
+    pytest.param("<https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{}|the hook>", LETTERS[:24], id="link_of_slack"),
+    pytest.param("https://hooks.slack.com/services/T0AAAAAAA/B0AAAAAAA/{}\x1b[0m", LETTERS[:24], id="coloured"),
+    pytest.param("https://maker.ifttt.com/trigger/door/with/key/{}", LETTERS[:24], id="ifttt"),
     pytest.param("https://discord.com/api/webhooks/123456789012345678/{}", LETTERS + LETTERS[:28], id="discord"),
     pytest.param("https://api.telegram.org/bot123456789:{}/sendMessage", LETTERS[:35], id="telegram")])
 def test_an_address_that_is_a_secret_itself_is_masked(leaks, form, secret):
