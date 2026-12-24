@@ -51,6 +51,7 @@ _ACCOUNT_SETTING = re.compile(
     r"(?:^|[\"'`])[ \t]*(?:- )?(?:\w*(?:USER(?:NAME)?|LOGIN|HOST(?:NAME)?|SERVER|DATABASE|EMAIL|ACCOUNT)|DB\w*|PORT|URL)(?::[ \t]|[ \t]:|:(?=\S+$))")
 # A sentence goes on behind the name. What reads like one in a .netrc file does not.
 _SENTENCE = re.compile(r"[,.;]? (?!(?:or|else|is|was|to|be|string|str|String)\b)[A-Za-z]{2,40}(?= (?!\s*\n)|[.;)]|,(?!\w)|$)")
+_OF_REDIS = frozenset(("requirepass", "masterauth"))  # only a password stands behind them
 # Around the name in a label of a field: "Enter your ...", but not "Reset ..." and other things to do.
 _IN_LABEL = (r"(?!(?i:add|change|check|copy|create|delete|edit|forgot|generate|get|hide|how|invalid|manage|missing|no|of"
              r"|remember|remove|reset|revoke|rotate|save|send|set|show|to|update|use|verify|view|what|which|why|wrong)\b)")
@@ -108,7 +109,7 @@ def _may_have_value(text: str, lower: bytes, start: int, end: int) -> bool:
         return True
     if _NO_VALUE.match(text, end) or _is_result(text, start, end) or text.endswith("[redacted:", 0, start):
         return False
-    return (not _SENTENCE.match(text, end) or b"login" in lower[max(0, start - 100):start] or bool(
+    return (not _SENTENCE.match(text, end) or b"login" in lower[max(0, start - 100):start] or text[start:end] in _OF_REDIS or bool(
         _FIELD.search(text[max(0, start - 100):start]) or _WHOSE.match(text, end) or _SLASHED.match(text, end)
         or columns.is_inserted(text, end)))
 
@@ -244,7 +245,7 @@ _SPACES = re.compile(
 _SIGNS_IN = re.compile(
     r"(?i)(?:(?:add|basic|client|db|digest|ftp|git|http|network|new|password|proxy|registry|server|set|smtp|use|user|username)"
     r"[_-]?)*"
-    r"(?:auth|credentials?|login|log in|sign in)")
+    r"(?:auth|cred(?:ential)?s?|login|log in|sign in)")
 _SLASHED = re.compile(  # credentials: dana / ...
     r"(?::| are| is| with| as)? {1,2}[\w.@-]{1,60} ?/ ?([^\s\"'`/\\]{6,100})(?=[\s\"'`\\]|$)")
 
@@ -601,7 +602,7 @@ def _after_space(text: str, name: Name, before: str, between: re.Match) -> Itera
     if option and is_plural(word):
         yield from _items(text, _BARE.match(text, at, at + _LONGEST))
         return
-    if _NETRC.search(before) or word.startswith("identified"):
+    if _NETRC.search(before) or word.startswith("identified") or word in _OF_REDIS:
         least = ANY
     elif option or _COMMAND.search(before) or _ACCOUNT.search(before) or between["table"] or before[-1] == ".":
         least = MIXED

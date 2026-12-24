@@ -76,6 +76,7 @@ TEXTS = [
     '<setting name="ApiKey" serializeAs="String"><value>«q8Zt4Lw9Xv2K»</value></setting>', '<property name="password"><value>«Zebra-Quartz-77»</value></property>',
     '<property name="password">\n  <value><![CDATA[«Zebra-Quartz-77»]]></value>\n</property>', "<property><name>fs.s3a.secret.key</name><value>«q8Zt4Lw9Xv2K»</value></property>",
     "machine git.example login dana password «Zebra-Quartz-77»",
+    "credentials: dana / «Zebra-Quartz-77»", "creds: dana / «aB3$kL9xZ!q»", "requirepass «marigold»\nport 6379", "masterauth «marigold»",
     # --- Commands ---
     "docker login -u ci --password «Zebra-Quartz-77» registry.example", "deploy --token «Zebra-Quartz-77»", "deploy --token\t«Zebra-Quartz-77»", "curl -u admin:«Zebra-Quartz-77» https://api.example",
     "curl -su admin:«Zebra-Quartz-77» https://h.example", "mysql -u root -p«Zebra-Quartz-77» garden", "docker run -e API_KEYS=first,«q8Zt4Lw9Xv2K» img",
