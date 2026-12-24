@@ -418,19 +418,23 @@ class _Capture:
 
     def _plan(self) -> None:
         grown, changed = set(), {}
+        hashes: dict[int, list[str]] = {}
         for part in self.parts:
             if part.before is None:
                 continue
             try:
                 if part.file and part.before["state"] != "gone" and _starts_with(part.file, part.before):
                     grown.add(part.before["i"])
+                if part.file and (part.before["i"] not in grown or part.before["state"] != "present"):
+                    hashes[part.before["i"]] = _hashes(part.file)
             except OSError as error:
                 self._give_up(part, error)
+                grown.discard(part.before["i"])
             if part.before["i"] not in grown or part.before["state"] != "present":
                 changed[part.before["i"]] = part
         stored = self.previous.rows(set(changed))
         for index, part in changed.items():
-            part.kept = _kept(stored[index], _hashes(part.file) if part.file else [], index in grown)
+            part.kept = _kept(stored[index], hashes.get(index, []), index in grown)
 
     def _give_up(self, part: _Part, error: OSError) -> None:
         self.problems.append(f"{part.file.rel}: {error.strerror or error}")
