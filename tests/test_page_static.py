@@ -248,6 +248,16 @@ def test_facts_that_are_lists_link_to_their_calls(home, out):
     assert "<td>peas</td>" in text
 
 
+def test_a_file_that_was_changed_in_a_worktree_shows_both_places(home, out):
+    main = home.session().main
+    main.prompt("Plant")
+    copy = "/work/garden/.claude/worktrees/north/bed.py"
+    made, = main.reply(call("Write", file_path=copy, content="wet"))
+    main.result(made, f"File created successfully at: {copy}", structured={"type": "create", "filePath": copy})
+    text = Static(render(derive(home, out), out)).text
+    assert "/work/garden/bed.py (created)" in text and f"in a worktree: {copy}" in " ".join(text.split())
+
+
 def test_facts_say_what_is_not_known(home, out):
     main = home.session().main
     main.prompt("Plant and send")

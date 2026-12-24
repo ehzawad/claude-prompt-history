@@ -8,6 +8,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -677,5 +678,9 @@ def test_a_browser_that_chronicle_starts_saves_files_as_the_user_would(shell):
     browser(shell)
     session = shell.session("/work/garden")
     assert shell("process", "--no-summaries").code == 0
-    assert shell("open", session.id[:8], umask=0o022).code == 0
-    assert oct((shell.root / "download").stat().st_mode & 0o777) == "0o644"
+    saved = shell.root / "download"
+    for start in (shell.start, lambda *words, **options: subprocess.Popen(
+            [sys.executable, "-m", "chronicle._entrypoint", *words], env=shell.env, **options)):  # as the packed program starts
+        assert start("open", session.id[:8], umask=0o022).wait(30) == 0
+        assert oct(saved.stat().st_mode & 0o777) == "0o644"
+        saved.unlink()

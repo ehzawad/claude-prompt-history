@@ -116,6 +116,41 @@ def test_files_that_were_changed(home, out):
     assert files["/new"]["calls"] == [one["id"] for one in calls(session)][:2]
 
 
+def test_a_file_in_a_worktree_is_the_file_itself(home, out):
+    session = home.session()
+    main, copy = session.main, "/work/garden/.claude/worktrees/north/bed.py"
+    main.prompt("Go")
+
+    def edit(thread, path, *lines, tool="Edit", **details):
+        made, = thread.reply(call(tool, file_path=path, old_string="", new_string="", content=""))
+        thread.result(made, "ok", structured={"filePath": path, "structuredPatch": [{"lines": list(lines)}], **details})
+
+    made, = main.reply(call("Agent", prompt="Dig"))
+    child = session.agent(made)
+    child.prompt("Dig")
+    edit(child, copy, "+dig", "+rake", "+}")
+    edit(child, copy, "-rake", "+rake it", "+}")
+    edit(child, "/work/garden/.claude/worktrees/north/new.py", "+a", tool="Write", type="create")
+    edit(main, "/work/garden/bed.py", "+}", "+water")
+    run(main, "git merge north", structured={"bashEditDiff": {"files": [
+        {"filePath": "/work/garden/bed.py", "hunks": [{"lines": ["+dig", "+rake it", "+}", "+}"]}]},
+        {"filePath": "/work/garden/new.py", "created": True, "hunks": [{"lines": ["+a"]}]}]}})
+    found = facts.compute(derive(home, out))
+    bed, new = found["files"]
+    assert (bed["path"], bed["copies"], bed["state"], len(bed["calls"])) == ("/work/garden/bed.py", [copy], "changed", 4)
+    # Merging brought "dig", "rake it" and two of the three braces, which the agent had written.
+    assert (bed["added"], bed["removed"]) == (7, 1)
+    assert (new["path"], new["state"], new["added"], len(new["calls"])) == ("/work/garden/new.py", "created", 1, 2)
+
+
+@pytest.mark.parametrize("path, directories, shown", [
+    ("/work/garden/bed/a.py", ["/work/garden/bed", "/work/garden"], "bed/a.py"),
+    ("/work/garden/bed/a.py", ["/work/garden/.claude/worktrees/north"], "bed/a.py"),
+    ("/work/gardens/a.py", ["/work/garden"], "/work/gardens/a.py"), ("/a.py", [], "/a.py")])
+def test_how_a_path_is_shortened(path, directories, shown):
+    assert facts.short_path(path, directories) == shown
+
+
 def test_changes_of_a_command_that_claude_code_could_not_tell(home, out):
     main = home.session().main
     main.prompt("Go")

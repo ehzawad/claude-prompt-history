@@ -9,9 +9,11 @@ import os
 import sys
 from pathlib import Path
 
+from chronicle import paths
+
 
 def main() -> int:
-    os.umask(0o077)
+    paths.keep_to_ourselves()
     if getattr(sys, "frozen", False):
         _free_children_of_our_libraries()
         _know_our_home()

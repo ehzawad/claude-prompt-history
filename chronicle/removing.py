@@ -75,7 +75,7 @@ def _still_told(gone: list[db.Stored], old: dict[str, Path]) -> Iterator[str]:
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
         if path.suffix in (".md", ".html") and path.is_file() and any(
-                one.id in path.read_text("utf-8", "replace") for one in gone):
+                one.id in paths.read_edited(path) for one in gone):
             command = "story" if path.suffix == ".md" else "insight"
             project = "" if path == paths.insight_page() else f" {path.parent.name}"
             yield f"{path} Delete this file, or write it again with `chronicle {command}{project}`."

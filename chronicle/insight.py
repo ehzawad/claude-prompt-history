@@ -26,6 +26,7 @@ from . import charts, db, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
+from .facts import short_path
 from .story import Written, ask, data_line, many
 
 TOKENS = {"input_tokens": "In", "output_tokens": "Out", "cache_creation_input_tokens": "Cache written",
@@ -35,7 +36,6 @@ _ASSETS = Path(__file__).with_name("assets")
 _COLOURED = 4        # models with a colour of their own
 _SHOWN, _MOST = 12, 60  # rows of a ranking at first and when opened
 _WEEKS = 53          # in the calendar
-_WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+")  # a copy of the project that an agent worked in
 
 
 def write(project: str | None = None) -> Written:
@@ -170,12 +170,12 @@ class Use:
         return dict(sorted(models.items(), key=lambda item: -item[1]["output_tokens"]))
 
     def _files(self) -> list[File]:
-        """The files that changed, most often first. A copy in an agent's worktree counts as the file itself."""
+        """The files that changed, most often first."""
         files: dict[str, File] = {}
         for session in self.sessions:
             touched = set()
             for one in session.facts["files"]:
-                path = _WORKTREE.sub("", one["path"])
+                path = one["path"]
                 file = files.setdefault(path, File(path, _short_path(path, session.facts["directories"]), session.project))
                 file.changes += len(one["calls"])
                 file.added += one["added"]
@@ -188,11 +188,8 @@ class Use:
 
 def _short_path(path: str, directories: list[str]) -> str:
     """Inside the project as seen from there, elsewhere from the user's home directory."""
-    inside = min((place for place in directories if path.startswith(f"{place}/")), key=len, default="")
-    if inside:
-        return path.removeprefix(f"{inside}/")
-    home = f"{Path.home()}/"
-    return f"~/{path.removeprefix(home)}" if path.startswith(home) else path
+    shown, home = short_path(path, directories), f"{Path.home()}/"
+    return f"~/{shown.removeprefix(home)}" if shown.startswith(home) else shown
 
 
 # --- What Claude sees and says ---

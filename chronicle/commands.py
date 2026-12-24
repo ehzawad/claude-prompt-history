@@ -68,7 +68,9 @@ def open_page(given: Namespace) -> int:
 
 
 def _browse(page: Path) -> int:
-    if webbrowser.open(page.as_uri()):
+    with paths.as_the_user_would():
+        opened = webbrowser.open(page.as_uri())
+    if opened:
         say(f"Opened {page}")
         return OK
     warn(f"no browser could be started. The page is {page}")

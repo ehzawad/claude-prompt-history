@@ -9,6 +9,8 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from difflib import SequenceMatcher
+from functools import reduce
+from operator import or_
 
 from . import noted
 from .bodies import dig, fields, seconds, string
@@ -21,6 +23,9 @@ PROMPTS = ("typed", "midturn", "command", "sdk")
 _COMMITTED = re.compile(r"^\[([^][\n]+?) (?:\(root-commit\) )?([0-9a-f]{7,40})\] (.*)$", re.M)
 _WHERE = re.compile(r"(To|From) \S")
 _REF = re.compile(r"[ \t*+!=-]*(\[[^]]+\]|[0-9a-f]+\.{2,3}[0-9a-f]+)\s+(\S+)\s+-> (\S+)")
+
+
+_WORKTREE = re.compile(r"/\.claude/worktrees/[^/]+(?=/)")
 
 
 def compute(session: Session) -> dict:
@@ -118,25 +123,41 @@ def _tools(calls: list[dict]) -> list[dict]:
     return [{"tool": name, "calls": count, "failed": bad[name]} for name, count in names.most_common()]
 
 
+def in_repository(path: str) -> str:
+    """The path without the git worktree in it: an agent may work on a copy of the repository, in a folder inside it."""
+    return _WORKTREE.sub("", path)
+
+
+def short_path(path: str, directories: Iterable[str]) -> str:
+    """The path as seen from the outermost folder of the session that holds it, or all of it when none does."""
+    places = {in_repository(f"{place}/") for place in directories}
+    return path[len(min((place for place in places if path.startswith(place)), key=len, default="")):]
+
+
 def _files(session: Session, calls: list[dict]) -> list[dict]:
     """Files that Claude's tools changed, in the order they were first changed.
 
-    `added` and `removed` are lines; `exact` is false when a change was recorded without them.
+    `added` and `removed` are lines; `exact` is false when a change was recorded without them. A file in a git worktree
+    is the same file, and `copies` holds the paths it was changed under there. Its lines change once more when they are
+    merged, so of equal lines those of the place with most of them count.
     """
     files: dict[str, dict] = {}
+    changed: dict[str, dict[str, Counter]] = {}  # path -> where it was changed -> lines behind their sign
 
-    def change(path: object, call: dict, lines: tuple[int, int] | None, state: str = "changed") -> None:
-        if not string(path):
+    def change(place: object, call: dict, lines: list[str] | None, state: str = "changed") -> None:
+        if not string(place):
             return
+        path = in_repository(place)
         entry = files.setdefault(path, {"path": path, "state": state, "added": 0, "removed": 0, "exact": True,
-                                        "calls": []})
+                                        "calls": [], "copies": []})
         if state != "changed" and not (state == "created" and entry["calls"]):
             entry["state"] = state
         if call["id"] not in entry["calls"]:
             entry["calls"].append(call["id"])
-        entry["added"] += lines[0] if lines else 0
-        entry["removed"] += lines[1] if lines else 0
+        if place not in (path, *entry["copies"]):
+            entry["copies"].append(place)
         entry["exact"] &= lines is not None
+        changed.setdefault(path, {}).setdefault(place, Counter()).update(lines or ())
 
     for call in calls:
         details, given = session.details.get(call["id"], {}), call["input"]
@@ -146,33 +167,36 @@ def _files(session: Session, calls: list[dict]) -> list[dict]:
                    _changed_lines(call, details, created), "created" if created else "changed")
         for path, state, hunks in noted.shell_files(details):
             change(path, call, None if hunks is None else _hunk_lines(hunks), state)
+    for path, places in changed.items():
+        for line, count in reduce(or_, places.values()).items():
+            files[path]["added" if line[0] == "+" else "removed"] += count
     return list(files.values())
 
 
-def _changed_lines(call: dict, details: dict, created: bool) -> tuple[int, int] | None:
+def _changed_lines(call: dict, details: dict, created: bool) -> list[str] | None:
+    """The added and removed lines behind their sign, or None when they are not known."""
     given = call["input"]
     if patch := details.get("structuredPatch"):
         return _hunk_lines(patch)
     if call["tool"] == "Write":
         # Claude Code may add lines of its own while it writes a file.
         written = string(details.get("content")) or string(dig(given, "content"))
-        return (len(written.splitlines()), 0) if created else None
+        return [f"+{line}" for line in written.splitlines()] if created else None
     edits = dig(given, "edits") if call["tool"] == "MultiEdit" else [given]
     if call["tool"] == "NotebookEdit" or dig(given, "replace_all") or not isinstance(edits, list):
         return None
-    added = removed = 0
+    lines = []
     for edit in edits:
         before, after = (string(dig(edit, name)).splitlines() for name in ("old_string", "new_string"))
         for kind, a, b, c, d in SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
             if kind != "equal":
-                added, removed = added + d - c, removed + b - a
-    return added, removed
+                lines += [f"-{line}" for line in before[a:b]] + [f"+{line}" for line in after[c:d]]
+    return lines
 
 
-def _hunk_lines(hunks: object) -> tuple[int, int]:
-    signs = Counter(string(line)[:1] for hunk in (hunks if isinstance(hunks, list) else ())
-                    for line in dig(hunk, "lines") or ())
-    return signs["+"], signs["-"]
+def _hunk_lines(hunks: object) -> list[str]:
+    return [line for hunk in (hunks if isinstance(hunks, list) else ()) for line in dig(hunk, "lines") or ()
+            if string(line)[:1] in ("+", "-")]
 
 
 # --- Commits, pushes and pull requests, as git or Claude Code reported them ---
