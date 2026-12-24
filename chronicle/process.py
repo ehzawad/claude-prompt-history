@@ -27,6 +27,8 @@ _LONG = ", more only if a session is too long to be read at once"
 _EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
 _PERHAPS_EXTRA = "Note: at the last call the usage of your plan was used up. As long as it is, calls are billed as extra usage."
 
+_TRYING = "One short question finds out whether Claude can be used again."
+
 NO_END = "It is not known when it ends."
 
 
@@ -69,6 +71,8 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
         _preview(found, due, most, config, wanted.force)
         _say_not_recorded(left_out)
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
+        if wanted.limit != 0 and not most and gate.failed():
+            say(wrap(_TRYING))
         return OK
     if not found:
         say(wrap(f"Claude Code has no sessions in {paths.claude_root() / 'projects'}."))
@@ -316,7 +320,7 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
         for session in sessions:
             say(f"  {session.id[:8]}  " + cut(f"{folder(session)}: {session.called}", width() - 12))
     if stopped and not claude_cli.stopping():
-        say(wrap(_why_stopped(stopped)))
+        say(wrap(_why_stopped(stopped.state, stopped.message, stopped.hint)))
     if left:
         say(wrap(f"{'Not begun or not finished' if claude_cli.stopping() else 'Left to write'}: {_count(left)}."
                  + ("" if wanted.force else " The same command goes on from there.")))
@@ -326,14 +330,29 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
     return NEEDS_USER if stopped else SOME_FAILED if failed else OK
 
 
-def _why_stopped(outcome: summary.Outcome) -> str:
+def try_claude() -> int:
+    """After a call that failed, when no summary needed another one: find out whether Claude can be used again, as `doctor` promises."""
+    if not (failed := gate.failed()):
+        return OK
+    with claude_cli.stop_on_signals(), Progress() as progress:
+        calls = Calls(progress, f"Claude could not be used the last time: {failed.message.rstrip('.')}. {_TRYING}")
+        progress.show("Waiting for Claude")
+        reply = gate.try_again(calls.begin)
+    calls.end()
+    if reply.outcome is Outcome.CANCELLED:
+        return INTERRUPTED
+    say(wrap("Claude can be used again." if reply.outcome is Outcome.OK else _why_stopped(reply.outcome, reply.message, reply.hint)))
+    return OK if reply.outcome is Outcome.OK else NEEDS_USER if reply.outcome in (Outcome.LIMIT, Outcome.AUTH, Outcome.CONFIG) else SOME_FAILED
+
+
+def _why_stopped(outcome: str, message: str, hint: str) -> str:
     """What the user has to know and do when no call to Claude can work now."""
-    said = outcome.message.rstrip(".")
-    if outcome.state == Outcome.LIMIT:
+    said = message.rstrip(".")
+    if outcome == Outcome.LIMIT:
         return f"The usage limit of your Claude plan is reached ({said}). {after_the_limit()}"
-    if outcome.state == Outcome.AUTH:
-        return f"Claude Code's sign-in does not work ({said}). {outcome.hint}"
-    return f"Claude cannot be used now: {said}. {outcome.hint}".strip()
+    if outcome == Outcome.AUTH:
+        return f"Claude Code's sign-in does not work ({said}). {hint}"
+    return f"Claude cannot be used now: {said}. {hint}".strip()
 
 
 def after_the_limit() -> str:

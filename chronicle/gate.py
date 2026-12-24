@@ -41,7 +41,7 @@ _BELIEVED = f"noted <= ? + {CLOCKS_DIFFER}"
 
 _GONE = "a session that this tells of was deleted meanwhile"
 
-# What finds out whether a login works again that failed before. It tells nothing of any session.
+# What finds out whether Claude can be used again after a call that failed. It tells nothing of any session.
 _TRY = "Answer with the word ready."
 _TRIED = {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"], "additionalProperties": False}
 
@@ -169,6 +169,16 @@ def status() -> Status:
         return Status(_automatic_today(conn), config["daily_cap"],
                       [Pause(row["kind"], row["until"], bool(row["guessed"]), bool(row["automatic_only"]), row["message"], row["hint"])
                        for row in _pauses(conn, time.time(), True, config)])
+
+
+def failed() -> Pause | None:
+    """Why the next call may fail as the last one did: the user had to change something, and no call has worked since."""
+    return next((pause for pause in status().pauses if pause.hint), None)
+
+
+def try_again(before_call: Callable[[], None]) -> Reply:
+    """Find out whether Claude can be used again, for a user who changed something."""
+    return ask(_TRY, _TRIED, purpose="login", fresh=True, before_call=before_call)
 
 
 def blocked(automatic: bool = False) -> Reply | None:
