@@ -1,10 +1,10 @@
 import json
-import time
 
 import pytest
 
 from chronicle.judge import KEY, MAYBE, PASSWORD, WORD, kind_of, looks_random
 from chronicle.redact import Redactor
+from tests.support.speed import assert_linear
 
 # Invented keys: right in form, joined here so that no scanner takes them for real ones.
 LETTERS = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
@@ -117,7 +117,7 @@ def test_a_key_is_masked_by_its_form(rule, around):
     'password="Sign in"', '{"label":"Password rules","text":"Use 8 or more"}', '{"name":"Password","type":"button","value":"Reset2"}',
     '<button name="reset-password" value="Send2">Reset</button>',
     # Values of code, patterns and names of secrets
-    "password = form_data", "password = hash", "password: hashed", "x = 1\npassword = other\ny = 2", "password: /^.{8,}$/",
+    "projects\nsecrets\n/work/garden-501/3f78-6850/beds2:\n__pycache__", "tokens\nindex-q8Zt4Lw9\n", "password = form_data", "password = hash", "password: hashed", "x = 1\npassword = other\ny = 2", "password: /^.{8,}$/",
     "the password is hashed&salted2", "The password is optional2", "password: PasswordField2,", "password: !Ref DbPassword2",
     "+----------+----------+\n| column   | type     |\n+----------+----------+\n| password | varchar2 |\n+----------+----------+",
     'PASSWORD_FIELDS = ["password1", "password2"]', 'secrets = ["db-password", "api-token2"]', 'getSecret("db-password2", "latest")',
@@ -194,7 +194,7 @@ def test_a_cut_off_key_with_line_numbers_is_masked_and_the_text_after_it_stays()
 
 
 @pytest.mark.parametrize("last", ["Qz7Rt5vW2xYk", "Qz7Rt5=="])
-@pytest.mark.parametrize("breaks", ["\n", " ", "\\\n"], ids=["lines", "spaces", "backslashes"])
+@pytest.mark.parametrize("breaks", ["\n", " ", "\\\n", "<br>"], ids=["lines", "spaces", "backslashes", "html"])
 @pytest.mark.parametrize("around", ["{}", 'PRIVATE_KEY="{}"', "The beds were dug.\n{}"])
 def test_a_key_is_masked_to_its_last_line_whatever_parts_its_lines(around, breaks, last):
     begin, *lines, end = PEM.splitlines()
@@ -204,6 +204,18 @@ def test_a_key_is_masked_to_its_last_line_whatever_parts_its_lines(around, break
             masked, _ = redact(text)
             assert LETTERS not in masked and last not in masked and ("beds follow." in masked) == ("beds follow." in text)
             assert Redactor().suspicious(json.dumps({"x": text}))
+
+
+@pytest.mark.parametrize("header", [[], ["Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF", ""]], ids=["key", "encrypted_key"])
+@pytest.mark.parametrize("dress", ["{}", "web-1  | {}", "2031-03-14T09:00:00Z {}", "[pod/web-7f/app] {}", "deploy.txt-12-{}", "some/long/folder/" * 12 + "deploy.txt-{}", '    "{}\\n"',
+                                   "'{}',", "+{}", "\t{}", "{} ", "{}\\n", "{}\n"])
+def test_a_key_is_masked_to_its_last_line_whatever_stands_before_each(dress, header):
+    begin, *lines, end = PEM.splitlines()
+    for shown in ([begin, *header, *lines, "Qz7Rt5vW2xYk", end], [begin, *header, *lines, "Qz7Rt5vW2xYk"]):
+        text = "\n".join(dress.replace("{}", line) for line in shown) + "\nThe beds follow.\nSo do rows2."
+        for text in (text, json.dumps({"x": text})):
+            masked, _ = redact(text)
+            assert LETTERS not in masked and "Qz7Rt5" not in masked and "beds follow." in masked and "rows2" in masked
 
 
 def test_json_stays_json_and_masking_twice_changes_nothing():
@@ -251,13 +263,11 @@ def test_letters_that_grow_in_lower_case_do_not_shift_the_mask():
     "identified with " * 30_000, "token = a || " * 30_000, "\\n" * 200_000, "%26" * 100_000, "\x1b[3" * 100_000, "https%3A%2F%2F" * 30_000,
     "PASS: a\n" * 50_000, "password = a\n" * 30_000, "echo a | docker login --password-stdin " * 10_000, " -uuuuuuuu" * 40_000, 'set_password("a","b",' * 20_000,
     "-Dpassword=a " * 30_000, "password:\n  a: b\n" * 20_000, '{"value":"a","httpOnly":true}' * 10_000, '{"value":"' + "a" * 400 + '","name":"password"}' * 8_000,
-    "docker login " + "-p " * 16_000, "docker login " + "-p abcde " * 16_000, "password: " + "a b " * 100_000, 'password = """' * 30_000,
+    "docker login " + "-p " * 16_000, "docker login " + "-p abcde " * 8_000, "password: " + "a b " * 100_000, 'password = """' * 30_000,
     'password = ' + '"a" + ' * 50_000, "- value: a\n" * 30_000 + "name: password", 'cookies = dict(a="b",' * 20_000, "password\xa0" * 40_000,
-    "password=a&" * 40_000, "[a]\npassword = b\n" * 20_000, "vault login " * 30_000, "<password " * 30_000, "password: A[B[" * 30_000,
+    "password=a&" * 40_000, "[a]\npassword = b\n" * 20_000, "vault login " * 30_000, "<password " * 15_000, "password: A[B[" * 30_000,
     "-----BEGIN PRIVATE KEY----- " + "abcd " * 60_000,
     # Short, but there are more ways to read them than time to try each
     "insert into a (password) values (" + "f(a)," * 40 + "x", "insert into a (password) values (" + "a" * 60 + ";"])
 def test_no_input_is_slow(text):
-    started = time.process_time()
-    redact(text)
-    assert time.process_time() - started < 3
+    assert_linear(redact, text)

@@ -15,17 +15,18 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 class Setting:
     default: object
     help: str
+    allowed: str = "true or false, without quotes"  # in the file
 
 
 SETTINGS = {
     "summaries": Setting(False, "write summaries automatically, using your Claude plan"),
-    "model": Setting("sonnet", "model for summaries"),
-    "effort": Setting("medium", "effort for summaries: " + ", ".join(EFFORTS)),
-    "daily_cap": Setting(40, "most automatic Claude calls in one day"),
+    "model": Setting("sonnet", "model for summaries", 'the name of a model, such as "sonnet"'),
+    "effort": Setting("medium", "effort for summaries: " + ", ".join(EFFORTS), "one of " + ", ".join(EFFORTS)),
+    "daily_cap": Setting(40, "most automatic Claude calls in one day", "a whole number of 0 or more, without quotes"),
     "api_key_billing": Setting(False, "let Claude calls bill an API key from the environment"),
     "session_titles": Setting(False, "show Claude the titles of recent sessions when one starts"),
     "skip_projects": Setting([], "projects to leave out: folders with all that is in them, or words in the names of folders. A session that was "
-                             "ever in one is not sent to Claude"),
+                             "ever in one is not sent to Claude", 'a list in brackets, such as ["garden"]'),
 }
 
 # What 0.12 and older versions kept in the same file and this one has no use for.
@@ -40,13 +41,17 @@ class SettingsError(ValueError):
     """The settings file or a new value cannot be used; the message says why."""
 
 
+class WrongValue(SettingsError):
+    """One value cannot be used, wherever it comes from."""
+
+
 def load() -> dict:
     """Every setting with its value. Raises SettingsError if the file is unusable."""
     values = {name: setting.default for name, setting in SETTINGS.items()}
-    for name, value in _read().items():
-        if name in SETTINGS and value is not None:
-            values[name] = _check(name, value)
-    return values
+    try:
+        return values | {name: _check(name, value) for name, value in _read().items() if name in SETTINGS and value is not None}
+    except WrongValue as error:
+        raise SettingsError(f"{error}. The wrong value is in {paths.config_file()}.") from error
 
 
 def parse(name: str, text: str) -> object:
@@ -89,9 +94,9 @@ def _read() -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
-        raise SettingsError(f"cannot read {file}: {error}") from error
+        raise SettingsError(f"cannot read {file}: {error}. Repair the file or delete it.") from error
     if not isinstance(content, dict):
-        raise SettingsError(f"{file} must hold a JSON object")
+        raise SettingsError(f"{file} must hold a JSON object. Repair the file or delete it.")
     if _WRITTEN_BY_0_8.items() <= content.items():
         return {name: value for name, value in content.items() if name not in _WRITTEN_BY_0_8}
     return content
@@ -110,5 +115,5 @@ def _check(name: str, value: object) -> object:
     if name == "daily_cap":
         good = good and value >= 0
     if not good:
-        raise SettingsError(f"{name} cannot be {value!r} ({SETTINGS[name].help})")
+        raise WrongValue(f"{name} cannot be {value!r}, only {SETTINGS[name].allowed}")
     return value

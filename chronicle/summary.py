@@ -163,7 +163,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     if reply.outcome is not claude_cli.Outcome.OK:
         why = unwanted() if reply.outcome is claude_cli.Outcome.CANCELLED else ""
         return settle(Outcome("unwanted" if why else reply.outcome, old,
-                              why or reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint, reply.not_before,
+                              why or reply.message or "Claude gave no answer", reply.hint, reply.not_before,
                               asking.calls))
     answer = _checked(reply.answer, told)
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,

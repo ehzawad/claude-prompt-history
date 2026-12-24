@@ -30,6 +30,9 @@ _ESCAPED = re.compile(
     r"|&(?P<html>" + "|".join(_HTML) + r");"
     r"|(?P<address>%(?:25)*3a%(?:25)*2f%(?:25)*2f[^\s\"'<>&\\]*)"
     r"|%(?:25)*(?P<percent>26|3[df])(?=[\w%/.-])", re.I)
+_BEFORE_QUOTE = re.compile(r"(?<!\\)\\++(?=[\"'])")
+_BACKSLASHES = re.compile(r"\\{2,}")
+_LOOSE = {" ": r"\s+", "\\": r"(?<!\\)\\++", '"': r'(?<!\\)\\*+"', "'": r"(?<!\\)\\*+'"}
 _PERCENT = re.compile(r"%(?:25)*([2-7][0-9a-fA-F])")
 _OF_ADDRESS = ":/?#[]@&=+"
 
@@ -77,8 +80,18 @@ def _escapes(text: str) -> Iterator[tuple[int, int, str]]:
 
 
 def on_one_line(text: str) -> str:
-    """The text as it is meant, without its breaks, which stand elsewhere wherever it is quoted or wrapped."""
-    return " ".join(plain(text)[0].split())
+    """The text as it is meant, to compare it with others.
+
+    It has no breaks, which stand elsewhere wherever it is quoted or wrapped, and one backslash for many, but none before
+    a quote: how many there are tells how often the text was put into JSON.
+    """
+    text = " ".join(plain(text)[0].split())
+    return _BACKSLASHES.sub("\\\\", _BEFORE_QUOTE.sub("", text)) if "\\" in text else text
+
+
+def anywhere(text: str) -> str:
+    """A pattern that finds what `on_one_line` gave, however often it is put into JSON and wrapped."""
+    return "".join(_LOOSE.get(char) or re.escape(char) for char in text)
 
 
 def flat(text: str) -> bytes:

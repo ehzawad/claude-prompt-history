@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -118,22 +118,22 @@ def fits(prompt: str) -> bool:
     return len(prompt.encode("utf-8", "replace")) <= MAX_PROMPT_BYTES and estimate_tokens(prompt) <= PROMPT_TOKENS
 
 
-def _search_path() -> str:
+def _search_path(shell: Mapping[str, str]) -> str:
     """The caller's PATH plus usual places, which a service started at login lacks."""
     home = Path.home()
     usual = [home / ".local/bin", home / ".local/share/mise/shims", home / ".asdf/shims", home / ".volta/bin",
              "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-    given = [part for part in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(part)]
+    given = [part for part in shell.get("PATH", "").split(os.pathsep) if os.path.isabs(part)]
     return os.pathsep.join(dict.fromkeys([*given, *map(str, usual)]))
 
 
-def find_claude() -> str | None:
-    """The `claude` command as the user's shell would find it.
+def find_claude(shell: Mapping[str, str] = os.environ) -> str | None:
+    """The `claude` command as the user's shell, which has this environment, would find it.
 
     Links are not resolved: version managers link every command to one program
     that looks at the name it was called by.
     """
-    return shutil.which("claude", path=_search_path())
+    return shutil.which("claude", path=_search_path(shell))
 
 
 # What it takes to reach Claude and to use the user's login. All else could choose who pays, where the text goes or how
@@ -155,18 +155,18 @@ def users_settings() -> dict:
     return content if isinstance(content, dict) else {}
 
 
-def users_environment() -> dict[str, str]:
+def users_environment(shell: Mapping[str, str] = os.environ) -> dict[str, str]:
     """What Claude Code has in its environment when the user starts it: the variables of its settings go before the others."""
     more = users_settings().get("env")
-    return os.environ | {name: value for name, value in (more.items() if isinstance(more, dict) else ()) if isinstance(value, str)}
+    return {**shell} | {name: value for name, value in (more.items() if isinstance(more, dict) else ()) if isinstance(value, str)}
 
 
-def environment(api_key_billing: bool) -> dict[str, str]:
+def environment(api_key_billing: bool, shell: Mapping[str, str] = os.environ) -> dict[str, str]:
     """That of a call."""
-    env = {name: value for name, value in users_environment().items()
+    env = {name: value for name, value in users_environment(shell).items()
            if _PASSED_ON.fullmatch(name) or api_key_billing and name == "ANTHROPIC_API_KEY"}
     return env | {
-        "PATH": _search_path(),
+        "PATH": _search_path(shell),
         "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
         "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",   # a word that a transcript may hold
@@ -176,10 +176,10 @@ def environment(api_key_billing: bool) -> dict[str, str]:
     }
 
 
-def about(claude: str, *arguments: str, api_key_billing: bool) -> subprocess.CompletedProcess | None:
-    """What `claude` answers of itself, with the environment of a call. None if it hangs or cannot start."""
+def about(claude: str, *arguments: str, api_key_billing: bool, shell: Mapping[str, str] = os.environ) -> subprocess.CompletedProcess | None:
+    """What `claude` answers of itself, with the environment of a call from this shell. None if it hangs or cannot start."""
     try:
-        return subprocess.run([claude, *arguments], env=environment(api_key_billing), cwd="/", stdin=subprocess.DEVNULL,
+        return subprocess.run([claude, *arguments], env=environment(api_key_billing, shell), cwd="/", stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -217,7 +217,7 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
     claude = find_claude()
     if claude is None:
         return Result(Outcome.CONFIG, message="the claude command was not found", called=False, spent=False,
-                      hint="Install Claude Code, or put `claude` on the PATH.")
+                      hint="Install Claude Code, or put `claude` on the PATH. `chronicle service on` tells the background service a new PATH.")
     command = [claude, "--safe-mode", "-p", "--model", model, "--effort", effort,
                "--setting-sources", "project",  # those of the empty directory: none
                "--tools", "", "--disallowed-tools", "mcp__*", "--no-session-persistence",
@@ -375,6 +375,15 @@ _BY_STATUS = {401: Outcome.AUTH, 402: Outcome.CONFIG, 404: Outcome.CONFIG, 413: 
 
 SIGN_IN = "Sign in with `claude auth login` (or renew CLAUDE_CODE_OAUTH_TOKEN if you use one)."
 CHANGE_SETUP = "Check the model and effort with `chronicle config`, and that `claude -p hello` works."
+_REPAIRS = [  # what the user can do about a wrong setup, by the words of its message; the first that fits
+    (re.compile(r"unknown option|claude update|(later|newer) is required|minimum version|not supported in this version", re.I),
+     "Update Claude Code with `claude update`."),
+    (re.compile(r"certificate", re.I),
+     "Name the file with the certificates of your network in NODE_EXTRA_CA_CERTS; `chronicle service on` hands that to the service."),
+    (re.compile(r"\bmodel|effort|1m context|is not available with", re.I),
+     "Choose another model or effort with `chronicle config`."),
+    (re.compile(r"credit", re.I), "Add credits to your Claude account, or sign in to your plan with `claude auth login`."),
+]
 
 
 def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Result:
@@ -385,11 +394,11 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
             return Result(Outcome.CANCELLED, message="claude was stopped")
         return _failure(events, stderr or f"claude ended without a result (exit code {exit_code})")
 
-    text = str(result.get("result") or "")
+    text = str(result.get("result") or "").strip()
     if result.get("is_error") or result.get("subtype") != "success":
         errors = result.get("errors")
         reason = text or "; ".join(map(str, errors if isinstance(errors, list) else [])) or stderr
-        return _failure(events, reason or str(result.get("subtype")))
+        return _failure(events, reason or _without_words(events))
 
     # A cut-off reply can still count as a success: some text, then the error.
     # A good structured result is JSON, which may well quote such an error.
@@ -397,7 +406,7 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     if cut_off:
         return _failure(events, cut_off[0])
     if result.get("stop_reason") in ("refusal", "schema_enforcement_failed"):
-        return _failure(events, text)
+        return _failure(events, text or _without_words(events))
     answer = result.get("structured_output")
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
@@ -417,10 +426,20 @@ def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
         # Perhaps it is about this question, such as a rule of the user's organization. So it counts as one that was read:
         # the gate gives up on it after a few times, and goes on with the others.
         outcome, told["spent"] = Outcome.TRANSIENT, True
-    hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
+    hint = SIGN_IN if outcome is Outcome.AUTH else _repair(reason) if outcome is Outcome.CONFIG else ""
     limited = outcome is Outcome.LIMIT or bool(events.limit)
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
                   resets_at=_resets_at(events) if limited else None, **told)
+
+
+def _repair(reason: str) -> str:
+    return next((hint for words, hint in _REPAIRS if words.search(reason)), "`claude -p hello` shows when Claude Code works again.")
+
+
+def _without_words(events: _Events) -> str:
+    if events.result.get("stop_reason") == "refusal":
+        return "Claude refused without saying why"
+    return "Claude's answer did not fit the form" if _broke_the_schema(events) else "Claude Code failed without saying why"
 
 
 def _broke_the_schema(events: _Events) -> bool:

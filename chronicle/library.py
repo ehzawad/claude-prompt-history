@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import json
 import math
 import re
@@ -500,6 +501,9 @@ def said(error: Exception) -> str:
     """An error in one line. One that nobody expected also names its place in the code."""
     if isinstance(error, sqlite3.OperationalError):
         return db.explain(error)
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+        folder = Path(error.filename).parent if isinstance(error.filename, str) else paths.home()
+        return f"the disk is full, so nothing can be stored in {folder} ({error.strerror}). Make room, then try again."
     text = " ".join(str(error).split())
     if isinstance(error, (OSError, LibraryError, record.Damaged, db.NotUsable)):
         return text
@@ -560,8 +564,6 @@ def _retry_at(outcome: summary.Outcome) -> float:
         return time.time() + RETRY_DELAYS[-1]
     if outcome.state != claude_cli.Outcome.TRANSIENT:
         return math.inf
-    if outcome.not_before is None and not outcome.calls:
-        return math.inf  # the gate has given up on it
     return outcome.not_before or time.time() + gate.RETRY_DELAYS[0]
 
 
