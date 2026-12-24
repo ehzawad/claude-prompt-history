@@ -248,6 +248,19 @@ def test_calls_say_what_they_did(home, build):
     assert "Bash: sleep 9 → no result recorded" in text
 
 
+def test_every_kind_of_line_break_keeps_words_apart(home, build):
+    main = home.session().main
+    main.prompt("Please do this:\u2028Dig the north bed\u2028Plant 12 beans\u202820 peas\x0bfor the south bed")
+    main.prompt("<bash-input>fetch\rseeds</bash-input>")
+    main.prompt("<bash-stdout>Fetched 10%\rFetched 50%\rFetched 100%\r\nSaved 12</bash-stdout><bash-stderr></bash-stderr>")
+    made, = main.reply(call("Bash", command="count\u2028all"))
+    main.result(made, "1 of 2\r2 of 2\r\nDone")
+    told = build()
+    assert "| Please do this:\n| Dig the north bed\n| Plant 12 beans\n| 20 peas\n| for the south bed\n" in told.text
+    assert "Fetched 10%\n| Fetched 50%\n| Fetched 100%\n| Saved 12" in told.text
+    assert "Bash: count all → 1 of 2 2 of 2 Done\n" in told.text and {"12", "20"} <= told.numbers
+
+
 @pytest.mark.parametrize("folder, command", [
     ("/work/garden", "rsync -a /work/garden/ /mnt/disk/"), ("/work/garden", "rm -rf /work/garden/"),
     ("/work/garden", "find /srv/work/garden/ -name '*.txt'"), ("/work/garden", "cd /tmp && rm -r /work/garden/* host:/work/garden/x"),

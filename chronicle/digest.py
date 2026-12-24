@@ -121,7 +121,8 @@ _ROUTINE = re.compile(  # what Claude Code adds by itself: reminders, the names 
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
-_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
+_BREAK = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1f\x85\u2028\u2029]")
+_INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\U000e0000-\U000e007f]")
 
 
 def has_work(facts: dict) -> bool:
@@ -600,8 +601,15 @@ def _files(parts: Iterable[dict]) -> str:
 
 
 def _quote(text: str, limit: int) -> str:
-    lines = _INVISIBLE.sub("", _cut(text.strip("\n").rstrip(), limit)).split("\n")
+    lines = _cut(_clean(text).strip("\n").rstrip(), limit).split("\n")
     return "\n".join(f"| {line.rstrip()}" for line in lines if line.strip())
+
+
+def _clean(text: str) -> str:
+    """What a person sees of a text, and one kind of line break: a terminal wrote its progress over one line with others."""
+    if text.isprintable():  # which most of the short ones are
+        return text
+    return _INVISIBLE.sub("", _BREAK.sub("\n", text))
 
 
 def _cut(text: str, limit: int) -> str:
@@ -616,7 +624,7 @@ def _line(text: object, limit: int, tail: bool = False) -> str:
     """The start, or the tail, of a text as one line."""
     text = string(text)
     cut = text[-limit * 4:] if tail else text[:limit * 4]
-    line = _INVISIBLE.sub("", " ".join(cut.split()))
+    line = " ".join(_clean(cut).split())
     if len(line) <= limit and len(cut) == len(text):
         return line
     return "…" + line[-limit:].lstrip() if tail else line[:limit].rstrip() + "…"
