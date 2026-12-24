@@ -139,7 +139,7 @@ def test_real_service():
         return ok(subprocess.run([str(a) for a in args], env=env, capture_output=True, text=True, timeout=120, **options))
 
     def daemon() -> str:
-        return (chronicle / "daemon.pid").read_text().strip()
+        return (chronicle / "daemon.pid").read_text().splitlines()[0]
 
     assert "service  on" in run("/bin/bash", mirror / "install.sh")
     first = daemon()

@@ -24,7 +24,7 @@ UNIT = "chronicle-daemon.service"
 EXIT_SECONDS = 20    # how long the manager lets a stopping daemon finish
 STOP_SECONDS = 30.0
 START_SECONDS = 30.0
-STEADY_SECONDS = 2.0  # a daemon that lives this long has started
+STEADY_SECONDS = 2.0  # one of 0.12, which does not say how it is, has started when it lives this long
 
 # Besides PATH and the homes: what the daemon needs to find sessions, and what
 # `claude` needs to reach the network. No tokens: the file would store them.
@@ -49,6 +49,7 @@ class Status:
     home: Path | None   # the Chronicle home the installed service works for
     loaded: bool | None  # the service manager knows the service; None if it cannot be asked
     pid: int | None     # the daemon of this home, whoever started it
+    trouble: str        # why that daemon records nothing now, "" if it does
 
 
 def service_file() -> Path | None:
@@ -66,7 +67,8 @@ def status() -> Status:
         loaded = installed and _manager().loaded()
     except ManagerUnavailable:
         loaded = None
-    return Status(file, installed, installed_for(), loaded, locks.running_daemon())
+    state = locks.daemon_state()
+    return Status(file, installed, installed_for(), loaded, locks.running_daemon(), "" if state in (locks.LOOKING, locks.WORKING) else state)
 
 
 def installed_for() -> Path | None:
@@ -97,6 +99,8 @@ def is_ours() -> bool:
 def problems() -> list[str]:
     """What `doctor` should report about the service."""
     now = status()
+    if now.trouble:
+        return [f"The daemon runs (process {now.pid}), but records nothing: {now.trouble}"]
     if now.file is None or not now.installed:
         return []
     if not is_ours():
@@ -176,13 +180,13 @@ def stop() -> None:
 
 
 def start() -> int:
-    """Start the installed service and return the daemon's process id once it stays up."""
+    """Start the installed service and return the daemon's process id once it has looked at the sessions. status() knows what it found."""
     manager = _manager()
     manager.check()
     log = paths.daemon_log()
     begin = log.stat().st_size if log.exists() else 0
     manager.start(service_file())
-    return _wait_until_steady(log, begin)
+    return _wait_until_it_works(log, begin)
 
 
 @dataclass(frozen=True)
@@ -221,7 +225,7 @@ def _start_by_hand() -> None:
         subprocess.Popen([str(oldest), "daemon"] if oldest.exists() and not (paths.runtime_dir() / "current").exists() else command(),
                          env=os.environ | {"CHRONICLE_HOME": str(paths.home())}, cwd=Path.home(), stdin=subprocess.DEVNULL,
                          stdout=out, stderr=out, start_new_session=True)
-    _wait_until_steady(log, begin)
+    _wait_until_it_works(log, begin)
 
 
 def command() -> list[str]:
@@ -272,14 +276,14 @@ def _stop_process() -> None:
     raise ServiceError(f"The running daemon (process {pid}) does not stop.")
 
 
-def _wait_until_steady(log: Path, begin: int) -> int:
+def _wait_until_it_works(log: Path, begin: int) -> int:
     deadline = time.monotonic() + START_SECONDS
     seen, since = None, 0.0
     while time.monotonic() < deadline:
-        pid = locks.running_daemon()
+        pid, state = locks.running_daemon(), locks.daemon_state()
         if pid != seen:
             seen, since = pid, time.monotonic()
-        elif pid is not None and time.monotonic() - since >= STEADY_SECONDS:
+        elif pid is not None and state != locks.LOOKING and (state or time.monotonic() - since >= STEADY_SECONDS):
             return pid
         time.sleep(0.1)
     raise ServiceError(f"The daemon did not start.{_new_log_lines(log, begin)}")

@@ -137,7 +137,7 @@ def _service() -> Iterator[Check]:
     if not found:
         yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(
             "service", NOTE, f"off, but a daemon runs (process {now.pid})" if now.pid else
-            "off: sessions are recorded only by `chronicle process`. `chronicle service on` turns it on.")
+            "off: sessions are recorded only by `chronicle process --no-summaries`. `chronicle service on` turns it on.")
 
 
 def _hooks() -> Iterator[Check]:

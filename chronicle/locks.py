@@ -82,8 +82,11 @@ def directory_lock(directory: Path, shared: bool = False, wait: bool = True):
     return _flock(directory, os.O_RDONLY, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))
 
 
+LOOKING, WORKING = "looking", "working"
+
+
 class DaemonLock:
-    """The one running daemon: a locked daemon.pid that holds its process id."""
+    """The one running daemon: a locked daemon.pid that holds its process id, and behind it in one line how it is."""
 
     def __init__(self, fd: int):
         self._fd = fd
@@ -107,6 +110,13 @@ class DaemonLock:
         os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
         return cls(fd)
 
+    def tell(self, state: str) -> None:
+        """LOOKING, WORKING or the trouble, in one line, for daemon_state()."""
+        with contextlib.suppress(OSError):  # a full disk
+            text = f"{os.getpid()}\n{state}\n".encode()
+            os.pwrite(self._fd, text, 0)
+            os.ftruncate(self._fd, len(text))
+
     def still_valid(self) -> bool:
         """False once daemon.pid was removed or replaced: another daemon can then start."""
         return _is_open_as(self._fd, paths.daemon_pid())
@@ -121,21 +131,30 @@ def running_daemon() -> int | None:
     The lock decides, not the number in the file: a number left by a dead daemon
     may belong to an unrelated process by now.
     """
+    return _told_by_daemon()[0]
+
+
+def daemon_state() -> str:
+    """What the running daemon said last: LOOKING, WORKING or its trouble. "" without one, or when it says nothing, as that of 0.12."""
+    return _told_by_daemon()[1]
+
+
+def _told_by_daemon() -> tuple[int | None, str]:
     try:
         fd = os.open(paths.daemon_pid(), os.O_RDONLY)
     except OSError:
-        return None
+        return None, ""
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         for _ in range(10):
-            text = os.pread(fd, 32, 0).strip()
-            if text.isdigit():
-                return int(text)
+            pid, _, state = os.pread(fd, 10_000, 0).decode("utf-8", "replace").partition("\n")
+            if pid.strip().isdigit():
+                return int(pid), state.partition("\n")[0]
             time.sleep(0.05)  # locked, but the number is not written yet
     finally:
         os.close(fd)
-    return None
+    return None, ""
 
 
 def is_alive(pid: int) -> bool:

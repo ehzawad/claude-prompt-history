@@ -160,25 +160,25 @@ def delete(given: Namespace) -> int:
 # --- Setting up ---
 
 def switch_service(given: Namespace) -> int:
-    if given.state == "on":
-        try:
-            pid = service.turn_on()
-        except service.ManagerUnavailable as error:
-            raise service.ServiceError(f"{error}. `chronicle process` records sessions without the service") from error
-        say(wrap(f"The background service is on (process {pid}). It records sessions on this computer as they go quiet and starts "
-                 "again when you log in."))
-        _say_summaries()
-        return OK
     if given.state == "off":
-        say("The background service is off. `chronicle process` records sessions." if service.turn_off() else
+        say("The background service is off. `chronicle process --no-summaries` records sessions." if service.turn_off() else
             "The background service was not on.")
         return OK
+    if given.state == "on":
+        try:
+            service.turn_on()
+        except service.ManagerUnavailable as error:
+            raise service.ServiceError(f"{error}. `chronicle process --no-summaries` records sessions without the service") from error
     now, found = service.status(), service.problems()
     if found:
         for problem in found:
             say(wrap(problem))
+        settings.load()  # says what the user has to repair, if it is that
         return SOME_FAILED
-    if now.pid:
+    if given.state == "on":
+        say(wrap(f"The background service is on (process {now.pid}). It records sessions on this computer as they go quiet and starts "
+                 "again when you log in."))
+    elif now.pid:
         say(f"The background service is on (process {now.pid})." if now.installed else f"The service is off, but a daemon runs (process {now.pid}).")
         say(f"What it does is in {paths.daemon_log()}")
     else:

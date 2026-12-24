@@ -390,7 +390,7 @@ def test_service(shell):
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")
-    assert done.code == 1 and "`chronicle process` records sessions without the service" in done.err
+    assert done.code == 1 and "`chronicle process --no-summaries` records sessions without the service" in done.err
     (shell.manager / "no-manager").unlink()
     (shell.manager / "reject").touch()
     assert shell("service", "on").code == 1

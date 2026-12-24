@@ -19,6 +19,7 @@ import pkgutil
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -27,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import belongings, install_hooks, links, locks, paths, service, settings, terminal
+from . import belongings, daemon, db, doctor, install_hooks, library, links, locks, paths, service, settings, terminal
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
 _TURN_OFF = "`chronicle service off` turns it off"
@@ -67,6 +68,7 @@ def install(new: Path, with_service: bool = True) -> None:
     if new.parent != paths.runtime_dir().resolve():
         raise InstallError(f"{new} is not in {paths.runtime_dir()}")
     check_links()
+    _check_data()
     old = links.target(paths.runtime_dir() / "current")
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
@@ -121,6 +123,16 @@ def check_modules() -> None:
     for module in pkgutil.iter_modules(chronicle.__path__):
         if not module.name.startswith("_"):
             importlib.import_module(f"chronicle.{module.name}")
+
+
+def _check_data() -> None:
+    """Look once at the sessions and what is recorded, as every later command will."""
+    try:
+        daemon.first_look()
+    except settings.SettingsError as error:
+        raise InstallError(doctor.unusable(error)) from error
+    except (OSError, sqlite3.Error, db.DatabaseTooNew) as error:
+        raise InstallError(library.said(error)) from error
 
 
 def check_links() -> None:
@@ -209,9 +221,11 @@ def _set_up_service(wanted: bool, had_service: bool, foreign: bool) -> str:
         return "off (turn it on with `chronicle service on`)"
     try:
         pid = service.turn_on(keep_environment=True)
+        if trouble := service.status().trouble:
+            raise InstallError(f"The background service would record nothing. {trouble}")
     except service.ManagerUnavailable as error:
         if not had_service:
-            return (f"not available: {error}. `chronicle process` records sessions without it; "
+            return (f"not available: {error}. `chronicle process --no-summaries` records sessions without it; "
                     "`chronicle service on` tries again")
         service.write_file(keep_environment=True)
         return f"starts at your next login: {error}. {_TURN_OFF}"

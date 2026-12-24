@@ -72,7 +72,7 @@ class Account(Person):
     def shut_down(self) -> None:
         """Also what a failed test left running."""
         for pid in [*(one.pid for one in self.started if one.poll() is None), *(call["pid"] for call in self.claude.calls)]:
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):  # a Mac says the second of one that ended a moment ago
                 os.killpg(pid, signal.SIGKILL)
         super().shut_down()
 
@@ -515,6 +515,21 @@ def test_an_update_leaves_a_service_that_was_turned_off_alone(account):
     person.release(NEWER)
     assert "service  off (turn it on with `chronicle service on`)" in ok(person("update")) and not person.daemon_runs()
     assert "service  off" in ok(person.runs_installer()) and person.computer.service_pid() is None
+
+
+def test_a_service_that_records_nothing_is_not_called_on(account):
+    """It lives, so that it goes on by itself once the file is repaired."""
+    person = account()
+    person.release()
+    ok(person.runs_installer())
+    config = person.chronicle / "config.json"
+    config.write_text('{"summaries": ')
+    turned = person("service", "on")
+    for done in (turned, person("service")):
+        assert done.code == 3 and "records nothing: Nothing is captured until this is repaired" in " ".join(done.out.split()), done
+    assert person.said_by_doctor()[1]["service"].startswith("problem: ") and person.daemon_runs()
+    config.unlink()
+    assert "service is on" in ok(person("service", "on")) and person("service").code == 0
 
 
 def test_process_and_doctor_leave_the_service_running(account):
