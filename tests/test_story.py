@@ -54,7 +54,7 @@ class Clever:
     def __init__(self):
         self.prompts, self.fresh, self.known = [], 0, {}
 
-    def __call__(self, prompt, schema, *, purpose, fresh=False):
+    def __call__(self, prompt, schema, *, purpose, gone, fresh=False):
         assert purpose == "story" and claude_cli.fits(prompt) and not prompt.lstrip().startswith("/")
         if prompt in self.known and not fresh:
             return Reply(Outcome.OK, answer=self.known[prompt], model="claude-test-1", called=False)
@@ -326,14 +326,6 @@ def test_hostile_text_stays_text(garden, fake):
         assert text().count(f"\n[{session[:8]}]: ") == 1
     prompt = fake.calls[0]["prompt"]
     assert prompt.count("</sessions>") == 1 and json.loads(between(prompt, "sessions")[0])["outcome"] == f"{HOSTILE} is done."
-
-
-@pytest.mark.parametrize(("given", "shown"), [
-    ("a_b -> c * d < e & f", "a_b -> c * d < e & f"), ("*a* _b_", r"\*a\* \_b\_"), ("`a_[b]` [c]", r"`a_[b]` \[c\]"), ("a ` b", r"a \` b"),
-    ("1. a", r"1\. a"), ("1.5 a", "1.5 a"), ("- a", r"\- a"), ("# a", r"\# a"), ("a\n\n# b", "a # b"), ("&amp; <b>", r"\&amp; \<b>"),
-    ("~~a~~ ~/b", r"\~\~a\~\~ ~/b"), ("", "")])
-def test_markdown(given, shown):
-    assert story.markdown(given) == shown
 
 
 # --- Long histories ---

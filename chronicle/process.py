@@ -50,7 +50,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     found = discover()
     if wanted.project is not None:
         wanted = replace(wanted, project=naming.project(wanted.project, to_record=True))
-        for_claude = with_named(wanted.project, config)
+        for_claude = with_named(wanted.project, config) if wanted.limit != 0 else config
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:
@@ -111,8 +111,8 @@ def with_named(project: str | None, config: dict) -> dict:
     """The settings for a command in which the user named this project, after saying so where they are others."""
     wanted = library.with_named(config, project)
     if wanted != config:
-        say(wrap(f"The setting skip_projects leaves out {naming.every_project()[project].called}, so nothing new of it is recorded. "
-                 "What is recorded goes to Claude now, because you named it."))
+        say(wrap(f"The setting skip_projects leaves out {naming.every_project()[project].called}. Nothing new of it is recorded, but "
+                 "what is recorded may go to Claude, because you named it."))
     return wanted
 
 
@@ -205,7 +205,7 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
         return NEEDS_USER
     say(wrap(f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}): "
              f"{_calls(len(choice.now))}{_LONG}."))
-    _say_usage()
+    say_usage()
     outcomes = _ask_for_all(choice.now, wanted.force)
     return _report(choice, outcomes, wanted)
 
@@ -260,7 +260,7 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
         say(wrap(f"{'Not begun or not finished' if claude_cli.stopping() else 'Left to write'}: {_count(left)}."
                  + ("" if wanted.force else " The same command goes on from there.")))
     _say_skipped(choice, wanted)
-    _say_usage(only_extra=True)
+    say_usage(only_extra=True)
     if claude_cli.stopping() or states[Outcome.CANCELLED]:
         return INTERRUPTED
     return NEEDS_USER if stopped else SOME_FAILED if failed else OK
@@ -281,7 +281,8 @@ def after_the_limit() -> str:
     return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
 
 
-def _say_usage(only_extra: bool = False) -> None:
+def say_usage(only_extra: bool = False) -> None:
+    """What a call costs or meets now, before one that the user asked for, and `only_extra` afterwards."""
     for pause in gate.status().pauses:
         if pause.kind == "extra":
             say(wrap("Note: the usage of your plan is used up, so calls are billed as extra usage now."))

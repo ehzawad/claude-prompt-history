@@ -192,10 +192,11 @@ def test_api_key_only_when_allowed(fake, monkeypatch):
     assert fake.calls[0]["env"]["ANTHROPIC_API_KEY"] == "invented"
 
 
-def test_a_key_from_claudes_own_settings_is_noticed(fake):
-    fake.plan("api_key")
+@pytest.mark.parametrize("mode", ["api_key", "api_key_at_once"])
+def test_a_key_that_claude_would_bill_is_noticed(fake, mode):
+    fake.plan(mode)
     result = call()
-    assert result.outcome is Outcome.CONFIG and "api_key_billing" in result.hint
+    assert result.outcome is Outcome.CONFIG and "api_key_billing" in result.hint and result.answer is None
     assert call(api_key_billing=True).outcome is Outcome.OK
 
 
@@ -212,11 +213,20 @@ def test_a_prompt_cannot_be_a_command(fake):
     assert fake.calls == []
 
 
+def test_paths_ids_and_code_count_for_more_than_prose():
+    def characters_to_a_token(text):
+        return len(text) / claude_cli.estimate_tokens(text)
+
+    assert characters_to_a_token("The user wanted beans along the fence, and they are planted now. " * 50) > 3
+    assert characters_to_a_token("| Bash: grep -n 'BED_ID' src/Beds.py → 12:BED_ID = \"c-88dt2CoM\"\n" * 50) < 2.1
+    assert characters_to_a_token("\u4f60" * 50) < 1
+
+
 def test_long_prompts_are_not_sent(fake):
-    assert call("a" * 400_000).outcome is Outcome.TOO_LONG
+    assert call("a" * 530_000).outcome is Outcome.TOO_LONG
     assert call("\u4f60" * 160_000).outcome is Outcome.TOO_LONG
     assert fake.calls == []
-    assert call("a" * 370_000).outcome is Outcome.OK
+    assert call("a" * 520_000).outcome is Outcome.OK
 
 
 # --- finding claude ---

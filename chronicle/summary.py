@@ -1,9 +1,9 @@
 """summary.md and summary.json: the big picture of one session, written by Claude and checked by code.
 
-Claude only writes words. Times, counts, files and tokens come from `facts`, a number that
-Claude repeats must stand in the digest, and what a decision cites must be an id that the
-digest named. A summary is replaced only by a newer valid one: whatever goes wrong with a
-call, the last good summary stays.
+Claude only writes words, and they stay as written. Times, counts, files and tokens come from
+`facts`, the page says how many numbers of Claude the digest does not hold, and what a decision
+cites must be an id that the digest named. A summary is replaced only by a newer valid one:
+whatever goes wrong with a call, the last good summary stays.
 """
 from __future__ import annotations
 
@@ -11,15 +11,16 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import claude_cli, db, digest, facts as counted, gate, locks, model, paths, record, settings
+from . import claude_cli, deletions, digest, facts as counted, gate, locks, model, paths, record, settings
 from .bodies import iso, seconds
 from .digest import Digest
+from .markdown import code, one_line, prose
 
 SCHEMA_VERSION = 1
 
@@ -115,7 +116,8 @@ commands and code in backticks. Write "the user" and "Claude". Do not put ids an
 @dataclass(frozen=True)
 class Outcome:
     """`state` is "ok" (a new summary), "current" (nothing to do), "empty" (nothing to summarize), "deleted"
-    (the user deleted the session meanwhile), or the outcome of the call that failed.
+    (the user deleted the session meanwhile), "unwanted" (it must not be sent to Claude any more), or the outcome of the
+    call that failed.
 
     After limit, auth, config or cancelled no other session has a chance either.
     """
@@ -132,32 +134,39 @@ class Outcome:
                               claude_cli.Outcome.CANCELLED)
 
 
-def write(directory: Path, *, automatic: bool = False, fresh: bool = False) -> Outcome:
+def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwanted: Callable[[], str] = lambda: "") -> Outcome:
     """Bring the summary of a stored session up to date, with a call to Claude only if its content changed.
 
-    `fresh` asks again even if it did not. The caller must not hold the work lock: this waits for it, and a
-    call takes minutes. A session that is captured again meanwhile needs `refresh` afterwards. Raises
-    record.Damaged when the record cannot be read.
+    `fresh` asks again even if it did not. `unwanted` says before each call why the session must not be sent, if so.
+    The caller must not hold the work lock: this waits for it, and a call takes minutes. A session that is captured
+    again meanwhile needs `refresh` afterwards. Raises record.Damaged when the record cannot be read.
     """
+    deleted = deletions.known()
+
+    def settle(outcome: Outcome) -> Outcome:
+        return _settle(directory, outcome, facts, deleted)
+
     sha256, effort = _record_sha256(directory), settings.load()["effort"]
     session = model.derive(record.load(directory / paths.RECORD_NAME))
     facts, old = counted.compute(session), read(directory)
     if not any(node["t"] == "step" for node in session.nodes) and facts["turns"].keys().isdisjoint(digest.REQUESTS):
-        return _settle(directory, Outcome("empty", old, "nothing was asked or done in this session"), facts)
+        return settle(Outcome("empty", old, "nothing was asked or done in this session"))
     told = digest.build(session, facts)
     if old and old["input_hash"] == told.hash and not fresh:
-        return _settle(directory, Outcome("current", old | {"record_sha256": sha256, "facts": facts}), facts)
+        return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
 
-    asking = _Asking(session.id, automatic)
+    asking = _Asking(session.id, automatic, lambda: deletions.any_since(deleted, [session.id]), unwanted)
     reply = _summarized(told, asking, fresh)
     if reply.outcome is not claude_cli.Outcome.OK:
-        failed = Outcome(reply.outcome, old, reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint,
-                         reply.not_before, asking.calls)
-        return _settle(directory, failed, facts)
+        why = unwanted() if reply.outcome is claude_cli.Outcome.CANCELLED else ""
+        return settle(Outcome("unwanted" if why else reply.outcome, old,
+                              why or reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint, reply.not_before,
+                              asking.calls))
+    answer = _checked(reply.answer, told)
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
             "input_hash": told.hash, "at": iso(time.time()), "model": reply.model, "effort": effort,
-            **_checked(reply.answer, told), "facts": facts}
-    return _settle(directory, Outcome("ok", data, calls=asking.calls), facts)
+            **answer, "unknown_numbers": _unknown_numbers(answer, told), "facts": facts}
+    return settle(Outcome("ok", data, calls=asking.calls))
 
 
 def read(directory: Path) -> dict | None:
@@ -191,13 +200,10 @@ def refresh(directory: Path, facts: dict, why: str = "") -> None:
     paths.write_atomic(directory / paths.SUMMARY_NAME, text)
 
 
-def _settle(directory: Path, outcome: Outcome, facts: dict) -> Outcome:
-    """Store what there is to store, unless the user deleted the session while Claude was working."""
+def _settle(directory: Path, outcome: Outcome, facts: dict, deleted: dict[str, str]) -> Outcome:
+    """Store what there is to store, unless the user deleted the session since it was read, even if it is back."""
     with locks.work_lock():
-        if not directory.is_dir() or paths.deleted_marker(directory.name).exists():
-            # The answer of a call that ended after the deletion is still among the calls.
-            with db.connect() as conn:
-                db.forget_session(conn, directory.name)
+        if not directory.is_dir() or deletions.any_since(deleted, [directory.name]):
             return Outcome("deleted", message="the session was deleted meanwhile", calls=outcome.calls)
         if outcome.state in ("ok", "current"):
             paths.write_atomic(directory / paths.SUMMARY_DATA_NAME, json.dumps(outcome.data, ensure_ascii=False, indent=1))
@@ -215,12 +221,13 @@ def _record_sha256(directory: Path) -> str:
 class _Asking:
     """The calls for one summary."""
 
-    def __init__(self, session_id: str, automatic: bool):
-        self.session_id, self.automatic, self.calls = session_id, automatic, 0
+    def __init__(self, session_id: str, automatic: bool, gone: Callable[[], bool], unwanted: Callable[[], str]):
+        self.options = {"purpose": "summary", "session_id": session_id, "automatic": automatic, "gone": gone, "unwanted": unwanted}
+        self.calls = 0
 
     def __call__(self, prompt: str, fresh: bool = False) -> gate.Reply:
-        reply = gate.ask(prompt, ANSWER, purpose="summary", session_id=self.session_id, automatic=self.automatic, fresh=fresh)
-        self.calls += reply.called
+        reply = gate.ask(prompt, ANSWER, fresh=fresh, **self.options)
+        self.calls += reply.calls
         return reply
 
 
@@ -266,7 +273,7 @@ def _grouped(texts: list[str]) -> list[str]:
     for number, text in enumerate(texts, 1):
         text = f"STRETCH {number}\n{text}"
         while claude_cli.estimate_tokens(text) >= room:
-            text = text[:len(text) * 3 // 4]
+            text = text[:len(text) * 3 // 4] + "…"
         tokens = claude_cli.estimate_tokens(text) + 1
         if size + tokens > digest.PART_TOKENS:
             groups.append([])
@@ -277,53 +284,44 @@ def _grouped(texts: list[str]) -> list[str]:
 
 
 def _retold(answer: dict, told: Digest) -> str:
-    """The answer about one stretch as text."""
+    """The answer about one stretch as text. What happened comes last: that is what `_grouped` cuts when there is too much."""
     answer = _checked(answer, told)
-    lines = [f"Outcome: {answer['outcome']}", "What happened:", *(f"- {point}" for point in answer["what_happened"])]
-    lines.append("Decisions:")
+    lines = [f"Outcome: {answer['outcome']}", "Decisions:"]
     for one in answer["decisions"]:
-        others = f" Alternatives: {'; '.join(one['alternatives'])}." if one["alternatives"] else ""
-        lines.append(f"- {one['what']} Why: {one['why'] or 'not said'}.{others} [{', '.join(one['evidence'])}]")
-    return "\n".join((*lines, "Open at its end:", *(f"- {item}" for item in answer["open_items"])))
+        others = f" Alternatives: {_ended('; '.join(one['alternatives']))}" if one["alternatives"] else ""
+        lines.append(f"- {_ended(one['what'])} Why: {_ended(one['why'] or 'not said')}{others} [{', '.join(one['evidence'])}]")
+    lines += ["Open at its end:", *(f"- {item}" for item in answer["open_items"])]
+    return "\n".join((*lines, "What happened, in order:", *(f"- {point}" for point in answer["what_happened"])))
 
 
 # --- The answer ---
 
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]+")
-_NOT_THERE = "[number not in the record]"
-
-
 def _checked(answer: dict, told: Digest) -> dict:
-    """The answer with every text in one line and without ids and numbers that nobody gave Claude."""
-    def number(found: re.Match) -> str:
-        return found[0] if digest.digits(found[0]) in told.numbers else _NOT_THERE
-
-    def line(text: str) -> str:
-        return digest.NUMBER.sub(number, _one_line(text))
-
+    """The answer with every text in one line, and without ids that nobody gave Claude."""
     def lines(texts: list[str]) -> list[str]:
-        return list(filter(None, map(line, texts)))
+        return list(filter(None, map(one_line, texts)))
 
     decisions = []
     for one in answer["decisions"]:
         cited = dict.fromkeys(name for text in one["evidence"] for name in digest.AN_ID.findall(text) if name in told.ids)
-        decisions.append({"what": line(one["what"]), "why": line(one["why"] or "") or None,
+        decisions.append({"what": one_line(one["what"]), "why": one_line(one["why"] or "") or None,
                           "alternatives": lines(one["alternatives"]), "evidence": list(cited)})
-    return {"title": line(answer["title"]), "outcome": line(answer["outcome"]), "what_happened": lines(answer["what_happened"]),
+    return {"title": one_line(answer["title"]), "outcome": one_line(answer["outcome"]), "what_happened": lines(answer["what_happened"]),
             "decisions": decisions, "open_items": lines(answer["open_items"])}
 
 
-def _one_line(text: str) -> str:
-    return " ".join(_CONTROL.sub(" ", text).split())
+def _unknown_numbers(answer: dict, told: Digest) -> int:
+    """How many numbers Claude did not read anywhere: it may have counted, or be wrong."""
+    decided = [text for one in answer["decisions"] for text in (one["what"], one["why"] or "", *one["alternatives"])]
+    text = " ".join((answer["title"], answer["outcome"], *answer["what_happened"], *decided, *answer["open_items"]))
+    return len({digest.digits(number) for number in digest.NUMBER.findall(digest.AN_ID.sub("", text))} - told.numbers)
 
 
 # --- Markdown ---
 
 _WRITTEN_AGAIN = "\n*Chronicle writes this whole file again when the session changes. Keep your own notes in another one.*\n"
 _FILES_SHOWN = 15
-_CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
-_MARKUP = re.compile(r"[\\<\[\]`*]")
-_BLOCK_START = re.compile(r"[#>+=~|-]|\d+[.)](?=\s|$)")
+_ENDED = re.compile(r"""[.!?…]["'”’)]*\Z""")
 
 
 def render(data: dict | None, facts: dict, why: str = "") -> str:
@@ -333,19 +331,19 @@ def render(data: dict | None, facts: dict, why: str = "") -> str:
 
 def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
-        yield f"# {_prose(facts['title'] or f'Session {facts['session'][:8]}')}"
-        reason = _prose(why[:1].upper() + why[1:]).rstrip(".") + "." if why else "Write one with `chronicle process`."
+        yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
+        reason = prose(why[:1].upper() + why[1:]).rstrip(".") + "." if why else "Write one with `chronicle process`."
         yield f"\nThere is no summary yet. {reason} Everything that was said and done is in [the detail page](detail.html).\n"
         yield from _table(facts)
         return
-    yield f"# {_prose(data['title'])}\n\n{_prose(data['outcome'])}\n"
+    yield f"# {prose(data['title'])}\n\n{prose(data['outcome'])}\n"
     until = data["facts"]["ended"]
     if until != facts["ended"]:
         yield f"**The session went on after this was written: it covers everything up to {_when(until)}.**\n"
     yield from _table(facts)
     if data["what_happened"]:
         yield "\n## What happened\n"
-        yield from (f"- {_prose(point)}" for point in data["what_happened"])
+        yield from (f"- {prose(point)}" for point in data["what_happened"])
     if data["decisions"]:
         yield "\n## Decisions\n"
         yield from map(_decision, data["decisions"])
@@ -354,21 +352,21 @@ def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
 def _open_items(data: dict | None) -> Iterator[str]:
     if data:
         yield "\n## Still open\n"
-        yield from [f"- {_prose(item)}" for item in data["open_items"]] or ["Nothing that the session shows."]
+        yield from [f"- {prose(item)}" for item in data["open_items"]] or ["Nothing that the session shows."]
 
 
 def _decision(one: dict) -> str:
-    text = f"- **{_sentence(one['what'])}**"
+    text = f"- **{_ended(prose(one['what']))}**"
     if one["why"]:
-        text += f" {_sentence(one['why'])}"
+        text += f" {_ended(prose(one['why']))}"
     if one["alternatives"]:
-        text += f" Instead of: {'; '.join(map(_prose, one['alternatives']))}."
+        text += f" Instead of: {_ended('; '.join(map(prose, one['alternatives'])))}"
     links = ", ".join(f"[{name}](detail.html#{quote(name)})" for name in one["evidence"])
     return f"{text} ({links})" if links else text
 
 
-def _sentence(text: str) -> str:
-    return _prose(text) + ("" if text.endswith((".", "!", "?")) else ".")
+def _ended(text: str) -> str:
+    return text if _ENDED.search(text) else f"{text}."
 
 
 def _changed_files(facts: dict) -> Iterator[str]:
@@ -385,13 +383,15 @@ def _changed_files(facts: dict) -> Iterator[str]:
     yield "\n## Files changed\n"
     for file in files[:_FILES_SHOWN]:
         lines = f" +{file['added']:,} −{file['removed']:,}" if file["added"] or file["removed"] or file["exact"] else ""
-        yield f"- {_code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
+        yield f"- {code(shown(file))}{lines}{'' if file['state'] == 'changed' else f', {file['state']}'}"
     if len(files) > _FILES_SHOWN:
         yield f"- and {len(files) - _FILES_SHOWN:,} more, listed in [the detail page](detail.html)"
 
 
 def _origin(data: dict | None) -> str:
-    who = f"Written by {_prose(data['model'])}, effort {_prose(data['effort'])}, on {_when(data['at'])}. " if data else ""
+    who = f"Written by {prose(data['model'])}, effort {prose(data['effort'])}, on {_when(data['at'])}. " if data else ""
+    if data and data.get("unknown_numbers"):
+        who += f"The record does not contain {data['unknown_numbers']:,} of its numbers. "
     return (f"---\n{who}The table and the list of files are counted by Chronicle; files that commands changed may be missing. "
             "Every step: [detail.html](detail.html)")
 
@@ -412,8 +412,9 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "When", when + (f"; Claude worked {_duration(worked / 1000)}" if worked else "") \
         + ("; still open when this was captured" if facts["open"] else "")
     places = facts["directories"]
-    yield "Folder", (_code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
-    yield "Git branches", ", ".join(_code(name) for name in facts["git_branches"][:6] if name != "HEAD")
+    yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
+    yield "Branch of", ", ".join(code(name) for name, how in facts["origins"].items() if how == "branch")
+    yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])
     failed, denied = facts["failed_calls"], facts["denied_calls"]
     yield "Work", ", ".join(filter(None, (
         _many(facts["prompts"], "prompt"), _many(facts["steps"], "step"), _many(facts["calls"], "tool call"),
@@ -424,11 +425,11 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         yield "Files changed", (f"{len(files):,}, lines +{sum(file['added'] for file in files):,} "
                                 f"−{sum(file['removed'] for file in files):,}")
     if commits := facts["commits"]:
-        named = [f"{_code(one['hash'])} {_prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
+        named = [f"{code(one['hash'])} {prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
         yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
-    yield "Pull requests", ", ".join(_prose(pull["url"]) for pull in facts["pull_requests"][:5])
-    yield "Models", ", ".join(f"{_prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
+    yield "Pull requests", ", ".join(prose(pull["url"]) for pull in facts["pull_requests"][:5])
+    yield "Models", ", ".join(f"{prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
     into, how = counted.input_tokens(facts["usage"])
     yield "Input tokens", f"{into:,}: {how}" if into else ""
     yield "Output tokens", f"{facts['usage']['output_tokens']:,}" if facts["usage"]["output_tokens"] else ""
@@ -439,7 +440,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
 def _outcomes(group: dict) -> str:
     if not group["count"]:
         return ""
-    return f"{group['count']:,}: " + ", ".join(f"{count:,} {_prose(name)}" for name, count in group["outcomes"].items())
+    return f"{group['count']:,}: " + ", ".join(f"{count:,} {prose(name)}" for name, count in group["outcomes"].items())
 
 
 def _many(count: int, what: str) -> str:
@@ -461,26 +462,3 @@ def _duration(time: float) -> str:
 
 def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
-
-
-def _code(text: str) -> str:
-    """Any text as inline code."""
-    text = _one_line(text)
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
-
-
-def _prose(text: str) -> str:
-    """A text as one line of Markdown: code stays code, and no hidden link, image, tag or block can come of the rest."""
-    parts, end = [], 0
-    text = _one_line(text)
-    for code in _CODE_SPAN.finditer(text):
-        parts += [_MARKUP.sub(r"\\\g<0>", text[end:code.start()]), code[0]]
-        end = code.end()
-    line = "".join((*parts, _MARKUP.sub(r"\\\g<0>", text[end:])))
-    if start := _BLOCK_START.match(line):
-        # A number is escaped at its dot, everything else at its first character.
-        place = start.end() - 1 if line[0].isdigit() else 0
-        line = f"{line[:place]}\\{line[place:]}"
-    return line

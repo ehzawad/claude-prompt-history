@@ -25,7 +25,7 @@ from .facts import PROMPTS, output, short_path
 from .model import MAIN, Session, every_call
 from .speaker import as_typed
 
-PART_TOKENS = 100_000  # of the text for one call, as claude_cli.estimate_tokens counts them
+PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
 NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 REQUESTS = tuple(origin for origin in PROMPTS if origin != "command")  # what Claude has to answer
@@ -47,8 +47,9 @@ class Digest:
 
     @cached_property
     def numbers(self) -> frozenset[str]:
-        """Every number in the text, as `digits` gives them."""
-        return frozenset(map(digits, NUMBER.findall(AN_ID.sub("", self.text))))
+        """Every number in the text, as `digits` gives them, and its beginnings: 2.1 is there when 2.1.357 is."""
+        found = set(NUMBER.findall(AN_ID.sub("", self.text)))
+        return frozenset(digits(number[:end.end()]) for number in found for end in re.finditer(r"\d+", number))
 
 
 @dataclass(frozen=True)
@@ -166,11 +167,22 @@ class _Told:
         self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
                            for tags, _ in _tasks(_text(node["body"]))}
         self._last_words = next((node["id"] for node in reversed(main) if _speaks(node) and node["branch"] == "live"), None)
+        self._copied([node for node in session.threads[0].nodes if node["branch"] == "inherited"])
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
         self._run()
         self._others(main)
         self._end(main)
+
+    def _copied(self, nodes: list[dict]) -> None:
+        """What a branch of another session goes on from: that is told where it was said."""
+        parents = [name for name, how in self.session.state.origins.items() if how == "branch"]
+        prompts = [_text(node["body"]) for node in nodes if node.get("origin") in REQUESTS]
+        if parents and prompts:
+            replies = [_text(block for block in node["blocks"] if block["t"] == "text") for node in nodes if _speaks(node)]
+            self._add(f"THIS SESSION IS A BRANCH of session {_line(', '.join(parents), 200)}. The {len(prompts)} prompts there are "
+                      "not told here and are no work of this session. The last one was:", _quote(prompts[-1], self.level.note),
+                      "Claude's last reply there was:" if replies else "", _quote("".join(replies[-1:]), self.level.note))
 
     def _add(self, *lines: str) -> None:
         self.entries.append((self._prompt, "\n".join(line for line in lines if line)))
@@ -185,7 +197,7 @@ class _Told:
         return f"[{name}]"
 
     def _turn(self, node: dict) -> None:
-        origin, text = node["origin"], _with_files(node)
+        origin, text = node["origin"], "\n".join(filter(None, (_text(node["body"]), _files(node["body"]))))
         self._commanded = origin == "command"
         if origin == "notification":
             self._notification(node, text)
@@ -226,13 +238,15 @@ class _Told:
         name, undone = node["id"], node["branch"] == "rewound"
         self._commanded = False
         for block in node["blocks"]:
-            text = string(block.get("text")).strip()
+            text = string(block.get("text"))
             if block["t"] == "call":
                 if not undone:
                     self._call(name, block)
-            elif block["t"] == "note" and text and not undone:
+            elif not text.strip():
+                continue
+            elif block["t"] == "note" and not undone:
                 self._say(name, "Claude's note", text, self.level.note)
-            elif block["t"] == "text" and text:
+            elif block["t"] == "text":
                 limit = LEVELS[0].reply if name == self._last_words else self.level.reply
                 self._say(name, "CLAUDE" + _APART.get(node["branch"], ""), text, limit)
 
@@ -252,6 +266,10 @@ class _Told:
         elif string(dig(call, "permission", "denial")).startswith("user"):
             refused = f"USER REFUSED this call: {self._what(call, self.level.call)}"
             self._say(call["id"], refused, output(call), self.level.prompt)
+        elif dig(call, "result", "notes", "userModified"):
+            written = "\n".join(change["text"] for change in call["result"].get("changes", ()))
+            self._say(call["id"], f"USER CHANGED this before accepting it: {self._what(call, self.level.call)}. What was written instead",
+                      written or output(call), self.level.prompt)
         elif self.level.run:
             self._calls.append((step, call))
         else:
@@ -281,7 +299,8 @@ class _Told:
             return f" → FAILED: {_line(self._output(call), self.level.error, tail=call['tool'] in _SHELL)}"
         if call["tool"] in _SILENT or not self.level.output:
             return ""
-        text = _line(self._output(call), self.level.output, tail=call["tool"] in _SHELL)
+        text = " ".join(filter(None, (_line(self._output(call), self.level.output, tail=call["tool"] in _SHELL),
+                                      _files(dig(call, "result", "body")))))
         return f" → {text}" if text else ""
 
     def _output(self, call: dict) -> str:
@@ -463,8 +482,8 @@ def _ends_turn(node: dict) -> bool:
 
 def _about(session: Session, facts: dict) -> str:
     lines = [f"Folder: {_line(', '.join(facts['directories'][:5]), 600) or 'not recorded'}"]
-    if branches := [name for name in facts["git_branches"] if name != "HEAD"]:  # HEAD: no branch, or no repository
-        lines.append(f"Git branches: {_line(', '.join(branches), 300)}")
+    if facts["git_branches"]:
+        lines.append(f"Git branches: {_line(', '.join(facts['git_branches']), 300)}")
     if facts["title"]:
         lines.append(f"Title in Claude Code: {_line(facts['title'], 200)}")
     files = facts["files"]
@@ -492,16 +511,15 @@ def _text(parts: Iterable[dict] | None) -> str:
     return "\n".join(string(part.get("text")) for part in parts or ())
 
 
-def _with_files(node: dict) -> str:
-    """The text of a turn, and what came with it."""
-    kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file"
-                    for part in node["body"] if "file" in part)
+def _files(parts: Iterable[dict]) -> str:
+    """What came with a text."""
+    kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file" for part in parts if "file" in part)
     came = ", ".join(f"{count} {kind}{'' if count == 1 else 's'}" for kind, count in kinds.items())
-    return "\n".join(filter(None, (_text(node["body"]), f"({came} came with this)" if came else "")))
+    return f"({came} came with this)" if came else ""
 
 
 def _quote(text: str, limit: int) -> str:
-    lines = _INVISIBLE.sub("", _cut(text.strip(), limit)).split("\n")
+    lines = _INVISIBLE.sub("", _cut(text.strip("\n").rstrip(), limit)).split("\n")
     return "\n".join(f"| {line.rstrip()}" for line in lines if line.strip())
 
 
