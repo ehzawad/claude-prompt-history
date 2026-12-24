@@ -39,10 +39,13 @@ class Person:
                        capture_output=True, env={**kept, "HOME": str(self.home), "BROWSER": "true",
                                                  "PYTHONPATH": str(REPOSITORY), "PYTHONDONTWRITEBYTECODE": "1"})
 
+    def stored(self) -> Path:
+        [out] = (self.home / ".chronicle/sessions").glob("*/*/")
+        return out
+
     def report(self) -> dict:
         self.records()
-        [out] = (self.home / ".chronicle/sessions" / invented.PROJECT).iterdir()
-        return Oracle([self.transcript] if self.transcript.exists() else [], out).report()
+        return Oracle([self.transcript] if self.transcript.exists() else [], self.stored()).report()
 
 
 @pytest.fixture
@@ -201,6 +204,37 @@ def test_a_transcript_that_was_written_anew(person):
     person.records()
     person.writes(with_equal_replies)
     assert person.report()["faults"] == []
+
+
+@pytest.mark.parametrize("before", ["The old tulip", "The old key sk-ant-api03-" + "aB3" * 31 + "AA"], ids=["plain", "masked"])
+def test_a_result_that_was_written_anew(before, person):
+    def write(rows):
+        rows.typed("List the flowers")
+        listing = rows.call("Bash", {"command": "ls"})
+        rows.reply(listing, stop="tool_use")
+        rows.result(listing["id"], before)
+        rows.reply(text("Listed."))
+
+    person.writes(write)
+    person.records()
+    person.transcript.write_bytes(person.transcript.read_bytes().replace(before.encode(), b"The new lily"))
+    assert person.report()["faults"] == []
+
+
+def test_two_copies_of_a_session(person):
+    """In the second copy every row stands one place earlier, so a place says nothing without its file."""
+    def write(rows):
+        rows.row("user", message={"role": "user", "content": "A question nobody sent"}, origin={"kind": "human"})
+        rows.typed("Where are the beans?")
+        rows.reply(text("Left."))
+
+    person.writes(write)
+    person.records()
+    copy = person.project.with_name("other") / person.transcript.name
+    copy.parent.mkdir()
+    copy.write_bytes(person.transcript.read_bytes().split(b"\n", 1)[1])
+    person.records()
+    assert Oracle([person.transcript, copy], person.stored()).report()["faults"] == []
 
 
 def test_a_transcript_that_went_on(person):

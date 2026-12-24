@@ -1307,7 +1307,7 @@ def test_correct_page_is_accepted(correct):
     assert (page["call"], page["result"], page["result:error"], page["image"]) == (46, 46, 2, 2)
     assert (page["call:agent"], page["call:workflow"], page["note"], page["saved output"]) == (3, 1, 1, 2)
     assert report["usage"]["output_tokens"] == 31 * 31
-    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 32)
+    assert (report["exceptions"]["saved_output_already_deleted"], page["request:verified"]) == (1, 33)
     assert (report["exceptions"]["background_output_not_kept"], report["exceptions"]["beside:file/agent"],
             report["exceptions"]["beside:file/workflow"]) == (2, 6, 1)
     assert report["redaction"]["sensitive-file"]["times"] == 1

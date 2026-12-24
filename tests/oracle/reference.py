@@ -264,7 +264,7 @@ class Builder(Stated):
         added = []
         for origin in request.tail:
             if origin and origin[0] == "rows":
-                names = [self.node_of.get((source.name, source.rows[n].first)) for n in origin[1]]
+                names = [self.node_of.get((origin[1], self.session.sources[origin[1]].rows[n].first)) for n in origin[2]]
                 added += [{"ref": name} for name in dict.fromkeys(names) if name]
             elif origin:
                 added += self.sent(source, self.session.row(self.session.sources[origin[1]], origin[2])["message"])

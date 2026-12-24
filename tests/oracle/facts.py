@@ -102,10 +102,9 @@ class Facts(Reported):
     def values_of(self, field: str) -> list[str]:
         """The values a field of the main transcript took on, in the order they came up."""
         found = []
-        for source in self.session.sources.values():
-            if source.kind == "main" and not source.old:
-                rows = [self.session.row(source, p) for p, row in enumerate(source.rows) if row.uuid and row.first == p]
-                found += [row[field] for row in rows if row.get(field)]
+        for source in self.session.mains:
+            rows = [self.session.row(source, p) for p, row in enumerate(source.rows) if row.uuid and row.first == p]
+            found += [row[field] for row in rows if row.get(field)]
         return list(dict.fromkeys(found))
 
     def origins(self) -> dict[str, str]:
@@ -116,13 +115,13 @@ class Facts(Reported):
             for position, row in enumerate(source.rows if source.kind == "main" else ()):
                 if row.type == "derived-from":
                     found |= {one["id"]: one["via"] for one in self.session.row(source, position)["sessions"]}
-                elif row.branch == "inherited":
-                    found.setdefault(self.session.row(source, position)["forkedFrom"]["sessionId"], "branch")
+                elif row.branch == "inherited" and (fork := self.session.row(source, position).get("forkedFrom")):
+                    found.setdefault(fork["sessionId"], "branch")
         return {session: way for session, way in found.items() if session not in own}
 
     def last_of(self, kind: str) -> dict | None:
-        rows = [(source, p) for source in self.session.sources.values() if source.kind == "main"
-                for p, row in enumerate(source.rows) if row.type == kind]
+        old = [source for source in self.session.transcripts if source.old and source.kind == "main"]
+        rows = [(source, p) for source in [*old, *self.session.mains] for p, row in enumerate(source.rows) if row.type == kind]
         return self.session.row(*rows[-1]) if rows else None
 
     def bad_calls(self) -> Counter:
@@ -199,22 +198,23 @@ class Facts(Reported):
 
     def check_words(self) -> None:
         """Facts that are words: names, versions, folders, the cost."""
-        main = next(source for source in self.session.sources.values() if source.kind == "main")
-        project, session = self.session.folders[0].split("/", 1)
+        # A session that has moved has more than one folder, and any of them is right.
+        projects, session = zip(*(folder.split("/", 1) for folder in self.session.folders))
+        project = max(projects, key=lambda name: name == self.page_figures.get("Project folder"))
         title = (self.last_of("custom-title") or {}).get("customTitle") or \
             (self.last_of("ai-title") or {}).get("aiTitle")
         title = title and drawable(one_line(title))
-        rows = [self.session.row(main, p) for p, row in enumerate(main.rows)
+        rows = [self.session.row(main, p) for main in self.session.mains for p, row in enumerate(main.rows)
                 if row.type in (*TITLES, "permission-mode") or row.want == "turn" and row.type == "user"]
         titles = {drawable(one_line(str(row[TITLES[row["type"]]]))) for row in rows if row["type"] in TITLES}
         modes = {row["permissionMode"] for row in rows if row.get("permissionMode")}
         if title and hidden(self.page.static.title, title) is None:
             self.fault("wrong-fact", "title")
-        versions = {value for source in self.session.transcripts if source.kind == main.kind or source.agent
+        versions = {value for source in self.session.transcripts if source.kind == "main" or source.agent
                     for value in self.versions(source)}
         cost = (self.last_of("cost-state") or {}).get("totalCostUSD")
         branches = [name for name in self.values_of("gitBranch") if name != "HEAD"]  # what git says when there is none
-        for label, wanted in {"Session": [session], "Project folder": [project], "Claude Code": sorted(versions),
+        for label, wanted in {"Session": [session[0]], "Project folder": [project], "Claude Code": sorted(versions),
                               "Git branches": branches, "Directories": self.values_of("cwd"),
                               "Permission modes": sorted(modes),
                               "Came from": [f"{one} ({way})" for one, way in self.origins().items()],

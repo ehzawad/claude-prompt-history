@@ -327,7 +327,7 @@ class Outline(Silent):
 
     def check_heading(self) -> None:
         """The title once more, when the session began, how long it went on and how long Claude worked in it."""
-        static, mains = self.page.static, [s for s in self.session.sources.values() if s.kind == "main"]
+        static = self.page.static
         if [element.lines() for element in static.elements if element.tag == "h1"] != [static.title]:
             self.fault("static-heading", "title")
         prompts = sorted((node for node in self.outlined.values() if node.get("origin") in PROMPTS
@@ -341,7 +341,7 @@ class Outline(Silent):
                  if instant(row.when) and row.branch != "inherited"]
         began, ended = min(whens, key=instant, default=None), max(whens, key=instant, default=None)
         over = instant(ended) - instant(began) if whens else 0
-        worked = sum(self.session.row(source, p).get("durationMs") or 0 for source in mains
+        worked = sum(self.session.row(source, p).get("durationMs") or 0 for source in self.session.mains
                      for p, row in enumerate(source.rows)
                      if row.type == "system/turn_duration" and row.first == p and row.branch != "inherited") / 1000
         folders, origins = self.values_of("cwd"), self.origins()

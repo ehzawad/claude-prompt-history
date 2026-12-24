@@ -52,8 +52,8 @@ class Record:
         # Rows that are no longer in their file, and the rows of files that are not there.
         self.old: dict[int, list[Kept]] = defaultdict(list)
         self.kept: dict[int, list[Kept]] = defaultdict(list)
-        # What was proved of each request, by the digest of its row.
-        self.proofs: dict[str, dict] = {}
+        # What was proved of each request, by the name of its file and the digest of its row.
+        self.proofs: dict[tuple[str, str], dict] = {}
         # What stands apart from its rows: texts, those of them with a mask or a broken character, and files.
         self.texts: set[str] = set()
         self.masked: dict[str, str] = {}
@@ -77,7 +77,7 @@ class Record:
             elif kind == "value":
                 self.keep(item)
             elif kind == "proof":
-                self.proofs[item.get("h")] = item
+                self.proofs[self.sources[item["s"]]["path"], item.get("h")] = item
             elif kind == "end":
                 self.end = item
             self.counted[kind] += 1

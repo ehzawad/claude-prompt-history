@@ -57,7 +57,7 @@ class Lossless(Placing):
     def check_proofs(self, number: int, source: Source) -> None:
         """What the record says of each request, which is all that is left when the transcript is gone."""
         for request in source.requests.values():
-            proof = self.record.proofs.get(source.rows[request.n].digest, {})
+            proof = self.session.proof_of(request, source)
             sent, named = self.session.sent_rows(source, request), proof.get("sent") or []
             if (proof.get("s"), proof.get("request")) != (number, request.id) or request.proven and (
                     proof.get("result") != "verified" or len(sent) != len(named) or
@@ -67,7 +67,7 @@ class Lossless(Placing):
 
     @functools.cached_property
     def by_digest(self) -> dict[str, tuple[Source, int]]:
-        return {row.digest: (source, position) for source in self.session.sources.values() if not source.old
+        return {row.digest: (source, position) for source in self.session.sources.values()
                 for position, row in enumerate(source.rows)}
 
     def message_in(self, digests: list[str]) -> list[tuple]:
