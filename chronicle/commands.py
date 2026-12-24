@@ -121,10 +121,8 @@ def write_insight(given: Namespace) -> int:
 
 
 def _say_left_out(project: str | None) -> None:
-    config = settings.load()
-    if project:
-        process.say_if_left_out(project, config)
-    if count := sum(library.is_left_out(one, config, named=project) for one in library.index(db.list_sessions, project)):
+    config = process.with_named(project, settings.load())
+    if count := sum(library.is_left_out(one, config) for one in library.index(db.list_sessions, project)):
         say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 

@@ -46,13 +46,13 @@ class Choice:
 
 def run(wanted: Wanted, dry_run: bool = False) -> int:
     """Do it and say how it went. Returns the exit code."""
-    config = settings.load()
+    config = for_claude = settings.load()
     found = discover()
     if wanted.project is not None:
         wanted = replace(wanted, project=naming.project(wanted.project, to_record=True))
-        say_if_left_out(wanted.project, config)
+        for_claude = with_named(wanted.project, config)
     due, left_out = look(found, config, wanted.force)
-    most, choice = _foreseen(due, wanted, config)
+    most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:
         _preview(found, due, most, config)
         _say_not_recorded(left_out)
@@ -74,7 +74,7 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
                 say(wrap("Stopped before everything was recorded. `chronicle process` goes on where it stopped."))
                 return INTERRUPTED
             code = SOME_FAILED if any(result.error for result in scan.results) else OK
-            return max(code, _summaries(wanted, scan, config)) if wanted.limit != 0 else code
+            return max(code, _summaries(wanted, scan, for_claude)) if wanted.limit != 0 else code
         except BrokenPipeError:
             return INTERRUPTED  # whoever read the output has left
 
@@ -107,11 +107,13 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
     return due, left_out
 
 
-def say_if_left_out(project: str, config: dict) -> None:
-    """Before a call that the user asked for by the name of a project which skip_projects keeps from Claude otherwise."""
-    if config["skip_projects"] and (named := naming.every_project()[project]).is_left_out(config["skip_projects"]):
-        say(wrap(f"The setting skip_projects leaves out {named.called}, so nothing new of it is recorded. What is recorded goes to "
-                 "Claude now, because you named it."))
+def with_named(project: str | None, config: dict) -> dict:
+    """The settings for a command in which the user named this project, after saying so where they are others."""
+    wanted = library.with_named(config, project)
+    if wanted != config:
+        say(wrap(f"The setting skip_projects leaves out {naming.every_project()[project].called}, so nothing new of it is recorded. "
+                 "What is recorded goes to Claude now, because you named it."))
+    return wanted
 
 
 def _say_not_recorded(left_out: int) -> None:
@@ -172,7 +174,7 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
             continue
         if not has_content(session):
             choice.empty += 1
-        elif library.is_left_out(session, config, named=wanted.project):
+        elif library.is_left_out(session, config):
             choice.left_out += 1
         elif wanted.force or wanted.failed:
             choice.now.append(session)
@@ -323,10 +325,10 @@ def why_none(session: db.Stored) -> str:
     """Why a session has no summary, and the command that writes it, if there is one, with as few others as can be."""
     note, project = session.summary.note, session.project
     try:
-        config = settings.load()
+        config = library.with_named(settings.load(), project)
     except settings.SettingsError:
         return note
-    if library.is_left_out(session, config, named=project):
+    if library.is_left_out(session, config):
         return "the setting skip_projects keeps this session from Claude"
     wanted = Wanted(project, limit=None, failed=session.summary.given_up)
     first = [one.id for one in _choose(wanted, config).now]

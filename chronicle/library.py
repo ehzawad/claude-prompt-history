@@ -301,15 +301,21 @@ def _left_out(config: dict) -> str:
     return f"left out by skip_projects: {', '.join(config['skip_projects'])}"
 
 
-def is_left_out(session: db.Stored, config: dict, named: str | None = None) -> bool:
-    """Whether skip_projects means a project that a stored session is in or was in. The project that the user `named` for
-    this one command is wanted: entries that mean it do not count.
+def is_left_out(session: db.Stored, config: dict) -> bool:
+    """Whether skip_projects means a project that a stored session is in or was in."""
+    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["directories"]))
+
+
+def with_named(config: dict, project: str | None) -> dict:
+    """The settings for a command in which the user names a project: no entry of skip_projects that means it counts.
+
+    One that means only some of several folders which share the name does.
     """
-    entries, folders = config["skip_projects"], session.facts["directories"]
-    if named:
-        itself = projects.folder_of(named, folders) or named
-        entries = [entry for entry in entries if not projects.leaves_out([entry], [itself])]
-    return projects.leaves_out(entries, projects.places([session.project], folders))
+    if not project or not config["skip_projects"]:
+        return config
+    folders = {projects.folder_of(project, [one.cwd]) or project for one in index(db.list_sessions, project)} or {project}
+    return config | {"skip_projects": [entry for entry in config["skip_projects"]
+                                       if not all(projects.leaves_out([entry], [folder]) for folder in folders)]}
 
 
 def is_unwanted(aside: db.Aside | None, config: dict) -> bool:

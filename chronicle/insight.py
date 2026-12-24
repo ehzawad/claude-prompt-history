@@ -93,10 +93,10 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             active[name][local.date()] += count
             prompts[name] += [local] * count if kind == "prompt" else []
     found = []
-    config = settings.load()
+    config = library.with_named(settings.load(), project)
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and not library.is_left_out(stored, config, named=project) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and not library.is_left_out(stored, config) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]

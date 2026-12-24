@@ -140,8 +140,8 @@ _NOTES = {
 
 def _sessions(project: str) -> list[Session]:
     """The sessions in which something happened, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
-    config, known = settings.load(), library.index(db.list_sessions, project)
-    left_out = [stored.id for stored in known if library.is_left_out(stored, config, named=project)]
+    config, known = library.with_named(settings.load(), project), library.index(db.list_sessions, project)
+    left_out = [stored.id for stored in known if library.is_left_out(stored, config)]
     found = {stored.id: _stored(stored, project) for stored in known if not _is_empty(stored) and stored.id not in left_out}
     masked = Redactor()  # 0.12 did not mask anything
     for old in legacy.sessions(project, covered=True):

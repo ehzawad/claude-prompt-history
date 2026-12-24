@@ -88,10 +88,11 @@ def left_out(skipped: list[str]) -> tuple[str, str]:
     known = naming.every_project().values()
     if not known:
         return "", ""
-    names = [one.called for one in known if one.is_left_out(skipped)]
-    idle = [entry for entry in skipped if not any(one.is_left_out([entry]) for one in known)]
+    each = [part for one in known for part in one.left_out(skipped).items()]
+    names = [name for name, is_left_out in each if is_left_out]
+    idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)]
     more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
-    return (f"Left out by skip_projects: {len(names):,} of {many(len(known), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
+    return (f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
             f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
 
 

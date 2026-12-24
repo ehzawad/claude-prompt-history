@@ -254,6 +254,17 @@ def test_sessions_that_ran_in_the_root_folder_are_found(shell):
         assert "Work in /" in row and "shop" not in row
 
 
+def test_of_two_folders_that_share_one_name_only_the_one_that_is_meant_is_left_out(shell):
+    recorded(shell, "/work/shop/web", "/work/shop-web", "/work/garden")
+    assert "leaves out" not in said(shell("config", "skip_projects", "/work/shop/web")) and "1 of 3 projects (web)." in said(
+        shell("config", "skip_projects", "/work/shop/web"))
+    for words in (["process"], ["process", "--project", "/work/shop-web", "--force"], ["story", "shop-web"], ["insight", "shop-web"]):
+        done = shell(*words)
+        assert "1 session that the setting skip_projects keeps from Claude" in said(done) and "because you named it" not in said(done), words
+    assert not [one for one in shell.claude.calls if "Work in /work/shop/web" in one["prompt"]]
+    assert [one for one in shell.claude.calls if "Work in /work/shop-web" in one["prompt"]]
+
+
 def test_a_project_with_a_very_long_folder_can_be_named_though_it_is_left_out(shell):
     place = "/work/" + "private-notes-" * 16
     recorded(shell, place)
