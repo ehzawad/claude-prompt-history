@@ -108,3 +108,15 @@ def test_a_code_block_ends_where_its_fence_does(home, made, fence, says):
     assert results[2] == ["echo **dry**"] and results[3][0].split() == [*says.split(), "echo", "**dry**"]
     assert results[4] == ["rest", "- north", "south"]
     assert log == []
+
+
+def test_a_pipe_in_a_table_cell_is_only_a_pipe(home, made):
+    words = "| Say | Mean |\n|---|---|\n| a \\| b | `cat x \\| wc \\| nl` |"
+    main = home.session().main
+    main.prompt("Explain")
+    main.reply(words)
+    _, address = made()
+    results, log = drive({"open": address}, {"run": "[...document.querySelectorAll('.reply tr:not(.sign) > td')].map(one => one.innerText.trim())"},
+                         {"run": "document.querySelector('.reply .text').textContent"})
+    assert results[1] == ["a | b", "cat x | wc | nl"] and results[2] == words
+    assert log == []

@@ -637,8 +637,18 @@ function table(lines) {
     return h("tr", {}, cells.slice(1, -1).map((text, number) => h(cell, {}, sign(number ? "|" : cells[0] + "|"), ...inline(text),
       number === cells.length - 3 ? sign("|" + cells.at(-1)) : null)));
   };
-  return h("div", {class: "wide"}, h("table", {}, h("thead", {}, row(lines[0], "th")),
-    h("tbody", {}, h("tr", {class: "sign"}, h("td", {}, lines[1])), lines.slice(2).map(line => row(line, "td")))));
+  const made = h("table", {}, h("thead", {}, row(lines[0], "th")),
+    h("tbody", {}, h("tr", {class: "sign"}, h("td", {}, lines[1])), lines.slice(2).map(line => row(line, "td"))));
+  // A "|" inside a cell is written "\|", in code too.
+  const texts = document.createTreeWalker(made, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const at = texts.currentNode.data.indexOf("\\|");
+    if (at < 0) continue;
+    const mark = texts.currentNode.splitText(at);
+    mark.splitText(1);
+    mark.replaceWith(sign("\\"));
+  }
+  return h("div", {class: "wide"}, made);
 }
 
 function inline(text) {
