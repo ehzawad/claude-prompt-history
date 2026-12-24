@@ -306,8 +306,9 @@ def _path_advice() -> str:
         file = '"${ZDOTDIR:-$HOME}/.zshrc"'  # for zsh to fill in, because the variable need not be exported
     elif shell == "bash":
         file = _bash_login_file() if sys.platform == "darwin" else "~/.bashrc"
+    # The line break in front ends a last line that has none.
     return ("Run this once, then open a new terminal:\n"
-            f"  echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {file}")
+            f"  printf '\\nexport PATH=\"$HOME/.local/bin:$PATH\"\\n' >> {file}")
 
 
 def _bash_login_file() -> str:
