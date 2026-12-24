@@ -451,7 +451,15 @@ def test_only_the_project_that_is_meant_is_left_out(shell, name):
     assert here.code == 2 and f"nothing of {name} is recorded, because the setting skip_projects leaves it out." in said(here)
 
 
-def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell):
+def test_no_call_is_announced_where_everything_is_left_out(shell):
+    recorded(shell, "/work/private-notes")
+    shell("config", "skip_projects", "private-notes")
+    done = shell("insight")
+    assert done.code == 0 and "Without 1 session that the setting skip_projects keeps from Claude." in said(done)
+    assert "Asking Claude" not in done.out and not shell.claude.calls
+
+
+def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell, monkeypatch):
     recorded(shell, "/work/private-notes", "/work/shop")
     moved = shell.session("/work/shop", "Dear diary, before the shop")
     moved.main.path.write_text(moved.main.path.read_text().replace('"cwd":"/work/shop"', '"cwd":"/work/private-notes"', 1))
@@ -465,7 +473,25 @@ def test_nobody_gets_what_was_recorded_of_a_project_that_is_left_out_later(shell
     assert "Without 2 sessions that the setting skip_projects keeps from Claude." in said(shell("insight"))
     assert len(shell.claude.calls) >= 3
     assert not [one for one in shell.claude.calls if "private-notes" in one["prompt"] or "diary" in one["prompt"]]
+    shell("config", "session_titles", "on")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    text = hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": "/work/shop",
+                         "transcript_path": str(shell.home.root / "projects/-work-shop/x.jsonl")})
+    assert "- Work in /work/shop" in text and "diary" not in text
     assert len(rows(shell("list"))) == 3  # it stays recorded, and is seen by its owner
+
+
+def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_later(shell):
+    session = shell.session("/work/shop", "Work in /work/shop")
+    shell("process", "--no-summaries")
+    session.main.prompt("Dear diary")
+    inside = shell.home.root / "projects/-work-shop-diary" / session.main.path.name  # where /cd takes it
+    inside.parent.mkdir()
+    session.main.path = session.main.path.rename(inside)
+    shell.settle(session, "/work/shop/diary")
+    assert "1 changed" in shell("process", "--no-summaries").out
+    shell("config", "skip_projects", "/work/shop/diary")
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
 
 
 def test_what_is_new_in_a_session_that_is_left_out_later_is_announced_as_not_recorded(shell):
