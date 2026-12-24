@@ -85,17 +85,19 @@ def _settings() -> Iterator[Check]:
 
 
 def left_out(skipped: list[str]) -> tuple[str, str]:
-    """Which projects the entries of skip_projects leave out, and which entries fit none. "" where there is nothing to say."""
+    """What the entries of skip_projects leave out, and which of them nothing. "" where there is nothing to say."""
     known = naming.every_project().values()
     if not known:
         return "", ""
     each = [part for one in known for part in one.left_out(skipped).items()]
     names = [name for name, is_left_out in each if is_left_out]
-    idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)
-            and not _keeps_a_session(entry)]
+    others = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)]
+    passed = [entry for entry in others if _keeps_a_session(entry)]
+    idle = [entry for entry in others if entry not in passed]
     more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
-    return (f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
-            f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
+    kept = [f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})."] if names else []
+    kept += [f"No project fits {', '.join(passed)}, but sessions that were there for a time are left out."] if passed else []
+    return " ".join(kept), f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else ""
 
 
 def _keeps_a_session(entry: str) -> bool:

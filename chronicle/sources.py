@@ -117,7 +117,7 @@ def been_in(session: Session) -> Iterator[tuple[str, bool]]:
 
 def folder(session: Session) -> str:
     """The folder that the session's project is named after, or else the first that it ran in."""
-    return projects.homes_or_first(session.project, folders(session))[0]
+    return projects.folder_or_first(session.project, folders(session))
 
 
 def folders(session: Session) -> Iterator[str]:

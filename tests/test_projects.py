@@ -84,7 +84,7 @@ def test_a_word_alone_does_not_keep_a_session_out_of_the_record_because_of_a_fol
 def test_the_folders_that_a_project_may_be_named_after(project, folders, expected):
     assert projects.homes(project, iter(folders)) == expected
     assert projects.folder_of(project, folders) == next(iter(expected), "")
-    assert projects.homes_or_first(project, folders) == (expected or folders[:1] or [""])
+    assert projects.folder_or_first(project, folders) == (expected or folders or [""])[0]
 
 
 def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():
