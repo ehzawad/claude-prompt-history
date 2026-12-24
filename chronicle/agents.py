@@ -4,6 +4,7 @@ Calls and notices are held as nodes until `model` has given every node its id.
 """
 from __future__ import annotations
 
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ from .transcript import Call, Transcript
 IDLE_SECONDS = 30 * 60  # an open run counts as interrupted when nothing was written for so long
 
 NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
-_TAG = re.compile(r"<(task-id|status)>(.*?)</\1>", re.S)
+_TAG = re.compile(r"<(task-id|tool-use-id|status)>(.*?)</\1>", re.S)
 RESULT = re.compile(r"<result>(.*)</result>", re.S)
 _RUN_ID = re.compile(r"\bRun ID: (wf_[\w-]+)")
 _STATES = {"done": "completed", "error": "failed"}  # of agents in a workflow's run file
@@ -106,7 +107,11 @@ class _Told:
     at: float
     status: str
     report: list[dict]
+    call: str | None  # that started the run, by its tool use id
     node: dict
+
+    def repeats(self, other: _Told) -> bool:
+        return (self.status, self.report, self.call) == (other.status, other.report, other.call)
 
 
 @dataclass
@@ -187,20 +192,30 @@ def _each_once(placed: list[Placed]) -> list[Call]:
 
 
 def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[_Told]]:
-    """Task notifications by task id, oldest first. A copy counts only where nothing else tells the same."""
+    """Task notifications by task id, oldest first. A copy counts only where its original is gone."""
     found: dict[str, list[_Told]] = defaultdict(list)
     turns = [node for transcripts in threads.values() for one in transcripts for node in one.nodes
              if node.get("origin") == "notification"]
     for node in sorted(_that_count(turns), key=_is_copy):
         for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
             tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
-            told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and result[1]), node)
+            told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and result[1]),
+                         tags.get("tool-use-id"), node)
             known = found[tags.get("task-id", "")]
-            if not any((one.status, one.report) == (told.status, told.report) for one in known):
+            if not _is_copy(node) or not any(told.repeats(one) and not _is_copy(one.node) for one in known):
                 known.append(told)
     for known in found.values():
         known.sort(key=lambda one: one.at)
     return found
+
+
+def _each_once_told(told: list[_Told], starts: list[float]) -> list[_Told]:
+    """The notifications without repeats. After another run has started the same words tell of another end."""
+    once: list[_Told] = []
+    for one in told:
+        if not any(one.repeats(other) and not any(other.at < start <= one.at for start in starts) for other in once):
+            once.append(one)
+    return once
 
 
 # --- Workflows ---
@@ -218,7 +233,7 @@ def _workflow(run_id: str, threads: dict[str, list[Transcript]], files: Files, c
         script_path=run.get("scriptPath") or details.get("scriptPath"), arguments=clean(run.get("args")),
         result=clean(run.get("result")), error=run.get("error"), logs=clean(run.get("logs")) or [],
         tokens=run.get("totalTokens"), tool_calls=run.get("totalToolCalls"), ended=run.get("timestamp"))
-    begun, known = launches[0][1].at if launches else None, told.get(string(flow.task_id), [])
+    begun, known = launches[0][1].at if launches else None, _each_once_told(told.get(string(flow.task_id), []), [])
     times = [at for agent, name in files.run_of.items() if name == run_id
              for one in threads.get(f"a-{agent}", ()) for at in one.times]
     flow.copied = bool(launches) and _is_copy(launches[0][1].step) and not times and all(_is_copy(one.node) for one in known)
@@ -288,9 +303,9 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
 
     reports = _share(told.get(name, []), agent.runs)
     for index, (run, notice) in enumerate(zip(agent.runs, reports)):
-        later = seconds(agent.runs[index + 1].started) if index + 1 < len(agent.runs) else None
+        later = index + 1 < len(agent.runs) and seconds(agent.runs[index + 1].started) or math.inf
         begin = seconds(run.started) or 0
-        mine = [at for at in times if at >= begin - 1 and (later is None or at < later)]
+        mine = [at for at in times if begin - 1 <= at < later]
         run.ended = iso(max(mine, default=None))
         _finish(run, None if index else launch, notice, journal.get("result", {}).get("result"))
         if run.outcome == "running" and agent.workflow:
@@ -300,7 +315,7 @@ def _agent(name: str, threads: dict[str, list[Transcript]], files: Files, calls:
         if run.outcome == "running":
             run.outcome = "killed" if name in calls.stopped else files.idle(max(mine)) if mine else "unknown"
         words, found = _last_words([node for node in nodes if node["t"] == "step"
-                                    and begin - 1 <= (seconds(node["at"]) or 0) < (later or 1e12)])
+                                    and begin - 1 <= (seconds(node["at"]) or 0) < later])
         # To the parent Claude Code then only says that the report was handed back.
         if not run.report or found == "handback" and run.outcome == "completed":
             run.report, run.reported = words, found
@@ -324,13 +339,14 @@ def _task(nodes: list[dict]) -> list[dict]:
 
 def _share(told: list[_Told], runs: list[Run]) -> list[_Told | None]:
     """The notification of each run. One may arrive only after the next run has begun."""
+    starts = [seconds(run.started) or math.inf for run in runs[1:]]
     shares: list[_Told | None] = []
-    left = list(told)
-    for index in range(len(runs)):
-        limit = seconds(runs[index + 1].started) if index + 1 < len(runs) else None
-        early = [one for one in left if limit is None or one.at < limit]
-        if not early and len(left) >= len(runs) - index:
-            early = left[:1]
+    left = _each_once_told(told, starts)
+    for run, next_start in zip(runs, (*starts, math.inf)):
+        early = [one for one in left if one.at < next_start]
+        if not early:
+            named = [one for one in left if run.call and one.call == run.call["tool_use_id"]]
+            early = (named or (left if len(left) >= len(runs) - len(shares) else []))[:1]
         shares.append(early[-1] if early else None)
         left = [one for one in left if one not in early]
     return shares

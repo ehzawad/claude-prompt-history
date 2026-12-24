@@ -128,6 +128,48 @@ def test_a_late_notification_still_belongs_to_its_run(home, out):
     assert [said(run.report) for run in agent.runs] == ["Twelve.", "Three."]
 
 
+def test_an_agent_that_ends_the_same_way_each_time(home, out):
+    """The notification of a hand-back never holds the report, so it reads the same after each run."""
+    session = home.session()
+    session.main.prompt("Go")
+    handing, saying, weeding = [], [], []
+    made = launch(session)
+    child = session.agent(made)
+    session.hand_back(made, child, "12 pots", background=True)
+    handing.append("12 pots")
+    for report in ("14 pots", "15 pots"):
+        session.hand_back(session.resume(child, "Count again"), child, report, background=True)
+        handing.append(report)
+    for told, status, result in ((saying, "completed", "Done."), (weeding, "killed", None)):
+        made = launch(session, "Water the beds")
+        child = session.agent(made)
+        for _ in range(2):
+            child.reply("Done.")
+            for midturn in (True, False):  # each one is told twice
+                session.main.notification(child.agent_id, status, result, tool_use_id=made.id, midturn=midturn)
+            if not told:
+                session.resume(child, "Once more")
+            told.append("Done.")
+    agents = derive(home, out).agents
+    assert [[(run.outcome, said(run.report)) for run in agent.runs] for agent in agents] == [
+        [("completed", report) for report in handing], [("completed", "Done.")] * 2, [("killed", "Done.")] * 2]
+    assert len({run.notice for agent in agents for run in agent.runs}) == 7
+
+
+def test_equal_notifications_that_both_came_late(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("Done.")
+    woken = session.resume(child, "Once more")
+    child.reply("Done.")
+    for call_id in (made.id, woken.id):
+        session.main.notification(child.agent_id, result="Done.", tool_use_id=call_id)
+    agent, = derive(home, out).agents
+    assert [run.outcome for run in agent.runs] == ["completed", "completed"]
+
+
 def test_a_handback_is_the_report_before_the_last_text(home, out):
     session = home.session()
     session.main.prompt("Go")
