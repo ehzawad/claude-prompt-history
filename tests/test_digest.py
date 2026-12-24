@@ -567,6 +567,11 @@ def test_a_session_whose_files_were_all_rewritten_is_told_like_a_new_one(home, t
     main.prompt("Look for new pots")
     main.reply({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "pots"}},
                {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [text("Red pots")]}, "Found red pots.")
+    code, = main.reply(call("REPL", code="count(pots)"))
+    inner, = main.reply(sessions.Call("Bash", {"command": "ls pots"}, id="repl_1"))
+    main.result(inner, "red pots")
+    main.result(code, "1")
+    main.linked("system", subtype="turn_duration", durationMs=4_000)
     made, = main.reply(call("Agent", description="Buy pots", prompt="Buy pots"))
     buyer = session.agent(made)
     main.notification(buyer.agent_id, result="Bought pots.", tool_use_id=made.id)
@@ -580,8 +585,26 @@ def test_a_session_whose_files_were_all_rewritten_is_told_like_a_new_one(home, t
     kept, new = derive(home, tmp_path / "out"), derive(home, tmp_path / "new")
     told, wanted = (digest.build(one, facts.compute(one)) for one in (kept, new))
     assert [one for one in entries(told) if "(no longer in the transcript)" not in one] == entries(wanted)
-    assert "web_search: jars → Red jars" in wanted.text and "red pots" not in told.text
+    assert "web_search: jars → Red jars" in wanted.text and "in it: Bash: ls jars → red jars" in wanted.text and "red pots" not in told.text
     assert [[run.started for run in agent.runs] for agent in kept.agents] == [[run.started for run in agent.runs] for agent in new.agents]
+    assert kept.state.worked_ms == new.state.worked_ms == 4_000 and kept.state.model_calls == new.state.model_calls != []
+    pages = [[{name: value for name, value in node.items() if name != "request"} for node in one.nodes if node["branch"] != "old"]
+             for one in (kept, new)]
+    assert pages[0] == pages[1]
+
+
+def test_a_call_that_code_made_is_told_once_after_only_its_row_was_rewritten(home, tmp_path):
+    main = home.session(requests=False).main
+    main.prompt("Count pots")
+    code, = main.reply(call("REPL", code="count()"))
+    inner, = main.reply(sessions.Call("Bash", {"command": "ls old"}, id="repl_1"))
+    main.result(inner, "red pots")
+    main.result(code, "1")
+    derive(home, tmp_path / "out")
+    main.path.write_bytes(main.path.read_bytes().replace(b"ls old", b"ls new"))
+    session = derive(home, tmp_path / "out")
+    told, counted = digest.build(session, facts.compute(session)).text, facts.compute(session)
+    assert "in it: Bash: ls new → red pots" in told and "ls old" not in told and counted["calls"] == 2
 
 
 def test_a_message_that_was_rewritten_later_is_told_once(home, build):
