@@ -6,6 +6,7 @@ Claude is told of it for a summary.
 import gzip
 import json
 import re
+import shutil
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -518,30 +519,127 @@ def test_every_git_branch_of_the_work_is_named(main, tell):
     assert "feature/ledger" in told.page.partition("application/x-chronicle")[0]
 
 
+def branched(parent):
+    """What /branch makes of a session: another one that begins with a copy of its rows."""
+    branch = parent.home.session(requests=False)
+    for row in parent.main.rows:
+        copied = {"forkedFrom": {"sessionId": parent.id, "messageUuid": row["uuid"]}} if "uuid" in row else {}
+        branch.main.row({**row, "sessionId": branch.id, **copied})
+    branch.main.parent = parent.main.parent
+    return branch
+
+
+def recorded(session):
+    """The model of a session once it is captured, its facts, and the lines that Claude is told of it."""
+    library.scan()
+    made = model.derive(record.load(stored(session.id) / paths.RECORD_NAME))
+    counted = facts.compute(made)
+    return made, counted, digest.build(made, counted).text.splitlines()
+
+
 def test_a_branch_of_a_conversation_is_not_told_as_other_work(home):  # noqa: F811
-    parent, branch = home.session(requests=False), home.session(requests=False)
+    parent = home.session(requests=False)
     parent.main.prompt("Move the queue to the database")
     parent.main.reply("Moved.")
     parent.main.prompt("Add a limit")
     parent.main.reply("Five attempts.")
-    for row in parent.main.rows:
-        branch.main.row({**row, "sessionId": branch.id, "forkedFrom": {"sessionId": parent.id, "messageUuid": row["uuid"]}})
-    branch.main.parent = parent.main.parent
+    branch = branched(parent)
     branch.main.prompt("Try streams instead")
     branch.main.reply("Streams work too.")
-    library.scan()
+    _, _, lines = recorded(branch)
     first, row = (library.index(db.get_session, one.id) for one in (parent, branch))
     assert (first.prompts, first.replies, first.facts["origins"]) == (2, 2, {})
     assert (row.prompts, row.replies, row.title, row.facts["origins"]) == (1, 1, "Try streams instead", {parent.id: "branch"})
     assert row.started_at > first.ended_at and row.facts["steps"] == 1
     told = (stored(branch.id) / paths.DETAIL_NAME).read_text()
     assert f"A branch of session <code>{parent.id}</code>" in told and "Move the queue to the database" in told
-    session = model.derive(record.load(stored(branch.id) / paths.RECORD_NAME))
-    lines = digest.build(session, facts.compute(session)).text.splitlines()
     assert "| Move the queue to the database" not in lines and {"| Add a limit", "| Five attempts."} <= set(lines)
     assert sum(line.startswith("[t-") for line in lines) == 1
     # What was copied may be all that is left of the session it came from.
     assert {hit.session_id for hit in library.index(db.search, "Move the queue")} == {parent.id, branch.id}
+
+
+@pytest.fixture
+def farm(home):  # noqa: F811
+    """A session with an agent that ran twice, one that Claude waited for, and a workflow, all of them completed."""
+    session = home.session(requests=False)
+    main = session.main
+    main.prompt("Plant beans")
+    dug, looked = main.reply(call("Agent", prompt="Dig the bed", description="Dig"), call("Agent", prompt="Look up", description="Look"))
+    session.digger = session.agent(dug)
+    session.digger.reply("Dug.")
+    watcher = session.agent(looked, background=False)
+    watcher.reply("It is dry.")
+    session.finish_agent(looked, watcher, "It is dry.")
+    main.notification(session.digger.agent_id, result="Dug.", tool_use_id=dug.id)
+    session.resume(session.digger, "Dig deeper")
+    session.digger.reply("Dug deeper.")
+    main.notification(session.digger.agent_id, result="Dug deeper.")
+    session.flow = session.workflow("harvest", ["pick", "wash"])
+    main.reply("All done.")
+    return session
+
+
+@pytest.mark.parametrize("files", ["stay", "copied", "marked"])
+def test_agents_and_workflows_from_before_a_branch_are_no_work_of_it(farm, files):
+    branch = branched(farm)
+    if files != "stay":  # whether Claude Code copies them too was never seen
+        shutil.copytree(farm.dir, branch.dir)
+    for transcript in branch.dir.rglob("agent-*.jsonl") if files == "marked" else ():
+        lines = [json.loads(line) for line in transcript.read_text().splitlines()]
+        transcript.write_text("".join(json.dumps({**line, "sessionId": branch.id, "forkedFrom": {
+            "sessionId": farm.id, "messageUuid": line["uuid"]}}) + "\n" for line in lines))
+    branch.main.prompt("Try peas instead")
+    branch.main.reply("Peas grow too.")
+    session, counted, lines = recorded(branch)
+    assert (counted["agents"]["count"], counted["workflows"]["count"], counted["prompts"], counted["steps"]) == (0, 0, 1, 1)
+    assert counted["started"] > recorded(farm)[1]["ended"]
+    assert "agents without a transcript" not in counted["missing"]
+    assert not [line for line in lines if "AGENT" in line or "WORKFLOW" in line or "running" in line]
+    # The page shows them where they were started, and how they ended.
+    agents = {agent.description: agent for agent in session.agents if not agent.workflow}
+    assert [(run.outcome, said(run.report)) for run in agents["Dig"].runs] == [("completed", "Dug."), ("completed", "Dug deeper.")]
+    assert [(run.outcome, said(run.report)) for run in agents["Look"].runs] == [("completed", "It is dry.")]
+    flow, = session.workflows
+    assert flow.status == "completed" and flow.result and flow.calls and all(agent.call for agent in agents.values())
+    told = (stored(branch.id) / paths.DETAIL_NAME).read_text()
+    assert told.count("<span>started before the branch</span>") == len(session.agents) + 1 and "running" not in told.partition('id="index"')[0]
+
+
+def test_a_request_from_before_a_branch_that_got_no_answer_is_none_of_it(home):  # noqa: F811
+    parent = home.session()
+    parent.main.prompt("Plant beans")
+    parent.main.reply(answered=False)
+    branch = branched(parent)
+    branch.main.prompt("Try peas instead")
+    branch.main.reply("Peas grow too.")
+    _, counted, _ = recorded(branch)
+    assert (counted["steps"], counted["unanswered"]) == (1, 0) and recorded(parent)[1]["unanswered"] == 1
+
+
+def test_what_was_under_way_at_a_branch_ends_in_it(farm):
+    """Claude Code goes on in the branch, so what is still running reports there."""
+    late, stopped = farm.main.reply(call("Agent", prompt="Weed", description="Weed"), call("Agent", prompt="Wait", description="Wait"))
+    weeder, waiter = farm.agent(late), farm.agent(stopped)
+    flow = farm.workflow("sow", ["one"], status=None)
+    branch = branched(farm)
+    branch.main.prompt("Try peas instead")
+    branch.main.notification(weeder.agent_id, result="Weeded.", tool_use_id=late.id)
+    branch.main.notification(flow.task_id, result="Sown in rows.")
+    resumed = branch.resume(farm.digger, "Dig the other bed")
+    branch.main.notification(farm.digger.agent_id, result="Dug the other.")
+    branch.main.reply("Peas grow too.")
+    session, counted, lines = recorded(branch)
+    assert counted["agents"] == {"count": 2, "in_workflows": 0, "outcomes": {"completed": 2}}
+    assert counted["workflows"] == {"count": 1, "outcomes": {"completed": 1}}
+    text = "\n".join(lines)
+    assert "AGENT ENDED, completed: Weed. It reported:\n| Weeded." in text and "completed: Dig. It reported:\n| Dug the other." in text
+    assert "WORKFLOW ENDED, completed: sow.\nIts result:\n| Sown in rows." in text
+    assert "Dug deeper" not in text and "harvest" not in text and "Wait" not in text and "unning" not in text
+    digger = next(agent for agent in session.agents if agent.description == "Dig")
+    assert [run.outcome for run in digger.runs] == ["completed"] * 3 and digger.runs[2].call == f"c-{resumed.id[-8:]}"
+    waiting = next(agent for agent in session.agents if agent.description == "Wait")
+    assert waiting.copied and waiting.outcome == "unknown"
 
 
 def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):

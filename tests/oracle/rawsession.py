@@ -75,6 +75,7 @@ class Row:
     # The call in whose program this one was made.
     inside: str | None = None
     branch: str = "live"
+    copied: bool = False  # by /branch, from another session
     digest: str = ""
 
 
@@ -89,6 +90,9 @@ class Request:
     proven: bool
     first: bool
     answered: bool = False
+
+
+KEPT = 64 << 20  # bytes: of a longer file that has no rows only the start is kept
 
 
 @dataclass
@@ -134,6 +138,21 @@ class Source:
     def whole(self) -> bytes:
         """A file that has no rows, up to the size that was captured, or as the record kept it."""
         return self.path.read_bytes()[: self.limit] if self.held is None else as_line(self.held[0].row)
+
+    def kept(self) -> bytes:
+        return self.whole()[:KEPT]
+
+    @property
+    def length(self) -> int:
+        """Of a file that has no rows, when it was captured."""
+        if self.held is not None:
+            return self.limit or 0
+        length = self.path.stat().st_size
+        return length if self.limit is None else min(length, self.limit)
+
+    @property
+    def is_cut(self) -> bool:
+        return self.kind == "side" and self.length > KEPT
 
     def read(self, row: Row):
         return parse(self.raw(row)) if self.held is None else self.held[row.at].row
@@ -282,7 +301,8 @@ def classify(row, note: Row, source: Source) -> None:
         return
     kind = row.get("type")
     note.uuid, note.parent = row.get("uuid"), row.get("parentUuid")
-    note.branch = "inherited" if row.get("forkedFrom") else "live"  # copied by /branch from another session
+    note.copied = bool(row.get("forkedFrom"))
+    note.branch = "inherited" if note.copied else "live"
     note.logical, note.when = row.get("logicalParentUuid"), row.get("timestamp")
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     content = message.get("content")

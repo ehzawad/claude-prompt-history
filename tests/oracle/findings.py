@@ -23,9 +23,9 @@ FIELDS = {
     "part:file": "file media bytes",
     "part:ref": "ref",
     "index": "about places directories sources",
-    "agent": "type description? parent? call? workflow? depth? fork? model? phase? recorded? runs",
+    "agent": "type? description? parent? call? workflow? depth? fork? model? phase? recorded? copied? runs",
     "run": "call started ended outcome report reported notice",
-    "workflow": "status parent? calls started? ended? script? script_path? name? summary? task_id? arguments? phases? "
+    "workflow": "status copied? parent? calls started? ended? script? script_path? name? summary? task_id? arguments? phases? "
                 "logs? result? error? output? tokens? tool_calls? ms?",
 }
 

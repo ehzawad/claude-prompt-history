@@ -353,7 +353,8 @@ def _state(record: Record, events: dict[int, list[Event]], kinds: dict[str, list
                 if string(other.get("id")) not in ("", record.header.get("session")):
                     state.origins.setdefault(other["id"], string(other.get("via")))
     for source in (index for kind in ("agent", "workflow-agent") for index in kinds[kind]):
-        times += [at for event in events[source] if (at := seconds(dig(event.row, "timestamp")))]
+        times += [at for event in events[source] if (at := seconds(dig(event.row, "timestamp")))
+                  and not copied_from(event.row, record, of_agent=True)]
     named = [string(dig(event.row, "customTitle")) for index in kinds["title"] for event in events[index]]
     state.title = next(filter(None, (*reversed(named), string(dig(last.get("custom-title"), "customTitle")),
                                      string(dig(last.get("ai-title"), "aiTitle")))), None)

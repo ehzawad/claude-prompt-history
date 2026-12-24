@@ -148,6 +148,30 @@ def with_copies_of_another_session(rows):
     rows.reply(text("New answer."))
 
 
+def with_work_from_before_a_branch(rows):
+    """What the agent and the workflow did is with the other session, and one more agent goes on in this one."""
+    notice = "<task-notification><task-id>{}</task-id><status>completed</status><result>{}</result></task-notification>"
+    told = {"origin": {"kind": "task-notification"}, "promptSource": "system"}
+    calls = {name: rows.call("Agent", {"description": name, "prompt": f"Look {name}"}) for name in ("early", "late")}
+    flow = rows.call("Workflow", {"name": "invented-flow"})
+    rows.typed("Use them all")
+    rows.reply(*calls.values(), flow, stop="tool_use")
+    for number, call in enumerate(calls.values()):
+        rows.result(call["id"], "Started", toolUseResult={"status": "async_launched", "agentId": f"a{number}"})
+    rows.result(flow["id"], "Launched", toolUseResult={"status": "async_launched", "runId": "wf_1-a", "taskId": "w1",
+                                                       "workflowName": "invented-flow"})
+    rows.reply(text("They run."))
+    rows.user(notice.format("a0", "Nothing here"), **told)
+    rows.user(notice.format("w1", "One thing found"), **told)
+    rows.reply(text("Two are done."))
+    for row in rows.lines:
+        if row.get("uuid"):
+            row["forkedFrom"] = {"sessionId": "0f7e2c1a-aaaa-4bbb-8ccc-123456789abc", "messageUuid": row["uuid"]}
+    rows.typed("New question")
+    rows.user(notice.format("a1", "Seen late"), **told)
+    rows.reply(text("New answer."))
+
+
 def with_calls_inside_a_call(rows):
     rows.typed("Use the program")
     program = rows.call("REPL", {"code": "await sh('ls')"})
@@ -215,7 +239,7 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
-            with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
+            with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
             with_a_search_for_a_word_that_is_no_file)
 
 
@@ -224,6 +248,26 @@ def test_a_session(write, person):
     person.writes(write)
     report = person.report()
     assert report["faults"] == [], json.dumps(report["faults"], indent=1)
+
+
+def test_files_too_long_to_be_kept_whole(person):
+    def write(rows):
+        rows.typed("Count far")
+        far = rows.call("Bash", {"command": "seq 9999999"})
+        rows.reply(far, stop="tool_use")
+        rows.result(far["id"], f"<persisted-output>\nOutput too large (68MB). Full output saved to: {beside}/tool-results/far.txt\n\n"
+                               "Preview (first 2KB):\n1\n</persisted-output>")
+        rows.reply(text("Counted."))
+
+    beside = person.transcript.with_suffix("")
+    person.writes(write)
+    for name in ("tool-results/far.txt", "notes/nobody-names-it.txt"):
+        (beside / name).parent.mkdir(parents=True)
+        (beside / name).write_bytes(b"one and one\n" * 5_700_000)
+    assert person.report()["faults"] == []
+    page = person.stored() / "detail.html"
+    page.write_bytes(page.read_bytes().replace(b"2 files of which only the start was kept", b""))
+    assert "wrong-fact" in Oracle([person.transcript], person.stored()).report()["faults_by_code"]
 
 
 def test_a_transcript_that_was_written_anew(person):
