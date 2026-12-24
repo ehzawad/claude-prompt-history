@@ -27,7 +27,7 @@ def fill(titles, project="-work-demo"):
     with db.connect() as conn:
         for number, title in enumerate(titles):
             db.save_session(conn, Session(id=f"{number:08x}-0000-4000-8000-{len(project):012x}", project=project,
-                                          title=title, ended_at=f"2026-01-{number + 1:02}T10:00:00Z"), [])
+                                          title=title, ended_at=f"2026-01-{number + 1:02}T10:00:00Z", facts={"steps": 1}), [])
 
 
 def run(stdin=None, name="chronicle-hook", **options):
@@ -63,7 +63,7 @@ def test_titles_of_the_project(home):
 
 def test_the_current_session_is_not_listed():
     with db.connect() as conn:
-        db.save_session(conn, Session(id=CURRENT, project="-work-demo", title="This one"), [])
+        db.save_session(conn, Session(id=CURRENT, project="-work-demo", title="This one", facts={"steps": 1}), [])
     settings.save("session_titles", True)
     assert hook.context(EVENT) == ""
 

@@ -9,7 +9,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from textmatch import clean, hidden
+from unmasked import forms_in
 
 # Fields the record leaves out, each with the reason it gives.
 LEFT_OUT = {"signature": "thinking signature", **dict.fromkeys((
@@ -52,9 +52,15 @@ class Record:
         self.old: dict[int, list[tuple[int, object]]] = defaultdict(list)
         self.kept: dict[int, list[tuple[int, object]]] = defaultdict(list)
         self.proofs: dict[str, dict] = {}
-        self.redactions: dict[str, int] = {}
-        self.ended = False
-        for item in self.lines():
+        # What stands apart from its rows: texts, those of them with a mask or a broken character, and files.
+        self.texts: set[str] = set()
+        self.masked: dict[str, str] = {}
+        self.files: set[str] = set()
+        self.damaged: list[tuple[str, str]] = []
+        self.end: dict = {}
+        self.counted: Counter = Counter()
+        self.unmasked: Counter = Counter()
+        for item in self.lines(lambda line: self.unmasked.update(forms_in(line))):
             kind = item.get("k")
             if kind == "header":
                 self.header = item
@@ -66,21 +72,39 @@ class Record:
                 self.kept[item["s"]].append((item["n"], item.get("row")))
             elif kind == "event":
                 self.digests.setdefault(item["s"], []).append(item.get("h"))
+            elif kind == "value":
+                self.keep(item)
             elif kind == "proof":
                 self.proofs[item["request"]] = item
             elif kind == "end":
-                self.ended = True
-                self.redactions = item.get("redactions") or {}
+                self.end = item
+            self.counted[kind] += 1
         values = self.values(wanted_by([row for held in (self.old, self.kept) for rows in held.values()
                                         for _, row in rows]))
         for held in (self.old, self.kept):
             for source, rows in held.items():
                 held[source] = [(n, whole(row, values)) for n, row in rows]
 
-    def lines(self):
+    def lines(self, look=None):
+        """Every line as an object. `look` gets it as it stands there."""
         with gzip.open(self.path, "rb") as handle:
             for line in handle:
+                if look:
+                    look(line)
                 yield json.loads(line)
+
+    def keep(self, item: dict) -> None:
+        text, name = item.get("text"), str(item.get("id"))
+        file = self.path.parent / str(item.get("file"))
+        data = text.encode() if isinstance(text, str) else file.read_bytes() if file.is_file() else None
+        if data is None or hashlib.sha256(data).hexdigest() != name:
+            self.damaged.append((name, "missing" if data is None else "changed"))
+        elif text is None:
+            self.files.add(name)
+        else:
+            self.texts.add(name)
+            if "[redacted:" in text or "\ufffd" in text:
+                self.masked[name] = text
 
     def values(self, wanted: set[str]) -> dict[str, str | bytes]:
         """Long texts by their hash, and the files the record put beside itself as bytes."""

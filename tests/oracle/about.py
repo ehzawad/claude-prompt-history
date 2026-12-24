@@ -1,7 +1,7 @@
 """What the page's index says about agents and workflows, against the files Claude Code wrote about them.
 
 The index is a block of its own beside the nodes: {"about": {"a-<agent>": .., "w-<run>": ..}, "places": {thread: [ids]},
-"directories": [..]}. A reader sees it on the card of each agent and workflow, so it can lie like any node can.
+"directories": [..], "sources": [..]}. A reader sees it on the card of each agent and workflow, so it can lie like any node can.
 """
 
 from __future__ import annotations
@@ -42,6 +42,8 @@ class About(Agents):
         folders = list(dict.fromkeys(self.values_of("cwd")))
         if hidden_in(index.get("directories"), folders) is None:
             self.fault("wrong-directories", "index", source=len(folders), page=len(index.get("directories") or []))
+        if self.record and index.get("sources") != list(self.record.sources.values()):
+            self.fault("wrong-sources", "index")
 
     def check_entry(self, entries: dict, name: str, check, *known) -> None:
         if isinstance(entries.get(name), dict):
@@ -54,7 +56,7 @@ class About(Agents):
         """An agent whose transcript is not there can only be known from the call that started it."""
         started = {told.details["agentId"] for told in self.told if told.details.get("agentId")}
         if name.removeprefix("a-") in started and isinstance(entry, dict) and not entry.get("recorded"):
-            self.gaps["agent_without_a_transcript"] += 1
+            self.unknown("agent_without_a_transcript", name)
         else:
             self.fault("index-entry-invented", name if len(name) < 40 else "a long name")
 
@@ -120,4 +122,4 @@ class About(Agents):
             kind = "file/agent" if source.name.endswith(".meta.json") else "file/workflow" \
                 if source.name in self.stated else f"file/{source.path.name}"
             for field in not_judged(kind, self.fields(source)) if kind in SILENT else ():
-                self.gaps[f"field_not_judged:{kind}.{field}"] += 1
+                self.unknown(f"field_not_judged:{kind}.{field}", source.name)

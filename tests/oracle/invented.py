@@ -405,6 +405,8 @@ def write_session(project: Path) -> Path:
     boundary.update(parentUuid=None, logicalParentUuid=kept["uuid"])
     main.sent = []
     main.user("A summary of all that was said", isCompactSummary=True, isVisibleInTranscriptOnly=True)
+    main.flush()
+    main.sent.append(digest({"role": "assistant", "content": kept["message"]["content"]}))
     main.lines.append({**kept, "parentUuid": main.last})
     main.last = kept["uuid"]
     main.typed("Go on after the summary")

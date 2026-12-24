@@ -62,6 +62,23 @@ def test_a_failed_write_leaves_the_old_file_and_no_other(home, monkeypatch):
     assert (directory / "file").read_text() == "old"
 
 
+def test_settings_with_a_byte_order_mark_are_read(home):
+    paths.make_dir(home)
+    paths.config_file().write_text('\ufeff{"model": "opus"}', "utf-8")
+    assert settings.load()["model"] == "opus"
+
+
+def test_a_model_chosen_over_the_defaults_of_an_old_version_counts(home):
+    paths.make_dir(home)
+    left = {"processing_mode": "background", "model": "opus", "max_retries": 3, "skip_projects": ["shed"], "fallback_model": "sonnet"}
+    paths.config_file().write_text(json.dumps(left))
+    assert settings.load()["model"] == "sonnet" and settings.load()["skip_projects"] == ["shed"]
+    settings.save("model", "opus")
+    assert settings.load()["model"] == "opus" and settings.load()["skip_projects"] == ["shed"]
+    paths.config_file().write_text(json.dumps(left | {"model": "haiku"}))
+    assert settings.load()["model"] == "haiku", "this one was typed by somebody"
+
+
 def test_writing_keeps_a_link_to_a_file_and_replaces_one_to_a_device(home):
     directory, elsewhere = paths.make_dir(home), paths.make_dir(home / "elsewhere")
     (elsewhere / "old").write_text("old")
@@ -112,18 +129,6 @@ def test_a_wrong_value_is_refused(name, typed, home):
     with pytest.raises(settings.SettingsError):
         settings.save(name, settings.parse(name, typed))
     assert not paths.config_file().exists()
-
-
-@pytest.mark.parametrize("entry, project, left_out", [
-    ("notes", "-work-secret-notes", True), ("secret notes", "-work-secret-notes", True), ("/work/my_api/", "-work-my-api", True),
-    ("-work-a", "-work-api", True), ("Cellar", "-work-cellar", True), ("家計簿", "-work----", True), ("家計簿", "-work-shop", False),
-    ("cafe\u0301", "-work-caf-", True), ("\N{ROCKET}-rocket", "-work----rocket", True), ("~/api", "-home-dana-api", True),
-    ("/w/" + "a" * 220, "-w-" + "a" * 197 + "-1x2y3z", True), ("garden", "-work-api", False),
-    *((nothing, "-work-api", False) for nothing in ("", ".", "-", "/", "_"))])
-def test_the_projects_that_an_entry_leaves_out(monkeypatch, entry, project, left_out):
-    monkeypatch.setenv("HOME", "/home/dana")
-    assert settings.leaves_out([entry], project) == left_out
-    assert not settings.leaves_out([], project)
 
 
 def test_keys_of_other_versions_survive_and_null_means_default(home):

@@ -47,7 +47,8 @@ if sys.argv[1:] == ["daemon"]:
     def _run():
         code = _work()
         time.sleep(1.5)
-        (paths.make_dir(paths.home() / "sessions") / "late").write_text("written while stopping")
+        paths.make_dir(paths.insight_page().parent)
+        paths.insight_page().write_text("written while stopping")
         return code
     daemon.run = _run
 """
@@ -423,7 +424,7 @@ def test_without_the_users_systemd_turning_the_service_off_still_ends_the_daemon
 # A systemd that can only be reached through the runtime directory of its user, which exists.
 _BUS = """
 import os, sys
-if os.environ.get("XDG_RUNTIME_DIR") != f"/run/user/{os.getuid()}":
+if os.environ.get("XDG_RUNTIME_DIR") != f"/run/user/{os.getuid()}" or "DBUS_SESSION_BUS_ADDRESS" in os.environ:
     print("Failed to connect to bus: No medium found", file=sys.stderr)
     sys.exit(1)
 """
@@ -442,8 +443,8 @@ def test_an_update_from_another_kind_of_login_leaves_a_daemon_running(account, g
     person.release(VERSION, _RUNTIME_DIRECTORY)
     ok(person.runs_installer(XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}"))
     person.release(NEWER, _RUNTIME_DIRECTORY)
-    done = person("update", env={"XDG_RUNTIME_DIR": given})
-    assert done.code != 0 or person.daemon_runs(), f"the daemon was stopped, and the update ended with 0:\n{done.out}"
+    done = person("update", env={"XDG_RUNTIME_DIR": given, "DBUS_SESSION_BUS_ADDRESS": given and f"unix:path={given}/bus"})
+    assert "service  on" in ok(done) and person.daemon_runs()
 
 
 def test_doctor_does_not_call_a_running_daemon_broken_when_systemd_cannot_be_asked(account):
@@ -640,19 +641,19 @@ def test_a_program_whose_hook_cannot_be_taken_out_stays(account):
     assert person.computer.run(person.computer.hook, input="{}").returncode == 0
 
 
-def test_uninstall_finds_the_hook_in_another_config_directory(account):
-    """The service file knows the directory; the shell that uninstalls does not have to."""
+@pytest.mark.parametrize("options", [[], ["--no-service"]])
+def test_uninstall_finds_the_hook_in_another_config_directory(account, options):
+    """The shell that uninstalls does not have to know the directory, and there need not be a service that does."""
     person = account()
     work = person.computer.home / "work-claude"
     work.mkdir()
     person.release()
-    ok(person.runs_installer(CLAUDE_CONFIG_DIR=str(work)))
+    ok(person.runs_installer(*options, CLAUDE_CONFIG_DIR=str(work)))
     ok(person("config", "session_titles", "on", env={"CLAUDE_CONFIG_DIR": str(work)}))
     hook = str(person.computer.hook)
     assert hook in (work / "settings.json").read_text()
-    done = person("uninstall")
-    left = hook in (work / "settings.json").read_text() and not person.computer.hook.exists()
-    assert not left or str(work) in done.out + done.err, "a hook is left that starts a program which is gone, and nobody says so"
+    ok(person("uninstall"))
+    assert json.loads((work / "settings.json").read_text()) == {}, "a hook is left that starts a program which is gone"
 
 
 def old_events(person: Account) -> list[str]:
@@ -792,17 +793,18 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     """CHRONICLE_HOME is a folder in use, and some names in it are the ones Chronicle uses too."""
     person = account()
     home = person.computer.home / "work"
-    mine = [home / name for name in ("thesis.md", "taxes/2025.txt", "projects/boat/plan.md", "stories/novel.md")]
+    mine = [home / name for name in ("config.json", "thesis.md", "taxes/2025.txt", "projects/boat/plan.md", "stories/novel.md",
+                                     "sessions/of the choir.txt", "deleted/scenes.md", "runtime/of the film.txt")]
     for file in mine:
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text("mine")
+        file.write_text('{"port": 80}')
     person.release()
     ok(person.runs_installer("--no-service", CHRONICLE_HOME=str(home)))
     person.works("Plant beans")
     ok(person("process", "--no-summaries"))
     done = person("uninstall", "--purge", input="yes\nyes\n")
-    lost = [str(file.relative_to(home)) for file in mine if not file.exists()]
-    assert not (home / "sessions").exists() and not [name for name in lost if name not in done.out], f"lost: {lost}\n{done.out}"
+    assert done.code == 0 and {file for file in home.rglob("*") if file.is_file()} == set(mine), done.out
+    assert {file.read_text() for file in mine} == {'{"port": 80}'}
 
 
 def test_purge_names_the_records_before_it_asks(account):

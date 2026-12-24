@@ -30,6 +30,8 @@ from rawsession import Row, Source, as_blocks, plain, prompt_of  # noqa: E402
 class Oracle(Outline):
     def __init__(self, transcripts: list[Path], output: Path, jobs: int = 1, extra_files: list[Path] = ()):
         super().__init__(transcripts, output, jobs, extra_files)
+        self.check_rows_of_record()
+        self.check_what_stands_there()
         for _, node in self.page.nodes():
             self.check_node(node)
         for where, why in self.page.broken:

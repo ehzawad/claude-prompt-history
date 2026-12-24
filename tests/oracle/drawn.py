@@ -41,9 +41,10 @@ def is_reply(node: dict) -> bool:
 
 
 def heading(title: str, whens: list[str], worked: float, folder: str) -> str:
+    """What stands on top."""
     return f"<h1>{html.escape(title)}</h1><p class='when'>{stamp(min(whens))}, over " \
            f"{length(seconds(max(whens)) - seconds(min(whens)))}, Claude worked {length(worked)}<br>" \
-           f"<code>{folder}</code></p>"
+           f"<code>{folder}</code><br>Summary: <a href='summary.md'>summary.md</a>, a file beside this page</p>"
 
 
 class Drawing:
@@ -78,7 +79,7 @@ class Drawing:
                 texts = "".join(f"<p>{html.escape(block['text'])}</p>" for block in node["blocks"] if block["t"] == "text")
                 articles.append(f'{self.closed("main", waiting, above, node)}<div id="{html.escape(node["id"])}"><h4>Claude '
                                 f'{stamp(node["at"])}</h4>{texts}<div class="about" data-thread="main" data-from="{place}" '
-                                f'data-to="{place}"><span>details</span></div></div>')
+                                f'data-to="{place}"><span>prompt and tokens</span></div></div>')
                 waiting, above = [], node
             else:
                 waiting.append(place)
@@ -111,7 +112,7 @@ class Drawing:
     @staticmethod
     def told(node: dict) -> str:
         words = " ".join(node["body"][0]["text"].split())
-        return f"<span>{html.escape(words[:60])}{'\u2026' * (len(words) > 60)}</span>"
+        return f"<span>{html.escape(words[:200])}{'\u2026' * (len(words) > 200)}</span>"
 
     def closed(self, thread: str, places: list[int], above: dict | None = None, below: dict | None = None) -> str:
         nodes = [self.threads[thread][place] for place in places]

@@ -22,15 +22,14 @@ from pathlib import Path
 from string import Template
 from urllib.parse import quote
 
-from . import charts, db, legacy, library, paths
+from . import charts, db, gate, legacy, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
-from .facts import short_path
-from .story import Written, ask, data_line, many, project_name
+from .facts import INPUT, short_path
+from .story import Written, ask, data_line, many, written_of_what_is_there
 
-TOKENS = {"input_tokens": "In", "output_tokens": "Out", "cache_creation_input_tokens": "Cache written",
-          "cache_read_input_tokens": "Cache read"}
+TOKENS = {name: f"Input {how}" for name, how in INPUT.items()} | {"output_tokens": "Output"}
 
 _ASSETS = Path(__file__).with_name("assets")
 _COLOURED = 4        # models with a colour of their own
@@ -41,20 +40,29 @@ _WEEKS = 53          # in the calendar
 def write(project: str | None = None) -> Written:
     """Write the page of one project, named as under `sessions/`, or of all."""
     path = paths.story_file(project).with_name("insight.html") if project else paths.insight_page()
-    used = Use(library.index(_sessions, project, path.parent), project)
-    if not used.sessions:
-        return Written(None, message=f"no session{f' of {project}' if project else ''} with anything in it is stored")
-    figures = _figures(used)
-    seen, reply = ask(_prompt(figures), _ANSWER, "insight", lambda answer: _checked(answer, figures))
-    if seen:
-        kept, why = {"on": long_date(date.today()), "model": reply.model, "observations": seen}, ""
-    else:
-        kept = _kept(path, figures)
-        why = f"Claude did not write {'new observations' if kept else 'observations'}: {reply.message}"
-    paths.make_dir(path.parent)
-    said = f"{why.rstrip('.')}. {reply.hint}" if why else ""
-    paths.write_atomic(path, _page(used, kept, said, path.parent).encode("utf-8", "replace"))
-    return Written(path, reply.outcome, why, reply.hint)
+
+    def material() -> list[Session]:
+        return library.index(_sessions, project, path.parent)
+
+    def tell(sessions: list[Session], gone: Callable[[], bool]) -> tuple[list[dict] | None, gate.Reply]:
+        figures = _figures(Use(sessions, project))
+        return ask(_prompt(figures), _ANSWER, "insight", lambda answer: _checked(answer, figures), gone)
+
+    def put(sessions: list[Session], seen: list[dict] | None, reply: gate.Reply | None) -> Written:
+        if not sessions:
+            return Written(None, message=f"no session{f' of {project}' if project else ''} with anything in it is stored")
+        used = Use(sessions, project)
+        if seen:
+            kept, why = {"on": long_date(date.today()), "model": reply.model, "observations": seen}, ""
+        else:
+            kept = _kept(path, _figures(used))
+            why = f"Claude did not write {'new observations' if kept else 'observations'}: {reply.message}"
+        paths.make_dir(path.parent)
+        said = f"{why.rstrip('.')}. {reply.hint}" if why else ""
+        paths.write_atomic(path, _page(used, kept, said, path.parent).encode("utf-8", "replace"))
+        return Written(path, reply.outcome, why, reply.hint)
+
+    return written_of_what_is_there(material, tell, put)
 
 
 # --- What is known ---
@@ -93,9 +101,10 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             active[name][local.date()] += count
             prompts[name] += [local] * count if kind == "prompt" else []
     found = []
+    config = library.with_named(settings.load(), project)
     for stored in db.list_sessions(conn, project):
         begun = seconds(stored.started_at)
-        if begun and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
+        if begun and not library.is_left_out(stored, config) and (stored.prompts or stored.tool_calls or stored.facts["steps"]):
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
@@ -129,7 +138,7 @@ class Use:
         self.projects: dict[str, list[Session]] = defaultdict(list)
         for session in sessions:
             self.projects[session.project].append(session)
-        names = {name: project_name((one.directory for one in found), name) for name, found in self.projects.items()}
+        names = {name: projects.called(name, (one.directory for one in found)) for name, found in self.projects.items()}
         twice = Counter(names.values())
         self.names = {project: name if twice[name] == 1 else project for project, name in names.items()}
         self.tools = self._tools()

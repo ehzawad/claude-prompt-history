@@ -218,6 +218,22 @@ def test_what_the_users_claude_settings_say_about_the_way_to_claude_holds_for_th
     assert (billed["ANTHROPIC_API_KEY"], billed["USED_HELPER"]) == ("key", "print-a-key")
 
 
+@pytest.mark.parametrize("words", [("process",), ("story", "garden"), ("insight",)], ids=lambda words: words[0])
+def test_calls_that_cost_extra_are_named_before_and_after(shell, words):
+    """By hand they go on, automatic ones do not."""
+    shell.session("/work/garden")
+    assert shell("process").code == 0
+    shell.claude.plan("overage")
+    shell.session("/work/garden", "And onions?")
+    note = "calls are billed as extra usage now"
+    first = " ".join(shell(*words, *(("--force",) if words == ("process",) else ())).out.split())
+    assert first.count(note) == 1, first
+    before = len(shell.claude.calls)
+    assert note in " ".join(shell("process", "--force").out.partition("Wrote ")[0].split()) and len(shell.claude.calls) > before
+    shell("config", "summaries", "on")
+    assert "would be billed as extra usage" in " ".join(shell("doctor").out.split())
+
+
 @pytest.mark.parametrize("content", ["", "not json", "[1]", '{"env": [1]}'])
 def test_claude_settings_that_nobody_can_read_do_not_stop_the_calls(home, capture, fake, content):
     sessions.small(home)
@@ -344,6 +360,12 @@ def test_text_is_never_taken_for_the_answer_nor_asked_for_without_end(capture, h
         library.summarize(onions, automatic=True)
         pass_time(7 * HOUR)
     assert summary.read(onions) is None and asked(fake) - before <= 5
+
+
+def test_the_calls_are_counted_as_they_were_started(shell):
+    shell.session("/work/garden")
+    shell.claude.plan("schema_enforcement", "ok")
+    assert "Wrote 1 summary with 2 Claude calls." in shell("process").out and len(shell.claude.calls) == 2
 
 
 @pytest.mark.parametrize("mode", ["no_answer", "quiet_refusal"])
@@ -656,7 +678,7 @@ def test_sessions_in_which_nothing_was_asked_do_not_push_real_titles_out(shell, 
         shell.settle(idle, hours=20 - number)
     assert shell("process", "--no-summaries").code == 0
     monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
-    titles = hook.recent_titles("-work-garden", "")
+    titles = hook.recent_titles("-work-garden", "/work/garden", "")
     assert {"Plant bed 0", "Plant bed 1", "Plant bed 2"} <= set(titles), titles
 
 

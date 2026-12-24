@@ -1,11 +1,10 @@
 """summary.md and summary.json: when Claude is asked, what of the answer is kept, and what survives a failure."""
 import json
 import re
-import shutil
 
 import pytest
 
-from chronicle import claude_cli, db, digest, facts, gate, locks, model, paths, pipeline, record, sources, summary
+from chronicle import claude_cli, db, digest, facts, gate, library, model, paths, pipeline, record, sources, summary
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.sessions import call
@@ -81,7 +80,7 @@ def test_a_summary_is_written(home, capture, fake):
     assert summary.is_current(directory)
     stored = data(directory)
     assert list(stored) == ["schema", "session", "project", "record_sha256", "input_hash", "at", "model", "effort", "title",
-                            "outcome", "what_happened", "decisions", "open_items", "facts"]
+                            "outcome", "what_happened", "decisions", "open_items", "unknown_numbers", "facts"]
     assert {name: stored[name] for name in ANSWER} == ANSWER
     assert (stored["schema"], stored["session"], stored["project"]) == (1, directory.name, "-work-garden")
     assert (stored["model"], stored["effort"]) == ("claude-example-5", "medium") and stored["facts"]["calls"] == 29
@@ -129,17 +128,31 @@ def test_a_decision_links_to_what_shows_it(home, capture, fake):
     assert f"- **One.** ([{asked}](detail.html#{asked}), [{agent}](detail.html#{agent}))\n" in page(directory)
 
 
-def test_a_number_that_the_session_does_not_hold_is_not_shown(home, capture, fake):
+@pytest.mark.parametrize("alternatives, shown", [
+    (["Wait."], "Instead of: Wait."), (["Wait.", "Dig twice."], "Instead of: Wait.; Dig twice."), (["Why not wait?"], "Instead of: Why not wait?"),
+    (["Rows (long ones.)", "Say \"no.\""], "Instead of: Rows (long ones.); Say \"no.\""), (["Wait"], "Instead of: Wait.")])
+def test_a_sentence_ends_once(home, capture, fake, alternatives, shown):
+    sessions.small(home)
+    fake.answer = ANSWER | {"decisions": [{"what": "Dig now!", "why": "It rains (a lot).", "alternatives": alternatives, "evidence": []}]}
+    directory = capture()
+    summary.write(directory)
+    assert f"- **Dig now!** It rains (a lot). {shown}\n" in page(directory)
+
+
+def test_numbers_stay_as_written_and_the_page_says_how_many_the_session_does_not_hold(home, capture, fake):
     main = home.session().main
-    main.prompt("Plant 1,804 beans in 7 rows")
+    main.prompt("Plant 1,804 beans in 7 rows with hoe 2.1.357 at 09:15:30")
     main.reply("Planted, it took 2.5 sacks.")
-    fake.answer = ANSWER | {"outcome": "All 1804 beans stand in 7 rows from 2.5 sacks, 99.9% straight.",
-                            "open_items": ["Water them 12 times"]}
+    fake.answer = ANSWER | {"outcome": "All 1804 beans stand in 7 rows since 09:15 from 2.5 sacks, dug with hoe 2.1, 99.9% straight.",
+                            "open_items": ["Water them 12 times", "Again 12 times"]}
     directory = capture()
     summary.write(directory)
     stored = data(directory)
-    assert stored["outcome"] == "All 1804 beans stand in 7 rows from 2.5 sacks, [number not in the record]% straight."
-    assert stored["open_items"] == ["Water them [number not in the record] times"]
+    assert (stored["outcome"], stored["open_items"], stored["unknown_numbers"]) == (fake.answer["outcome"], fake.answer["open_items"], 2)
+    assert "UTC. The record does not contain 2 of its numbers. The table" in page(directory)
+    fake.answer = ANSWER
+    summary.write(directory, fresh=True)
+    assert data(directory)["unknown_numbers"] == 0 and "of its numbers" not in page(directory)
 
 
 def test_a_summary_with_empty_lists(home, capture, fake):
@@ -290,9 +303,7 @@ def test_a_session_deleted_meanwhile_stays_deleted(home, capture, monkeypatch):
 
     def deleted_while_asking(*args, **options):
         reply = ask(*args, **options)
-        with locks.work_lock():
-            paths.make_dir(paths.deleted_dir())
-            shutil.move(directory, paths.deleted_marker(directory.name))
+        assert library.remove([directory.name]) == {}
         return reply
 
     monkeypatch.setattr(gate, "ask", deleted_while_asking)
@@ -382,6 +393,15 @@ def test_parts_that_were_answered_are_not_paid_again(long, capture, fake):
     long.reply("Nothing.")
     capture()
     assert summary.write(directory).calls <= 3  # the last part, the one that may follow it, and the whole
+
+
+def test_a_stretch_that_is_too_long_keeps_what_came_of_it_and_what_was_decided_and_is_open(monkeypatch):
+    monkeypatch.setattr(digest, "PART_TOKENS", 2_000)
+    answer = ANSWER | {"what_happened": ["Claude dug and dug. " * 40] * 15}
+    group, = summary._grouped([summary._retold(answer, digest.Digest("", ("",), frozenset()))] * 4)
+    for kept in (f"Outcome: {ANSWER['outcome']}\n", "- Plant short rows, as the user asked. Why: The fence is short. Alternatives: Long rows. []",
+                 "Open at its end:\n- Water the beans.\n", "What happened, in order:\n- Claude dug and dug. "):
+        assert group.count(kept) == 4, kept
 
 
 def test_groups_always_get_fewer(monkeypatch):

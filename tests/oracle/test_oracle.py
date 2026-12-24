@@ -116,7 +116,7 @@ def swap(first: dict, second: dict, key: str) -> None:
 
 
 def link(name: str) -> str:
-    return f'<a href="#{name}">{name}</a>'
+    return f'<a href="#{name}">'
 
 
 def static(out: Path, old: str, new: str) -> None:
@@ -1021,7 +1021,7 @@ def push_not_listed(nodes, out):
 
 @fault("table-row-missing")
 def forced_push_not_listed(nodes, out):
-    drop_row(out, "Pushes", f"topic</td><td>{link(call(nodes, '--force')['id'])}")
+    drop_row(out, "Pushes", f"topic</td><td>{link(call(nodes, '--force')['id'])}.*?")
 
 
 @fault("table-row-missing")
@@ -1079,14 +1079,14 @@ def commit_listed_once_more_with_fewer_digits(nodes, out):
 
 @fault("wrong-table")
 def commit_under_another_call(nodes, out):
-    static(out, f"<td>Say two as a number</td><td>{link(call(nodes, 'git add')['id'])}</td>",
-           f"<td>Say two as a number</td><td>{link(call(nodes, '--amend')['id'])}</td>")
+    static(out, f"<td>Say two as a number</td><td>{link(call(nodes, 'git add')['id'])}",
+           f"<td>Say two as a number</td><td>{link(call(nodes, '--amend')['id'])}")
 
 
 @fault("wrong-table")
 def push_under_another_call(nodes, out):
-    static(out, f"<td>release</td><td>{link(call(nodes, './release')['id'])}</td>",
-           f"<td>release</td><td>{link(call(nodes, '--amend')['id'])}</td>")
+    static(out, f"<td>release</td><td>{link(call(nodes, './release')['id'])}",
+           f"<td>release</td><td>{link(call(nodes, '--amend')['id'])}")
 
 
 @fault("wrong-table")
@@ -1176,7 +1176,7 @@ def merge_of_a_pull_request_not_shown(nodes, out):
 @fault("wrong-table")
 def pull_request_with_another_call(nodes, out):
     merging, opening = call(nodes, "gh pr merge")["id"], call(nodes, "gh pr create")["id"]
-    static(out, f"<td>{link(merging)}</td></tr><tr><td>#6", f"<td>{link(opening)}</td></tr><tr><td>#6")
+    static(out, f"<td>invented/place</td><td>{link(merging)}", f"<td>invented/place</td><td>{link(opening)}")
 
 
 @fault("wrong-table")
@@ -1319,7 +1319,7 @@ def test_fields_outside_the_specification_are_reported(copied):
     turn(nodes, "Run the workflow")["heading"] = "Something new"
     write_nodes(out, nodes)
     report = check(transcript, out)
-    assert report["gaps"]["field_not_in_the_specification:turn.heading"] == 1
+    assert [fault["item"] for fault in report["faults"]] == ["field_not_in_the_specification:turn.heading"]
     assert "Something new" not in json.dumps(report)
 
 
@@ -1556,9 +1556,8 @@ def test_iterations_are_left_out_only_if_they_repeat_the_counters(correct, tmp_p
     (tmp_path / "out").mkdir()
     reference.build(changed, tmp_path / "out", redact)
     report = check(changed, tmp_path / "out")
-    assert report["faults"] == []
+    assert [fault["item"] for fault in report["faults"]] == ["usage_field_not_shown:iterations"] * (not repeated)
     assert report["exceptions"].get("usage_iterations_repeat_the_counters", 0) == repeated
-    assert report["gaps"].get("usage_field_not_shown:iterations", 0) == (not repeated)
 
 
 @pytest.mark.parametrize("more, repeated", [(0, True), (1, False)])
@@ -1581,9 +1580,9 @@ def test_copy_of_a_reply_has_its_counters_only_in_the_iterations(correct, tmp_pa
     (tmp_path / "out").mkdir()
     reference.build(changed, tmp_path / "out", redact)
     report = check(changed, tmp_path / "out")
-    assert report["faults"] == []
+    assert {fault["item"] for fault in report["faults"]} == (
+        set() if repeated else {"usage_field_not_shown:iterations"})
     assert bool(report["exceptions"].get("usage_iterations_repeat_the_counters")) == repeated
-    assert bool(report["gaps"].get("usage_field_not_shown:iterations")) != repeated
 
 
 def test_output_of_a_workflow_has_to_be_linked(correct, tmp_path):
@@ -1626,9 +1625,8 @@ def test_type_without_a_rule_needs_a_notice(correct, tmp_path, row):
 def test_new_field_of_a_silent_type_is_reported_by_name_only(correct, tmp_path):
     report = check(*with_rows(correct, tmp_path, {"type": "mode", "mode": "normal", "why": "a secret word"},
                               {"type": "mode", "mode": "normal", "a sentence as a name": 1}))
-    assert report["faults"] == []
-    assert report["gaps"]["field_not_judged:mode.why"] == 1
-    assert report["gaps"]["field_not_judged:mode.(not a word)"] == 1
+    assert {fault["item"] for fault in report["faults"]} == {"field_not_judged:mode.why",
+                                                             "field_not_judged:mode.(not a word)"}
     assert "secret word" not in json.dumps(report) and "a sentence" not in json.dumps(report)
 
 
@@ -1718,10 +1716,10 @@ def test_parallel_results_are_not_a_rewind(correct):
 @pytest.mark.parametrize("shown, source, expected", [
     ("same", "same", []),
     ("same", "other", None),
-    ("a [redacted:key] c", "a bb c", [("key", "bb")]),
+    ("a [redacted:key] c", "a bb c", [("key", "bb", False)]),
     ("a [redacted:key] c", "a bb d", None),
-    ("a [redacted:key]", "a bb c", [("key", "bb c")]),
-    ("[redacted:key] and [redacted:url]", "x and y and z", [("key", "x"), ("url", "y and z")]),
+    ("a [redacted:key]", "a bb c", [("key", "bb c", False)]),
+    ("[redacted:key] and [redacted:url]", "x and y and z", [("key", "x", False), ("url", "y and z", False)]),
     ("[redacted:key]", "[redacted:key]", []),
     ("ab[redacted:key]ba", "aba", None),
     ("cut", "cut short", None),
@@ -1738,14 +1736,19 @@ def test_value_comparison():
     assert hidden_in(["x"], ["x", "y"]) is None
 
 
-def test_long_hidden_text_is_suspicious_unless_it_is_a_key_or_a_secret_file():
-    key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
-    assert not too_much(key, True, "")
-    assert not too_much(invented.ENV_FILE, True, "before\n" + invented.ENV_FILE)
-    assert too_much("one line\nand another", False, "")
-    assert too_much("a whole reply of words", True, "")
-    assert not too_much("one-token", True, "")
+@pytest.mark.parametrize("text, named, right", [
+    ("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", False, True), (invented.ENV_FILE, False, True),
+    ("one line\nand another", True, False), ("a whole reply of words", False, False), ("Yes.", False, False),
+    ("production", False, False), ("three quiet words", True, True), (invented.SECRET, False, True)])
+def test_a_mask_hides_a_secret_and_nothing_else(text, named, right):
+    assert too_much(text, named, "before\n" + invented.ENV_FILE) is not right
 
+
+@pytest.mark.parametrize("before, named", [
+    ('password = "', True), ("--token ", True), ("postgres://me:", True), ('{\\"api_key\\": \\"', True),
+    ("Authorization: Bearer ", True), ("the author said ", False), ("password\nand then ", False), ("I ", False)])
+def test_what_stands_before_a_mask_may_name_a_secret(before, named):
+    assert hidden(f"{before}[redacted:x] on", f"{before}something on") == [("x", "something", named)]
 
 def test_digest_with_cache_marks():
     body = {"system": "Rules", "model": "m"}

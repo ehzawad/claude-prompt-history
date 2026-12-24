@@ -11,7 +11,7 @@ from rawsession import Source, plain, result_blocks
 from textmatch import hidden
 
 # Heads of the tables whose rows name a call, and the figure that counts them.
-COMMITS, PUSHES, PULLS = ["Commit", "Subject", "Call"], ["To", "Call"], ["Pull request", "Repository", "Calls"]
+COMMITS, PUSHES, PULLS = ["Commit", "Subject", "When"], ["To", "When"], ["Pull request", "Repository", "When"]
 # What the page has to say where it lists commits and pushes: that one which prints nothing is not among them.
 QUIET = re.compile(r"[^.]*\bquiet\b[^.]*\bcalls?\b", re.I)
 
@@ -70,19 +70,19 @@ class Reported(Nodes):
             subjects = set().union(*known[key].values()) if key else set()
             if key is None:
                 self.fault("wrong-table", "Commits", why="nobody reported it")
-            elif self.call_named.get(node) not in known[key]:
+            elif len(linked := self.linked_from(node)) != 1 or linked[0] not in known[key]:
                 self.fault("wrong-table", "Commits", why="another call")
             elif shown[key] > 1:
                 self.fault("wrong-table", "Commits", why="the same commit twice")
             elif not any(is_subject(subject, words) for words in subjects or {"not reported"}):
                 self.fault("wrong-table", "Commits", why="not the subject")
-            self.gaps["commit_only_in_a_saved_output"] += key is not None and key not in required
+            self.unknown("commit_only_in_a_saved_output", "Commits", key is not None and key not in required)
         for key in required.keys() - shown.keys():
             self.row_missing("Commits", *required[key])
 
     def check_pushes(self, rows: list) -> None:
         self.figure("Pushes", {"": len(rows)})
-        shown = Counter((self.call_named.get(node), to) for to, node in rows)
+        shown = Counter((*self.linked_from(node), to) for to, node in rows)
         for source, call, report in self.live_reports():
             for branch, times in report.pushes.items():
                 listed = shown.pop((call, branch), 0)
@@ -90,12 +90,12 @@ class Reported(Nodes):
                     self.row_missing("Pushes", source, call)
                 elif listed > times:
                     self.fault("wrong-table", "Pushes", why="the same push twice")
-                self.gaps["several_pushes_to_a_branch_in_one_row"] += 0 < listed < times
+                self.unknown("several_pushes_to_a_branch_in_one_row", "Pushes", 0 < listed < times)
             for branch in report.perhaps:
-                self.gaps["tag_or_deletion_listed_as_a_push"] += shown.pop((call, branch), 0)
+                self.unknown("tag_or_deletion_listed_as_a_push", "Pushes", shown.pop((call, branch), 0))
         for call, report in self.only_in_files().items():
             for branch in {*report.pushes, *report.perhaps}:
-                self.gaps["push_only_in_a_saved_output"] += shown.pop((call, branch), 0)
+                self.unknown("push_only_in_a_saved_output", "Pushes", shown.pop((call, branch), 0))
         for _ in shown:
             self.fault("wrong-table", "Pushes", why="nobody reported it")
 
@@ -118,7 +118,7 @@ class Reported(Nodes):
             if report.pull:
                 number, address, action = report.pull
                 homes = [address] if address else [url for url in linked if numbers[url] == number]
-                self.gaps["pull_request_with_the_number_of_another"] += len(homes) > 1
+                self.unknown("pull_request_with_the_number_of_another", "Pull requests", len(homes) > 1)
                 done[homes[0] if homes else f"#{number}"][action].add(call)
         wanted, shown = linked.keys() | done.keys(), Counter()
         for name, repository, calls in rows:
@@ -137,10 +137,14 @@ class Reported(Nodes):
                 self.fault("wrong-table", "Pull requests", why="twice" if shown[address] else "missing")
         self.figure("Pull requests", {"": len(wanted)})
 
+    def linked_from(self, cell: str) -> list[str | None]:
+        """The calls that the links in a cell lead to."""
+        return [self.call_named.get(node) for node in re.findall(r"\bc-[\w-]+", cell)]
+
     def names_calls(self, cell: str, wanted: set[str]) -> bool:
-        """`c-one c-two and 3 more`."""
+        """`c-one, c-two and 3 more`."""
         nodes, _, more = cell.partition(" and ")
-        named = {self.call_named.get(node) for node in nodes.split()}
+        named = set(self.linked_from(nodes))
         left = re.fullmatch(r"([\d,]+) more", more)
         return bool(named or not wanted) and named <= wanted and \
             len(named) + (int(left[1].replace(",", "")) if left else 0) == len(wanted)

@@ -44,7 +44,7 @@ class Placing(Findings):
         except (OSError, EOFError, ValueError, KeyError) as error:
             self.fault("record-unreadable", path.name, why=type(error).__name__)
             return None
-        if not record.ended:
+        if not record.end:
             self.fault("record-unreadable", path.name, why="no end line")
         return record
 
@@ -57,6 +57,8 @@ class Placing(Findings):
         if not self.record:
             return
         listed = set()
+        # The files that are as they were when they were captured.
+        self.compared_files: set[str] = set()
         for number, item in self.record.sources.items():
             source = self.source_named(item["path"])
             if self.record.old.get(number):
@@ -71,7 +73,9 @@ class Placing(Findings):
                 source.sha256 = hashlib.sha256(source.whole()).hexdigest()
             if source.sha256 != item.get("sha256"):
                 self.fault("source-changed-since-capture", source.name)
-            if source.kind == "side" or source.sha256 != item.get("sha256"):
+                continue
+            self.compared_files.add(source.name)
+            if source.kind == "side":
                 continue
             have, want = Counter(self.record.digests.get(number, [])), Counter(row.digest for row in source.rows)
             if missing := sum((want - have).values()):

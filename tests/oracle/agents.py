@@ -101,7 +101,7 @@ class Agents(Facts):
     def check_agent(self, name: str, entry: dict, agent: str, source: Source) -> None:
         meta = self.session.meta.get(agent)
         if meta is None:
-            self.gaps["agent_without_a_meta_file"] += 1
+            self.unknown("agent_without_a_meta_file", name)
         else:
             for key, field in FROM_META.items():
                 wanted = meta.get(field) if field in meta or key != "depth" else self.depth_of(source)
@@ -134,7 +134,7 @@ class Agents(Facts):
             starts = [(meta.get("toolUseId"), parent) for parent in self.session.parents.get(source.name, [])
                       if meta.get("toolUseId")]
         if not starts:
-            self.gaps["start_of_an_agent_not_known"] += 1
+            self.unknown("start_of_an_agent_not_known", name)
         elif not any(self.is_call(str(entry.get("call")), *start) for start in starts):
             self.fault("wrong-agent-fact", name, field="call", why="missing" if not entry.get("call") else "changed")
         if starts and entry.get("parent") not in {self.thread_from(place) for _, place in starts}:
@@ -201,7 +201,7 @@ class Agents(Facts):
         first = next((kind for kind, texts in told.items() if texts), None)
         shown = run.get("reported")
         if shown is not None and shown not in told:
-            self.gaps[f"report_of_an_agent_from:{shown if len(str(shown)) < 20 else 'a long name'}"] += 1
+            self.fault("wrong-agent-fact", where, field="reported", page="not in the list")
         elif shown != first:
             self.fault("wrong-agent-fact", where, field="reported", source=first, page=shown)
         self.check_report(where, run.get("report"), told[first][-1] if first else None)
@@ -236,7 +236,7 @@ class Agents(Facts):
             spans = hidden(text.strip(), form.strip()) if isinstance(form, str) else None
             spans = hidden_in(self.as_value(text), form) if spans is None and not isinstance(form, str) else spans
             if spans is not None:
-                self.hide(spans, where, form if isinstance(form, str) else None)
+                self.hide(spans, where)
                 return
         self.check_body(parts, body_parts(wanted) if isinstance(wanted, (str, list)) else [("loose", wanted)], [wanted],
                         where, "report")

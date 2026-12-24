@@ -7,8 +7,11 @@ import gzip
 import json
 import mmap
 import re
+from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
+
+from unmasked import forms_in
 
 SCRIPT = re.compile(rb"<script\b[^>]*>", re.I)
 SCRIPT_END = re.compile(rb"</script\s*>", re.I)
@@ -20,6 +23,16 @@ VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "met
 
 def one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def drawable(text: str) -> str:
+    """HTML has no NUL, so the page shows the sign for it."""
+    return text.replace("\0", "\u2400")
+
+
+def in_lines(text: str) -> list[str]:
+    """The lines a reader sees, without empty ones."""
+    return [line for line in map(one_line, text.split("\n")) if line]
 
 
 class Element:
@@ -52,12 +65,15 @@ class Element:
                 yield part
                 yield from part.all(own)
 
-    def raw(self) -> str:
+    def raw(self, targets: bool = False) -> str:
+        """The text. With `targets` a link inside the page is what it leads to."""
+        if targets and self.tag == "a" and self.attrs.get("href", "").startswith("#"):
+            return self.attrs["href"][1:]
         return "\n" if self.tag == "br" else "".join(
-            part if isinstance(part, str) else part.raw() for part in self.parts)
+            part if isinstance(part, str) else part.raw(targets) for part in self.parts)
 
-    def lines(self) -> str:
-        return "\n".join(map(one_line, self.raw().split("\n"))).strip()
+    def lines(self, targets: bool = False) -> str:
+        return "\n".join(map(one_line, self.raw(targets).split("\n"))).strip()
 
     def words(self) -> str:
         """The strings that stand directly in this element."""
@@ -93,7 +109,7 @@ class Static(HTMLParser):
         self.by_id = {element.id: element for element in reversed(self.elements) if element.id}
         self.title = next((element.lines() for element in self.elements if element.tag == "title"), "")
         # Rows of cells for each table, the head first.
-        self.tables = [[[cell.lines() for cell in row.all() if cell.tag in ("td", "th")]
+        self.tables = [[[cell.lines(targets=True) for cell in row.all() if cell.tag in ("td", "th")]
                         for row in table.all() if row.tag == "tr"] for table in self.elements if table.tag == "table"]
         # (label, value) of every definition, and of every heading "Label <small>number</small>" that can be opened.
         self.figures, label = [], ""
@@ -118,12 +134,14 @@ class Page:
         # What the tag of each segment says it holds: its number, its thread and the place of its first node there.
         self.labels: list[dict[str, str]] = []
         self.index: dict | None = None
+        # Secrets that show themselves by their form, by the part of the page they stand in.
+        self.unmasked: dict[str, Counter] = {}
         self.static = Static()
         with open(path, "rb") as handle:
             self.data = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
         at = 0
         while match := SCRIPT.search(self.data, at):
-            self.static.feed(self.data[at:match.start()].decode("utf-8", "replace"))
+            self.read_static(at, match.start())
             end = SCRIPT_END.search(self.data, match.end())
             stop = end.start() if end else len(self.data)
             if INERT.search(match[0]):
@@ -132,8 +150,12 @@ class Page:
             elif INDEX.search(match[0]):
                 self.index = self.read_index(match.end(), stop)
             at = end.end() if end else len(self.data)
-        self.static.feed(self.data[at:].decode("utf-8", "replace"))
+        self.read_static(at, len(self.data))
         self.static.finish()
+
+    def read_static(self, start: int, stop: int) -> None:
+        self.unmasked[f"byte {start}"] = forms_in(self.data[start:stop])
+        self.static.feed(self.data[start:stop].decode("utf-8", "replace"))
 
     def contains(self, text: str) -> bool:
         return self.data.find(text.encode()) >= 0
@@ -141,7 +163,9 @@ class Page:
     def read_index(self, start: int, stop: int) -> dict:
         """What the page knows about agents and workflows beside their nodes. A damaged one says nothing."""
         try:
-            value = json.loads(gzip.decompress(base64.b64decode(self.data[start:stop], validate=False)))
+            body = gzip.decompress(base64.b64decode(self.data[start:stop], validate=False))
+            self.unmasked["index"] = forms_in(body)
+            value = json.loads(body)
         except (ValueError, OSError, EOFError):
             value = None
         return value if isinstance(value, dict) else {}
@@ -155,6 +179,8 @@ class Page:
             except (ValueError, OSError, EOFError) as error:
                 self.broken.append((f"segment {number}", type(error).__name__))
                 continue
+            if f"segment {number}" not in self.unmasked:
+                self.unmasked[f"segment {number}"] = forms_in(body)
             for line_number, line in enumerate(body.split(b"\n")):
                 if not line.strip():
                     continue

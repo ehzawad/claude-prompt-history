@@ -27,6 +27,7 @@ CALL_DIR_PREFIX, CALL_DIR_SUFFIX = "chronicle-call-", ".tmp"
 CALL_PROJECT = re.compile(rf".*-{CALL_DIR_PREFIX}[a-z0-9-]{{8}}-tmp")
 
 PROJECT_LENGTH = 200  # Claude Code cuts longer names of projects and appends a hash
+_CHOSEN = re.compile(r"(?!(?:con|prn|aux|nul|(?:com|lpt)[0-9])$)[a-z0-9_-]{1,64}", re.I | re.A)  # it ignores other names
 
 
 def is_session_id(text: str) -> bool:
@@ -35,13 +36,28 @@ def is_session_id(text: str) -> bool:
 
 # --- Chronicle's own files ---
 
+class NoPlace(ValueError):
+    """CHRONICLE_HOME does not name one place; the message says what to do."""
+
+
 def home() -> Path:
     value = os.environ.get("CHRONICLE_HOME")
-    return Path(value).expanduser().absolute() if value else Path.home() / ".chronicle"
+    if not value:
+        return Path.home() / ".chronicle"
+    place = os.path.expanduser(value)
+    if not os.path.isabs(place):
+        raise NoPlace(f"CHRONICLE_HOME is {value!r}, which is another place in every folder. Give it the whole path, "
+                      "which begins with / or ~/.")
+    return Path(place)
 
 
 def config_file() -> Path:
     return home() / "config.json"
+
+
+def hooked_file() -> Path:
+    """Holds the settings files of Claude Code that have Chronicle's hook."""
+    return home() / "hooked.json"
 
 
 def database() -> Path:
@@ -132,6 +148,12 @@ def project_of(folder: str) -> str:
     # It counts as JavaScript does, where a character beyond U+FFFF is two.
     dashes = re.sub("[^a-zA-Z0-9]", lambda other: "--" if other[0] > "\uffff" else "-", unicodedata.normalize("NFC", folder))
     return dashes[:PROJECT_LENGTH]
+
+
+def chosen_project() -> str:
+    """The name that Claude Code, started from here, gives every project instead of one from its folder; "" as a rule."""
+    name = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME", "") if os.environ.get("CLAUDE_CONFIG_DIR") else ""
+    return name if _CHOSEN.fullmatch(name) else ""
 
 
 def task_output_root() -> Path:

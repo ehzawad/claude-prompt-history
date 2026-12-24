@@ -23,10 +23,10 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import __version__, claude_cli, db, gate, locks, model, page, paths, pipeline, record, settings, sources, summary
+from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, settings, sources, summary
 from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
@@ -110,12 +110,13 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
 
 def _described(directory: Path, session: model.Session, facts: dict,
                record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
-    entries = list(_entries(session, facts))
+    entries = list(_entries(session, facts, directory))
     first = next((entry.text for entry in entries if entry.kind == "prompt"), "")
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
-        id=directory.name, project=directory.parent.name, cwd=next(iter(facts["directories"]), ""),
+        id=directory.name, project=directory.parent.name,
+        cwd=projects.folder_of(directory.parent.name, facts["directories"]) or next(iter(facts["directories"]), ""),
         title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
@@ -126,29 +127,56 @@ def _described(directory: Path, session: model.Session, facts: dict,
     return row, _state_of(written, record_sha256), entries
 
 
-def _entries(session: model.Session, facts: dict) -> Iterator[db.Entry]:
-    """What a search looks through. A row that was copied into another transcript counts once."""
+def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[db.Entry]:
+    """What a search looks through."""
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
-        if thread.id in (model.MODEL_CALLS, model.FILES):
-            continue
-        for node in thread.nodes:
-            ref, at = node["id"], node["at"] or ""
-            if node["branch"] == "inherited":
-                continue
-            if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
-                text = _text(node["body"])
-                yield db.Entry("prompt", as_typed(text) or text, ref, at)
-            elif node["t"] == "notice" and node["kind"] == "API error":
-                yield db.Entry("error", _text(node["body"]), ref, at)
-            elif node["t"] == "step":
-                yield db.Entry("reply", _said_in(node), ref, at)
-                for call in model.every_call(node):
-                    yield db.Entry("command", string(dig(call["input"], "command"))[:SEARCHED_LENGTH], call["id"], at)
-                    if dig(call, "result", "error"):
-                        yield db.Entry("error", counted.output(call)[:SEARCHED_LENGTH], call["id"], at)
+        if thread.id not in (model.MODEL_CALLS, model.FILES):
+            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own prompts name it
+                yield from _entries_of(node)
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
+    for thread, node in in_earlier_pages(directory, {node["id"] for node in session.nodes}):
+        if thread not in (model.MODEL_CALLS, model.FILES):
+            yield from (replace(entry, ref="") for entry in _entries_of(node))
+
+
+def _entries_of(node: dict) -> Iterator[db.Entry]:
+    ref, at = node["id"], node["at"] or ""
+    if model.is_repeated(node):
+        return
+    if node["t"] == "turn" and node["origin"] in counted.PROMPTS:
+        text = _text(node["body"])
+        yield db.Entry("prompt", as_typed(text) or text, ref, at)
+    elif node["t"] == "notice" and node["kind"] == "API error":
+        yield db.Entry("error", _text(node["body"]), ref, at)
+    elif node["t"] == "step":
+        yield db.Entry("reply", _said_in(node), ref, at)
+        for call in model.every_call(node):
+            yield db.Entry("command", string(dig(call["input"], "command"))[:SEARCHED_LENGTH], call["id"], at)
+            if dig(call, "result", "error"):
+                yield db.Entry("error", counted.output(call)[:SEARCHED_LENGTH], call["id"], at)
+
+
+def every_node(directory: Path) -> Iterator[dict]:
+    """The nodes of a stored session, also those that only a page still shows because the record was damaged."""
+    try:
+        nodes = list(model.derive(record.load(directory / paths.RECORD_NAME)).nodes)
+    except record.Damaged:
+        nodes = [node for thread, node in page.nodes(directory / paths.DETAIL_NAME) if thread != page.SHAPES]
+        if not nodes:
+            raise
+    yield from nodes
+    yield from (node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes}))
+
+
+def in_earlier_pages(directory: Path, known: set[str]) -> Iterator[tuple[str, dict]]:
+    """Nodes that only the pages of damaged records show, with their threads. `known` holds the ids of all others."""
+    for older in record.earlier_pages(directory):
+        for thread, node in page.nodes(older):
+            if thread != page.SHAPES and node["id"] not in known:
+                known.add(node["id"])
+                yield thread, node
 
 
 def _said_in(step: dict) -> str:
@@ -186,7 +214,8 @@ class Result:
 
 @dataclass
 class Scan:
-    found: int = 0  # sessions among Claude Code's files
+    found: int = 0  # sessions among Claude Code's files, without those that the user deleted
+    left_out: int = 0  # those among them of which something is not recorded because of the setting skip_projects
     results: list[Result] = field(default_factory=list)  # one for each session that was captured or should have been
     active: list[str] = field(default_factory=list)  # sessions written to within ACTIVE_SECONDS
     busy: list[str] = field(default_factory=list)  # and within QUIET_SECONDS
@@ -219,19 +248,21 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             _remove_stale_temps()
         _finish_removals(known, thorough, only)
         found = sources.discover(only=only)
-        now, done.found = time.time(), len(found)
+        now = time.time()
         # Without the folder every session is out of reach rather than deleted.
         whole = thorough and only is None and (paths.claude_root() / "projects").is_dir()
         if whole:
             found += _left_behind({session.id for session in found}, known, force)
-        found = [session for session in found if not paths.deleted_marker(session.id).exists()
-                 and not settings.leaves_out(config["skip_projects"], session.project)]
+        found = [session for session in found if not paths.deleted_marker(session.id).exists()]
+        done.found = sum(bool(session.files) for session in found)
         if whole:
             for session_id in index(db.asides).keys() - {session.id for session in found}:
                 index(db.set_aside, session_id, None)  # nothing can be tried again
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             state, aside = known.get(session.id), asides.get(session.id)
+            if aside and not aside.tries and not force:
+                continue
             at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
             if at <= now:
                 due.append((session, state, aside))
@@ -245,6 +276,8 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             if claude_cli.stopping():
                 raise Stopped
             tell(_capture(session, state, aside, config, force))
+        asides = index(db.asides)
+        done.left_out = sum(is_unwanted(asides.get(session.id), config) and _changed(session, known.get(session.id)) for session in found)
     except Stopped:
         done.stopped = True
     else:
@@ -267,10 +300,32 @@ def _left_out(config: dict) -> str:
     return f"left out by skip_projects: {', '.join(config['skip_projects'])}"
 
 
+def is_left_out(session: db.Stored, config: dict) -> bool:
+    """Whether skip_projects means a project that a stored session is in or was in."""
+    return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["directories"]))
+
+
+def with_named(config: dict, project: str | None) -> dict:
+    """The settings for a command in which the user names a project: no entry of skip_projects that means it counts.
+
+    One that means only some of several folders which share the name does.
+    """
+    if not project or not config["skip_projects"]:
+        return config
+    folders = {projects.folder_of(project, [one.cwd]) or project for one in index(db.list_sessions, project)} or {project}
+    return config | {"skip_projects": [entry for entry in config["skip_projects"]
+                                       if not all(projects.leaves_out([entry], [folder]) for folder in folders)]}
+
+
+def is_unwanted(aside: db.Aside | None, config: dict) -> bool:
+    """Whether a session was set aside because of the setting skip_projects as it is now."""
+    return aside is not None and aside.why == _left_out(config)
+
+
 def asides_now(config: dict) -> dict[str, db.Aside]:
     """The sessions that a scan with these settings leaves alone. Those that only other settings left out are not among them."""
     return {session_id: aside for session_id, aside in index(db.asides).items()
-            if aside.tries or aside.why in (_OWN, _left_out(config))}
+            if aside.tries or aside.why == _OWN or is_unwanted(aside, config)}
 
 
 def _today() -> str:
@@ -284,7 +339,7 @@ def _changed(session: sources.Session, state: db.State | None) -> bool:
 def _when(session: sources.Session, state: db.State | None, aside: db.Aside | None, now: float,
           waiting: bool, thorough: bool) -> float:
     """When to capture a session: 0 for at once, infinite for never as long as it stays as it is."""
-    if aside and aside.until > now and (waiting or not aside.tries):
+    if aside and aside.until > now and waiting:
         return aside.until
     if _changed(session, state):
         if state is None or not waiting:
@@ -354,6 +409,9 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
                 index(db.set_aside, session.id, db.Aside(why, 0, math.inf))
                 return None
             problems = "; ".join(captured.result.problems) if captured.result else ""
+            if captured.status == "damaged":
+                detail = captured.directory / paths.DETAIL_NAME
+                raise LibraryError(problems + (f". {detail} still shows everything" if page.is_whole(detail) else ""))
             if not captured.record_sha256:
                 index(db.set_aside, session.id, None)
                 return None
@@ -365,7 +423,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
         except Exception as error:
             index(db.set_aside, session.id, db.Aside(said(error), tries, until))
             return Result(session.id, session.project, "failed", said(error))
-        if not news:
+        if not news and not problems:
             return None
         return Result(session.id, captured.directory.parent.name,
                       "incomplete" if problems else "updated" if now_known else "new", problems)
@@ -374,13 +432,16 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
-    A capture would only note that every source is gone. None when there is something to capture.
+    A capture would only note that every source is gone. None when there is something to capture or to repair.
     """
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
         return None
     digest = _sha256(directory)
-    derived = model.derive(record.load(directory / paths.RECORD_NAME))
+    try:
+        derived = model.derive(record.load(directory / paths.RECORD_NAME))
+    except record.Damaged:
+        return None
     facts = counted.compute(derived)
     page.write(derived, facts, digest, directory / paths.DETAIL_NAME)
     return pipeline.Captured("unchanged", directory, digest, None, derived, facts)
@@ -425,8 +486,18 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
 
     An error that concerns only this session comes back as an outcome with the state "failed".
     """
+    def unwanted() -> str:
+        """What the user turned off meanwhile holds from that moment, also between the parts of a long session."""
+        if not automatic:
+            return ""
+        config = settings.load()
+        if not config["summaries"]:
+            return "automatic summaries were turned off"
+        stored = index(db.get_session, directory.name)
+        return "its project was left out" if stored and is_left_out(stored, config) else ""
+
     try:
-        outcome = summary.write(directory, automatic=automatic, fresh=fresh)
+        outcome = summary.write(directory, automatic=automatic, fresh=fresh, unwanted=unwanted)
     except (sqlite3.Error, db.DatabaseTooNew, settings.SettingsError):
         raise
     except Exception as error:
@@ -434,7 +505,7 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
     # Two threads that a signal stopped may come here together. What the index misses then is still in the files.
     with contextlib.suppress(Stopped), _working():
         stored = index(db.get_session, directory.name)
-        if outcome.state == "deleted" or stored is None:
+        if outcome.state in ("deleted", "unwanted") or stored is None:
             return outcome
         written = summary.read(directory)
         if written and written["record_sha256"] != stored.record_sha256:
@@ -515,8 +586,7 @@ def remove(ids: Iterable[str]) -> dict[str, str]:
     for session_id in ids:
         with _working():
             try:
-                paths.make_dir(paths.deleted_dir())
-                paths.write_atomic(paths.deleted_marker(session_id), b"")
+                deletions.mark(session_id)
                 _erase(session_id)
             except OSError as error:
                 problems[session_id] = said(error)
@@ -544,8 +614,7 @@ def restore(text: str) -> db.Stored:
         raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
     with _working():
         _erase(session_id)  # what a removal that was cut short left would pass for a whole session
-        paths.deleted_marker(session_id).unlink(missing_ok=True)
-        paths.sync_dir(paths.deleted_dir())
+        deletions.undo(session_id)
     results = scan(only=session_id).results
     stored = index(db.get_session, session_id)
     if not stored:

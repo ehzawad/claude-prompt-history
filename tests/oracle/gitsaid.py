@@ -9,6 +9,8 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+from unpack import one_line
+
 SHELLS = {"Bash", "PowerShell"}
 WORD = re.compile(r"\b(?:git|gh)\b")
 COMMITTED = re.compile(r"\[[^\]\n]{1,250} ([0-9a-f]{7,40})\] (.*)")
@@ -27,10 +29,6 @@ class Said:
     perhaps: set[str] = field(default_factory=set)
     # (number, address, what was done to it)
     pull: tuple[int, str, str] | None = None
-
-
-def one_line(text: str) -> str:
-    return " ".join(text.split())
 
 
 def said(command: str, printed: str, details: dict) -> Said:

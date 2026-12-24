@@ -61,8 +61,6 @@ class Nodes(Beside):
         if origin not in row.origins:
             self.fault("wrong-origin", where, shown=str(origin) if origin in ORIGINS else "not in the list",
                        allowed=sorted(row.origins))
-        elif origin not in ORIGINS:
-            self.gaps[f"origin_not_in_the_specification:{origin}"] += 1
         elif row.reason:
             self.allowed[row.reason] += 1
         self.shown[f"origin:{origin}"] += 1
@@ -116,13 +114,14 @@ class Nodes(Beside):
             row = s.rows[p] if s.rows else None
             same = s is source and row is not None and (
                 row.want == "step" and row.message == message or row.want == "request" and row.text == request_id
-                or row.want in ("started", "result", "answer") and set(row.ids) & calls)
+                or row.want in ("started", "result", "answer") and set(row.ids) & calls
+                or row.inside in calls)
             if not same:
                 self.fault("unrelated-row", where, row=f"{s.name}:{p}")
-            elif row.want == "step":
+            elif row.want == "step" and not row.inside:
                 self.claim(s, p, "", where)
         if request_id in source.requests and not any(s.rows and s.rows[p].want == "request" for s, p in rows):
-            self.gaps["request_not_named_as_a_source"] += 1
+            self.fault("source-row-missing", where, why="the request it answers")
         self.in_thread(node, source)
         self.right_branch(node, source.rows[parts[0]])
         asked = source.requests[request_id].n if request_id in source.requests else parts[0]
@@ -170,7 +169,7 @@ class Nodes(Beside):
             if key == "iterations" and self.is_repeated(message["id"], given):
                 self.allowed["usage_iterations_repeat_the_counters"] += 1
             else:
-                self.gaps[f"usage_field_not_shown:{key}"] += given[key] is not None
+                self.unknown(f"usage_field_not_shown:{key}", where, given[key] is not None)
         for key in {*COUNTERS, *shown}:
             if (shown.get(key) or 0) != (given.get(key) or 0) or (key in given and key not in shown):
                 known = key in given or key in COUNTERS
@@ -256,7 +255,7 @@ class Nodes(Beside):
                 self.check_call(node, block, item, source)
             elif item[0] in ("text", "thinking"):
                 text = item[1][item[0]]
-                self.hide(hidden(str(block.get("text")), text) or [], where, text)
+                self.hide(hidden(str(block.get("text")), text) or [], where)
         if found != sorted(found):
             self.fault("block-order", where)
         for kind, block, _, _ in unmet:
@@ -291,8 +290,8 @@ class Nodes(Beside):
     def check_call(self, node: dict, block: dict, item: tuple, source: Source) -> None:
         _, given, position, row = item
         self.check_fields("call", block, str(block.get("id")))
-        self.gaps["calls_inside_a_call_not_compared"] += len(block.get("calls") or [])
         call, where = given.get("id"), str(block.get("id"))
+        self.check_inside(node, block, source, call, where)
         self.check_id(where, "c-", source.rows[position], str(call), start=False)
         if (block.get("tool") or None) != (given.get("name") or None):
             self.fault("wrong-tool", where)
@@ -313,6 +312,19 @@ class Nodes(Beside):
         self.check_links(block, source, call, answer, where)
         self.check_timing(block, source, call, position, answered, answer, where)
         self.check_result(node, block, source, call, answered, answer, where)
+
+    def check_inside(self, node: dict, block: dict, source: Source, call: str, where: str) -> None:
+        """The calls that the program in a REPL call made, each like any other, in their order."""
+        wanted = [(position, inner, row) for position, note in enumerate(source.rows)
+                  if note.inside == call and note.first == position and (row := self.session.row(source, position))
+                  for inner in as_blocks(row["message"]["content"]) if inner.get("type") == "tool_use"]
+        shown = block.get("calls") or []
+        if [inner.get("tool_use_id") for inner in shown] != [inner["id"] for _, inner, _ in wanted]:
+            self.fault("calls-inside-a-call", where, source=len(wanted), page=len(shown))
+            return
+        for item, (position, inner, row) in zip(shown, wanted):
+            self.claim(source, position, "", where)
+            self.check_call(node, item, ("tool_use", inner, position, row), source)
 
     def check_links(self, block: dict, source: Source, call: str, answer: dict | None, where: str) -> None:
         details = (answer or {}).get("toolUseResult")
@@ -404,16 +416,13 @@ class Nodes(Beside):
     def check_saved(self, saved, text: str, answer: dict, where: str, live: bool) -> None:
         details = answer.get("toolUseResult") if isinstance(answer.get("toolUseResult"), dict) else {}
         kept, names, side = self.file_beside(text, details)
-        recorded = {item["path"] for item in self.record.sources.values()} if self.record else set()
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")
         saved = saved if isinstance(saved, dict) else {}
         if saved:
             self.check_fields("saved", saved, where)
         if side is None:
-            if recorded & set(names):
-                self.gaps["saved_output_only_the_capture_saw"] += 1
-            elif saved.get("complete") or saved.get("file"):
+            if saved.get("complete") or saved.get("file"):
                 self.fault("saved-output", where, why="the result names no such file")
             elif saved.get("bytes") not in (None, details.get("persistedOutputSize")):
                 self.fault("saved-output", where, why="wrong size")

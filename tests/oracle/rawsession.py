@@ -40,6 +40,7 @@ MONITOR = re.compile(r"\AMonitor started \(task ([\w-]+)")
 # Fields of a message block that a reader has no use for.
 REQUEST_SKIP = {"cache_control", "caller", "data", "id", "is_error", "media_type", "role", "signature", "tool_use_id",
                 "type"}
+INSIDE = ("repl_", "toolu_cc_")  # how the ids of calls begin that a program in a REPL call made
 COMMAND_TAGS = ("<command-name>", "<command-message>", "<bash-input>")
 INTERRUPTIONS = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")  # all that older versions say
 COMMAND_OUTPUT_TAGS = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
@@ -64,6 +65,8 @@ class Row:
     when: str | None = None
     text: str | None = None
     first: int = -1
+    # The call in whose program this one was made.
+    inside: str | None = None
     branch: str = "live"
     digest: str = ""
 
@@ -268,6 +271,7 @@ def classify(row, note: Row, source: Source) -> None:
         return
     kind = row.get("type")
     note.uuid, note.parent = row.get("uuid"), row.get("parentUuid")
+    note.branch = "inherited" if row.get("forkedFrom") else "live"  # copied by /branch from another session
     note.logical, note.when = row.get("logicalParentUuid"), row.get("timestamp")
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     content = message.get("content")
@@ -328,6 +332,7 @@ def classify(row, note: Row, source: Source) -> None:
         note.want, note.ids = "started", (row.get("toolUseId"),)
     elif rule_of(note.type):
         note.reason = rule_of(note.type)
+        note.text = row.get("leafUuid") if kind == "last-prompt" else None
     else:
         note.want = "notice"
 
@@ -475,7 +480,7 @@ def load(source: Source, elsewhere: list[Source] = ()) -> Source:
     """Fill in one file: a `Row` for each line and a `Request` for each recorded request."""
     prompts = Prompts(source, list(elsewhere))
     whole = hashlib.sha256()
-    size = 0
+    size, program = 0, None
     for position, (n, at, line) in enumerate(source.lines()):
         whole.update(line)
         size += len(line)
@@ -485,6 +490,12 @@ def load(source: Source, elsewhere: list[Source] = ()) -> Source:
         classify(row, note, source)
         if isinstance(row, dict):
             collect(row, source, position)
+            if note.want == "step" and note.ids and all(call.startswith(INSIDE) for call in note.ids):
+                note.inside, note.may_be_notice = program, program is None
+            elif note.want == "step":
+                program = next((b["id"] for b in as_blocks(row["message"]["content"]) if b.get("name") == "REPL"), program)
+            elif program in note.ids:
+                program = None
             if source.kind != "journal":
                 prompts.feed(position, row)
         source.rows.append(note)
@@ -518,13 +529,17 @@ def mark_rewound(rows: list[Row]) -> None:
         earlier = bisect.bisect_left(places, position)
         return places[earlier - 1] if earlier else None
 
+    def way_to(position: int | None) -> list[int]:
+        way = []
+        while position is not None:
+            way.append(position)
+            position = above(position)
+        return way
+
     linked = [position for position, row in enumerate(rows) if row.uuid]
     if not linked:
         return
-    path, position = set(), linked[-1]
-    while position is not None:
-        path.add(position)
-        position = above(position)
+    path = set(way_to(tip_of(rows, linked, way_to)))
     on_path = {rows[position].uuid for position in path}
     live_children: dict[int | None, list[int]] = defaultdict(list)
     for position in path:
@@ -541,7 +556,28 @@ def mark_rewound(rows: list[Row]) -> None:
             if replaced_by and any(rows[p].want == "turn" for p in (position, *replaced_by)):
                 gone.add(position)
     for position in gone:
-        rows[position].branch = "rewound"
+        if rows[position].branch == "live":
+            rows[position].branch = "rewound"
+
+
+def tip_of(rows: list[Row], linked: list[int], way_to) -> int:
+    """Where the conversation stands: the last row after the last prompt.
+
+    A row that Claude Code writes late may point to an earlier place, but only a prompt leaves a branch. Which prompt
+    is the last one says the last-prompt row by the row it was written for, and without one the order of the file.
+    """
+    def is_prompt(position: int) -> bool:
+        return rows[position].type == "user" and rows[position].want == "turn" and not rows[position].may_be_notice
+
+    prompt = next(filter(is_prompt, reversed(linked)), None)
+    noted = next((position for position in range(len(rows) - 1, prompt or 0, -1) if rows[position].type == "last-prompt"
+                  and rows[position].text), None)
+    if noted is not None:
+        leaf = next((position for position in linked if rows[position].uuid == rows[noted].text), None)
+        prompt = next(filter(is_prompt, way_to(leaf)), prompt)
+    if prompt is None:
+        return linked[-1]
+    return next(position for position in reversed(linked) if prompt in way_to(position))
 
 
 def known_by_name(name: str, path: Path) -> Source:

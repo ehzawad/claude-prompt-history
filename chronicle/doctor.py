@@ -13,8 +13,13 @@ import subprocess
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
+from functools import partial
+from pathlib import Path
 
-from . import __version__, claude_cli, db, gate, install_hooks, library, page, paths, process, record, service, settings, sources
+from . import (
+    __version__, claude_cli, db, gate, install_hooks, library, naming, page, paths, pipeline, process, record, service,
+    settings, sources,
+)
 from .bodies import seconds
 from .listing import when
 from .story import many
@@ -74,17 +79,21 @@ def _settings() -> Iterator[Check]:
         return
     changed = [name for name, setting in settings.SETTINGS.items() if config[name] != setting.default]
     yield Check("settings", OK, f"{', '.join(changed)} changed, the others as they come" if changed else "all as they come")
-    if idle := leaving_out_nothing(config["skip_projects"]):
-        yield Check("settings", NOTE, idle)
+    if config["skip_projects"]:
+        yield from (Check("settings", state, text) for state, text in zip((OK, NOTE), left_out(config["skip_projects"])) if text)
 
 
-def leaving_out_nothing(skipped: list[str]) -> str:
-    """What to say about the entries of `skip_projects` that fit no project, "" if there are none."""
-    projects = sources.projects()
-    idle = [entry for entry in skipped if not any(settings.leaves_out([entry], project) for project in projects)]
-    if not projects or not idle:
-        return ""
-    return f"Nothing is left out for {', '.join(idle)} in skip_projects: no project of Claude Code has such a name."
+def left_out(skipped: list[str]) -> tuple[str, str]:
+    """Which projects the entries of skip_projects leave out, and which entries fit none. "" where there is nothing to say."""
+    known = naming.every_project().values()
+    if not known:
+        return "", ""
+    each = [part for one in known for part in one.left_out(skipped).items()]
+    names = [name for name, is_left_out in each if is_left_out]
+    idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)]
+    more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
+    return (f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
+            f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
 
 
 def unusable(error: settings.SettingsError) -> str:
@@ -218,18 +227,36 @@ def _records() -> Iterator[Check]:
     known = {f"{state.project}/{session_id}" for session_id, state in library.index(db.states).items()}
     stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
               if paths.is_session_id(directory.name)}
-    in_claude_code = {session.id for session in sources.discover()}
+    in_claude_code = {session.id: session for session in sources.discover()}
     damaged = 0
     with Progress() as progress:
         for number, name in enumerate(names := sorted(known | stored), 1):
             progress.show(f"Checking record {number} of {len(names)}")
             directory = paths.sessions_dir() / name
-            problems = record.verify(directory)
-            repair = "`chronicle process --force --no-summaries` repairs it." if directory.name in in_claude_code or not problems else (
-                "It cannot be recorded again, because Claude Code no longer has this session.")
-            if not page.is_whole(directory / paths.DETAIL_NAME):
-                problems.append(f"{paths.DETAIL_NAME} is damaged or missing")
+            harm, whole = record.damage(directory), page.is_whole(directory / paths.DETAIL_NAME)
+            problems = [*harm.said, *([] if whole else [f"{paths.DETAIL_NAME} is damaged or missing"])]
             if problems:
                 damaged += 1
-                yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}. {repair}")
+                yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}. "
+                            + _what_helps(directory, in_claude_code.get(directory.name), harm, whole))
     yield Check("records", OK, f"{len(names) - damaged:,} of {many(len(names), 'record')} complete and undamaged")
+
+
+_REPAIR = "`chronicle process --force --no-summaries`"
+
+
+def _what_helps(directory: Path, session: sources.Session | None, harm: record.Damage, whole: bool) -> str:
+    """Whether the damage to a stored session can be repaired, and how. `whole` says that of its page."""
+    if session and pipeline.is_left_out(session, settings.load()):
+        return "The setting skip_projects leaves this session out, so it is not repaired."
+    session = session or sources.Session(directory.name, directory.parent.name, (), paths.claude_root(), paths.task_output_root())
+    lost = record.beyond_repair(session, directory, harm, partial(page.sources, directory / paths.DETAIL_NAME)) if harm.said else []
+    if not lost:
+        return f"{_REPAIR} repairs it."
+    if harm.record:
+        named = lost[0] + (f" and {len(lost) - 1} more" if len(lost) > 1 else "")
+        return f"It cannot be recorded again, because Claude Code's files no longer hold all of {named}." + (
+            f" {paths.DETAIL_NAME} still shows everything." if whole else
+            "" if (directory / paths.DETAIL_NAME).exists() else f" {_REPAIR} saves what can still be read of it.")
+    return f"No transcript holds {', '.join(lost)} any more" + (
+        "." if whole and len(lost) == len(harm.files) else f", so {_REPAIR} repairs only the rest.")

@@ -12,7 +12,11 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from drawn import stamp
+
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+INPUT = {"cache_read_input_tokens": "from the cache", "cache_creation_input_tokens": "written to the cache",
+         "input_tokens": "not cached"}
 
 
 def iso(milliseconds: int) -> str:
@@ -52,7 +56,7 @@ class Stated:
         for run in self.session.runs:
             about[f"w-{run}"] = self.workflow_entry(run)
         return {"about": about, "places": places_of(self.nodes),
-                "directories": self.values(main, "cwd")}
+                "directories": self.values(main, "cwd"), "sources": self.listed}
 
     @staticmethod
     def values(rows: list[dict], key: str) -> list[str]:
@@ -158,8 +162,9 @@ class Stated:
             ("Tool calls", f"{len(calls)}" + f" {failed} failed" * bool(failed) + f" {denied} denied" * bool(denied)),
             ("Agents", f"{len(self.session.agents)}"), ("Workflows", f"{len(self.session.runs)}"),
             ("Files changed", f"{len(self.changes)} +{lines[0]} \u2212{lines[1]}"),
-            *((label, f"{self.totals[key]:,}") for key, label in zip(
-                COUNTERS, ("Tokens in", "Tokens out", "Cache written", "Cache read"))),
+            ("Input tokens", f"{sum(self.totals[key] for key in INPUT):,} "
+             + ", ".join(f"{self.totals[key]:,} {how}" for key, how in INPUT.items())),
+            ("Output tokens", f"{self.totals['output_tokens']:,}"),
             ("Session", Path(self.session.folders[0]).name), ("Project folder", self.session.folders[0].split("/")[0]),
             ("Captured", "2030-01-03 09:00, capture 1"), ("Record", self.sha(digest)),
             ("Claude Code", ", ".join(self.values(self.main_rows, "version"))),
@@ -210,13 +215,13 @@ class Stated:
 
     def tables(self) -> dict[str, list[list[str]]]:
         calls = self.shown_calls()
-        files = [["File", "Lines", "Calls"]]
+        files = [["File", "Lines", "When"]]
         for path, changes in self.changes.items():
             fate = "".join(f" ({change[2]})" for change in changes if change[2])
             more = " or more" if any(change[0] is None for change in changes) else ""
             added, removed = (sum(change[side] or 0 for change in changes) for side in (0, 1))
             files.append([path + fate + "".join(self.beside[path]), f"+{added} \u2212{removed}{more}",
-                          " ".join(dict.fromkeys(change[3] for change in changes))])
+                          ", ".join(dict.fromkeys(change[3] for change in changes))])
         tools = defaultdict(lambda: [0, 0])
         for _, call in calls:
             tools[call["tool"]][0] += 1
@@ -229,12 +234,12 @@ class Stated:
         links = [row for row in self.main_rows if row["type"] == "pr-link"]
         return {
             "Files changed": files,
-            "Commits": [["Commit", "Subject", "Call"], ["abc1234", "Say two as a number", of("git add")],
+            "Commits": [["Commit", "Subject", "When"], ["abc1234", "Say two as a number", of("git add")],
                         ["def5678", "Count in fives", of("--amend")], ["9abcdef", "Count in sixes", of("--amend")],
                         ["0f1e2d", "not reported", of("./release")]],
-            "Pushes": [["To", "Call"], ["main", of("git push origin")], ["topic", of("git push", whole=True)],
+            "Pushes": [["To", "When"], ["main", of("git push origin")], ["topic", of("git push", whole=True)],
                        ["topic", of("--force")], ["release", of("./release")], ["trunk", of("gh repo create")]],
-            "Pull requests": [["Pull request", "Repository", "Calls"],
+            "Pull requests": [["Pull request", "Repository", "When"],
                               *([f"{r['prUrl']} (merged)", r["prRepository"], of("pr merge")] for r in links),
                               ["#6 (created)", "", of("pr create")],
                               ["https://example.invalid/pull/7 (commented)", "", of("pr comment")]],
@@ -261,9 +266,9 @@ class Stated:
                     usage = row["attachment"]["came"]["usage"]
                     rows["Claude Code's own requests"].update({key: usage[key] for key in COUNTERS})
                     rows["Claude Code's own requests"]["thinking"] += usage["output_tokens_details"]["thinking_tokens"]
-        head = ["", "Steps", "In", "Out", "Cache written", "Cache read", "Thinking"]
+        head = ["", "Steps", *(f"Input {how}" for how in INPUT.values()), "Output", "of which thinking"]
         return [head, *([name, "" if name == "All agents" or "own" in name else f"{row['steps']:,}",
-                         *(f"{row[key]:,}" for key in (*COUNTERS, "thinking"))] for name, row in rows.items())]
+                         *(f"{row[key]:,}" for key in (*INPUT, "output_tokens", "thinking"))] for name, row in rows.items())]
 
     def title(self) -> str:
         return next(row["customTitle"] for row in reversed(self.main_rows) if row["type"] == "custom-title")
@@ -278,9 +283,9 @@ class Stated:
         return f"<title>{html.escape(self.title())}</title><style>p{{}}</style><dl id='record'>{lines}</dl>{cells}" \
                "<p>Quiet commits and pushes, which report nothing, are only in the calls.</p>\n"
 
-    @staticmethod
-    def cell(text: str) -> str:
-        """Calls and addresses in a table are links."""
-        shown = html.escape(text).replace("\n", "<br>")
-        return re.sub(r"(?<!\S)(?:(c-[\w-]+)|(https:\S+))",
-                      lambda found: f'<a href="{"#" * bool(found[1])}{found[0]}">{found[0]}</a>', shown)
+    def cell(self, text: str) -> str:
+        """Calls and addresses in a table are links, a call by its time."""
+        times = {call["id"]: step["at"] for step, call in self.shown_calls()}
+        shown = re.sub(r"(?<!\S)c-[\w-]+", lambda call: f'<a href="#{call[0]}">{stamp(times[call[0]])}</a>',
+                       html.escape(text).replace("\n", "<br>"))
+        return re.sub(r"(?<!\S)https:\S+", lambda address: f'<a href="{address[0]}">{address[0]}</a>', shown)

@@ -4,17 +4,18 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from . import facts, model, page, paths, record
+from . import facts, model, page, paths, projects, record
 from .agents import IDLE_SECONDS
-from .settings import leaves_out
 from .sources import Session, been_in
 
 
 @dataclass(frozen=True)
 class Captured:
     # That of record.Result, or "skipped" (by the skip_projects setting) or "deleted" (by the user).
+    # After "busy" and "damaged" everything is as it was.
     status: str
     directory: Path
     # Of the record as it is now, "" when there is none. Whoever keeps an index compares it with
@@ -27,15 +28,15 @@ class Captured:
 
 def is_left_out(session: Session, settings: dict) -> bool:
     """Whether skip_projects names a project that the session is in or was in. Reads the transcript if it has to."""
-    skipped = settings["skip_projects"]
-    return bool(skipped) and any(leaves_out(skipped, project) for project in been_in(session))
+    return projects.leaves_out(settings["skip_projects"], been_in(session))
 
 
 def capture_session(session: Session, home: Path, settings: dict, check: bool = False) -> Captured:
     """Bring a session's record, then its page up to date; the caller holds the work lock and indexes last.
 
     Every step can be repeated: after a crash at any point the next call finishes the work.
-    With `check` damage to what is stored is looked for in every byte, and repaired.
+    With `check` damage to what is stored is looked for in every byte, and repaired as far as anything still holds
+    what was lost. `result.problems` says what is left of it.
     """
     # A session stays in the directory it was first stored in, also when its transcript moves.
     stored = sorted((home / "sessions").glob(f"*/{session.id}"))
@@ -45,13 +46,15 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     if is_left_out(session, settings):
         return Captured("skipped", directory)
 
-    result = record.capture(session, directory)
     detail = directory / paths.DETAIL_NAME
-    if result.status == "unchanged":
-        known = page.is_current(detail, _sha256(directory))
-        if _ran_out(session, detail) or (check or not known) and record.verify(directory):
-            result = record.capture(session, directory, force=True)
-    if not (directory / paths.RECORD_NAME).exists():
+    shown = partial(page.sources, detail)
+    result = record.capture(session, directory, shown=shown)
+    if result.status == "unchanged" and _ran_out(session, detail):
+        result = record.capture(session, directory, force=True, shown=shown)
+    if result.status == "written" and check or result.status == "unchanged" and (
+            check or not page.is_current(detail, _sha256(directory))):
+        result = record.repair(session, directory, result, shown)
+    if result.status == "damaged" or not (directory / paths.RECORD_NAME).exists():
         return Captured(result.status, directory, result=result)
     digest = _sha256(directory)
     if page.is_current(detail, digest, every_byte=check):

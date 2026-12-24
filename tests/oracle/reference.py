@@ -28,6 +28,8 @@ class Builder(Stated):
                  gone: dict[str, list] | None = None, extra_files: list[Path] = ()):
         self.session, self.out, self.redact = Session(files_of([transcript], extra_files), kept=gone), out, redact
         self.old, self.gone = old or {}, gone or {}
+        self.listed: list[dict] = []
+        self.put: Counter = Counter()
         for name, rows in self.old.items():
             self.session.add_old(name, rows)
         (out / "files").mkdir(parents=True, exist_ok=True)
@@ -417,6 +419,7 @@ class Builder(Stated):
     def write_record(self) -> None:
         with gzip.open(self.out / "record.jsonl.gz", "wt", encoding="utf-8") as handle:
             def put(item: dict) -> None:
+                self.put[item["k"]] += 1
                 handle.write(json.dumps(item, ensure_ascii=False).encode("utf-8", "replace").decode() + "\n")
 
             def held(value, name: str = "") -> object:
@@ -443,9 +446,11 @@ class Builder(Stated):
             self.states = Counter("present" if source.held is None else "gone" for source in sources)
             for number, source in enumerate(sources):
                 data = source.path.read_bytes()[: source.size] if source.held is None else b""
-                put({"k": "source", "i": number, "path": source.name, "kind": source.kind, "bytes": len(data),
-                     "sha256": self.sha(data), "rows": len(source.rows), "bad_rows": [],
-                     "state": "present" if source.held is None else "gone"})
+                self.listed.append({"k": "source", "i": number, "path": source.name, "kind": source.kind,
+                                    "bytes": len(data), "sha256": self.sha(data), "rows": len(source.rows) or 1,
+                                    "bad_rows": [[row.n + 1, "not valid JSON"] for row in source.rows
+                                                 if row.type == "unparsed"], "state": "present" if source.held is None else "gone"})
+                put(self.listed[-1])
                 gone = {} if source.held is None else {"old": True, "gone": True}
                 for row in source.rows:
                     put({"k": "event", "s": number, "n": row.n + 1, "h": row.digest, "row": held(source.read(row)), **gone})
@@ -453,7 +458,7 @@ class Builder(Stated):
                     put({"k": "event", "s": number, "n": 1, "h": self.sha(data)[:32], "row": held(self.one_row(source))})
                 for n, row in self.old.get(source.name, []):
                     put({"k": "event", "s": number, "n": n, "h": "0" * 32, "row": held(row), "old": True})
-            put({"k": "end", "events": 0, "values": 0, "redactions": {"key": 3}})
+            put({"k": "end", "events": self.put["event"], "values": self.put["value"], "redactions": {"key": 3}})
 
     @staticmethod
     def one_row(source: Source) -> object:

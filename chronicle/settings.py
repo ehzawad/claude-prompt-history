@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable
+import re
 from dataclasses import dataclass
 
 from . import paths
@@ -24,8 +24,15 @@ SETTINGS = {
     "daily_cap": Setting(40, "most automatic Claude calls in one day"),
     "api_key_billing": Setting(False, "let Claude calls bill an API key from the environment"),
     "session_titles": Setting(False, "show Claude the titles of recent sessions when one starts"),
-    "skip_projects": Setting([], "projects to leave out, by their folders or any part of a folder's name"),
+    "skip_projects": Setting([], "projects to leave out: folders with all that is in them, or words in the names of folders"),
 }
+
+# What 0.12 and older versions kept in the same file and this one has no use for.
+OLD_NAMES = {"processing_mode", "concurrency", "poll_interval_seconds", "quiet_minutes", "scan_interval_minutes", "max_retries",
+             "fallback_model"}
+
+# Together in one file these are not a choice of the user: up to 0.8.9 the first run wrote them by itself.
+_WRITTEN_BY_0_8 = {"model": "opus", "fallback_model": "sonnet", "max_retries": 3}
 
 
 class SettingsError(ValueError):
@@ -59,7 +66,8 @@ def parse(name: str, text: str) -> object:
         except ValueError as error:
             raise SettingsError(f"{name} is a whole number of 0 or more, not {text!r}") from error
     if isinstance(default, list):
-        return [part.strip() for part in word.split(",") if part.strip()]
+        parts = filter(None, map(str.strip, word.split(",")))
+        return [os.path.abspath(part) if re.match(r"\.\.?(/|$)", part) else part for part in parts]  # as a shell reads it
     return _check(name, word)
 
 
@@ -73,28 +81,18 @@ def save(name: str, value: object) -> None:
     paths.write_atomic(paths.config_file(), json.dumps(content, indent=2, ensure_ascii=False) + "\n")
 
 
-def leaves_out(entries: Iterable[str], project: str) -> bool:
-    """Whether one of these entries of `skip_projects` means a project, whose name is the one Claude Code gives it.
-
-    That name shows a dash for everything but plain letters and digits, so an entry is compared in the same form.
-    """
-    for entry in entries:
-        folder = os.path.expanduser(entry).rstrip("/")
-        if any(map(str.isalnum, folder)) and paths.project_of(folder).lower() in project.lower():
-            return True
-    return False
-
-
 def _read() -> dict:
     file = paths.config_file()
     try:
-        content = json.loads(file.read_text("utf-8"))
+        content = json.loads(file.read_text("utf-8-sig"))  # some editors begin a file with a byte order mark
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
         raise SettingsError(f"cannot read {file}: {error}") from error
     if not isinstance(content, dict):
         raise SettingsError(f"{file} must hold a JSON object")
+    if _WRITTEN_BY_0_8.items() <= content.items():
+        return {name: value for name, value in content.items() if name not in _WRITTEN_BY_0_8}
     return content
 
 

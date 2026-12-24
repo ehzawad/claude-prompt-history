@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from bodies import FILE_REFERENCE
 from placing import instant
 from silent import Silent
-from unpack import Element, one_line
+from unpack import Element, drawable, in_lines, one_line
 
 # Who speaks, in the page's words. Only the first four are prompts, and those stand there whole.
 SPEAKERS = {"typed": "You", "command": "You", "midturn": "You, while Claude was working", "sdk": "Prompt from a program",
@@ -26,6 +26,10 @@ ASIDE = {"shapes": ("System prompts and tools", "set"), "model-calls": ("Claude 
 # What a closed part says it holds. Notes are mentioned only where there is nothing else.
 COUNTED = ("message", "step", "tool call", "agent", "workflow")
 SHORTEST_CUT = 80
+SUMMARY = ("summary.md", "summary.md")
+BESIDE = "Summary: summary.md, a file beside this page"
+OPEN = "The session was still being written when this was captured."
+BRANCH = "A branch of session {}. What was said there before is at the top, and not counted here."
 
 
 def amount(number: int, unit: str) -> str:
@@ -43,12 +47,18 @@ def lasted(seconds: float) -> str:
     return f"{hours} h {minutes % 60:02} min" if hours < 24 else f"{days} d {hours % 24} h"
 
 
+def calls_of(node: dict) -> list[dict]:
+    """The calls of a step, and those that the program in a call made."""
+    calls = [block for block in node.get("blocks") or [] if isinstance(block, dict) and block.get("t") == "call"]
+    return [each for call in calls for each in (call, *(call.get("calls") or []))]
+
+
 def tally(node: dict) -> Counter:
     """What a closed part of the page says it holds."""
     kind = node.get("t")
     if kind != "step":
         return Counter({"message" if kind == "turn" else "note": 1})
-    calls = [block for block in node.get("blocks") or [] if isinstance(block, dict) and block.get("t") == "call"]
+    calls = calls_of(node)
     said = [(call.get("permission"), call.get("result")) for call in calls]
     denied = sum(isinstance(asked, dict) and asked.get("decision") == "reject" for asked, _ in said)
     failed = sum(isinstance(result, dict) and bool(result.get("error")) for _, result in said)
@@ -58,7 +68,7 @@ def tally(node: dict) -> Counter:
 
 
 def texts_of(parts) -> list[str]:
-    return [part["text"] for part in parts or [] if isinstance(part, dict) and part.get("text")]
+    return [drawable(part["text"]) for part in parts or [] if isinstance(part, dict) and part.get("text")]
 
 
 def files_of(parts) -> list[str]:
@@ -83,6 +93,7 @@ class Outline(Silent):
         self.tallies: dict[str, list[Counter]] = defaultdict(list)
         self.moments: dict[str, list[float | None]] = defaultdict(list)
         self.place: dict[str, int] = {}
+        self.moment_of: dict[str, str | None] = {}
         super().__init__(*given, **options)
 
     def check_node(self, node: dict) -> None:
@@ -91,6 +102,7 @@ class Outline(Silent):
         self.place[name] = len(self.tallies[thread])
         self.tallies[thread].append(tally(node))
         self.moments[thread].append(instant(node.get("at")))
+        self.moment_of.update((str(part.get("id")), node.get("at")) for part in (node, *calls_of(node)))
         if name in self.page.static.by_id:
             self.outlined[name] = node
         elif thread == "main" and node.get("branch") == "live":
@@ -197,7 +209,7 @@ class Outline(Silent):
         self.opened.append((thread, first, last))
         words = [part.words() for part in bar.all() if part.words()]
         if "about" in bar.attrs.get("class", "").split():
-            right = first == last == self.place.get(owner) and words == ["details"]
+            right = first == last == self.place.get(owner) and words == ["prompt and tokens"]
         elif thread in ASIDE:
             label, unit = ASIDE[thread]
             right = owner == "more" and words == [label, amount(len(held), unit)]
@@ -272,14 +284,15 @@ class Outline(Silent):
     # Links and headings
 
     def check_link(self, link: Element) -> None:
+        """A call is named by its time, an address by itself. The contents have a check of their own."""
         target, words, where = link.attrs.get("href", ""), link.lines(), link.owner() or "header"
-        name = target.removeprefix("#")
+        name, times = target[1:], [part.attrs.get("datetime") for part in link.all() if part.tag == "time"]
         if target.startswith("#"):
             if name not in self.nodes and name not in self.call_named and name not in self.page.static.by_id:
                 self.fault("static-link", where, why="to nothing")
-            elif words != name and (words in self.nodes or words in self.call_named):
+            elif times != ([self.moment_of[name]] if name[:2] == "c-" else []):
                 self.fault("static-link", where, why="its words name something else")
-        elif not FILE_REFERENCE.fullmatch(target) and target != words:
+        elif not FILE_REFERENCE.fullmatch(target) and target != words and (target, words) != SUMMARY:
             self.fault("static-link", where, why="its words name another address")
 
     def check_contents(self) -> None:
@@ -300,20 +313,29 @@ class Outline(Silent):
 
     def check_heading(self) -> None:
         """The title once more, when the session began, how long it went on and how long Claude worked in it."""
-        static = self.page.static
+        static, mains = self.page.static, [s for s in self.session.sources.values() if s.kind == "main"]
         if [element.lines() for element in static.elements if element.tag == "h1"] != [static.title]:
             self.fault("static-heading", "title")
-        whens = [row.when for source in self.session.sources.values() for row in source.rows if instant(row.when)]
-        first, last = min(whens, key=instant, default=None), max(whens, key=instant, default=None)
-        over = instant(last) - instant(first) if whens else 0
-        worked = sum(self.session.row(source, p).get("durationMs") or 0 for source in self.session.sources.values()
-                     if source.kind == "main" for p, row in enumerate(source.rows)
-                     if row.type == "system/turn_duration" and row.first == p) / 1000
-        folders = self.values_of("cwd")
-        wanted = (f", over {lasted(over)}" if over >= 60 else "") + (f", Claude worked {lasted(worked)}" if worked else "")
-        wanted += f" and {len(folders) - 1} more" if len(folders) > 1 else ""
+        first = next((self.as_said(texts_of(node.get("body")), node) for _, node in sorted(
+            (self.place[name], node) for name, node in self.outlined.items()
+            if node.get("origin") in PROMPTS and node.get("branch") == "live")), [])
+        if first and not self.last_of("custom-title") and not self.last_of("ai-title") and \
+                not begins(static.title, " ".join(first)):
+            self.fault("static-heading", "title", why="not how the first prompt begins")
+        whens = [row.when for source in self.session.sources.values() for row in source.rows
+                 if instant(row.when) and row.branch != "inherited"]
+        began, ended = min(whens, key=instant, default=None), max(whens, key=instant, default=None)
+        over = instant(ended) - instant(began) if whens else 0
+        worked = sum(self.session.row(source, p).get("durationMs") or 0 for source in mains
+                     for p, row in enumerate(source.rows)
+                     if row.type == "system/turn_duration" and row.first == p and row.branch != "inherited") / 1000
+        folders, origins = self.values_of("cwd"), self.origins()
+        wanted = [(f"{began[:10]} {began[11:16]}" if began else "") + (f", over {lasted(over)}" if over >= 60 else "")
+                  + (f", Claude worked {lasted(worked)}" if worked else ""),
+                  "".join(folders[:1]) + (f" and {len(folders) - 1} more" if len(folders) > 1 else ""), BESIDE,
+                  *(BRANCH.format(one) for one, way in origins.items() if way == "branch"),
+                  *([OPEN] if self.record and self.record.header.get("open") else [])]
         for line in [element for element in static.elements if element.attrs.get("class") == "when"]:
             times = [part.attrs.get("datetime") for part in line.all() if part.tag == "time"]
-            shown = [one_line(part.raw()) for part in line.all() if part.tag == "code"]
-            if line.words() != wanted or times != [first][:len(whens)] or shown != [one_line(f) for f in folders[:1]]:
+            if in_lines(line.raw()) != in_lines(drawable("\n".join(wanted))) or times != [began][:len(whens)]:
                 self.fault("static-heading", "when the session was")

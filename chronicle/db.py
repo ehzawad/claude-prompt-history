@@ -10,6 +10,7 @@ import collections
 import contextlib
 import datetime
 import json
+import math
 import os
 import re
 import shutil
@@ -160,6 +161,11 @@ class Summary:
     at: str = ""
     note: str = ""  # why the last attempt failed, if it did
     retry_at: float = 0.0  # when another attempt may go better; infinite: not before the session changes
+
+    @property
+    def given_up(self) -> bool:
+        """Whether Claude could not write it and is asked again only when somebody says so."""
+        return bool(self.note) and self.retry_at == math.inf
 
 
 @dataclass

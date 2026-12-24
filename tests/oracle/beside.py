@@ -30,7 +30,7 @@ def lines_of(value) -> list[str]:
 def still_says(shown: str, line: str) -> bool:
     """Whether a masked line is that line: a secret is one word, and more than that may not be most of the line."""
     spans = hidden(shown, line)
-    return masks_a_part(shown, line) or spans is not None and all(len(text.split()) == 1 for _, text in spans)
+    return masks_a_part(shown, line) or spans is not None and all(len(text.split()) == 1 for _, text, _ in spans)
 
 
 class Beside(Requested):
@@ -39,6 +39,8 @@ class Beside(Requested):
         noted = {key: details[key] for key in NOTED if details.get(key)}
         if isinstance(details.get("bashEditDiff"), dict) and details["bashEditDiff"].get("unavailable"):
             noted["bashEditDiff"] = "unavailable"
+        if details.get("userModified"):
+            noted["userModified"] = "yes"
         notes = shown.get("notes") or {}
         spans = hidden_in(notes, noted) if isinstance(notes, dict) else None
         if spans is None:
@@ -59,7 +61,7 @@ class Beside(Requested):
         patch, given = details.get("structuredPatch"), "\n".join(leaves(block.get("input")))
         written, created = details.get("content"), details.get("type") == "create"
         if patch:
-            lacks = any(line[1:].strip() not in given for hunk in patch for line in hunk["lines"] if line[:1] in "+-")
+            lacks = bool(details.get("userModified")) or any(line[1:].strip() not in given for hunk in patch for line in hunk["lines"] if line[:1] in "+-")
             found.append((str(details.get("filePath")), "changed", as_diff(patch), lacks))
         elif created and isinstance(written, str) and written != (block.get("input") or {}).get("content"):
             # Claude Code itself puts a few lines on top of a memory file.
@@ -81,7 +83,7 @@ class Beside(Requested):
             spans = hidden(str(item.get("text")), diff)
             if item.get("state") != state or spans is None:
                 self.fault("changed-file", where, why="its lines" if item.get("state") == state else "its state")
-            self.hide(spans or [], where, diff)
+            self.hide(spans or [], where)
         if left or len(shown) > len(wanted):
             self.fault("changed-file-invented", where, files=len(left))
 
@@ -101,7 +103,7 @@ class Beside(Requested):
             elif line in sent:
                 self.fault("unsent-text", where, why="it was sent")
             else:
-                self.hide(hidden(line, whole), where, whole)
+                self.hide(hidden(line, whole), where)
         shown, masked = "\n".join([*sent, *unsent]), [line for line in (*sent, *unsent) if MARK.search(line)]
         absent = [line for line in stored if len(line.split()) >= LONG_TEXT_WORDS and line not in shown
                   and not any(still_says(part, line) for part in masked)]
