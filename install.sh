@@ -122,8 +122,11 @@ main() {
     name="chronicle-$target.tar.gz"
     url="$RELEASES/download/$version/$name"
     echo "Downloading Chronicle ${version#v} for $target"
-    curl -fsSL --retry 2 -o "$DOWNLOAD/$name.sha256" "$url.sha256" || fail "Cannot download $url.sha256. Nothing was changed."
-    curl -fL --retry 2 --progress-bar -o "$DOWNLOAD/$name" "$url" || fail "Cannot download $url. Nothing was changed."
+    # curl 8.14, which macOS 27 has, forgets a failure when it may retry.
+    curl -fsSL --retry 2 -o "$DOWNLOAD/$name.sha256" "$url.sha256" && [ -f "$DOWNLOAD/$name.sha256" ] \
+        || fail "Cannot download $url.sha256. Nothing was changed."
+    curl -fL --retry 2 --progress-bar -o "$DOWNLOAD/$name" "$url" && [ -f "$DOWNLOAD/$name" ] \
+        || fail "Cannot download $url. Nothing was changed."
     expected="$(awk 'NR == 1 {print $1}' "$DOWNLOAD/$name.sha256")"
     actual="$(checksum "$DOWNLOAD/$name")"
     if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then

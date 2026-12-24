@@ -42,7 +42,8 @@ def test_something_that_is_not_the_installer(pc, content):
 
 
 def test_unknown_version(pc):
-    assert pc.run(pc.command, "update", "9.9.9").returncode == 1
+    result = pc.run(pc.command, "update", "9.9.9")
+    assert result.returncode == 1 and "v9.9.9/install.sh could not be downloaded. curl: (22)" in result.stderr
     result = pc.run(pc.command, "update", "../../other/repo")
     assert result.returncode == 2 and "is not a version" in result.stderr
     assert unchanged(pc)

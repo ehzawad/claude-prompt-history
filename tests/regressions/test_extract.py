@@ -667,6 +667,8 @@ def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
     assert "/work/orchard and 1 more" in shown
     page_text, = shell.chronicle.glob("sessions/*/*/detail.html")
     assert "<code>/work/orchard</code> and 1 more" in page_text.read_text()
+    assert "1 summary" in shell("process", "--session", session.id).out
+    assert "Folder: /work/orchard, /work/shed\n" in shell.claude.calls[-1]["prompt"]
     shell("story", "orchard")
     story = (shell.chronicle / "stories/-work-orchard/story.md").read_text()
     assert "orchard" in story.splitlines()[0]

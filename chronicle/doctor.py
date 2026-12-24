@@ -91,7 +91,8 @@ def left_out(skipped: list[str]) -> tuple[str, str]:
         return "", ""
     each = [part for one in known for part in one.left_out(skipped).items()]
     names = [name for name, is_left_out in each if is_left_out]
-    idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)]
+    idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)
+            and not any(library.is_left_out(one, {"skip_projects": [entry]}) for one in library.index(db.list_sessions))]
     more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
     return (f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
             f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")

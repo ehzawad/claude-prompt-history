@@ -12,6 +12,8 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from functools import reduce
+from itertools import chain, islice
 from pathlib import Path
 
 from . import paths
@@ -22,21 +24,35 @@ CUT = "…"  # stands in lists for the middle of a long name
 _SAYS_SOMETHING = re.compile(rf"[^\W_]|[^\x00-\x7f{CUT}]")  # punctuation alone is a part of every name
 
 
-def folder_of(project: str, folders: Iterable[str]) -> str:
-    """The folder that Claude Code named a project after, among these and those around them. "" if it is not there."""
-    return next((str(place) for folder in folders if folder for place in (Path(folder), *Path(folder).parents)
+def homes(project: str, folders: Iterable[str]) -> list[str]:
+    """The folder that Claude Code named a project after, among those where a session was, in their order, and those around them.
+
+    A long name fits several, because Claude Code keeps only its beginning. The likeliest is first: the last that is not
+    inside one before, because Claude's own commands go deeper and come back, and the user moves a session anywhere with /cd.
+    """
+    fitting = (home for folder in folders if folder and (home := _named_so(project, folder)))
+    if len(project) <= paths.PROJECT_LENGTH:
+        return list(islice(fitting, 1))
+    found = list(dict.fromkeys(fitting))
+    likeliest = reduce(lambda one, other: one if one and _is_inside(other, one) else other, found, "")
+    return sorted(found, key=lambda home: home != likeliest)
+
+
+def _named_so(project: str, folder: str) -> str:
+    return next((str(place) for place in (Path(folder), *Path(folder).parents)
                  if paths.project_of(str(place)) == project[:paths.PROJECT_LENGTH]), "")
 
 
-def is_named_after(place: str, project: str, folders: Iterable[str]) -> bool:
-    """Whether the project is that of this folder. Of a long name Claude Code keeps only the beginning, and the folders of its sessions tell."""
-    if paths.project_of(place) != project[:paths.PROJECT_LENGTH]:
-        return False
-    return len(project) <= paths.PROJECT_LENGTH or place == folder_of(project, _most_common(folders))
+def folder_of(project: str, folders: Iterable[str]) -> str:
+    """The first of `homes`, "" if there is none."""
+    return next(iter(homes(project, folders)), "")
 
 
-def _most_common(folders: Iterable[str]) -> list[str]:
-    return [folder for folder, _ in Counter(filter(None, folders)).most_common()]
+def homes_or_first(project: str, folders: Iterable[str]) -> list[str]:
+    """Where nothing among the folders is the project's own, the first of them stands in. Asks for no more of them than it needs."""
+    folders = iter(folders)
+    first = next(folders, "")
+    return homes(project, chain([first], folders)) or [first]
 
 
 def called(project: str, folders: Iterable[str]) -> str:
@@ -44,8 +60,8 @@ def called(project: str, folders: Iterable[str]) -> str:
 
     Where its folder is not among `folders`, the one that is there most often stands in.
     """
-    known = _most_common(folders)
-    folder = folder_of(project, known) or (known[0] if known and project.startswith("-") else "")
+    known = [folder for folder, _ in Counter(filter(None, folders)).most_common()]
+    folder = next(filter(None, (_named_so(project, folder) for folder in known)), "") or (known[0] if known and project.startswith("-") else "")
     return Path(folder).name or folder or project
 
 
@@ -63,15 +79,12 @@ def places(projects: Iterable[str], folders: Iterable[str]) -> Iterator[str]:
     """Where a session has been: its folders, then those of its projects, as Claude Code names them, that none of these explains.
 
     A folder inside an earlier one is no other project unless Claude Code made it one: Claude's own commands go there and come back.
+    One to which Claude Code may have given the project's long name counts too, so that nothing goes to Claude that may be left out.
     """
     names, seen = dict.fromkeys(projects), []
-    unexplained = list(names)  # a long name also fits the folders inside its own, but is that of only one
     for folder in folders:
-        if folder in seen:
-            continue
-        own = next((name for name in unexplained if folder_of(name, [folder]) == folder), "")
-        if own or not any(_is_inside(folder, place) for place in seen):
-            unexplained = [name for name in unexplained if name != own]
+        if folder not in seen and (not any(_is_inside(folder, place) for place in seen)
+                                   or any(_named_so(name, folder) == folder for name in names)):
             seen.append(folder)
             yield folder
     yield from (name for name in names if not folder_of(name, seen))

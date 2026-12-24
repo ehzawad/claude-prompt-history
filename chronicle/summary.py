@@ -411,7 +411,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         when += f" to {_when(facts['ended'])}"
     yield "When", when + (f"; Claude worked {_duration(worked / 1000)}" if worked else "") \
         + ("; still open when this was captured" if facts["open"] else "")
-    places = facts["directories"]
+    places = counted.folders(facts)
     yield "Folder", (code(places[0]) + (f" and {len(places) - 1} more" if len(places) > 1 else "")) if places else ""
     yield "Branch of", ", ".join(code(name) for name, how in facts["origins"].items() if how == "branch")
     yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])

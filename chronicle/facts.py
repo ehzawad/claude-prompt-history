@@ -45,7 +45,7 @@ def compute(session: Session) -> dict:
         "session": session.id, "project": session.project, "title": state.title, "other_titles": state.other_titles,
         "started": state.started, "ended": state.ended, "worked_ms": state.worked_ms, "open": session.open,
         "unread": session.unread,
-        "captured": session.captured_at, "directories": _directories(session), "git_branches": state.branches,
+        "captured": session.captured_at, "directories": state.directories, "git_branches": state.branches,
         "versions": state.versions, "permission_modes": state.permission_modes, "origins": state.origins,
         "prompts": sum(turns[origin] for origin in PROMPTS), "turns": dict(turns.most_common()),
         "steps": len(steps), "unanswered": sum(step["usage"] is None and not step["blocks"] for step in steps),
@@ -107,10 +107,10 @@ def _own_requests(calls: list[dict]) -> dict:
 
 # --- Tools and what they changed ---
 
-def _directories(session: Session) -> list[str]:
+def folders(facts: dict) -> list[str]:
     """Where the session was, first the folder of its project: it may have been moved out of the one it began in."""
-    home = projects.folder_of(session.project, session.state.directories)
-    return sorted(session.state.directories, key=lambda place: place != home)
+    home = projects.folder_of(facts["project"], facts["directories"])
+    return sorted(facts["directories"], key=lambda place: place != home)
 
 
 def output(call: dict) -> str:

@@ -17,7 +17,7 @@ import pytest
 from chronicle import hook, legacy
 from tests.support import notes
 from tests.support.sessions import Home, call
-from tests.support.shell import PROGRAM, REPO, Shell
+from tests.support.shell import PROGRAM, REPO, Shell, from_source
 
 WRITTEN = {"title": "Rotate the keys", "outcome": "The keys were rotated.\n\nThe migration was rolled back.",
            "what_happened": ["One key was replaced."], "decisions": [], "open_items": ["Who rotates\nthe other keys?", "Which region is next?"]}
@@ -85,6 +85,16 @@ def works_in(shell, folder: Path, prompt: str = "Which seeds do we have?") -> No
     session.main.prompt(prompt)
     session.main.reply("Beans and peas.")
     shell.settle(session, unicodedata.normalize("NFC", str(folder)))
+
+
+def moves(shell, *folders: Path, project: Path | None = None) -> None:
+    """A session that was in these folders, one after the other. Claude Code keeps it with the last, where /cd took it, or with `project`."""
+    session = shell.home.session(project=claude_codes_name(str(project or folders[-1])))
+    for folder in folders:
+        folder.mkdir(parents=True, exist_ok=True)
+        session.main.prompt(f"Dear {folder.name}")
+        session.main.reply("Written.")
+        shell.settle(session, str(folder))
 
 
 def edits(shell, *files: str, folder: str = "/work/shop", prompt: str = "Change them", hours: float = 24, tool: str = "Edit"):
@@ -237,6 +247,34 @@ def test_folders_whose_long_names_begin_alike_are_not_taken_for_each_other(shell
             assert title in row or "invented" in row, words
 
 
+def test_a_session_that_moved_between_long_folders_is_found_from_each(shell):
+    shop = shell.root / ODD["long"]
+    deep, other = shop / "deep", shop.with_name("other")
+    for folders in ((deep, shop), (shop, deep), (shop, other)):
+        moves(shell, *folders)
+        for place in (*folders, folders[0] / "src"):
+            place.mkdir(exist_ok=True)
+            assert "Wrote 1 summary" in shell("process", "--force", "--project", cwd=place).out
+            assert len(rows(shell("list", "--project", cwd=place))) == 1
+        assert len(rows(shell("list", "--project", folders[-1].name))) == 1
+        shutil.rmtree(shell.chronicle)
+        shutil.rmtree(shell.home.root / "projects")
+
+
+def test_projects_with_long_names_are_told_apart_by_their_other_sessions(shell):
+    shop = shell.root / ODD["long"]
+    beds, trees = shop / "beds", shop / "trees"
+    works_in(shell, shop, "Sweep the shop")
+    moves(shell, shop, beds)
+    moves(shell, shop, trees, project=shop)  # only Claude's commands went there
+    works_in(shell, trees, "Cut the trees")
+    for _ in range(2):  # before and after they are recorded
+        for place, count in ((shop, 2), (beds, 1), (trees, 1)):
+            assert shell("process", "--no-summaries", "--project", cwd=place).code == 0
+            assert len(rows(shell("list", "--project", cwd=place))) == len(rows(shell("list", "--project", place.name))) == count, place.name
+    assert "Cut the trees" in shell("list", "--project", "trees").out
+
+
 def test_a_name_without_latin_letters_can_be_typed_as_it_is_printed(shell):
     recorded(shell, "/work/家計簿", "/work/shop")
     assert " 家計簿 " in shell("list").out
@@ -383,6 +421,27 @@ def test_a_deleted_current_folder_is_explained(shell):
         assert (done.returncode, done.stdout) == (2, ""), command
         assert done.stderr == "chronicle: the current folder was deleted, so nothing tells which project or folder is meant. Name it, or go to another folder\n"
     assert not shell.claude.calls and shell("config", "skip_projects").out == "\n"
+
+
+@from_source
+def test_only_a_deleted_current_folder_is_called_deleted(shell):
+    """Python says without the name of a file, too, that it finds no folder for temporary files."""
+    recorded(shell, "/work/shop")
+    installed = [sys.executable, "-c", "import sys; sys.frozen = True; from chronicle.__main__ import main; sys.exit(main())"]
+
+    def run(before: str, program: list[str], *words: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", f"{before} {shlex.join([*program, *words])}"], cwd=shell.root, capture_output=True, text=True,
+                              env=shell.env | {"CHRONICLE_BASE_URL": "file:///nowhere"}, timeout=60)
+
+    deleted, no_space = "mkdir gone; cd gone; rmdir ../gone;", "ulimit -f 0;"  # not a byte can be written to any file
+    for before in (no_space, deleted + no_space, deleted + "TMPDIR=here"):
+        done = run(before, installed, "update")
+        assert (done.returncode, done.stdout) == (1, ""), before
+        assert done.stderr.startswith("Nothing was updated: there is no place for temporary files (") and "TMPDIR" in done.stderr, before
+        assert "folder was deleted" not in done.stderr and ("No usable temporary directory found" in done.stderr) == (no_space in before)
+    for command, code in (("list --project shop", 2), ("doctor", 1)):  # and it is also asked for when Claude Code's own folder is given from there
+        done = run(deleted + "CLAUDE_CONFIG_DIR=here", PROGRAM, *command.split())
+        assert done.returncode == code and "the current folder was deleted" in " ".join((done.stdout + done.stderr).split()), command
 
 
 # --- Projects that wait, are left out or cannot be summarized ---
@@ -538,6 +597,29 @@ def test_nobody_gets_what_was_said_after_a_move_into_a_folder_that_is_left_out_l
     assert "1 changed" in shell("process", "--no-summaries").out
     shell("config", "skip_projects", "/work/shop/diary")
     assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
+
+
+@pytest.mark.parametrize("entry", ["path", "word"])
+@pytest.mark.parametrize("way", ["into", "out of"])
+@pytest.mark.parametrize("shop", ["shop", ODD["long"]], ids=["short", "long"])
+def test_nothing_goes_to_claude_of_a_session_that_moved_into_or_out_of_a_folder_that_is_left_out(shell, monkeypatch, shop, way, entry):
+    shop = shell.root.resolve() / shop
+    diary = shop / "diary"
+    entry = str(diary) if entry == "path" else "diary"
+    moves(shell, *((shop, diary) if way == "into" else (diary, shop)))
+    shell("config", "skip_projects", entry)
+    assert "Not recorded: 1 session that the setting skip_projects leaves out." in shell("process").out and not rows(shell("list"))
+    shell("config", "skip_projects", "")
+    assert "1 new" in shell("process", "--no-summaries").out
+    assert "Nothing is left out" not in said(shell("config", "skip_projects", entry))
+    assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process"))
+    assert "Without 1 session that the setting skip_projects keeps from Claude." in said(shell("insight"))
+    shell("config", "session_titles", "on")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    kept, = shell.chronicle.glob("sessions/*")
+    assert not hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": str(shop),
+                             "transcript_path": str(shell.home.root / "projects" / kept.name / "x.jsonl")})
+    assert not shell.claude.calls
 
 
 def test_what_is_new_in_a_session_that_is_left_out_later_is_announced_as_not_recorded(shell):

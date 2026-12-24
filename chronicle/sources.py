@@ -112,20 +112,15 @@ def fingerprint(session: Session) -> str:
 
 def been_in(session: Session) -> Iterator[str]:
     """The places that the session was in, see projects.places. `/cd` takes along what was said in one before."""
-    return projects.places((session.project, *map(_project, session.files)), _folders(session))
+    return projects.places((session.project, *map(_project, session.files)), folders(session))
 
 
 def folder(session: Session) -> str:
     """The folder that the session's project is named after, or else the first that it ran in."""
-    first = ""
-    for place in _folders(session):
-        if named := projects.folder_of(session.project, [place]):
-            return named
-        first = first or place
-    return first
+    return projects.homes_or_first(session.project, folders(session))[0]
 
 
-def _folders(session: Session) -> Iterator[str]:
+def folders(session: Session) -> Iterator[str]:
     """The folders that the session ran in, in their order. Reads no more of the transcript than is asked for."""
     for file in session.mains:
         same = b""

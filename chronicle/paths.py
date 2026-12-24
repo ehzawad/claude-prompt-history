@@ -41,6 +41,19 @@ def is_session_id(text: str) -> bool:
     return SESSION_ID.fullmatch(text) is not None
 
 
+class NoFolder(FileNotFoundError):
+    """The current folder was deleted; the message says what to do."""
+
+
+def absolute(path: str) -> Path:
+    """What `path` means in the current folder. Raises NoFolder."""
+    try:
+        return Path(path).absolute()
+    except FileNotFoundError:
+        raise NoFolder("the current folder was deleted, so nothing tells which project or folder is meant. "
+                       "Name it, or go to another folder") from None
+
+
 # --- Chronicle's own files ---
 
 class NoPlace(ValueError):
@@ -151,7 +164,7 @@ def _checked(session_id: str) -> str:
 def claude_root() -> Path:
     # Claude Code does not expand "~" in this variable, so neither does this.
     value = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(value).absolute() if value else Path.home() / ".claude"
+    return absolute(value) if value else Path.home() / ".claude"
 
 
 def project_of(folder: str) -> str:
