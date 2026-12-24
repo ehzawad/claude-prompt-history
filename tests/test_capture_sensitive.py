@@ -215,3 +215,19 @@ def test_json_with_spaces_and_a_torn_row_are_masked_too(main, stored):
     lines = [json.dumps(row) for row in main.rows] + [json.dumps(row)[:-9]]
     main.path.write_text("\n".join(lines))
     assert stored("tulip", "north")[-1] == MASK
+
+
+def test_what_was_masked_stays_masked_when_the_reason_is_gone(main, stored):
+    main.prompt("Ask an agent")
+    run, = main.reply(call("Agent", prompt="Read it"))
+    agent = main.session.agent(run)
+    read, = agent.reply(call("Bash", command="cat .env"))
+    agent.result(read, ENV)
+    agent.reply("SIGNING is q8Zt4Lw9Xv2K")
+    main.result(run, "SIGNING is q8Zt4Lw9Xv2K")
+    main.reply("It is q8Zt4Lw9Xv2K. " + "The beds are dug. " * 20)
+    before = stored("q8Zt4Lw9Xv2K")
+    agent.path.unlink()
+    assert stored("q8Zt4Lw9Xv2K") == before
+    main.reply("Good.")
+    assert stored("q8Zt4Lw9Xv2K")[:len(before)] == before

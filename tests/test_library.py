@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from chronicle import db, library, page, paths, record, settings, sources
+from chronicle import db, library, page, paths, record, redact, settings, sources
 from tests.support import sessions
 from tests.support.library import age, home, rows, stored  # noqa: F401
 from tests.support.sessions import call
@@ -442,6 +442,22 @@ def test_a_session_deleted_at_the_source_stays(home, monkeypatch):
     after = library.index(db.get_session, session.id)
     assert (after.prompts, after.replies, after.facts) == (indexed.prompts, indexed.replies, indexed.facts)
     assert after.prompts and library.scan().results == []
+
+
+def test_a_new_way_of_masking_reaches_a_session_without_source(home, monkeypatch):
+    session = sessions.small(home)
+    session.main.prompt("The word is marigold")
+    library.scan()
+    session.main.path.unlink()
+    library.scan()
+    monkeypatch.setattr(redact, "VERSION", redact.VERSION + 1)
+    monkeypatch.setattr(redact, "_spans", lambda text, *_: iter([
+        (at, at + 8, "named-secret") for at in [text.find("marigold")] if at >= 0]))
+    (stored(session.id) / paths.DETAIL_NAME).unlink()  # as after an upgrade
+    assert statuses(library.scan()) == ["updated"]
+    record_now = record.load(stored(session.id) / paths.RECORD_NAME)
+    assert (record_now.header["redaction"], record_now.redactions) == (redact.VERSION, {"named-secret": 1})
+    assert library.scan().results == []
 
 
 def test_a_stored_session_without_row_or_source_gets_its_row(home):

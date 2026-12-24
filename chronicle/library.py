@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, settings, sources, summary
+from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, redact, settings, sources, summary
 from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
@@ -433,16 +433,20 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
-    A capture would only note that every source is gone. None when there is something to capture or to repair.
+    A capture would only note that every source is gone. None when there is something to capture, to repair or, by
+    the rules of a newer version, to mask.
     """
     directory = paths.session_dir(session.id, session.project)
     if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
         return None
     digest = _sha256(directory)
     try:
-        derived = model.derive(record.load(directory / paths.RECORD_NAME))
+        stored = record.load(directory / paths.RECORD_NAME)
     except record.Damaged:
         return None
+    if stored.header["redaction"] != redact.VERSION:
+        return None
+    derived = model.derive(stored)
     facts = counted.compute(derived)
     page.write(derived, facts, digest, directory / paths.DETAIL_NAME)
     return pipeline.Captured("unchanged", directory, digest, None, derived, facts)

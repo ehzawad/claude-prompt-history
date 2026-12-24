@@ -403,6 +403,20 @@ class _Previous:
                 found[item["s"]].append(item)
         return found
 
+    def masked(self) -> dict[tuple[int, str], dict]:
+        """The events in which something is masked, by the number of their source and the hash of the row."""
+        found: dict[tuple[int, str], dict] = {}
+        values: set[str] = set()
+        for item in self._items():
+            if item["k"] == "value":
+                if "[redacted:" in item.get("text", ""):
+                    values.add(item["id"])
+            elif item["k"] == "event":
+                text = rows.encode(item["row"]).decode()
+                if "[redacted:" in text or not values.isdisjoint(_REFERENCE.findall(text)):
+                    found[item["s"], item["h"]] = item
+        return found
+
     def values(self, wanted: set[str]) -> Iterator[dict]:
         return (item for item in self._items() if item["k"] == "value" and item["id"] in wanted) if wanted else iter(())
 
@@ -480,6 +494,7 @@ class _Capture:
         self.events = self.old = 0
         self.proofs: dict[str, dict] = {}
         self.gone: set[str] = set()  # requests of sources that are no longer there
+        self.masked = self._masked_before()
         moved = self._move_values()
         for part in self.parts:
             line = self._read(part, len(self.lines), moved)
@@ -558,9 +573,19 @@ class _Capture:
         self.problems.append(f"{part.file.rel}: {error.strerror or error}")
         part.file = None
 
+    def _masked_before(self) -> dict[tuple[int, str], dict]:
+        """The rows of the last record in which something is masked, by source and hash. They stay as they are.
+
+        What told that it is a secret may be gone: such rows are needed only when a source lost something.
+        """
+        if not self.from_record or self.previous.header.get("redaction") != redact.VERSION:
+            return {}
+        return self.previous.masked()
+
     def _move_values(self) -> dict[str, dict | str]:
         """Store the values that rows of the last record refer to; returns old id -> new reference."""
-        wanted = {name for part in self.parts for _, item in part.kept
+        kept = [item for part in self.parts for _, item in part.kept]
+        wanted = {name for item in (*kept, *self.masked.values())
                   for name in _REFERENCE.findall(rows.encode(item["row"]).decode())}
         moved: dict[str, dict | str] = {}
         for item in self.previous.values(wanted):
@@ -611,8 +636,12 @@ class _Capture:
             digest = hashlib.sha256()
             bad, count, size = [], 0, 0
             for count, size, content, pack in read_rows(part.file, handle, digest):
-                data, reason = pack()
-                self._write_event(index, count, _short_hash(content), data)
+                h = _short_hash(content)
+                if before := self.masked.get((part.before["i"], h)) if part.before else None:
+                    data, reason = self._as_before(before, moved), dict(part.before["bad_rows"]).get(before["n"])
+                else:
+                    data, reason = pack()
+                self._write_event(index, count, h, data)
                 if reason:
                     bad.append([count, reason])
                 for item in kept.get(count, ()):
