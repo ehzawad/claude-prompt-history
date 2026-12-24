@@ -17,18 +17,15 @@ type Place = Callable[[int, int], tuple[int, int]]
 # Breaks and tabs, which become as many characters as they were. "\token" in a path begins with no tab.
 _WHITE = re.compile(
     r"\\(?<!\\\\)(?P<more>\\*+)(?:(?:r\\++)?(?P<n>n)|r|(?P<t>t)(?!oken)|\r?\n)"
-    r"|\r\n?|`(?<=[ \t]`)(?:\r?\n|\\+n)|\^(?<=[ \t]\^)(?:\r?\n|\\+n)")
-# Of the backslashes before an "n" in JSON, how many there are when the first of them ends a line of a command. Inside
-# JSON in JSON each is doubled.
-_GOES_ON = (3, 6, 12)
+    r"|\r\n?|\xa0|`(?<=[ \t]`)(?:\r?\n|\\+n)|\^(?<=[ \t]\^)(?:\r?\n|\\+n)")
 
 # By its first character, what every text has that is written in another way than it is meant.
 _MARKS = {"\x1b": ("\x1b",), "\\": ("\\/", "\\u", "\\x1", "\\033", "\\e[", "\\&", "\\?", "\\="),
-          "&": ("&quot;", "&amp;", "&lt;", "&#"), "%": ("%26", "%3", "%25")}
+          "&": ("&quot;", "&amp;", "&lt;", "&#"), "%": ("%26", "%3", "%25"), "^": ("^[[",)}
 _HTML = {"amp": "&", "quot": '"', "lt": "<", "gt": ">", "apos": "'", "#39": "'", "#x27": "'", "#34": '"'}
 _STYLE = r"\[[\d;?]{0,20}[A-Za-z]"
 _ESCAPED = re.compile(
-    rf"\x1b(?:{_STYLE}|\][^\x07\x1b]{{0,2000}}(?:\x07|\x1b\\)|\([0AB])"
+    rf"\x1b(?:{_STYLE}|\][^\x07\x1b]{{0,2000}}(?:\x07|\x1b\\)|\([0AB])|\^\[{_STYLE}"
     rf"|\\(?<!\\\\)\\*(?:(?P<sign>[/&?=])|(?:u001b|x1b|033|e){_STYLE}|u(?P<code>(?!00[89]|d[89a-f])[0-9a-f]{{4}}))"
     r"|&(?P<html>" + "|".join(_HTML) + r");"
     r"|(?P<address>%(?:25)*3a%(?:25)*2f%(?:25)*2f[^\s\"'<>&\\]*)"
@@ -39,7 +36,7 @@ _OF_ADDRESS = ":/?#[]@&=+"
 
 def plain(text: str) -> tuple[str, Place]:
     """The text as it is meant, and what tells where a part of it stands in the text as it was."""
-    if "\\" in text or "\r" in text or "`\n" in text or "^\n" in text:
+    if "\\" in text or "\r" in text or "\xa0" in text or "`\n" in text or "^\n" in text:
         text = _WHITE.sub(_white, text)
     if not any(first in text and any(mark in text for mark in marks) for first, marks in _MARKS.items()):
         return text, lambda start, end: (start, end)
@@ -58,9 +55,11 @@ def plain(text: str) -> tuple[str, Place]:
 
 def _white(found: re.Match) -> str:
     if found["more"] is None:
-        goes_on = found[0][0] in "`^"
+        goes_on = found[0][0] in "`^\xa0"
     else:
-        goes_on = found[0][-1] == "\n" or bool(found["n"]) and 1 + len(found["more"]) in _GOES_ON
+        # JSON doubles a backslash each time: 1, 2, 4 or 8 before an "n" are a break. Any more end the line of a command.
+        slashes = 1 + len(found["more"])
+        goes_on = found[0][-1] == "\n" or bool(found["n"]) and slashes & (slashes - 1) > 0
     return (" " if goes_on else "\t" if found["t"] else "\n").rjust(len(found[0]))
 
 
@@ -72,7 +71,7 @@ def _escapes(text: str) -> Iterator[tuple[int, int, str]]:
                 if (char := chr(int(code[1], 16))) in _OF_ADDRESS:
                     yield *code.span(), char
         elif code := found["code"] or found["percent"]:
-            yield *found.span(), chr(int(code, 16))
+            yield *found.span(), chr(int(code, 16)).replace("\xa0", " ")
         else:
             yield *found.span(), found["sign"] or _HTML.get((found["html"] or "").lower(), "")
 

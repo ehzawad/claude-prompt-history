@@ -298,7 +298,7 @@ def test_what_is_left_out_is_nowhere_in_the_record(home, out):
 def test_a_secret_is_masked_when_its_name_is_in_a_field_or_an_argument_beside_it(home, out, long):
     secret = "q8Zt4Lw9Xv2K" + long
     main = home.session().main
-    given = {"env": [{"name": "API_KEY", "value": secret}, {"value": secret, "key": "DB_PASSWORD"}, {"name": "BED", "value": "north"}],
+    given = {"env": [{"name": "API_KEY", "value": secret}, {"value": secret, "key": "DB_PASSWORD"}, {"key": "API_KEY", "val": secret}, {"name": "BED", "value": "north"}],
              "args": ["deploy", "--token", secret, "--bed", "north"], "password": secret,
              "output": {"OutputKey": "DbPassword", "OutputValue": secret}, "vault": {"secret": {"value": secret, "label": "of the shop"}},
              "variable": {"key": "API_KEY", "scopes": ["builds"], "values": [{"id": "1", "value": secret}]}, "api_keys": ["first", secret],

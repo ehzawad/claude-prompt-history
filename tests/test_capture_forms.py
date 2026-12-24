@@ -2,7 +2,7 @@
 
 In a form, {} is a password or a token, {R} random characters only, {L} a long token, {H} a signature in hex, {W} a
 password that somebody chose, {C} one with special characters, {O} an ordinary word and {P} a passphrase;
-\\n, \\t and \\x1b are the characters that they stand for in Python.
+\\n, \\t, \\x1b and \\xa0 are the characters that they stand for in Python.
 """
 import json
 
@@ -1004,12 +1004,111 @@ vault kv put secret/shop password={W}
 twine upload -u dana -p {W} dist/*
 <input type="password" value="{}">
 {"type":"password","ref":"e3","value":"{}"}
-'''.strip().splitlines()
+sh """\n  curl \\\n    -u admin:{} \\\n    https://h.example\n"""
+sh """\n  docker login \\\n    -u ci \\\n    -p {}\n"""
+^[[32mTOKEN^[[0m={}
+API_KEY\xa0=\xa0"{}"
+password:\xa0{}
+password = 2031!{}
+password = 12!{}
+password: 7&{}
+Password: 7!{}
+DB_PASSWORD=9!{}
+DB_PASSWORD=7:{}
+DB_PASSWORD=7%{}
+DB_PASSWORD=7~{}
+BOT_TOKEN=123456789:{L}
+--token=123456789:{L}
+API_KEY=12345|{L}
+rabbitmq.default_pass = {W}
+bind_password = {O}
+[client]\nuser = root\npassword = {O}\nhost = db
+user = root\npassword = {O}
+psk={W}
+masterauth {W}
+The password is "{P}"
+The password is "{P}".
+password: {P}
+DB_PASSWORD={P}
+passphrase: {P}\nuser: dana
+keytool -genkey -storepass "{P}" -alias x
+keytool -genkey -keypass '{P}' -alias x
+security unlock-keychain -p "{P}" login.keychain
+security unlock-keychain -p {} login.keychain
+security create-keychain -p "{P}" build.keychain
+security import x.p12 -P "{P}"
+openssl enc -aes-256-cbc -k "{P}" -in x
+openssl enc -aes-256-cbc -in x -k {}
+openssl passwd -6 {}
+echo -n "{P}" | gpg --batch --passphrase-fd 0 -d x.gpg
+echo '{P}' | cryptsetup luksOpen /dev/x y
+echo {} | passwd --stdin dana
+echo {} | gh auth login --with-token
+gh auth login --with-token <<< {}
+nmcli dev wifi connect Garden password "{P}"
+ansible-vault encrypt_string "{P}" --name db
+password: Annotated[str, Field(min_length=8)] = "{}"
+api_key: Annotated[str, Field(min_length=8)] = "{}"
+password = """\n  {}\n  """
+password = %q({})
+password = r#"{}"#
+Password: pointer.To("{}"),
+const password = <string>"{}"
+password: !!str {}
+password: !!str "{}"
+password ← {}
+password.equals("{}")
+expect(password).toBe("{}")
+docker --context shed login -u ci -p {}
+oc login https://h.example -u dana -p {}
+buildah login -u ci -p {} h.example
+poetry publish -u dana -p {}
+poetry config http-basic.shop dana {}
+poetry config pypi-token.pypi {}
+skopeo copy --dest-creds dana:{} a b
+xfreerdp /u:dana /p:{} /v:h
+net use \\\\h\\s {} /user:dana
+vault login {}
+cargo login {}
+snyk auth {}
+ngrok authtoken {}
+doctl auth init -t {}
+session.cookies.update({"sid": "{L}"})
+session.cookies.set("sid", "{L}")
+cookies = dict(sessionid='{L}')
+"Authorization": "Bearer " + "{}"
+Authorization: 'Bearer ' + '{}',
+headers["Authorization"] = "Bearer " + "{}"
+"Ocp-Apim-Subscription-Key": "{}"
+fs.azure.account.key.garden.blob.core.windows.net={L}{L}==
+<name>fs.azure.account.key.garden.blob.core.windows.net</name>\n<value>{L}{L}==</value>
+spark.conf.set("fs.azure.account.key.garden.blob.core.windows.net", "{L}{L}==")
+<password value="{}"/>
+{"key": "API_KEY", "val": "{}"}
+{"k": "API_KEY", "v": "{}"}
+- value: {}\n  name: DB_PASSWORD
+env:\n- value: {}\n  name: DB_PASSWORD\n- name: BEDS\n  value: "3"
+{"element":"The \"Password\" text box","ref":"e1","text":"{}"}
+{"element":"'Password' field","ref":"e1","text":"{}"}
+{"uid":"3","description":"password","value":"{}"}
+client.login("dana", "{}")
+api.login("dana", "{W}")
+client.login("{L}")
+client.auth = ("dana", "{}")
+client.auth("dana", "{}")
+api.credentials = ("dana", "{}")
+password={C}, user=dana
+password: {C}, user: dana
+id|password\n1|{C}
+TOKEN=${API_KEY:-"{}"}
+export TOKEN=${API_KEY:-'{}'}
+export TOKEN="${API_KEY:-"{}"}"
+'''.strip().splitlines() + ["password = '''\\n{}\\n'''", "password = %q{{}}"]
 
 
 @pytest.mark.parametrize("form", FORMS)
 def test_a_secret_is_masked_however_it_is_written(form):
-    form = form.replace("\\n", "\n").replace("\\t", "\t").replace("\\x1b", "\x1b")
+    form = form.replace("\\n", "\n").replace("\\t", "\t").replace("\\x1b", "\x1b").replace("\\xa0", "\xa0")
     kind = next(kind for kind in VALUES if kind in form)
     for value in VALUES[kind]:
         text = form.replace(kind, value)
