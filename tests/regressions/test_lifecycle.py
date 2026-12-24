@@ -72,7 +72,7 @@ class Account(Person):
     def shut_down(self) -> None:
         """Also what a failed test left running."""
         for pid in [*(one.pid for one in self.started if one.poll() is None), *(call["pid"] for call in self.claude.calls)]:
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS says EPERM of a group that has ended
                 os.killpg(pid, signal.SIGKILL)
         super().shut_down()
 
@@ -545,7 +545,7 @@ def test_the_daemon_reaches_the_network_as_the_shell_does(monkeypatch):
              "SSL_CERT_DIR", "CLAUDE_CODE_CERT_STORE", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CONFIG_DIR"]
     for name in names:
         monkeypatch.setenv(name, f"/given/{name}")
-    call, daemon = claude_cli._environment(api_key_billing=False), service.environment()
+    call, daemon = claude_cli.environment(api_key_billing=False), service.environment()
     assert {name: call.get(name) for name in names} == {name: daemon.get(name) for name in names} == {name: f"/given/{name}" for name in names}
 
 
