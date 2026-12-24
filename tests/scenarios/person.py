@@ -17,12 +17,10 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
 import time
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -36,16 +34,6 @@ RELEASE = os.environ.get("CHRONICLE_TEST_RELEASE")
 OLD_RELEASE = os.environ.get("CHRONICLE_TEST_OLD_RELEASE")
 PLATFORM = "darwin" if sys.platform == "darwin" else "linux"
 VERSION = chronicle.__version__
-
-# On Linux a process begins with the memory that the one which started it had at most, so a small one stands between.
-_MEASURE = """
-import json, os, sys, time
-begun = time.monotonic()
-pid = os.posix_spawn(sys.argv[2], sys.argv[2:], os.environ)
-_, status, used = os.wait4(pid, 0)
-with open(sys.argv[1], "w") as file:
-    json.dump([os.waitstatus_to_exitcode(status), time.monotonic() - begun, used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)], file)
-"""
 
 # The program of a release that is made from this source code. `CHANGE` is what is different in it.
 _PROGRAM = """
@@ -136,22 +124,8 @@ class Person(Shell):
 
     def start(self, *words: object, **options) -> subprocess.Popen:
         env = self.env | options.pop("env", {})
-        return subprocess.Popen([str(self.command), *map(str, words)], cwd=options.pop("cwd", self.root),
+        return subprocess.Popen([*options.pop("by", ()), str(self.command), *map(str, words)], cwd=options.pop("cwd", self.root),
                                 env={name: value for name, value in env.items() if value is not None}, start_new_session=True, **options)
-
-    def measured(self, *words: object, patience: float = 600) -> Measured:
-        """Run a command and say how long it took and how much memory it had at most. `.out` also holds the errors."""
-        used = self.root / "measured"
-        used.unlink(missing_ok=True)
-        process = subprocess.Popen([sys.executable, "-I", "-S", "-c", _MEASURE, used, self.command, *map(str, words)], cwd=self.root, env=self.env,
-                                   start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        try:
-            output, _ = process.communicate(timeout=patience)
-        finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-        code, seconds, megabytes = json.loads(used.read_text())
-        return Measured(code, output.decode(), "", seconds, megabytes)
 
     # --- Claude Code ---
 
@@ -236,9 +210,3 @@ class Person(Shell):
 
     def shut_down(self) -> None:
         self.computer.shut_down()
-
-
-@dataclass(frozen=True)
-class Measured(Done):
-    seconds: float = 0.0
-    megabytes: float = 0.0

@@ -696,10 +696,9 @@ def test_memory_does_not_grow_with_the_backlog(shell):
     for count in (3, 15):
         for place in range(count):
             large(shell, f"{count}.{place}")
-        running = shell.start("process", "--all", stdout=subprocess.DEVNULL)
-        _, running.returncode, used = os.wait4(running.pid, 0)
-        assert running.returncode == 0
-        peaks.append(used.ru_maxrss)
+        done = shell.measured("process", "--all")
+        assert done.code == 0
+        peaks.append(done.megabytes)
     assert len(shell.claude.calls) == 18 and peaks[1] < 1.3 * peaks[0]
 
 
