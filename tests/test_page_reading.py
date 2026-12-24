@@ -1,0 +1,51 @@
+"""What a person does on detail.html in a real browser: follow links, search, read and print."""
+import json
+import re
+
+import pytest
+
+from chronicle import page
+from tests.browser.chrome import drive, needs_chrome
+from tests.browser.steps import STATUS, search, shown, write_page
+from tests.support import sessions
+from tests.support.models import calls, named, of
+from tests.support.sessions import call
+
+pytestmark = needs_chrome
+
+# What the search marked first, as far as it is really on the screen.
+MARKED = """(() => { const [range] = CSS.highlights.get("found") ?? []; if (!range) return "nothing is marked";
+  const box = range.getBoundingClientRect(), there = document.elementFromPoint(box.left + 2, box.top + 4);
+  return range.startContainer.parentElement.contains(there) ? String(range) : "out of sight"; })()"""
+IDLE = "!document.querySelector('[aria-busy]')"
+
+
+def marked(words):
+    return {"until": f"{MARKED} === {json.dumps(words)}", "within": 3000}
+
+
+@pytest.fixture
+def home(tmp_path):
+    return sessions.Home(tmp_path)
+
+
+@pytest.fixture
+def made(home, tmp_path):
+    return lambda: write_page(home, tmp_path / "out")
+
+
+def test_a_link_works_each_time_it_is_clicked(home, made):
+    main = home.session().main
+    main.prompt("Water")
+    main.reply("A line.\n" * 100)
+    main.prompt("Again")
+    main.result(*main.reply(call("Edit", file_path="/work/garden/beds.txt", old_string="dry", new_string="wet")), "ok")
+    main.reply("Done.")
+    session, address = made()
+    edit, = calls(session)
+    results, log = drive(
+        {"open": address}, {"run": "document.querySelectorAll('header details').forEach(one => { one.open = true; })"},
+        {"click": "td a"}, {"until": shown(edit["id"])}, {"run": "scrollTo(0, 0)"}, {"run": shown(edit["id"])},
+        {"click": "td a"}, {"until": shown(edit["id"]), "within": 3000})
+    assert results[5] is False
+    assert log == []

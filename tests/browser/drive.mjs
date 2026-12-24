@@ -1,6 +1,6 @@
 // Drives a headless Chrome with a throwaway profile: node drive.mjs CHROME < steps.json
 //
-// Steps, done in order: {"view": {width, height, dark, scripts, touch}}, {"open": url}, {"run": expression, "within": ms},
+// Steps, done in order: {"view": {width, height, dark, scripts, touch, print}}, {"open": url}, {"run": expression, "within": ms},
 // {"until": expression, "within": ms}, {"press": key}, {"type": text}, {"click": selector}, {"shot": file, "full": bool},
 // {"heap": true}. Prints {"results": [one for each step], "log": [console messages, errors and refused loads]}.
 import {spawn} from "node:child_process";
@@ -100,10 +100,10 @@ async function until(expression, within = 10000) {
 const KEYS = {Enter: ["Enter", 13, "\r"], Escape: ["Escape", 27], Tab: ["Tab", 9], " ": ["Space", 32, " "]};
 
 const actions = {
-  async view({width = 1280, height = 900, dark = false, scripts = true, touch = false}) {
+  async view({width = 1280, height = 900, dark = false, scripts = true, touch = false, print = false}) {
     await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: touch});
     await send("Emulation.setTouchEmulationEnabled", {enabled: touch});
-    await send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: dark ? "dark" : "light"}]});
+    await send("Emulation.setEmulatedMedia", {media: print ? "print" : "", features: [{name: "prefers-color-scheme", value: dark ? "dark" : "light"}]});
     await send("Emulation.setScriptExecutionDisabled", {value: !scripts});
   },
   async open(url) {

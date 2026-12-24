@@ -1062,6 +1062,11 @@ function start() {
   theIndex();
   const follow = () => location.hash.length > 1 && reveal(idIn(location.hash));
   addEventListener("hashchange", follow);
+  // A link to where the address points already changes nothing, so no other event tells of it.
+  addEventListener("click", event => {
+    const link = event.target.closest("a");
+    if (link?.hash && link.href === location.href && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey) follow();
+  });
   follow();
 }
 
