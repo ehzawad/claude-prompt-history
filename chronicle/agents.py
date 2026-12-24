@@ -4,6 +4,7 @@ Calls and notices are held as nodes until `model` has given every node its id.
 """
 from __future__ import annotations
 
+import html
 import math
 import re
 from collections import defaultdict
@@ -199,7 +200,7 @@ def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[
     for node in sorted(_that_count(turns), key=_is_copy):
         for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
             tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
-            told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and result[1]),
+            told = _Told(seconds(node["at"]) or 0, tags.get("status", "completed"), body(result and html.unescape(result[1])),
                          tags.get("tool-use-id"), node)
             known = found[tags.get("task-id", "")]
             if not _is_copy(node) or not any(told.repeats(one) and not _is_copy(one.node) for one in known):

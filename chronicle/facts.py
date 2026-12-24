@@ -177,7 +177,7 @@ def short_path(path: str, directories: Iterable[str]) -> str:
 def lines(files: list[dict], number: Callable[[int], str] = "{:,}".format) -> str:
     """How many lines were added to files and removed from them, or "" when that is not known of any."""
     added, removed = (sum(file[name] for file in files) for name in ("added", "removed"))
-    is_exact = all(file["exact"] for file in files)
+    is_exact = bool(files) and all(file["exact"] for file in files)
     return f"+{number(added)} −{number(removed)}{'' if is_exact else ' or more'}" if added or removed or is_exact else ""
 
 

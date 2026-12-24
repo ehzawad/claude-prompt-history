@@ -206,6 +206,16 @@ def test_a_prompt_shows_what_claude_was_sent_around_it(home, out):
     assert "The user sent a message while you were working:\nIn &lt;short&gt; rows\n" in text
 
 
+def test_a_notification_is_told_without_its_escapes(home, out):
+    main = home.session().main
+    main.prompt("Go")
+    main.prompt("<task-notification>\n<summary>\"plan -&gt; draft &amp; &amp;lt;b&amp;gt;\" completed</summary>\n</task-notification>",
+                origin="task-notification", source="system")
+    main.prompt("Write &gt; as &amp;gt;")
+    text = Static(render(derive(home, out), out)).text
+    assert '"plan -> draft & &lt;b&gt;" completed' in text and "Write &gt; as &amp;gt;" in text
+
+
 def test_a_prompt_from_a_program_is_a_prompt(home, out):
     home.session().main.linked("user", message={"role": "user", "content": "Count the pots"}, promptSource="sdk")
     session = derive(home, out)
@@ -430,7 +440,7 @@ def test_figures_that_nobody_recorded_are_left_out(home, out):
     main = home.session().main
     main.prompt("Plant")
     text = Static(render(derive(home, out), out)).text
-    assert not [name for name in ("Input tokens", "Output tokens", "Cost") if name in text]
+    assert not [name for name in ("Input tokens", "Output tokens", "Cost", "Files changed", "Commits", "+0") if name in text]
 
 
 def test_text_from_the_session_never_becomes_markup(home, out):
