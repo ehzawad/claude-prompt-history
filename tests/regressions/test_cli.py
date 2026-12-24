@@ -602,7 +602,7 @@ def test_a_flag_can_be_looked_for(shell, term):
     assert "\n1 session." in done.out or f"-- {term}" in done.err
 
 
-@pytest.mark.parametrize("words", [[""], [" "], ["--full", " "]], ids=repr)
+@pytest.mark.parametrize("words", [[""], [" "], ["--full", " "], ['" "'], ["--full", " ", '"  "']], ids=repr)
 def test_a_search_for_nothing_is_refused(shell, words):
     recorded(shell, "/work/shop")
     old(shell, notes.WRITTEN)

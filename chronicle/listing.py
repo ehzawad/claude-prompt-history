@@ -135,7 +135,7 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
 
 def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
     """Like db.search, but in everything that a record holds, which has to be read for this."""
-    terms = [_folded(" ".join(quoted.split()) or word) for quoted, word in re.findall(r'"([^"]+)"|(\S+)', text)]
+    terms = [_folded(term) for term in db.terms(text)]
     stored = library.index(db.list_sessions, project)
     with Progress() as progress:
         for number, session in enumerate(stored, 1):
@@ -147,18 +147,12 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
                 continue
             texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in nodes for kind, said in _texts(node))
             found = [text for text in texts if all(term in _folded(text[-1]) for term in terms)]
-            yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, _around(said, terms[0]), len(found))
+            yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
 
 
 def _folded(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
-
-
-def _around(text: str, term: str, letters: int = 60) -> str:
-    place = _folded(text).find(term)
-    start, end = max(0, place - letters), place + len(term) + letters
-    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
 def _texts(node: dict) -> Iterator[tuple[str, str]]:

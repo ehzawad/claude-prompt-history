@@ -101,7 +101,7 @@ def _browse(page: Path) -> int:
 def search(given: Namespace) -> int:
     # What the shell gives as one word was typed in quotes: these words stay together.
     text = " ".join(f'"{word}"' if " " in word and '"' not in word else word for word in given.text)
-    if not text.strip():
+    if not db.terms(text):
         raise library.NotFound("there is nothing to look for")
     project = naming.project(given.project) if given.project is not None else None
     if found := listing.hits(text, project, given.full):

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,15 +83,13 @@ def find(text: str) -> list[Old]:
 
 def search(wanted: str, project: str | None = None) -> list[db.Hit]:
     """Sessions whose file holds every word of `wanted`, newest first, also those that 1.0 holds. "Quoted words" stay together."""
-    terms = [quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', wanted)]
-    patterns = [re.compile(re.escape(term), re.I) for term in terms]
+    terms = db.terms(wanted)
     hits = []
-    for old in sessions(project, covered=True) if patterns else ():
-        content = text(old)
-        places = [pattern.search(content) for pattern in patterns]
-        if all(places):
-            count = sum(1 for _ in patterns[0].finditer(content))
-            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, _around(content, places[0]), count))
+    for old in sessions(project, covered=True) if terms else ():
+        content = " ".join(unicodedata.normalize("NFC", text(old)).split())
+        counts = [len(re.findall(re.escape(term), content, re.I)) for term in terms]
+        if all(counts):
+            hits.append(db.Hit(old.id, old.project, old.title, KIND, "", old.started, db.snippet(content, terms[0]), counts[0]))
     return hits
 
 
@@ -160,11 +159,6 @@ def _read(path: Path) -> str:
 def _plain(text: str) -> str:
     """What Claude wrote, in which 0.12 made entities of some tags."""
     return _TAG.sub(lambda tag: tag[0].replace("&lt;", "<").replace("&gt;", ">"), text)
-
-
-def _around(content: str, found: re.Match, width: int = 60) -> str:
-    start, end = max(0, found.start() - width), found.end() + width
-    return ("…" if start else "") + " ".join(content[start:end].split()) + ("…" if end < len(content) else "")
 
 
 # --- What Claude wrote ---
