@@ -439,7 +439,9 @@ def _repair(reason: str) -> str:
 def _without_words(events: _Events) -> str:
     if events.result.get("stop_reason") == "refusal":
         return "Claude refused without saying why"
-    return "Claude's answer did not fit the form" if _broke_the_schema(events) else "Claude Code failed without saying why"
+    if _broke_the_schema(events):
+        return "Claude's answer did not have the form that was asked for; a later try may work"
+    return "Claude Code failed without saying why"
 
 
 def _broke_the_schema(events: _Events) -> bool:

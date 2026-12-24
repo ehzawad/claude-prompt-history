@@ -111,7 +111,7 @@ def test_the_reason_is_kept(fake):
 
 
 @pytest.mark.parametrize("mode, says", [
-    ("quiet_refusal", "Claude refused without saying why"), ("schema_enforcement", "Claude's answer did not fit the form"),
+    ("quiet_refusal", "Claude refused without saying why"), ("schema_enforcement", "Claude's answer did not have the form that was asked for; a later try may work"),
     ("quiet_failure", "Claude Code failed without saying why")])
 def test_a_failure_without_words_gets_some(fake, mode, says):
     fake.plan(mode)
