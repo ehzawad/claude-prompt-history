@@ -358,3 +358,8 @@ def test_second_signal_interrupts_and_foreign_handlers_stay(monkeypatch):
 ])
 def test_schema_problem(value, schema, good):
     assert (schema_problem(value, schema) is None) == good
+
+
+def test_what_a_list_of_the_wrong_length_is_called():
+    assert schema_problem([1], {"type": "array", "minItems": 2}, "notes") == "notes has 1 item"
+    assert schema_problem([1, 2], {"type": "array", "maxItems": 1}, "notes") == "notes has 2 items"

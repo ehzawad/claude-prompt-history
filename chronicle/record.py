@@ -22,6 +22,7 @@ from pathlib import Path
 from . import paths, redact, rows, sensitive, sources
 from .pack import Packer, file_type
 from .prompts import Prover
+from .wording import many
 
 SCHEMA = 1
 TRIES = 3
@@ -211,7 +212,7 @@ def damage(directory: Path) -> Damage:
         found.record.append(str(error))
     except (KeyError, TypeError) as error:
         found.record.append(f"unexpected line, {error!r}")
-    found.record += [f"source {i} has {rows_of[i]} of {n} rows" for i, n in promised.items() if rows_of[i] != n]
+    found.record += [f"source {i} has {rows_of[i]} of {many(n, 'row')}" for i, n in promised.items() if rows_of[i] != n]
     return found
 
 

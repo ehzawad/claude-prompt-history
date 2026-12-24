@@ -23,6 +23,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from . import paths, rows
+from .wording import many
 
 TIME_LIMIT = 15 * 60
 STOP_GRACE = 3.0     # between SIGTERM and SIGKILL
@@ -496,7 +497,7 @@ def schema_problem(value: object, schema: dict, at: str = "answer") -> str | Non
         return f"{at} is too short"
     if isinstance(value, list):
         if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
-            return f"{at} has {len(value)} items"
+            return f"{at} has {many(len(value), 'item')}"
         for index, item in enumerate(value):
             if problem := schema_problem(item, schema.get("items", {}), f"{at}[{index}]"):
                 return problem

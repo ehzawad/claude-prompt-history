@@ -381,6 +381,9 @@ PULLED = "From shed\n   1a2b3c4..2b3c4d5  main               -> origin/main\n"
     ("git -c fetch.output=compact fetch; git push",
      "From shed\n   1a2b3c4..2b3c4d5  main       -> origin/*\n * [new branch]      tidy-the-beds -> origin/*\n"
      "Everything up-to-date", []),
+    ("git pull --rebase; git push",
+     f"{PULLED}error: cannot lock ref 'refs/remotes/origin/peas/a': 'refs/remotes/origin/peas' exists\n"
+     "   1a2b3c4..2b3c4d5  refs/pull/374/head -> origin/pr/374\nEverything up-to-date", []),
     # With a pipe, a push that has its own first line has not lost one.
     ("git pull --rebase 2>&1 | tail -3; git push 2>&1 | tail -3",
      "   1a2b3c4..2b3c4d5  refs/pull/374/head -> origin/pr/374\n * [new tag]         v1.2.0-beta -> v1.2.0-beta\n"

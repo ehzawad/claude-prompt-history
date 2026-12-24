@@ -84,6 +84,18 @@ def test_nothing_is_told_twice_after_a_compaction_or_by_a_fork(home, build):
         assert text.count(once) == 1, once
 
 
+def test_a_branch_tells_how_much_came_before_it(home, tmp_path):
+    parent = home.session()
+    parent.main.prompt("Plant beans")
+    parent.main.reply("Planted.")
+    branch = sessions.branched(parent)
+    branch.main.prompt("Now peas")
+    parent.main.path.unlink()
+    session = derive(home, tmp_path / "out")
+    told = " ".join(digest.build(session, facts.compute(session)).text.split())
+    assert "What came before it there, 1 prompt, is not told here and is no work of this session. The last prompt there was: | Plant beans" in told
+
+
 def test_what_code_knows_comes_first(home, build):
     main = home.session().main
     main.prompt("Fix the gate")
@@ -96,7 +108,7 @@ def test_what_code_knows_comes_first(home, build):
     main.result(run, "3 passed in 0.1s")
     main.reply("Fixed.")
     told = build()
-    assert "Files changed with Claude's tools, 1 in all, those with most changes first: gate.txt (created, +2 -0)" in told.facts
+    assert "Files changed with Claude's tools, 1 in all, most changed first: gate.txt (created, +2 -0)" in told.facts
     assert "Commit 1a2b3c4: Fix the gate" in told.facts and "Test runs" not in told.facts
     assert told.text.startswith(told.facts) and not told.ids & set(digest.AN_ID.findall(told.facts))
 
@@ -394,7 +406,7 @@ def test_a_long_prompt_keeps_its_start_and_its_end(home, build):
     main.reply("Because.")
     told = build()
     prompt, = [entry for entry in entries(told) if "USER" in entry]
-    in_order(prompt, "| FIRST", "characters are left out here", "| LAST: why does it fail?")
+    in_order(prompt, "| FIRST", "characters left out here", "| LAST: why does it fail?")
     assert estimate_tokens(told.text) < 12_000
 
 

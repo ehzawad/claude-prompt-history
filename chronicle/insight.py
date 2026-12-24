@@ -27,7 +27,8 @@ from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
 from .facts import INPUT, short_path
-from .story import ToClaude, Written, ask, data_line, many, written_of_what_is_there
+from .story import ToClaude, Written, ask, data_line, written_of_what_is_there
+from .wording import many
 
 TOKENS = {name: f"Input {how}" for name, how in INPUT.items()} | {"output_tokens": "Output"}
 
@@ -282,7 +283,8 @@ def _named(used: Use) -> Iterator[tuple[str, str]]:
     yield from _lately(used)
     written = used.total("usage", "output_tokens")
     for name, use in list(used.models.items())[:6]:
-        yield f"Model {name}", f"{use['steps']:,} steps, {compact(use['output_tokens'])} output tokens, " \
+        yield f"Model {name}", f"{many(use['steps'], 'step')}, {compact(use['output_tokens'])} output " \
+                               f"{'token' if use['output_tokens'] == 1 else 'tokens'}, " \
                                f"{share(use['output_tokens'], written)} of all output"
     for name, count, bad in used.tools[:10]:
         yield f"Tool {name}", f"{many(count, 'call')}, {bad:,} failed or denied, which is {share(bad, count)}"
@@ -382,7 +384,7 @@ def _numbers_shown(used: Use) -> str:
         ("Sessions", f"{len(used.sessions):,}", ""), ("Prompts", f"{used.total('prompts'):,}", ""),
         ("Claude worked", duration(used.total("worked_ms")), ""), ("Tool calls", compact(used.total("calls")), ""),
         ("Agents", f"{used.total('agents', 'count'):,}", ""),
-        ("Files changed", f"{len(used.files):,}", f"+{compact(added)} −{compact(removed)} lines"),
+        ("Files changed", f"{len(used.files):,}", f"lines +{compact(added)} −{compact(removed)}"),
         ("Commits", f"{used.total('commits'):,}", ""), ("Tokens written", compact(used.total("usage", "output_tokens")), "")]
     return '<dl class="figures">' + "".join(
         f"<div><dt>{name}</dt><dd>{value}{f' <small>{note}</small>' if note else ''}</dd></div>"
@@ -452,7 +454,7 @@ def _cost(used: Use) -> str:
     if not sum(known):
         return ""
     return f"${sum(known):,.2f}, by Claude Code's own estimate" + (
-        f", which {len(known):,} of {len(used.sessions):,} sessions have" if len(known) < len(used.sessions) else "")
+        f", recorded for {len(known):,} of {len(used.sessions):,} sessions" if len(known) < len(used.sessions) else "")
 
 
 def _used_tools(used: Use, axis: Axis) -> str:
@@ -494,7 +496,7 @@ def _changed(used: Use) -> str:
     for file in used.files:
         where = "" if used.project else f"{used.names[file.project]}, "
         rows.append(Row(f"<code>{escape(file.name).replace('/', '/<wbr>')}</code>", file.changes, many(file.changes, "change"),
-                        f"{where}{many(file.sessions, 'session')}, +{file.added:,} −{file.removed:,} lines"))
+                        f"{where}{many(file.sessions, 'session')}, lines +{file.added:,} −{file.removed:,}"))
     return charts.ranking(rows, _SHOWN, _MOST) if rows else ""
 
 

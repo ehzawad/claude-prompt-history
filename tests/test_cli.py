@@ -381,6 +381,9 @@ def test_config(shell):
     on = shell("config", "summaries", "on")
     assert "at most 40 Claude calls a day" in " ".join(on.out.split()) and "`chronicle service on` turns it on" in on.out
     assert json.loads((shell.chronicle / "config.json").read_text()) == {"effort": "high", "skip_projects": [], "summaries": True}
+    shell("config", "daily_cap", "1")
+    assert "at most 1 Claude call a day" in " ".join(shell("config", "summaries", "on").out.split())
+    assert "Automatic summaries are on: 0 of at most 1 Claude call made today." in shell("service").out
 
 
 def test_session_titles_change_the_hooks_of_claude_code(shell):

@@ -24,6 +24,7 @@ from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .digest import has_work
 from .markdown import one_line, prose
 from .redact import Redactor
+from .wording import many
 
 BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"
 
@@ -158,10 +159,6 @@ def day(at: str | float | None) -> str:
     """The local date of a transcript time, "" when unknown."""
     moment = seconds(at) if isinstance(at, str) else at
     return datetime.fromtimestamp(moment).date().isoformat() if moment else ""
-
-
-def many(count: int, what: str) -> str:
-    return f"{count:,} {what}{'' if count == 1 else 's'}"
 
 
 # --- The sessions ---

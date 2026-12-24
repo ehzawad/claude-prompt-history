@@ -21,6 +21,7 @@ from . import claude_cli, deletions, digest, facts as counted, gate, locks, mode
 from .bodies import iso, seconds
 from .digest import Digest
 from .markdown import code, one_line, prose, sentence
+from .wording import many
 
 SCHEMA_VERSION = 1
 
@@ -417,7 +418,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
     yield "Git branches", ", ".join(code(name) for name in facts["git_branches"][:6])
     failed, denied = facts["failed_calls"], facts["denied_calls"]
     yield "Work", ", ".join(filter(None, (
-        _many(facts["prompts"], "prompt"), _many(facts["steps"], "step"), _many(facts["calls"], "tool call"),
+        many(facts["prompts"], "prompt"), many(facts["steps"], "step"), many(facts["calls"], "tool call"),
         f"{failed:,} of them failed" if failed else "", f"{denied:,} denied" if denied else "")))
     yield "Agents", _outcomes(facts["agents"])
     yield "Workflows", _outcomes(facts["workflows"])
@@ -429,7 +430,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
         yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
     yield "Pull requests", ", ".join(prose(pull["url"]) for pull in facts["pull_requests"][:5])
-    yield "Models", ", ".join(f"{prose(one['model'])} ({_many(one['steps'], 'step')})" for one in facts["models"][:5])
+    yield "Models", ", ".join(f"{prose(one['model'])} ({many(one['steps'], 'step')})" for one in facts["models"][:5])
     into, how = counted.input_tokens(facts["usage"])
     yield "Input tokens", f"{into:,}: {how}" if into else ""
     yield "Output tokens", f"{facts['usage']['output_tokens']:,}" if facts["usage"]["output_tokens"] else ""
@@ -441,10 +442,6 @@ def _outcomes(group: dict) -> str:
     if not group["count"]:
         return ""
     return f"{group['count']:,}: " + ", ".join(f"{count:,} {prose(name)}" for name, count in group["outcomes"].items())
-
-
-def _many(count: int, what: str) -> str:
-    return f"{count:,} {what}{'' if count == 1 else 's'}"
 
 
 def _when(at: str | None) -> str:

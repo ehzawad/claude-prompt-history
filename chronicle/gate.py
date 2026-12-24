@@ -21,6 +21,7 @@ from . import db, locks, settings
 from .claude_cli import (
     CHANGE_SETUP, TIME_LIMIT, Outcome, Result, about, call_claude, environment, find_claude, is_usable, login_in, stopping,
 )
+from .wording import many
 
 DEFAULT_LIMIT_PAUSE = 60 * 60       # when Claude does not say when the limit ends
 LONGEST_LIMIT_PAUSE = 8 * 86400
@@ -242,7 +243,7 @@ def _stopped_by(conn: sqlite3.Connection, now: float, automatic: bool, config: d
         outcome = Outcome(row["kind"]) if row["kind"] in ("auth", "config", "transient") else Outcome.LIMIT
         return _no_call(outcome, row["message"], hint=row["hint"], not_before=row["until"])
     if automatic and _automatic_today(conn) >= config["daily_cap"]:
-        return _no_call(Outcome.LIMIT, f"the daily cap of {config['daily_cap']} automatic calls is reached",
+        return _no_call(Outcome.LIMIT, f"the daily cap of {many(config['daily_cap'], 'automatic call')} is reached",
                         hint="Raise it with `chronicle config daily_cap N`.", not_before=db.tomorrow())
     return None
 

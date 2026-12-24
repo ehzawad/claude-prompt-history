@@ -31,6 +31,7 @@ from .agents import Agent, Workflow
 from .bodies import dig, iso, seconds, string
 from .model import FILES, MAIN, MODEL_CALLS, Session, every_call
 from .speaker import as_typed
+from .wording import many
 
 SEGMENT_BYTES = 2_000_000
 SHAPES = "shapes"  # the pseudo thread of system prompts and tool sets
@@ -377,7 +378,7 @@ def _reply(item: _Item) -> str:
     calls = sum(1 for _ in every_call(step))
     label = f'<span>{"details" if step["request"]["status"] == "not recorded" else "prompt and tokens"}</span>'
     label += "<span>thinking</span>" if any(block["t"] == "note" for block in step["blocks"]) else ""
-    label += f'<span>{_many(calls, "tool call")}</span>' if calls else ""
+    label += f'<span>{many(calls, "tool call")}</span>' if calls else ""
     return (f'<div class="reply" id="{_text(step["id"])}" tabindex="-1">\n<h4>Claude {_time(step["at"])}{ended}</h4>\n'
             f'{said}{_opener(MAIN, place, place, label, "about")}</div>\n')
 
@@ -429,7 +430,7 @@ def _file(part: dict) -> str:
 def _files_said(node: dict) -> str:
     kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file"
                     for part in node["body"] if "file" in part)
-    return ", ".join(_many(count, kind) for kind, count in kinds.items()) or "(empty)"
+    return ", ".join(many(count, kind) for kind, count in kinds.items()) or "(empty)"
 
 
 def _work(items: list[_Item], begun: str | None, ended: str | None = None) -> str:
@@ -460,7 +461,7 @@ def _done(nodes: list[dict]) -> str:
         ("", sum(bool(call["workflow"]) for call in calls), "workflow")]
     if not steps and not messages:
         counts.append(("", sum(node["t"] == "notice" for node in nodes) - errors, "note"))
-    return "".join(f'<span class="{kind}">{f"{count:,} {what}" if what in ("failed", "denied") else _many(count, what)}</span>'
+    return "".join(f'<span class="{kind}">{f"{count:,} {what}" if what in ("failed", "denied") else many(count, what)}</span>'
                    for kind, count, what in counts if count)
 
 
@@ -511,7 +512,7 @@ def _agent(agent: Agent, nodes: list[dict], inner: str) -> str:
 
 
 def _workflow(flow: Workflow, inner: str) -> str:
-    notes = [_many(len(flow.agents), "agent") if flow.agents else None, _BEFORE if flow.copied else None]
+    notes = [many(len(flow.agents), "agent") if flow.agents else None, _BEFORE if flow.copied else None]
     if len(flow.agents) > 8:
         inner = f"<details><summary>{notes[0]}</summary>\n{inner}</details>\n"
     return _entry(flow.id, "Workflow", flow.name or flow.id, flow.status, notes, flow.started, flow.ended, inner)
@@ -583,7 +584,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
         + "".join(f'<br><small>in a worktree: <code class="path">{_text(place)}</code></small>' for place in one["copies"]),
         f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
         _links(one["calls"], times)) for one in files]) + (
-            _quiet(f"Files may be missing here: Claude Code could not tell what {_many(unknown, 'command')} changed.")
+            _quiet(f"Files may be missing here: Claude Code could not tell what {many(unknown, 'command')} changed.")
             if unknown else "")
     yield "Commits", len(facts["commits"]), _table(("Commit", "Subject", "When"), [(
         f'<code>{_text(one["hash"])}</code>', _text(one["subject"] or "not reported"),
@@ -646,7 +647,7 @@ def _more(session: Session) -> str:
     rows = []
     for thread, (title, one) in names.items():
         if items := shown.get(thread):
-            rows.append(_opener(thread, 0, len(items) - 1, f"<span>{title}</span><span>{_many(len(items), one)}</span>"))
+            rows.append(_opener(thread, 0, len(items) - 1, f"<span>{title}</span><span>{many(len(items), one)}</span>"))
     return "".join(rows)
 
 
@@ -661,10 +662,6 @@ def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def _many(count: int, what: str) -> str:
-    return f"{count:,} {what}{'' if count == 1 else 's'}"
-
-
 def _number(value: object) -> str:
     return f"{value:,}" if isinstance(value, int) else _text(value)
 
@@ -672,7 +669,7 @@ def _number(value: object) -> str:
 def _size(count: object) -> str:
     if not isinstance(count, int):
         return ""
-    return _many(count, "byte") if count < 1000 else f"{count / 1000:,.0f} kB" if count < 1e6 else f"{count / 1e6:,.1f} MB"
+    return many(count, "byte") if count < 1000 else f"{count / 1000:,.0f} kB" if count < 1e6 else f"{count / 1e6:,.1f} MB"
 
 
 def _duration(time: float) -> str:

@@ -24,6 +24,7 @@ from .claude_cli import estimate_tokens
 from .facts import PROMPTS, folders, output, short_path
 from .model import MAIN, Session, every_call, is_repeated
 from .speaker import as_typed
+from .wording import many
 
 PART_TOKENS = 115_000  # of the text for one call, as claude_cli.estimate_tokens counts them
 AN_ID = re.compile(r"\b[tscnaw]-[\w-]+")
@@ -186,8 +187,9 @@ class _Told:
         prompts = [_text(node["body"]) for node in nodes if node.get("origin") in REQUESTS]
         if parents and prompts:
             replies = [_text(block for block in node["blocks"] if block["t"] == "text") for node in nodes if _speaks(node)]
-            self._add(f"THIS SESSION IS A BRANCH of session {_line(', '.join(parents), 200)}. The {len(prompts)} prompts there are "
-                      "not told here and are no work of this session. The last one was:", _quote(prompts[-1], self.level.note),
+            self._add(f"THIS SESSION IS A BRANCH of session {_line(', '.join(parents), 200)}. What came before it there, "
+                      f"{many(len(prompts), 'prompt')}, is not told here and is no work of this session. The last prompt there was:",
+                      _quote(prompts[-1], self.level.note),
                       "Claude's last reply there was:" if replies else "", _quote("".join(replies[-1:]), self.level.note))
 
     def _add(self, *lines: str) -> None:
@@ -498,7 +500,7 @@ def _about(session: Session, facts: dict) -> str:
         most = sorted(files, key=lambda file: (-file["added"] - file["removed"], file["path"]))[:40]
         named = "; ".join(f"{_line(short_path(file['path'], facts['directories']), 200)} ({file['state']}, +{file['added']} -{file['removed']})"
                           for file in most)
-        lines.append(f"Files changed with Claude's tools, {len(files)} in all, those with most changes first: {named}")
+        lines.append(f"Files changed with Claude's tools, {len(files)} in all, most changed first: {named}")
     for commit in facts["commits"][:40]:
         lines.append(f"Commit {_line(commit['hash'], 64)}: {_line(commit['subject'], 200) or 'subject not reported'}")
     if facts["pushes"]:
@@ -521,7 +523,7 @@ def _text(parts: Iterable[dict] | None) -> str:
 def _files(parts: Iterable[dict]) -> str:
     """What came with a text."""
     kinds = Counter("image" if string(part.get("media")).startswith("image/") else "file" for part in parts if "file" in part)
-    came = ", ".join(f"{count} {kind}{'' if count == 1 else 's'}" for kind, count in kinds.items())
+    came = ", ".join(many(count, kind) for kind, count in kinds.items())
     return f"({came} came with this)" if came else ""
 
 
@@ -535,7 +537,7 @@ def _cut(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     start, end = limit * 2 // 3, limit // 3
-    return f"{text[:start]}\n[… {len(text) - start - end:,} characters are left out here …]\n{text[-end:]}"
+    return f"{text[:start]}\n[… {many(len(text) - start - end, 'character')} left out here …]\n{text[-end:]}"
 
 
 def _line(text: object, limit: int, tail: bool = False) -> str:

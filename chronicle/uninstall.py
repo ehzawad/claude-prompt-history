@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import belongings, install_hooks, links, locks, paths, service
+from .wording import many
 
 _SHOWN = 10  # problems
 _BUSY = "Another `chronicle` command is running. Uninstall again when it is done."
@@ -32,7 +33,7 @@ class Plan:
     def program(self) -> list[str]:
         """The parts that are not data, in words."""
         return [*([f"the background service, {self.service}"] if self.service else []),
-                *([f"{self.hooks} hooks in Claude Code's settings"] if self.hooks else []),
+                *([f"{many(self.hooks, 'hook')} in Claude Code's settings"] if self.hooks else []),
                 *map(str, self.links), *map(str, self.runtime)]
 
 

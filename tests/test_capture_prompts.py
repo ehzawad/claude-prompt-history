@@ -115,8 +115,8 @@ def test_a_changed_message_is_a_mismatch_and_a_missing_one_unresolved(session):
 
     path.write_bytes(original)
     edit(path, lambda row: None if row["type"] == "api-request-blob" else row)
-    assert prove(path) == [("verified", ""), ("unresolved", "1 of 4 messages are not in the transcript"),
-                           ("unresolved", "1 of 6 messages are not in the transcript")]
+    assert prove(path) == [("verified", ""), ("unresolved", "1 of 4 messages is not in the transcript"),
+                           ("unresolved", "1 of 6 messages is not in the transcript")]
 
 
 def test_a_request_without_its_base_or_shape_is_unresolved(session):

@@ -382,6 +382,15 @@ def test_a_damaged_record_is_never_loaded_as_whole(home, out, damage):
     assert record.verify(out)
 
 
+def test_verify_counts_the_rows_that_are_gone(home, out):
+    home.session().main.raw(b"[1, 2]")
+    capture(home, out)
+    path = out / paths.RECORD_NAME
+    lines = gzip.decompress(path.read_bytes()).splitlines()
+    path.write_bytes(gzip.compress(b"\n".join(line for line in lines if b'"k":"event"' not in line)))
+    assert "source 0 has 0 of 1 row" in record.verify(out)
+
+
 def test_verify_reports_damaged_and_missing_files(home, out):
     home.session().main.prompt([image(), image(png(3)), text("two")])
     capture(home, out)

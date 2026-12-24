@@ -610,7 +610,10 @@ def test_daily_cap_counts_automatic_calls_only(fake):
     assert auto("One.").called and auto("Two.").called
     reply = auto("Three.")
     assert reply.outcome is Outcome.LIMIT and not reply.called and "daily_cap" in reply.hint
-    assert reply.not_before == db.tomorrow()
+    assert reply.not_before == db.tomorrow() and reply.message == "the daily cap of 2 automatic calls is reached"
+    settings.save("daily_cap", 1)
+    assert auto("Three.").message == "the daily cap of 1 automatic call is reached"
+    settings.save("daily_cap", 2)
     assert auto("One.").outcome is Outcome.OK  # its answer is known
     assert ask("Three.").called
     with db.connect() as conn:

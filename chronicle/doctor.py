@@ -23,8 +23,8 @@ from . import (
 from .bodies import seconds
 from .claude_cli import Outcome
 from .listing import when
-from .story import many
 from .terminal import Progress, one_line, say, wrap
+from .wording import many
 
 OK, NOTE, PROBLEM = "ok", "note", "problem"
 
@@ -129,7 +129,7 @@ def _index() -> Iterator[Check]:
     for session_id, why in failed[:_SHOWN]:
         yield Check("index", PROBLEM, f"session {session_id} is not recorded completely: {why}")
     if len(failed) > _SHOWN:
-        yield Check("index", PROBLEM, f"{len(failed) - _SHOWN:,} more sessions are not recorded completely")
+        yield Check("index", PROBLEM, f"{many(len(failed) - _SHOWN, 'more session')} not recorded completely")
 
 
 def _sessions() -> Iterator[Check]:
@@ -217,7 +217,7 @@ def _reason(answer: subprocess.CompletedProcess | None) -> str:
 def _calls() -> Iterator[Check]:
     config, state = settings.load(), gate.status()
     if config["summaries"]:
-        yield Check("calls", OK, f"{state.automatic_today} of at most {state.daily_cap} automatic Claude calls made today")
+        yield Check("calls", OK, f"{state.automatic_today} of at most {many(state.daily_cap, 'automatic Claude call')} made today")
     for pause in state.pauses:
         if config["summaries"] or not pause.automatic_only:
             yield Check("calls", PROBLEM if pause.hint else NOTE,

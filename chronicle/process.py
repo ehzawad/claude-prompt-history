@@ -17,8 +17,8 @@ from dataclasses import dataclass, field, replace
 from . import claude_cli, db, gate, legacy, library, locks, naming, paths, pipeline, projects, settings, sources, summary
 from .claude_cli import Outcome
 from .listing import folder, has_content, when
-from .story import many
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, Progress, cut, is_terminal, one_line, say, width, wrap
+from .wording import many
 
 NEWEST = 10  # sessions summarized when the user names no number
 AT_ONCE = 2  # calls to Claude
@@ -329,15 +329,15 @@ def after_the_limit() -> str:
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
     command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + (" --failed" if wanted.failed else "")
-    busy = choice.busy[0][:8] if len(choice.busy) == 1 else "ID"
+    busy, who = (choice.busy[0][:8], "it") if len(choice.busy) == 1 else ("ID", "they")
     for count, why in (
-            (len(choice.busy), f"written to in the last 5 minutes, because it may still go on. `chronicle process --session {busy}` "
+            (len(choice.busy), f"written to in the last 5 minutes, because {who} may still go on. `chronicle process --session {busy}` "
                                "does not wait"),
             (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
             (choice.empty, "in which nothing was asked or done"),
             (choice.left_out, "that the setting skip_projects keeps from Claude"),
             (choice.later, f"without an up-to-date summary, to stay within the limit of {wanted.limit}. `{command} --all` writes "
-                           "them too, one Claude call each")):
+                           f"{'it' if choice.later == 1 else 'them'} too, one Claude call each")):
         if count:
             say(wrap(f"Skipped {many(count, 'session')} {why}."))
 
@@ -348,7 +348,7 @@ def _say_no_claude(summaries: int) -> None:
 
 
 def _count(summaries: int) -> str:
-    return f"{summaries:,} {'summary' if summaries == 1 else 'summaries'}"
+    return many(summaries, "summary", "summaries")
 
 
 def _missing(count: int) -> str:

@@ -5,8 +5,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, remains, sources
-from .story import many
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
+from .wording import many
 
 
 def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
