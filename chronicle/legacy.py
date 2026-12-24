@@ -24,7 +24,7 @@ KIND = "0.12"  # the label of all that comes from these files
 _FILE = re.compile(r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_([0-9a-f]{8})(?:_(.*))?\.md")
 _ABOUT = re.compile(r"\*\*Session\*\*: .*? \| \*\*Date\*\*: (.*?) \| \*\*Branch\*\*: .* \| \*\*Turns\*\*: (\d+)")
 _DIRECTORY = "**Project**: "
-_WRITTEN_PART = re.compile(r"\n## Turn-by-turn log\n|\n<details><summary>User prompts \(verbatim\)</summary>\n")
+_LOG, _PROMPTS = "\n## Turn-by-turn log\n", "\n<details><summary>User prompts (verbatim)</summary>\n"
 _SECTION = re.compile(
     r"^## (Summary|What happened|Key decisions|Problems solved|Developer reasoning|Follow-ups & clarifications"
     r"|Technical details|Architecture|Planning|Open questions|Cross-references|Notable activity|Other|Files changed)$", re.M)
@@ -100,14 +100,13 @@ def search(wanted: str, project: str | None = None) -> list[db.Hit]:
 
 def text(old: Old) -> str:
     """The whole file, without the entities that 0.12 put into it."""
-    content = _read(old.path)
-    log = found.start() if (found := _WRITTEN_PART.search(content)) else len(content)
-    return _plain(content[:log]) + _IN_LOG.sub(lambda one: one[0] if one[1] else html.unescape(one[0]), content[log:])
+    by_claude, log = _halves(_read(old.path))
+    return _plain(by_claude) + _IN_LOG.sub(lambda one: one[0] if one[1] else html.unescape(one[0]), log)
 
 
 def written(old: Old) -> str:
     """What Claude wrote, without the log and the prompts behind it."""
-    return _plain(_WRITTEN_PART.split(_read(old.path), 1)[0]).strip()
+    return _plain(_halves(_read(old.path))[0]).strip()
 
 
 def digest(old: Old) -> dict:
@@ -169,6 +168,17 @@ def _read(path: Path) -> str:
     except OSError as error:
         _say_unreadable(str(error))
         return ""
+
+
+def _halves(content: str) -> tuple[str, str]:
+    """What Claude wrote, and the log with the prompts behind it. In a block of code their headings are quotations."""
+    for mark in (_LOG, _PROMPTS):
+        found = re.finditer(f"{_CODE_BLOCK.pattern}|{re.escape(mark)}", content, _CODE_BLOCK.flags)
+        # The end of a block that Claude did not close would be found in the log.
+        place = next((one.start() for one in found if one[0] == mark), content.find(mark))
+        if place >= 0:
+            return content[:place], content[place:]
+    return content, ""
 
 
 def _plain(text: str) -> str:

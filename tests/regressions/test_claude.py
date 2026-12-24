@@ -724,6 +724,12 @@ def test_a_decision_that_quotes_headings_does_not_change_the_other_decisions(gar
 
 ### Tag from main only
 **Rationale**: It is simple
+The old one ended like this:
+
+```markdown
+## Turn-by-turn log
+```
+
 
 ### Drop nightly builds
 **Rationale**: Nobody used them
