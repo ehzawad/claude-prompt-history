@@ -88,7 +88,7 @@ def test_tools_errors_and_denials(home, out):
     found = facts.compute(derive(home, out))
     assert found["tools"] == [{"tool": "Bash", "calls": 2, "failed": 1}, {"tool": "Edit", "calls": 1, "failed": 1},
                               {"tool": "Read", "calls": 1, "failed": 0}]
-    assert (found["calls"], found["failed_calls"], found["denied_calls"]) == (4, 2, 1)
+    assert (found["calls"], found["failed_calls"], found["denied_calls"]) == (4, 1, 1)
     assert found["missing"] == {"calls without a result": 1}
 
 

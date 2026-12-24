@@ -251,6 +251,12 @@ class _Run:
     def offline(self) -> None:
         self.fail("API Error: Unable to connect to API (ENOTFOUND)", None, "unknown")
 
+    def organization_out_of_reach(self) -> None:
+        self.finish(1, subtype="error_during_execution", is_error=True, result=None, modelUsage={}, stop_reason=None,
+                    startup_failure_reason="org_config_required_unavailable", errors=[
+                        "Claude Code couldn't reach Anthropic to load your organization's settings (could not connect). "
+                        "Example Garden requires them before a session can start."])
+
     def signed_out(self) -> None:
         print("warning: an unrelated notice", file=sys.stderr)
         self.fail("Not logged in · Please run /login", None, "authentication_failed")

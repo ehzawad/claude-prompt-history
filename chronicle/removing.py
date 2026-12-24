@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import claude_cli, db, legacy, library, listing, naming, paths, process, projects, remains, sources
+from . import claude_cli, db, legacy, library, listing, naming, paths, process, remains, sources
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
 from .wording import many
 
@@ -26,17 +26,17 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     if not chosen:
         say("No recorded session is empty.")
         return OK
-    say(f"This deletes what Chronicle keeps of {many(len(chosen), 'session')}:")
+    say(wrap(f"This deletes what Chronicle keeps of {many(len(chosen), 'session')}:"))
     for one in chosen:
         begin = f"  {one.id[:8]}  {listing.when(one.ended_at):12}  {_size(one):>8}  "
-        say(begin + cut(f"{listing.folder(one)}: {one.title or 'without a title'}", width() - len(begin)))
+        say(begin + cut(f"{listing.folder(one)}: {one.called}", width() - len(begin)))
     linked = {one.id: _behind_links(one) for one in chosen}
     _say_what_is_lost(chosen, linked)
     agreed = sure or ask("Delete?")
     if not agreed:
         say(wrap("Nothing was deleted." + (" There was nobody to ask; `--yes` deletes without asking." if agreed is None else "")))
         return OK if agreed is False else USAGE
-    old = legacy.by_id()
+    old = legacy.files()
     process.say_if_waiting()
     begun: list[db.Stored] = []
     kept.clear()
@@ -90,8 +90,9 @@ def _until_stopped(chosen: list[db.Stored], begun: list[db.Stored]) -> Iterator[
 def _recorded(text: str) -> db.Stored:
     session = naming.session(text)
     if isinstance(session, legacy.Old):
+        files = [str(old.path) for old in legacy.files() if old.id == session.id]
         raise library.LibraryError(f"session {session.id} was written by Chronicle 0.12, whose files this version never changes. "
-                                   f"Delete it yourself: {session.path}")
+                                   f"Delete {'it' if len(files) == 1 else 'them'} yourself: {', '.join(files)}")
     return session
 
 
@@ -107,7 +108,7 @@ def _behind_links(session: db.Stored) -> list[Path]:
     return [file.resolve() for file in sorted(directory.glob("*")) if file.is_symlink() and file.is_file()]
 
 
-def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[str]:
+def _still_told(gone: list[db.Stored], old: list[legacy.Old]) -> Iterator[str]:
     """What was written from several sessions, or by 0.12, and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
@@ -118,9 +119,9 @@ def _still_told(gone: list[db.Stored], old: dict[str, legacy.Old]) -> Iterator[s
             left = library.index(db.list_sessions, project) or legacy.sessions(project)
             again = f", or write it again with `chronicle {command}{f' {project}' if project else ''}`" if left else ""
             yield f"{path} Delete this file{again}."
-    for one in gone:
-        if one.id in old:
-            yield f"{old[one.id].path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
+    for one in old:
+        if any(one.id == session.id for session in gone):
+            yield f"{one.path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
 
 
 def restore(text: str | None) -> int:
@@ -136,7 +137,7 @@ def restore(text: str | None) -> int:
             if claude_cli.stopping():
                 return INTERRUPTED
             raise
-    say(f"Recorded again: {session.id[:8]}  " + cut(f"{listing.folder(session)}: {session.title}", width() - 26))
+    say(f"Recorded again: {session.id[:8]}  " + cut(f"{listing.folder(session)}: {session.called}", width() - 26))
     return OK
 
 
@@ -149,7 +150,7 @@ def _list_deleted() -> int:
     for session_id in deleted:
         there = next(iter(sources.discover(only=session_id)), None)
         if there:
-            name = projects.called(there.project, [sources.folder(there)])
+            name = listing.project_called(there.project, sources.folder(there))
             say(f"  {session_id[:8]}  {listing.when(there.last_write_ns / 1e9):12}  " + cut(name, width() - 26))
         else:
             say(f"  {session_id[:8]}  cannot come back: {library.why_gone()}")

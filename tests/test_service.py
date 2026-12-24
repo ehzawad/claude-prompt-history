@@ -195,12 +195,15 @@ def test_service_of_another_home_is_left_alone(pc, monkeypatch):
     before = pc.service_file().read_bytes()
     monkeypatch.setenv("CHRONICLE_HOME", str(pc.home / "second"))
     assert not service.is_ours() and service.installed_for() == pc.chronicle
+    off = f"CHRONICLE_HOME={shlex.quote(str(pc.chronicle))} chronicle service off"
     for change in (service.turn_on, service.turn_off, service.write_file):
-        with pytest.raises(service.ServiceError, match="works for the Chronicle in"):
+        with pytest.raises(service.ServiceError, match="works for the Chronicle in .*, not for this one") as error:
             change()
+        assert str(error.value).endswith(f"`{off}` turns it off.")
     service.stop()
     assert pc.service_file().read_bytes() == before and pc.service_pid() == pid
-    assert "belongs to the Chronicle in" in service.problems()[0]
+    assert service.problems() == [f"The service file {pc.service_file()} belongs to the Chronicle in {pc.chronicle}. "
+                                  f"To use this one instead, run `{off}`, then run `chronicle service on`."]
 
 
 @pytest.mark.parametrize("content", [b"", b"not a service file", b"[Service]\nExecStart=/usr/bin/other daemon\n",
@@ -213,7 +216,7 @@ def test_foreign_file_is_never_replaced(pc, content):
         with pytest.raises(service.ServiceError, match="not written by Chronicle"):
             change()
     assert pc.service_file().read_bytes() == content
-    assert "was not written by Chronicle" in service.problems()[0]
+    assert "was not written by Chronicle. To use Chronicle's, move it away, then run `chronicle service on`." in service.problems()[0]
 
 
 def test_problems(pc):

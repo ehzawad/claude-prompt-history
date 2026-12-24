@@ -220,7 +220,8 @@ class Stated:
             fate = "".join(f" ({change[2]})" for change in changes if change[2])
             more = " or more" if any(change[0] is None for change in changes) else ""
             added, removed = (sum(change[side] or 0 for change in changes) for side in (0, 1))
-            files.append([path + fate + "".join(self.beside[path]), f"+{added} \u2212{removed}{more}",
+            lines = f"+{added} \u2212{removed}{more}" if added or removed or not more else "not recorded"
+            files.append([path + fate + "".join(self.beside[path]), lines,
                           ", ".join(dict.fromkeys(change[3] for change in changes))])
         tools = defaultdict(lambda: [0, 0])
         for _, call in calls:

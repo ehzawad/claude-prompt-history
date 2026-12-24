@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import math
 import multiprocessing
@@ -93,9 +94,8 @@ def test_lists_and_lookup():
         assert [s.id for s in db.list_sessions(conn)] == [TWO, ONE]
         assert [s.id for s in db.list_sessions(conn, limit=1)] == [TWO]
         assert [s.id for s in db.list_sessions(conn, project="-work-demo")] == [ONE]
-        assert [s.id for s in db.find_sessions(conn, "1111")] == [ONE]
-        assert [s.id for s in db.find_sessions(conn, "parser gro\u0308ße")] == [TWO]
-        assert db.find_sessions(conn, "111") == db.find_sessions(conn, "") == db.find_sessions(conn, "*") == []
+        assert [s.id for s in db.sessions_by_id(conn, "1111")] == [ONE]
+        assert db.sessions_by_id(conn, "111") == db.sessions_by_id(conn, "") == db.sessions_by_id(conn, "1111*") == []
 
 
 def test_odd_text_is_stored():
@@ -423,3 +423,13 @@ def test_a_full_disk_is_named(monkeypatch):
     usage = db.shutil.disk_usage(paths.home())
     monkeypatch.setattr(db.shutil, "disk_usage", lambda _: usage._replace(free=db.LEAST_SPACE - 1))
     assert "the disk is full" in db.explain(error)
+
+
+@pytest.mark.parametrize("name", ["100% of it", "a?b#c", "Jürgen", "two words"])
+def test_a_home_with_signs_that_mean_something_in_an_address(name, tmp_path, monkeypatch):
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / name))
+    with db.connect():
+        pass
+    with contextlib.closing(sqlite3.connect(paths.database_uri("mode=ro"), uri=True)) as conn:
+        assert conn.execute("PRAGMA application_id").fetchone() == (db.APPLICATION,)
+    assert not db.is_of_others()

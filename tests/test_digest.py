@@ -65,16 +65,78 @@ def test_everything_is_told_in_order(home, tmp_path):
         "AGENT ENDED, completed: Count pots. It reported:\n| There are 12 pots.",
         "AGENT ENDED, completed: Weed beds. It reported:\n| Beds are weeded.", "CLAUDE:\n| The agents are done.",
         "| Path weeded.", "WORKFLOW ENDED, completed: harvest.\nAgents: 2 completed", 'Its result:\n| {"ok": true}',
-        "WORKFLOW ENDED, killed: prune. Error: Workflow stopped by the user", "WORKFLOW WAS STILL RUNNING: sow.",
+        "WORKFLOW ENDED, killed: prune. Error: Workflow stopped by the user",
         "(the user later went back to before this):\n| Paint the fence red", "| Paint the fence green",
         "RECAP that Claude wrote when the conversation was compacted", "| Moss green is best.", "CLAUDE:\n| Moss green it is.",
-        "API ERROR:\n| API Error: overloaded", "Check shed, completed: The shed is locked.", "THE RECORD ENDS HERE.")
+        "API ERROR:\n| API Error: overloaded", "WORKFLOW WAS STILL RUNNING: sow.", "Check shed, completed: The shed is locked.", "THE RECORD ENDS HERE.")
     assert len(told.parts) == 1
     known = {node["id"] for node in session.nodes} | {one["id"] for one in calls(session)} \
         | {one.id for one in (*session.agents, *session.workflows)}
     assert told.ids <= known
     # Each id in the text can be cited, and each citable id is in the text.
     assert {name[1:-1] for name in re.findall(r"^(?:- )?(\[[tscnaw]-[\w-]+\])", told.text, re.M)} == told.ids
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_work_in_the_background_ends_where_it_was_stopped(home, build, stopped):
+    """Neither was announced by a notification."""
+    session = home.session()
+    main = session.main
+    main.prompt("Bring in the harvest")
+    flow = session.workflow("harvest", ["pick", "carry"], status=None)
+    made, = main.reply(call("Agent", description="Count pots", prompt="Count the pots.", run_in_background=True))
+    counting = session.agent(made)
+    counting.reply("Seven so far.")
+    main.reply("Both run.")
+    main.prompt("How far is it?")
+    main.reply("Half is done.")
+    if stopped:
+        main.prompt("It costs too much, stop the harvest")
+        for task in (flow.task_id, counting.agent_id):
+            stop, = main.reply(call("TaskStop", task_id=task))
+            main.result(stop, f"Successfully stopped task: {task}")
+        main.reply("Stopped both.")
+    session.write(f"workflows/{flow.run_id}.json", {"runId": flow.run_id, "taskId": flow.task_id, "status": "killed", "workflowName": "harvest"})
+    told = build().text
+    ends = "WORKFLOW ENDED, killed: harvest.", "Count pots. It reported:\n| Seven so far."
+    order = ("Count pots. Its task:", "| Half is done.")
+    if stopped:
+        in_order(told, "WORKFLOW STARTED: harvest.", *order, f"TaskStop: {flow.task_id}", ends[0],
+                 f"TaskStop: {counting.agent_id}", ends[1], "| Stopped both.")
+    else:
+        in_order(told, "WORKFLOW STARTED: harvest.", *order, ends[1], ends[0], "THE RECORD ENDS HERE.")
+    assert all(told.count(end) == 1 for end in ends) and "AGENTS that other agents started" not in told
+
+
+def test_a_stop_that_failed_ends_nothing(home, build):
+    session = home.session()
+    session.main.prompt("Bring in the harvest")
+    flow = session.workflow("harvest", ["pick"], status=None)
+    stop, = session.main.reply(call("TaskStop", task_id=flow.task_id))
+    session.main.result(stop, "No task found", error=True)
+    session.main.reply("It goes on.")
+    session.main.notification(flow.task_id)
+    session.write(f"workflows/{flow.run_id}.json", {"runId": flow.run_id, "taskId": flow.task_id, "status": "completed", "workflowName": "harvest"})
+    in_order(build().text, "TaskStop", "| It goes on.", "WORKFLOW ENDED, completed: harvest.")
+
+
+def test_an_agent_that_goes_on_ends_each_time(home, build):
+    session = home.session()
+    main = session.main
+    main.prompt("Count the pots")
+    made, = main.reply(call("Agent", description="Count pots", prompt="Count the pots."))
+    child = session.agent(made, background=False)
+    child.reply("There are 12 pots.")
+    session.finish_agent(made, child, "There are 12 pots.")
+    again, = main.reply("Once more.", call("SendMessage", to=child.agent_id, message="Count again"))
+    main.result(again, "Resumed", structured={"success": True, "resumedAgentId": child.agent_id})
+    child.prompt("Count again", origin="coordinator", source="system")
+    child.reply("There are 13 pots.")
+    main.reply("I wait for it.")
+    main.prompt("And?")
+    main.reply("It counts.")
+    in_order(build().text, "AGENT ENDED, completed: Count pots. It reported:\n| There are 12 pots.", "SendMessage",
+             "| It counts.", "It reported:\n| There are 13 pots.")
 
 
 def test_nothing_is_told_twice_after_a_compaction_or_by_a_fork(home, build):
@@ -108,9 +170,32 @@ def test_what_code_knows_comes_first(home, build):
     main.result(run, "3 passed in 0.1s")
     main.reply("Fixed.")
     told = build()
-    assert "Files changed with Claude's tools, 1 in all, most changed first: gate.txt (created, +2 -0)" in told.facts
+    assert "Files changed with Claude's tools, 1 in all, most changed first: gate.txt (created, +2 −0)" in told.facts
     assert "Commit 1a2b3c4: Fix the gate" in told.facts and "Test runs" not in told.facts
     assert told.text.startswith(told.facts) and not told.ids & set(digest.AN_ID.findall(told.facts))
+
+
+def test_an_answer_in_the_form_a_program_asked_for_is_the_reply(home, build):
+    main = home.session().main
+    main.prompt("Rate it", source="sdk")
+    refused, = main.reply(call("StructuredOutput", rating="four"))
+    main.result(refused, "Output does not match required schema", error=True)
+    verdict = "Ripe, and sweet. " * 60 + "Pick 17 now."
+    answer, = main.reply(call("StructuredOutput", rating=4, verdict=verdict))
+    main.result(answer, "Structured output provided successfully")
+    main.structured(answer)
+    told = build()
+    assert 'StructuredOutput: four → FAILED: Output does not match required schema' in told.text
+    assert f'CLAUDE:\n| {{"rating": 4, "verdict": "{verdict}"}}\nTHE RECORD ENDS HERE.' in told.text
+    assert told.text.endswith("THE RECORD ENDS HERE.") and {"4", "17"} <= told.numbers
+
+
+def test_a_long_answer_in_a_form_is_told_to_its_end(home, build):
+    main = home.session().main
+    main.prompt("Rate them", source="sdk")
+    answer, = main.reply(call("StructuredOutput", beds=["The bed is wet. " * 900] * 4, last="All are ripe"))
+    main.result(answer, "Structured output provided successfully")
+    assert "All are ripe" in build().text
 
 
 def test_what_claude_asked_and_the_user_answered(home, build):
@@ -131,6 +216,21 @@ def test_what_claude_asked_and_the_user_answered(home, build):
              "CLAUDE proposed a plan:\n| 1. Sand\n| 2. Paint\nAnswer:\n| User has approved your plan", "| Painted.")
 
 
+@pytest.mark.parametrize("answers", [{"Which beans?": "Red"}, {"Which beans?": "Red", "Should I delete the old beds?": "No"}])
+def test_every_question_is_told_as_one_of_claude(home, build, answers):
+    main = home.session().main
+    main.prompt("Plant beans")
+    asked, = main.reply(call("AskUserQuestion", questions=[
+        {"question": "Which beans?", "options": [{"label": "Red"}, {"label": "White"}]},
+        {"question": "Should I delete the old beds?", "options": [{"label": "Yes"}, {"label": "No"}]}]))
+    main.result(asked, "User has answered", structured={"answers": answers})
+    main.reply("Planted.")
+    told = build().text
+    assert ("CLAUDE ASKED THE USER:\n| Which beans?\nThe options: Red; White\nTHE USER ANSWERED:\n| Red\n"
+            "CLAUDE ALSO ASKED:\n| Should I delete the old beds?\nThe options: Yes; No\n") in told
+    assert told.count("THE USER ANSWERED:") == len(answers)
+
+
 def test_calls_say_what_they_did(home, build):
     main = home.session().main
     main.prompt("Look")
@@ -146,6 +246,73 @@ def test_calls_say_what_they_did(home, build):
     assert "mcp__browser__click: the red button → clicked" in text
     assert "Bash: rm shed → NOT RUN (permission-rule): Blocked by a rule" in text
     assert "Bash: sleep 9 → no result recorded" in text
+
+
+def test_what_a_monitor_saw_is_told_in_a_long_session_too(home, build):
+    main = home.session().main
+    for number in range(45):
+        main.prompt(f"Water bed {number}. " + "It must stay moist until the evening. " * 260)
+        main.reply("Watered.")
+    seen = "The north pump stopped: no water since 09:12"
+    main.prompt(f'<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "Watering progress"</summary>\n<event>{seen}</event>\n'
+                "</task-notification>", origin="task-notification", source="system")
+    main.reply("The pump stopped, I look at it.")
+    told = build().text
+    assert "characters left out here" in told  # there was no room for everything
+    assert f'NOTICE: Monitor event: "Watering progress" → {seen}\n' in told
+
+
+def test_every_kind_of_line_break_keeps_words_apart(home, build):
+    main = home.session().main
+    main.prompt("Please do this:\u2028Dig the north bed\u2028Plant 12 beans\u202820 peas\x0bfor the south bed")
+    main.prompt("<bash-input>fetch\rseeds</bash-input>")
+    main.prompt("<bash-stdout>Fetched 10%\rFetched 50%\rFetched 100%\r\nSaved 12</bash-stdout><bash-stderr></bash-stderr>")
+    made, = main.reply(call("Bash", command="count\u2028all"))
+    main.result(made, "1 of 2\r2 of 2\r\nDone")
+    told = build()
+    assert "| Please do this:\n| Dig the north bed\n| Plant 12 beans\n| 20 peas\n| for the south bed\n" in told.text
+    assert "Fetched 10%\n| Fetched 50%\n| Fetched 100%\n| Saved 12" in told.text
+    assert "Bash: count all → 1 of 2 2 of 2 Done\n" in told.text and {"12", "20"} <= told.numbers
+
+
+def test_nothing_is_left_of_what_only_a_terminal_reads(home, build):
+    main = home.session().main
+    main.prompt("Run the tests")
+    made, = main.reply(call("Bash", command="test"))
+    main.result(made, "\x1b[31m✗ 3 failed\x1b[0m\n\x1b[1mTests:\x1b[22m 3 failed, 12 passed\x1b]0;tests\x07", error=True)
+    main.command("/model", "", "Set model to \x1b[1mOpus\x1b[22m")
+    main.reply("\x1b]0;three\nThree failed.")
+    told = build()
+    assert "→ FAILED: ✗ 3 failed Tests: 3 failed, 12 passed\n" in told.text and "| Set model to Opus\n" in told.text
+    assert "CLAUDE:\n| Three failed.\n" in told.text and "22" not in told.numbers
+
+
+@pytest.mark.parametrize("folder, command", [
+    ("/work/garden", "rsync -a /work/garden/ /mnt/disk/"), ("/work/garden", "rm -rf /work/garden/"),
+    ("/work/garden", "find /srv/work/garden/ -name '*.txt'"), ("/work/garden", "cd /tmp && rm -r /work/garden/* host:/work/garden/x"),
+    ("/home/kim", "rsync -a /home/kim/Documents/ /mnt/backup/home/kim/Documents/"), ("/", "curl https://example.com//beans")])
+def test_a_command_is_told_as_it_ran(home, build, folder, command):
+    main = home.session().main
+    main.prompt("Copy the project, then empty the old folder")
+    made, = main.reply(call("Bash", command=command))
+    main.result(made, "")
+    main.reply("Done.")
+    main.path.write_text(main.path.read_text().replace('"cwd":"/work/garden"', f'"cwd":"{folder}"'))
+    assert f"] Bash: {command}\n" in build().text
+
+
+@pytest.mark.parametrize("folder, given, shown", [
+    ("/work/garden", call("Read", file_path="/work/garden/beds/north.md"), "Read: beds/north.md"),
+    ("/home/kim", call("Read", file_path="/mnt/backup/home/kim/plan.md"), "Read: /mnt/backup/home/kim/plan.md"),
+    ("/work/garden", call("Grep", pattern="/work/garden/", path="/work/garden/"), "Grep: /work/garden/ · /work/garden/"),
+    ("/", call("WebFetch", url="https://example.com/beans"), "WebFetch: https://example.com/beans")])
+def test_only_a_path_in_the_folder_of_the_session_is_told_from_there(home, build, folder, given, shown):
+    main = home.session().main
+    main.prompt("Look")
+    main.result(main.reply(given)[0], "")
+    main.reply("Seen.")
+    main.path.write_text(main.path.read_text().replace('"cwd":"/work/garden"', f'"cwd":"{folder}"'))
+    assert f"] {shown}\n" in build().text
 
 
 def test_what_a_command_of_the_user_tells_claude_is_told_and_what_claude_code_adds_as_always_is_not(home, build):
@@ -275,9 +442,9 @@ def test_numbers_are_the_same_however_they_are_written(home, build):
     assert digest.digits("03") == "3" and digest.digits("0") == "0" and digest.digits("১২") == "12"
     main = home.session().main
     main.prompt("There are 1,804 beans in 07 sacks, version 2.5.1")
-    main.reply("Yes.")
+    main.reply("Yes, 12 500 more.")
     told = build()
-    assert {"1804", "7", "251"} <= told.numbers
+    assert {"1804", "7", "251", "12500", "500"} <= told.numbers
     assert not any(name.partition("-")[2] in told.numbers for name in told.ids)
 
 
@@ -375,6 +542,34 @@ def test_a_long_structured_result_is_outlined_not_cut(home, build):
     result = build().text.partition("Its result:\n")[2].partition("\n")[0]
     assert "bed 0" in result and "more" in result and '"verdict": "pull them"' in result
     assert len(result) <= digest.LEVELS[0].report + 2
+
+
+@pytest.mark.parametrize("report", ["The beds are dug.", "The beds are dug.\nBut the gate is stuck. " * 20])
+@pytest.mark.parametrize("background", [False, True])
+def test_a_report_that_was_handed_back_is_told(home, build, background, report):
+    session = home.session()
+    main = session.main
+    main.prompt("Look after the garden")
+    made, = main.reply(call("Agent", description="Look after the garden", prompt="Look after it"))
+    child = session.agent(made, background=background)
+    deeper, = child.reply(call("Agent", description="Check the shed", prompt="Check it"))
+    session.hand_back(deeper, session.agent(deeper, parent=child, background=False), "The shed is locked.", parent=child)
+    session.hand_back(made, child, report, background=background)
+    main.reply("Good.")
+    told = build().text
+    assert "it is not repeated here" not in told and "ANOTHER SESSION" not in told
+    assert "Check the shed, completed: The shed is locked." in told and "AGENT ENDED, completed: Look after the garden. " in told
+    assert "MESSAGE FROM AN AGENT OF THIS SESSION, 2031" in told
+    assert told.count("The beds are dug.") == (2 if len(report) < 200 else 20)
+
+
+def test_equal_reports_of_two_agents_are_told_of_both(home, build):
+    session = home.session()
+    session.main.prompt("Dig two beds")
+    for _ in range(2):
+        made, = session.main.reply(call("Agent", description="Dig", prompt="Dig"))
+        session.finish_agent(made, session.agent(made, background=False), "The bed is dug. " * 20)
+    assert build().text.count("It reported:\n| The bed is dug.") == 2
 
 
 def test_agents_that_did_not_complete_are_named_when_there_are_many(home, build):
