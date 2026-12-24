@@ -111,7 +111,8 @@ def project(text: str, to_record: bool = False) -> str:
     else:
         how_well = {name: projects.fits(text, name, one.folders) for name, one in known.items()}
         best = max(how_well.values(), default=projects.NO)
-        found = [known[name] for name in sorted(known) if how_well[name] == best != projects.NO]
+        least = projects.WHOLE if text.startswith("-") else projects.PART  # `-a` may be a mistyped option
+        found = [known[name] for name in sorted(known) if how_well[name] == best >= least]
     choice = found if to_record else [one for one in found if one.recorded]
     if len(choice) == 1:
         return choice[0].name
@@ -119,6 +120,8 @@ def project(text: str, to_record: bool = False) -> str:
         raise _ambiguous(str(folder or text), choice)
     if found:
         raise library.NotFound(_why_not(found) + (_names(recorded) if recorded else ""))
+    if re.match("-.", text):
+        raise library.NotFound(f"unrecognized arguments: {text}. No option and no project has this name" + _names(recorded))
     raise library.NotFound((f"no session of {folder} is recorded" if folder else f"no project fits {text!r}") + _names(recorded))
 
 
@@ -129,10 +132,9 @@ def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Proj
     for place in (folder, *folder.parents):
         if place in (Path.home(), Path("/")) and place != folder:
             break
-        spellings = projects.spelled(str(place))
-        names = set(map(paths.project_of, spellings))
-        if found := ([one for name, one in sorted(known.items()) if name[:paths.PROJECT_LENGTH] in names]
-                     or [one for _, one in sorted(known.items()) if spellings.intersection(one.folders)]):
+        spellings, every = projects.spelled(str(place)), [one for _, one in sorted(known.items())]
+        if found := ([one for one in every if any(projects.is_named_after(spelling, one.name, one.folders) for spelling in spellings)]
+                     or [one for one in every if spellings.intersection(one.folders)]):
             return found
     return []
 

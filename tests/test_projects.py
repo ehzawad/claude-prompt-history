@@ -10,6 +10,15 @@ SRC = "/home/dana/src"
 FOLDERS = [f"{SRC}/garden", f"{SRC}/garden/.claude/worktrees/beds", "/home/dana/notes - old/x", f"{SRC}/cellar", f"{SRC}/api"]
 
 
+LONG = "/work/" + "a" * 220
+
+
+def named(folder, hashed="1x2y3z"):
+    """Claude Code's name for a project."""
+    name = paths.project_of(folder)
+    return f"{name}-{hashed}" if len(name) == paths.PROJECT_LENGTH else name
+
+
 def left_out(entry, *folders):
     """Which of these folders an entry leaves out."""
     return [folder for folder in folders if projects.leaves_out([entry], projects.places([paths.project_of(folder)], [folder]))]
@@ -49,9 +58,19 @@ def test_a_folder_behind_a_link_is_left_out(tmp_path):
 @pytest.mark.parametrize("names, folders, expected", [
     (["-work-api"], ["/work/api", "/work/api/deep", "/work/api"], ["/work/api"]), (["-work-my-api"], ["/work", "/work/my_api"], ["/work", "/work/my_api"]),
     (["-work-api"], ["/", "/work/other"], ["/", "-work-api"]), (["-work-api", "-work-web"], ["/work/api/deep"], ["/work/api/deep", "-work-web"]),
-    (["tenant"], ["/srv/jobs/17"], ["/srv/jobs/17", "tenant"]), (["-work-api"], [], ["-work-api"])])
+    (["tenant"], ["/srv/jobs/17"], ["/srv/jobs/17", "tenant"]), (["-work-api"], [], ["-work-api"]),
+    ([named(LONG)], [LONG, f"{LONG}/deep"], [LONG]),
+    ([named(LONG), named(f"{LONG}/deep", "4x5y6z")], [LONG, f"{LONG}/deep"], [LONG, f"{LONG}/deep"])])
 def test_the_places_of_a_session(names, folders, expected):
     assert list(projects.places(iter(names), iter(folders))) == expected
+
+
+@pytest.mark.parametrize("folders, place, expected", [
+    (["/work/shop-web"], "/work/shop-web", True), (["/work/shop-web"], "/work/shop/web", True), (["/work/shop-web"], "/work/shop", False), ([], "/work/shop-web", True),
+    ([LONG], LONG, True), ([LONG], f"{LONG}/deep", False), ([f"{LONG}/one"], f"{LONG}/two", False), ([f"{LONG}/one", LONG, "", LONG], LONG, True),
+    ([f"{LONG}/one", LONG, LONG], f"{LONG}/one", False), ([], LONG, False)])
+def test_the_folder_that_a_project_is_named_after(folders, place, expected):
+    assert projects.is_named_after(place, "-work-shop-web" if "/shop" in place else named(LONG), folders) == expected
 
 
 def test_a_project_whose_folder_is_unknown_is_left_out_by_its_name():

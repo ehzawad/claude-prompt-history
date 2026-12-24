@@ -122,7 +122,7 @@ def search(given: Namespace) -> int:
 
 def record_and_summarize(given: Namespace) -> int:
     limit = 0 if given.no_summaries else None if given.all else given.limit or process.NEWEST
-    return process.run(process.Wanted(given.project, limit, given.force, given.failed), given.dry_run)
+    return process.run(process.Wanted(given.project, limit, given.force, given.failed, given.session), given.dry_run)
 
 
 def write_story(given: Namespace) -> int:
@@ -132,10 +132,10 @@ def write_story(given: Namespace) -> int:
 
 
 def write_insight(given: Namespace) -> int:
+    project = naming.project(given.project) if given.project is not None else None
     if not library.index(db.list_sessions):
         say(_nothing_yet())
         return OK
-    project = naming.project(given.project) if given.project is not None else None
     _say_left_out(project)
     return _written(partial(insight.write, project), "observations on the charts: one call")
 

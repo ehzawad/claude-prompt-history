@@ -5,15 +5,16 @@ stored so far intact.
 """
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
-from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, projects, settings, sources, summary
+from . import claude_cli, db, gate, legacy, library, locks, naming, paths, pipeline, projects, settings, sources, summary
 from .claude_cli import Outcome
 from .listing import folder, has_content, when
 from .story import many
@@ -33,6 +34,7 @@ class Wanted:
     limit: int | None = NEWEST  # of summaries; None is all, 0 is none
     force: bool = False
     failed: bool = False  # only summaries that failed before
+    session: str | None = None  # only this one, whatever speaks for waiting
 
 
 @dataclass
@@ -40,10 +42,10 @@ class Choice:
     """The sessions to summarize now, and why the others are not among them."""
     now: list[db.Stored]
     later: int = 0     # beyond the limit
-    busy: int = 0      # still being written to
     given_up: int = 0  # Claude cannot summarize them
     empty: int = 0
     left_out: int = 0  # by the setting skip_projects
+    busy: list[str] = field(default_factory=list)  # still being written to
 
 
 def run(wanted: Wanted, dry_run: bool = False) -> int:
@@ -53,12 +55,19 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     if wanted.project is not None:
         wanted = replace(wanted, project=naming.project(wanted.project, to_record=True))
         for_claude = with_named(wanted.project, config) if wanted.limit != 0 else config
+    if wanted.session is not None:
+        session = naming.session(wanted.session)
+        if isinstance(session, legacy.Old):
+            raise library.NotFound(f"session {session.id[:8]} is known from Chronicle 0.12 only. `chronicle process --no-summaries` "
+                                   "records it if Claude Code still has it")
+        wanted = replace(wanted, session=session.id)
+        for_claude = with_named(session.project, config) if wanted.limit != 0 else config
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(due, wanted, for_claude)
     if dry_run:
         _preview(found, due, most, config)
         _say_not_recorded(left_out)
-        _say_skipped(replace(choice, now=[], later=0, busy=0, empty=0), wanted)
+        _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         return OK
     if not found:
         say(wrap(f"Claude Code has no sessions in {paths.claude_root() / 'projects'}."))
@@ -172,16 +181,16 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
     choice = Choice([])
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
-        if session.id in changed or wanted.failed and not session.summary.given_up:
+        if session.id in changed or wanted.session not in (None, session.id) or wanted.failed and not session.summary.given_up:
             continue
         if not has_content(session):
             choice.empty += 1
         elif library.is_left_out(session, config):
             choice.left_out += 1
-        elif wanted.force or wanted.failed:
+        elif wanted.force or wanted.failed or wanted.session:
             choice.now.append(session)
         elif session.id in busy:
-            choice.busy += 1
+            choice.busy.append(session.id)
         elif session.summary.given_up:
             choice.given_up += 1
         else:
@@ -195,8 +204,8 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
 def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
     choice = _choose(wanted, config, scan.busy)
     if not choice.now:
-        skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out
-        say("No summary to write." if skipped or wanted.failed else "Every session has its summary.")
+        skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.session and choice.empty
+        say("No summary to write." if skipped or wanted.failed else f"{'The' if wanted.session else 'Every'} session has its summary.")
         _say_skipped(choice, wanted)
         return OK
     if claude_cli.stopping():
@@ -320,9 +329,10 @@ def after_the_limit() -> str:
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
     command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + (" --failed" if wanted.failed else "")
+    busy = choice.busy[0][:8] if len(choice.busy) == 1 else "ID"
     for count, why in (
-            (choice.busy, "written to in the last 5 minutes, because it may still go on. "
-                          f"`{command} --force --limit {choice.busy}` does not wait"),
+            (len(choice.busy), f"written to in the last 5 minutes, because it may still go on. `chronicle process --session {busy}` "
+                               "does not wait"),
             (choice.given_up, f"that Claude could not summarize before. `chronicle show ID` says why, `{command} --failed` tries again"),
             (choice.empty, "in which nothing was asked or done"),
             (choice.left_out, "that the setting skip_projects keeps from Claude"),
@@ -346,22 +356,12 @@ def _missing(count: int) -> str:
 
 
 def why_none(session: db.Stored) -> str:
-    """Why a session has no summary, and the command that writes it, if there is one, with as few others as can be."""
-    note, project = session.summary.note, session.project
-    try:
-        config = library.with_named(settings.load(), project)
-    except settings.SettingsError:
-        return note
-    if library.is_left_out(session, config):
-        return "the setting skip_projects keeps this session from Claude"
-    wanted = Wanted(project, limit=None, failed=session.summary.given_up)
-    first = [one.id for one in _choose(wanted, config).now]
-    if session.id not in first:
-        return note
-    newer = first.index(session.id)
-    command = f"`chronicle process --project={project}{' --failed' if wanted.failed else ''} --limit {newer + 1}`"
-    also = f", together with those of {many(newer, 'newer session')}" if newer else ""
-    return f"{note.rstrip('.')}. {command} tries again{also}" if note else f"write one with {command}{also}"
+    """Why a session has no summary, as far as summary.render cannot know it."""
+    with contextlib.suppress(settings.SettingsError):  # any command that asks Claude tells of those
+        if has_content(session) and library.is_left_out(session, library.with_named(settings.load(), session.project)):
+            return "the setting skip_projects keeps this session from Claude"
+    note = session.summary.note.rstrip(".")
+    return f"{note}. `chronicle process --session {session.id[:8]}` tries again" if note else ""
 
 
 # --- Before it begins ---
@@ -370,7 +370,7 @@ def _foreseen(due: list[sources.Session], wanted: Wanted, config: dict) -> tuple
     """How many summaries there can be at most, as what is recorded only now may turn out to be empty, and which."""
     if wanted.limit == 0:
         return 0, Choice([])
-    changed = {session.id for session in due if wanted.project in (None, session.project)}
+    changed = {session.id for session in due if wanted.project in (None, session.project) and wanted.session in (None, session.id)}
     choice = _choose(replace(wanted, limit=None), config, changed=changed)
     return min((0 if wanted.failed else len(changed)) + len(choice.now), wanted.limit or math.inf), choice
 

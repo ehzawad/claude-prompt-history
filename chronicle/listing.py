@@ -9,7 +9,7 @@ from datetime import datetime
 
 from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
-from .digest import REQUESTS
+from .digest import has_work
 from .facts import output
 from .speaker import as_typed
 from .story import many
@@ -39,7 +39,7 @@ def folder(session: Any) -> str:
 
 def has_content(session: db.Stored) -> bool:
     """Whether anything was asked or done, so that there is something to summarize."""
-    return session.summary.state != "empty" and bool(session.facts["steps"] or session.facts["turns"].keys() & set(REQUESTS))
+    return session.summary.state != "empty" and has_work(session.facts)
 
 
 # --- list ---

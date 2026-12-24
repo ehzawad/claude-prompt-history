@@ -756,9 +756,9 @@ const escaped = text => text.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
 
 function patterns(query) {
   const words = query.trim().split(/\s+/);
-  // The second one looks at packed lines, where line breaks and quotes are escaped.
+  // The second one looks at packed lines, where line breaks and quotes are escaped and names have "_" for a space.
   return {pattern: new RegExp(words.map(escaped).join("\\s+"), "giu"),
-    raw: new RegExp(words.map(word => escaped(JSON.stringify(word).slice(1, -1))).join("(?:\\s|\\\\[nrt])+"), "iu")};
+    raw: new RegExp(words.map(word => escaped(JSON.stringify(word).slice(1, -1))).join("(?:[\\s_]|\\\\[nrt])+"), "iu")};
 }
 
 function* leaves(value) {

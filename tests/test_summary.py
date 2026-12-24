@@ -267,7 +267,7 @@ def test_a_good_summary_survives_every_failure(home, capture, fake, mode):
 def test_without_a_summary_the_page_says_why(home, capture, fake, mode):
     sessions.small(home)
     directory = capture()
-    assert "There is no summary yet. Write one with `chronicle process`." in page(directory)
+    assert f"There is no summary yet. Write one with `chronicle process --session {directory.name[:8]}`." in page(directory)
     fake.plan(mode)
     outcome = summary.write(directory)
     assert outcome.state == FAILURES[mode] and outcome.data is None
