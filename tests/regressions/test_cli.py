@@ -662,12 +662,16 @@ def test_a_limit_together_with_all_does_not_pay_for_all(shell):
         assert done.code == 2 and "not allowed with" in done.err and not shell.claude.calls
 
 
-def test_a_session_together_with_a_project_is_refused(shell):
+def test_a_session_together_with_another_project_is_refused(shell):
     recorded(shell, "/work/shop", "/work/api")
+    shell("config", "skip_projects", "api, shop")
     rows(shell("list"))
-    for words in (["--project", "shop"], ["--project", "api"], ["--project"], ["--project", "shop", "--dry-run"]):
-        done = shell("process", "--session", 1, *words)
-        assert (done.code, done.out) == (2, "") and "leave out --project" in done.err and not shell.claude.calls, words
+    for words in ([], ["--dry-run"], ["--no-summaries"], ["--force"]):
+        done = shell("process", "--session", 1, "--project", "shop", *words)
+        assert (done.code, done.out) == (2, "") and not shell.claude.calls, words
+        assert re.search(r"session \w{8} belongs to -work-api, not to -work-shop\. Leave out --project", said(done)), words
+    done = shell("process", "--session", 1, "--project", "api")  # its own
+    assert done.code == 0 and "ok: -work-api/" in done.out and len(shell.claude.calls) == 1 and said(done).count("because you named it") == 1
 
 
 @pytest.mark.parametrize("line, code, says", [
