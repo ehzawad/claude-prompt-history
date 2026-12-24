@@ -648,6 +648,14 @@ def test_a_limit_together_with_all_does_not_pay_for_all(shell):
         assert done.code == 2 and "not allowed with" in done.err and not shell.claude.calls
 
 
+def test_a_session_together_with_a_project_is_refused(shell):
+    recorded(shell, "/work/shop", "/work/api")
+    rows(shell("list"))
+    for words in (["--project", "shop"], ["--project", "api"], ["--project"], ["--project", "shop", "--dry-run"]):
+        done = shell("process", "--session", 1, *words)
+        assert (done.code, done.out) == (2, "") and "leave out --project" in done.err and not shell.claude.calls, words
+
+
 @pytest.mark.parametrize("line, code, says", [
     ("query my api", 2, "unrecognized arguments: api"), ("query shop --help", 0, "usage: chronicle list"),
     ("query --project shop search T", 2, "unrecognized arguments: search T")])
