@@ -491,7 +491,7 @@ def test_before_the_first_recording_every_look_leads_to_it(shell):
         done = shell(*words)
         assert done.code == 2 and "no session of shop is recorded yet. Claude Code has 1 session there: `chronicle process " in said(done)
     assert "nothing is recorded yet. See `chronicle list`" in shell("list", "--project", "shed").err
-    assert "Claude Code has 1 session here: chronicle process " in said(shell("list"))
+    assert "Claude Code has 1 session here: `chronicle process` " in said(shell("list"))
 
 
 def test_a_project_that_waits_to_be_recorded_is_not_called_unknown(shell):
@@ -558,7 +558,7 @@ def test_a_preview_tells_of_sessions_that_claude_could_not_summarize(shell):
 def test_projects_that_are_left_out_are_not_announced_as_waiting(shell):
     shell.session("/work/private-notes", "Dear diary")
     shell("config", "skip_projects", "private-notes")
-    assert "Claude Code has 1 session here: chronicle process" not in said(shell("list"))
+    assert "Claude Code has 1 session here: `chronicle process`" not in said(shell("list"))
     assert "every session is recorded already" not in said(shell("process"))
 
 
@@ -785,7 +785,7 @@ def test_sessions_of_the_same_minute_stand_in_order(shell):
                                    ["show", "1", "--diff", "0"], ["rewind", "0"], ["rewind", "--diff", "0"], ["rewind", "--delete", "0"],
                                    ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"], ["rewind", "--summary", "2"], ["rewind", "--since", "2"]], ids=" ".join)
 def test_a_number_that_no_session_has_is_refused(shell, words):
-    here = shell.root / "here"
+    here = shell.root / "here-1"  # which stands in the title
     here.mkdir()
     recorded(shell, str(here))
     shell("process")
@@ -1127,15 +1127,18 @@ def test_an_old_file_that_cannot_be_read_hides_no_other(shell):
 
 # --- Settings and places ---
 
-@pytest.mark.parametrize("name, value", [("skip_projects", "secret"), ("skip_projects", [1]), ("daily_cap", "30"), ("daily_cap", 1.5),
-                                         ("model", 5), ("summaries", "yes"), ("session_titles", 1)])
-def test_a_setting_of_the_wrong_type_is_named_and_not_used(shell, name, value):
+@pytest.mark.parametrize("name, value, allowed", [
+    ("skip_projects", "secret", 'a list in brackets, such as ["garden"]'), ("skip_projects", [1], "a list in brackets"),
+    ("daily_cap", "30", "a whole number of 0 or more, without quotes"), ("daily_cap", 1.5, "a whole number of 0 or more"),
+    ("model", 5, 'the name of a model, such as "sonnet"'), ("effort", 2, "one of low, medium, high, xhigh, max"),
+    ("summaries", "on", "true or false, without quotes"), ("session_titles", 1, "true or false")])
+def test_a_setting_of_the_wrong_type_is_named_and_not_used(shell, name, value, allowed):
     recorded(shell, "/work/shop")
     (shell.chronicle / "config.json").write_text(json.dumps({name: value}))
     checked = shell("doctor")
     assert checked.code == 1 and f"PROBLEM settings {name} cannot be {value!r}" in said(checked) and "ok index 1 session" in said(checked)
     done = shell("process")
-    assert done.code == 3 and f"{name} cannot be {value!r}" in done.err and not shell.claude.calls
+    assert done.code == 3 and f"{name} cannot be {value!r}, only {allowed}" in done.err and not shell.claude.calls
 
 
 def test_settings_set_to_null_are_the_defaults(shell):

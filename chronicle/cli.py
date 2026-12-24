@@ -9,6 +9,7 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import pairwise
 
 from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, locks, naming, paths, process, record, removing,
                service, settings, uninstall, update)
@@ -22,12 +23,28 @@ WORDS = (
 MORE = "`chronicle COMMAND -h` explains a command, `chronicle --version` prints the version."
 
 
+_NUMBER_OR_ID = re.compile("[0-9]+|[0-9a-f-]{8,36}")
+
+
 class _Parser(argparse.ArgumentParser):
     """Says what is wrong in one line, without repeating the whole usage."""
 
+    def parse_args(self, words: list[str]) -> argparse.Namespace:
+        given, left = self.parse_known_args(words)
+        if left:
+            self.error(f"unrecognized arguments: {' '.join(left)}"
+                       + (". A title or name of several words needs quotes" if self._is_cut_name(given, words, left) else ""))
+        return given
+
+    def _is_cut_name(self, given: argparse.Namespace, words: list[str], left: list[str]) -> bool:
+        """Whether the first word of a title or of a project's name was taken for all of it, and the next one is left over."""
+        names = {getattr(given, action.dest) for action in self._actions
+                 if action.metavar == "P" or action.metavar == "ID" and self.prog != "chronicle restore"}  # which knows no titles
+        names.discard("")
+        return any(names & {word, word.partition("=")[2]} and after in left and not re.match("-.", after)
+                   and not (_NUMBER_OR_ID.fullmatch(word) and _NUMBER_OR_ID.fullmatch(after)) for word, after in pairwise(words))
+
     def error(self, message: str):
-        if re.match("unrecognized arguments: (?!-)", message) and any(action.metavar in ("ID", "P") for action in self._actions):
-            message += ". A title or name of several words needs quotes"
         warn(f"{message}\nSee `{self.prog} -h`.")
         raise SystemExit(USAGE)
 
@@ -229,15 +246,14 @@ def _run(words: list[str]) -> int:
     except (library.NotFound, naming.AmbiguousProject, paths.NoFolder) as error:
         warn(str(error))
         return USAGE
-    except settings.SettingsError as error:
-        warn(doctor.unusable(error))
-        return NEEDS_USER
-    except (install_hooks.HooksError, db.NotUsable, paths.NoPlace) as error:
+    except (settings.SettingsError, install_hooks.HooksError, db.NotUsable, paths.NoPlace) as error:
         warn(str(error))
         return NEEDS_USER
     except sqlite3.Error as error:
         warn(db.explain(error))
-    except (OSError, library.LibraryError, service.ServiceError, record.Damaged) as error:
+    except OSError as error:
+        warn(library.said(error))
+    except (library.LibraryError, service.ServiceError, record.Damaged) as error:
         warn(str(error))
     except Exception as error:
         warn(f"this is a mistake in Chronicle, please report it: {library.said(error)}")

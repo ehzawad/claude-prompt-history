@@ -177,14 +177,7 @@ def alive(pid: int) -> bool:
 def test_ctrl_c_while_waiting(shell, words, when):
     shell("process")
     shell.claude.plan("hangs")
-
-    def waits(out):
-        if when not in out or when == "Waiting for Claude" and len(shell.claude.calls) <= 3:
-            return False
-        time.sleep(0.3)  # nobody types faster, and Python's input() loses a Ctrl-C between its question and its wait for the answer
-        return True
-
-    done = shell.terminal(*words, interrupt=waits)
+    done = shell.terminal(*words, interrupt=lambda out: when in out and (when != "Waiting for Claude" or len(shell.claude.calls) > 3))
     assert interrupted(done)
     assert all(not alive(call["pid"]) for call in shell.claude.calls)
     assert len(shell("list").lines) == 5

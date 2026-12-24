@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from . import __version__, paths
+from .terminal import say
 
 _VERSION = r"\d+\.\d+\.\d+[\w.-]*"
 RELEASES = "https://github.com/ehzawad/claude-prompt-history/releases"
@@ -21,11 +22,10 @@ RELEASES = "https://github.com/ehzawad/claude-prompt-history/releases"
 def update(version: str | None = None) -> int:
     """Install the latest release, or `version`. Returns the exit code."""
     if not getattr(sys, "frozen", False):
-        print("This Chronicle runs from its source code. Update that instead, for example with `git pull`.",
-              file=sys.stderr)
+        say("This Chronicle runs from its source code. Update that instead, for example with `git pull`.", sys.stderr)
         return 2
     if version and not re.fullmatch(f"v?{_VERSION}", version):
-        print(f"{version!r} is not a version; an example is 1.0.0", file=sys.stderr)
+        say(f"{version!r} is not a version; an example is 1.0.0", sys.stderr)
         return 2
     named = version.removeprefix("v") if version else ""
     wanted = f"download/v{named}" if named else "latest/download"
@@ -33,25 +33,25 @@ def update(version: str | None = None) -> int:
     try:
         temporary = tempfile.TemporaryDirectory(prefix="chronicle-update-")
     except OSError as error:
-        print(f"Nothing was updated: there is no place for temporary files ({error}). Free some space, or set TMPDIR to the "
-              "whole path of a folder that you can write to.", file=sys.stderr)
+        say(f"Nothing was updated: there is no place for temporary files ({error}). Free some space, or set TMPDIR to the "
+            "whole path of a folder that you can write to.", sys.stderr)
         return 1
     with temporary as directory:
         installer = Path(directory) / "install.sh"
         problem = _download(url, installer)
         if problem:
-            print(f"Nothing was updated: {problem}", file=sys.stderr)
+            say(f"Nothing was updated: {problem}", sys.stderr)
             return 1
         release = _release_of(installer)
         if release is None:
-            print(f"Nothing was updated: {url} is not a Chronicle installer.", file=sys.stderr)
+            say(f"Nothing was updated: {url} is not a Chronicle installer.", sys.stderr)
             return 1
         if named and release != named:
-            print(f"Nothing was updated: {url} installs {release}, not {named}.", file=sys.stderr)
+            say(f"Nothing was updated: {url} installs {release}, not {named}.", sys.stderr)
             return 1
         if not named and _order(release) <= _order(__version__):
-            print(f"Chronicle {__version__} is the latest version." if release == __version__ else
-                  f"Chronicle {__version__} is newer than the latest release. `chronicle update {release}` goes back to that.")
+            say(f"Chronicle {__version__} is the latest version." if release == __version__ else
+                f"Chronicle {__version__} is newer than the latest release. `chronicle update {release}` goes back to that.")
             return 0
         return _run(installer)
 

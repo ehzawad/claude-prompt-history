@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import json
 import math
 import re
@@ -30,12 +31,12 @@ from . import facts as counted
 from .agents import IDLE_SECONDS
 from .bodies import dig, seconds, string
 from .speaker import as_typed
+from .wording import short
 
 QUIET_SECONDS = 5 * 60    # a waiting scan captures a session when nothing was written for so long,
 LONGEST_WAIT = 30 * 60    # or so long after its last capture
 ACTIVE_SECONDS = 60 * 60  # an agent can work for so long while nothing else in its session changes
 RETRY_DELAYS = (0, 10 * 60, 60 * 60, 6 * 60 * 60)  # before a waiting scan captures again what failed
-TITLE_LENGTH = 90
 SEARCHED_LENGTH = 4000  # of a command or an error; detail.html holds the rest
 
 
@@ -116,14 +117,13 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
 def _described(directory: Path, session: model.Session, facts: dict,
                record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     entries = list(_entries(session, facts, directory))
-    named = counted.naming_prompt(session)
-    first = _typed(named) if named else next((entry.text for entry in entries if entry.kind == "prompt"), "")
+    first = next((entry.text for entry in entries if entry.kind == "prompt"), "")  # in a page, when the record was damaged
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
         id=directory.name, project=directory.parent.name,
         cwd=projects.folder_or_first(directory.parent.name, facts["directories"]),
-        title=facts["title"] or _short(first), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
+        title=facts["name"] or short(first, 90), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
         workflows=facts["workflows"]["count"], facts=facts, record_sha256=record_sha256)
@@ -195,11 +195,6 @@ def _said_in(step: dict) -> str:
 
 def _text(parts: list[dict]) -> str:
     return "\n".join(part["text"] for part in parts if "text" in part)
-
-
-def _short(text: str) -> str:
-    line = " ".join(text.split())
-    return line if len(line) <= TITLE_LENGTH else line[:TITLE_LENGTH - 1] + "…"
 
 
 # --- Scanning ---
@@ -442,7 +437,8 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             if not captured.record_sha256:
                 index(db.set_aside, session.id, None)
                 return None
-            news = _index_capture(session, now_known, captured, bool(problems))
+            # A record that was damaged can become exactly what the index knows.
+            news = _index_capture(session, now_known, captured, bool(problems)) or captured.status == "written"
             if problems:
                 index(db.set_aside, session.id, db.Aside(problems, tries, until))
         except (sqlite3.OperationalError, db.NotUsable):
@@ -500,6 +496,9 @@ def said(error: Exception) -> str:
     """An error in one line. One that nobody expected also names its place in the code."""
     if isinstance(error, sqlite3.OperationalError):
         return db.explain(error)
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+        folder = Path(error.filename).parent if isinstance(error.filename, str) else paths.home()
+        return f"the disk is full, so nothing can be stored in {folder} ({error.strerror}). Make room, then try again."
     text = " ".join(str(error).split())
     if isinstance(error, (OSError, LibraryError, record.Damaged, db.NotUsable)):
         return text
@@ -560,8 +559,6 @@ def _retry_at(outcome: summary.Outcome) -> float:
         return time.time() + RETRY_DELAYS[-1]
     if outcome.state != claude_cli.Outcome.TRANSIENT:
         return math.inf
-    if outcome.not_before is None and not outcome.calls:
-        return math.inf  # the gate has given up on it
     return outcome.not_before or time.time() + gate.RETRY_DELAYS[0]
 
 

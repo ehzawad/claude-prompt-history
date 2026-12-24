@@ -5,6 +5,7 @@ works for, so a second Chronicle never stops or replaces the service of the firs
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import plistlib
 import re
@@ -89,6 +90,11 @@ def installed_for() -> Path | None:
         return None
     root = re.fullmatch(r"(/.+)/runtime/chronicle", command[0])
     return Path(root[1]) if root else Path.home() / ".chronicle"
+
+
+def given() -> dict[str, str]:
+    """The environment that the installed service of this home has, {} without one."""
+    return _manager().parse(service_file().read_bytes())[1] if is_ours() else {}
 
 
 def is_ours() -> bool:
@@ -475,18 +481,21 @@ class _Systemd:
 
     @classmethod
     def start(cls, file: Path) -> None:
-        for args in (("daemon-reload",), ("reset-failed", UNIT), ("enable", UNIT), ("restart", UNIT)):
+        # By its path, because this systemd may look for units in another folder than ours. It makes links there then.
+        for args in (("daemon-reload",), ("reset-failed", UNIT), ("enable", str(file)), ("restart", UNIT)):
             result = cls._call(*args)
             if result.returncode != 0 and args[0] != "reset-failed":
                 raise ServiceError(f"systemctl {args[0]} failed: {_said(result)}")
 
     @classmethod
     def forget(cls) -> None:
-        (service_file().parent / "default.target.wants" / UNIT).unlink(missing_ok=True)
-        try:
+        with contextlib.suppress(ManagerUnavailable):
+            cls._call("disable", UNIT)
             cls._call("daemon-reload")
-        except ManagerUnavailable:
-            pass
+        wants = service_file().parent / "default.target.wants"  # what is left when systemd cannot be asked
+        (wants / UNIT).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            wants.rmdir()
 
     @classmethod
     def render(cls, command: list[str], env: dict[str, str]) -> bytes:

@@ -269,7 +269,7 @@ def test_a_stored_answer_keeps_the_day_it_was_given(garden, fake, monkeypatch):
     assert today in page().text
     monkeypatch.setattr(time, "time", lambda: now + 40 * 86400)
     monkeypatch.setattr(insight, "date", type("Later", (date,), {"today": classmethod(lambda cls: date.today() + timedelta(days=40))}))
-    assert today in page().text and len(fake.calls) == 1
+    assert f"on {today} from the figures" in page().text and len(fake.calls) == 1
 
 
 def test_only_useless_observations(garden, fake):
@@ -294,7 +294,8 @@ def test_every_failure_keeps_the_numbers_new_and_the_observations(garden, fake, 
     assert first.outcome is outcome and first.message.startswith("Claude did not write observations: ")
     assert Page(first.path).figure("Prompts") == "3" and "Claude did not write observations: " in Page(first.path).text
 
-    gate.resume()
+    with db.connect() as conn:
+        conn.execute("DELETE FROM pauses")
     _, ids = given(fake.calls[0]["prompt"])
     fake.plan("ok")
     fake.answer = observations(("Few", "There were 3 prompts.", [ids["Prompts"]]))

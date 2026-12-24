@@ -5,7 +5,7 @@ import contextlib
 import signal
 import sys
 
-from . import links, paths
+from . import links, loading, paths
 
 
 def main() -> int:
@@ -17,6 +17,7 @@ def main() -> int:
         return 0
     try:
         from . import cli  # here, because Ctrl-C can come while it loads
+        loading.over()
         return cli.main(sys.argv[1:])
     except KeyboardInterrupt:
         return 130

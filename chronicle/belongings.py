@@ -229,8 +229,13 @@ def obstacles(directory: Path, layout: Layout) -> list[str]:
                 found += _closed(Path(folder)) if folders or files else []
                 found += [why for name in (*folders, *files) for why in _locked(Path(folder, name))]
         if item.is_symlink() and (kind == ALL or _is_moved(item)):
-            found += _closed(target.parent) + _locked(target)
+            found += in_the_way(target)
     return found
+
+
+def in_the_way(file: Path) -> list[str]:
+    """Why a file, or a link itself, could not be deleted."""
+    return _closed(file.parent) + _locked(file)
 
 
 def _unread(error: OSError) -> str:

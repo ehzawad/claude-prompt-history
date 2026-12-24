@@ -20,7 +20,7 @@ from . import claude_cli, deletions, digest, facts as counted, gate, locks, mode
 from .bodies import iso, seconds
 from .digest import Digest
 from .markdown import code, one_line, prose, sentence
-from .wording import many
+from .wording import many, short
 
 SCHEMA_VERSION = 1
 
@@ -163,7 +163,7 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwa
     if reply.outcome is not claude_cli.Outcome.OK:
         why = unwanted() if reply.outcome is claude_cli.Outcome.CANCELLED else ""
         return settle(Outcome("unwanted" if why else reply.outcome, old,
-                              why or reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint, reply.not_before,
+                              why or reply.message or "Claude gave no answer", reply.hint, reply.not_before,
                               asking.calls))
     answer = _checked(reply.answer, told)
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
@@ -327,7 +327,7 @@ def render(data: dict | None, facts: dict, why: str = "") -> str:
 
 def _written(data: dict | None, facts: dict, why: str) -> Iterator[str]:
     if data is None:
-        yield f"# {prose(facts['title'] or f'Session {facts['session'][:8]}')}"
+        yield f"# {prose(facts['name'] or f'Session {facts['session'][:8]}')}"
         why = why or f"write one with `chronicle process --session {facts['session'][:8]}`"
         reason = prose(sentence(why[:1].upper() + why[1:]))
         yield (f"\n{NONE_YET} {reason} Everything that was said and done is in {PAGE}.\n" if digest.has_work(facts) else
@@ -425,7 +425,7 @@ def _facts_said(facts: dict) -> Iterator[tuple[str, str]]:
         lines = counted.lines(files)
         yield "Files changed", f"{len(files):,}" + (f", lines {lines}" if lines else "")
     if commits := facts["commits"]:
-        named = [f"{code(one['hash'])} {prose(_short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
+        named = [f"{code(one['hash'])} {prose(short(one['subject'] or '', 80))}".strip() for one in commits[:3]]
         more = f"; and {len(commits) - 3:,} more" if len(commits) > 3 else ""
         yield "Commits", f"{len(commits):,}: {'; '.join(named)}{more}"
     yield "Pull requests", ", ".join(prose(pull["url"]) for pull in facts["pull_requests"][:5])
@@ -454,7 +454,3 @@ def _duration(time: float) -> str:
     if minutes < 60:
         return f"{max(minutes, 1)} min"
     return f"{minutes // 60} h {minutes % 60:02} min"
-
-
-def _short(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit].rstrip() + "…"

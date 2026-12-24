@@ -122,7 +122,8 @@ def systemctl(user, verb, *rest):
     assert user == "--user"
     if flag("no-manager"):
         say(1, "Failed to connect to bus: No medium found")
-    unit = Path(os.environ["HOME"]) / ".config/systemd/user/chronicle-daemon.service"
+    folder = Path(os.environ["HOME"], ".cfg" if flag("other-config") else ".config", "systemd/user")  # by XDG_CONFIG_HOME as the user's systemd has it
+    unit = folder / "chronicle-daemon.service"
     link, state = unit.parent / "default.target.wants" / unit.name, "active" if job() else "inactive"
     if verb == "show":
         print("Version=257" if "Version" in rest[0] else "ActiveState=" + state)
@@ -133,12 +134,21 @@ def systemctl(user, verb, *rest):
     elif verb == "daemon-reload":
         reload(unit)
     elif verb in ("enable", "disable"):  # both reload by themselves
-        if not unit.exists():
+        given = Path(rest[-1])
+        if verb == "enable" and given.is_absolute() and given.parent != folder and given.exists() and not unit.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            unit.symlink_to(given)
+        if not unit.exists() and not (verb == "disable" and (unit.is_symlink() or link.is_symlink())):
             say(1, f"Failed to {verb} unit: Unit {unit.name} does not exist")
         link.unlink(missing_ok=True)
         if verb == "enable":
             link.parent.mkdir(exist_ok=True)
-            link.symlink_to(unit)
+            link.symlink_to(unit.resolve())
+        else:
+            if unit.is_symlink():
+                unit.unlink()
+            if link.parent.is_dir() and not list(link.parent.iterdir()):
+                link.parent.rmdir()
         reload(unit)
         if "--now" in rest:
             systemctl(user, "start" if verb == "enable" else "stop", unit.name)

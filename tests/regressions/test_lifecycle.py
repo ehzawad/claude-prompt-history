@@ -36,7 +36,7 @@ from chronicle import claude_cli, service
 service.STEADY_SECONDS = 0.3
 # Only programs of this test and of the system: the usual places could hold the real `claude`.
 _usual = claude_cli._search_path
-claude_cli._search_path = lambda: ":".join(p for p in _usual().split(":") if p.startswith(({root!r}, "/usr/bin", "/bin", "/usr/sbin", "/sbin")))
+claude_cli._search_path = lambda shell: ":".join(p for p in _usual(shell).split(":") if p.startswith(({root!r}, "/usr/bin", "/bin", "/usr/sbin", "/sbin")))
 """
 
 SLOW_TO_STOP = """
@@ -565,7 +565,10 @@ def test_a_service_that_records_nothing_is_not_called_on(account):
     turned = person("service", "on")
     for done in (turned, person("service")):
         assert done.code == 3 and "records nothing: Nothing is captured until this is repaired" in " ".join(done.out.split()), done
-    assert person.said_by_doctor()[1]["service"].startswith("problem: ") and person.daemon_runs()
+        assert done.out.count("Repair the file or delete it.") == 1 and done.err == "", "one fault is told once"
+    checks = person.said_by_doctor()[1]
+    assert checks["settings"].startswith("problem: ") and checks["service"].startswith("note: on, process ") and person.daemon_runs()
+    assert "\n1 problem found." in person("doctor").out
     config.unlink()
     assert "service is on" in ok(person("service", "on")) and person("service").code == 0
 
@@ -826,9 +829,17 @@ def test_a_printed_command_works_with_a_space_in_the_path(account):
     person.release()
     ok(person.runs_installer(CHRONICLE_HOME=str(home)))
     refused = person("service", "on", env={"CHRONICLE_HOME": str(person.root / "second")})
-    printed = re.search(r"\((CHRONICLE_HOME=.+ chronicle service off)\)", refused.err)[1]
+    printed = re.search(r"`(CHRONICLE_HOME=.+ chronicle service off)`", refused.err)[1]
     done = person.computer.run("/bin/bash", "-c", printed)
     assert done.returncode == 0 and not person.computer.service_file().exists(), f"{printed}\n{done.stderr}"
+
+
+def test_ctrl_c_while_the_first_index_is_made_leaves_nothing(account):
+    person = account()
+    person.release(change="import signal\nfrom chronicle import db\ndb.check_writable = lambda _: os.kill(os.getpid(), signal.SIGINT)")
+    done = person.runs_installer()
+    assert done.code == 130 and done.err.endswith("Interrupted.\nNothing was changed.\n"), done
+    assert not person.chronicle.exists()
 
 
 # --- Going ---

@@ -27,6 +27,18 @@ def test_places_follow_the_environment(monkeypatch, tmp_path):
     assert paths.task_output_root() == tmp_path / "tmp" / f"claude-{os.getuid()}"
 
 
+def test_places_do_not_need_the_folders_that_the_way_to_them_passes(monkeypatch, tmp_path):
+    work, disk = tmp_path / "work", tmp_path / "disk/projects"
+    for folder in (work, disk):
+        folder.mkdir(parents=True)
+    (work / "linked").symlink_to(disk)
+    (work / "data").symlink_to(tmp_path / "elsewhere")
+    for given, place in ((f"{work}/unpacked/../data", work / "data"), (f"{work}/linked/../data", tmp_path / "disk/data"), (f"{work}/..", tmp_path)):
+        monkeypatch.setenv("CHRONICLE_HOME", given)
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", given)
+        assert paths.home() == paths.claude_root() == place
+
+
 def test_a_session_keeps_its_first_directory():
     first = paths.session_dir(ID, "-work-garden")
     assert first == paths.sessions_dir() / "-work-garden" / ID

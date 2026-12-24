@@ -1,4 +1,4 @@
-"""Start of the packaged program, which is one file with three uses.
+"""Start of the packaged program, which is one file with three uses. packaging/build.sh has it call loading.begin() before.
 
 `chronicle` is the command, and with `session-titles` the hook of Claude Code.
 `chronicle finish-install` is what install.sh runs from a freshly unpacked copy.

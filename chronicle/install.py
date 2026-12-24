@@ -28,7 +28,7 @@ from pathlib import Path
 
 import chronicle
 
-from . import belongings, daemon, db, doctor, install_hooks, library, links, locks, paths, service, settings, terminal
+from . import belongings, daemon, db, install_hooks, library, links, loading, locks, paths, service, settings, terminal
 from .wording import many
 
 ABANDONED_SECONDS = 3600  # an unpacked copy nothing points to, older than any install takes
@@ -79,12 +79,19 @@ def install(new: Path, with_service: bool = True) -> None:
     if wanted:
         service.check_files()
     os.chmod(home, 0o700)
+    loading.over()
 
     with _only_installer(), _undo_on_error() as undo:
-        _check_data(undo)
+        had, lacks = set(os.listdir(home)), _missing_folders()
+        try:
+            _check_data()
+        except BaseException:
+            _remove_new(had)
+            raise
+        undo.append(lambda: _remove_new(had))
         before = service.remember()
         # The last one runs first: the old daemon starts when the old program is in its place again.
-        undo[:] = [lambda: service.put_back(before), *undo, service.stop]
+        undo[:] = [lambda: _remove_empty(lacks), lambda: service.put_back(before), *undo, service.stop]
         service.stop()
         _switch(paths.runtime_dir() / "current", new.name, undo)
         _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
@@ -92,14 +99,14 @@ def install(new: Path, with_service: bool = True) -> None:
         _check_command()
         service_note = _set_up_service(wanted, had_service, foreign_service, before)
         if before.by_hand and locks.running_daemon() is None:
-            service_note += f"\n           The daemon that ran without it (process {before.pid}) was stopped"
+            service_note += f". The daemon that ran without it (process {before.pid}) was stopped"
         _ignore_signals()
 
     # The new version is in use now, so nothing below may fail the installation.
     say(f"\nChronicle {chronicle.__version__} is installed.")
     say(f"  command  {links.command()}")
     say(f"  data     {home}")
-    say(f"  service  {service_note}")
+    say(terminal.fitted(service_note, sys.stdout, "  service  "))
     try:
         for note in [_clean_hooks(), *_hints(upgrade_from_old)]:
             if note:
@@ -113,7 +120,7 @@ def install(new: Path, with_service: bool = True) -> None:
 
 def say(text: str, file=None) -> None:
     with contextlib.suppress(OSError):  # the terminal may be gone
-        print(text, file=file, flush=True)
+        terminal.say(text, file)
 
 
 def _report(message: str, error: BaseException) -> None:
@@ -129,17 +136,14 @@ def check_modules() -> None:
             importlib.import_module(f"chronicle.{module.name}")
 
 
-def _check_data(undo: list[Callable[[], None]]) -> None:
+def _check_data() -> None:
     """Look once at the sessions and what is recorded, as every later command will. That makes the index, if there is none."""
-    had_index = paths.database().exists()
     try:
         daemon.first_look()
     except settings.SettingsError as error:
-        raise InstallError(doctor.unusable(error)) from error
+        raise InstallError(str(error)) from error
     except (OSError, sqlite3.Error, db.NotUsable) as error:
         raise InstallError(library.said(error)) from error
-    if not had_index:
-        undo.append(db.discard)
 
 
 def check_links() -> None:
@@ -210,6 +214,25 @@ def _point(link: Path, target: str | None) -> None:
     temp = paths.temp_name(link)
     os.symlink(target, temp)
     os.replace(temp, link)
+
+
+def _remove_new(had: set[str]) -> None:
+    """Take out of the home what this installation put there, such as the index and the log of a daemon that did not start."""
+    new = [(item, kind) for item, kind in belongings.ours(paths.home(), belongings.RECORDED) if item.name not in had]
+    if problems := [problem for item, kind in new for problem in belongings.delete_item(item, kind)]:
+        raise InstallError("\n".join(problems))
+
+
+def _missing_folders() -> list[Path]:
+    """Those outside the home that an installation makes, the innermost first."""
+    files = filter(None, (links.command(), service.service_file()))
+    return [folder for file in files for folder in file.parents if not folder.exists()]
+
+
+def _remove_empty(folders: list[Path]) -> None:
+    for folder in folders:
+        with contextlib.suppress(OSError):  # something else is in it by now
+            folder.rmdir()
 
 
 def _check_command() -> None:

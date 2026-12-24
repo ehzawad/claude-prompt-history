@@ -72,7 +72,7 @@ class FakeClaude:
     @property
     def calls(self) -> list[dict]:
         log = self.state / "calls"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [json.loads(line) for line in log.read_text().split("\n")[:-1]] if log.exists() else []  # the last line may be half written
 
 
 def example(schema: dict) -> object:
@@ -302,6 +302,9 @@ class _Run:
 
     def quiet_refusal(self) -> None:
         self.finish(stop_reason="refusal")
+
+    def quiet_failure(self) -> None:
+        self.finish(1, is_error=True, stop_reason=None)
 
     def too_long(self) -> None:
         self.fail("Prompt is too long", 400, "invalid_request", terminal_reason="prompt_too_long")

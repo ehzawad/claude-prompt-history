@@ -75,9 +75,11 @@ def test_without_claude_it_records_and_says_what_is_missing(shell):
     ("signed_out", 3, "Claude Code's sign-in does not work (Not logged in · Please run /login). Sign in with `claude auth login`"),
     ("limit", 3, "The usage limit of your Claude plan is reached (You've hit your session limit · resets 3:45pm). Try again after "),
     ("bad_model", 3, "Claude cannot be used now: There's an issue with the selected model"),
+    ("old_version", 3, "Claude cannot be used now: error: unknown option '--safe-mode'. Update Claude Code with `claude update`."),
     ("offline", 1, "3 summaries could not be written: API Error: Unable to connect to API (ENOTFOUND)"),
     ("refusal", 1, "3 summaries could not be written: API Error: Example 5 can't help with this."),
     ("invalid", 1, "3 summaries could not be written: unusable answer"),
+    ("schema_enforcement", 1, "3 summaries could not be written: Claude's answer did not have the form that was asked for; a later try may work"),
     ("extra_usage", 0, "Note: the usage of your plan is used up, so calls are billed as extra usage now."),
 ])
 def test_when_claude_cannot_help(shell, mode, code, says):
@@ -177,7 +179,7 @@ def test_force_looks_into_everything_again(shell):
     assert said(done).startswith("Looking into 4 sessions, changed or not, then writing up to 1 summary, one Claude call. "
                                  "Nothing new: every session is recorded already (4). Writing 1 summary")
     assert done.code == 0 and "Wrote 1 summary with 1 Claude call." in done.out
-    assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes them again too, one Claude call" in said(done)
+    assert "Skipped 2 sessions to stay within the limit of 1. `chronicle process --force --all` summarizes all 3 again, one Claude call each." in said(done)
     assert "without an up-to-date summary" not in said(done) and "Wrote 3 summaries" in shell("process", "--force", "--all").out
 
 
