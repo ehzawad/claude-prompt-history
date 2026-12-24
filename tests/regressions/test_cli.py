@@ -1211,3 +1211,11 @@ def test_running_the_tests_touches_nothing_of_the_person_who_runs_them(tmp_path)
                           cwd=REPO, env=env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout[-3000:]
     assert notes.tree(tmp_path) == before and not (tmp_path / "opened").exists()
+
+
+@pytest.mark.parametrize("entry", ["/", "//"])
+def test_the_folder_that_holds_everything_leaves_out_every_project(shell, entry):
+    shell("config", "summaries", "on")
+    recorded(shell, "/work/garden", "/work/shop")
+    assert "Left out by skip_projects: 2 of 2 projects (shop, garden)." in said(shell("config", "skip_projects", entry))
+    assert "Skipped 2 sessions that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls

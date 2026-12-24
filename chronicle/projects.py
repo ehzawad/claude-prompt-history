@@ -94,7 +94,7 @@ def leaves_out(entries: Iterable[str], places: Iterable[tuple[str, bool]], from_
 
     It is also left out `from_record`, unless it is only a word that means a folder which the user may not have chosen.
     """
-    meant = [entry for entry in map(os.path.expanduser, entries) if _SAYS_SOMETHING.search(entry)]
+    meant = [entry for entry in map(os.path.expanduser, entries) if entry.startswith("/") or _SAYS_SOMETHING.search(entry)]
     return bool(meant) and any(_means(entry, place) for place, chosen in places for entry in meant  # places may take long to find
                                if chosen or "/" in entry or not from_record)
 
@@ -106,6 +106,8 @@ def _means(entry: str, place: str) -> bool:
     if not entry.startswith("/"):
         return f"/{_plain(entry).strip('/')}/" in f"{_plain(place)}/"
     spellings = spelled(entry)
+    if "/" in spellings:  # that is everywhere, also in a project that only has Claude Code's name
+        return True
     if place.startswith("/"):
         return any(_is_inside(_plain(place), _plain(folder)) for folder in spellings)
     return place in map(paths.project_of, spellings)
