@@ -12,9 +12,9 @@ import re
 import time
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,12 +25,12 @@ from .prompts import Prover
 SCHEMA = 1
 TRIES = 3
 SLOW_SECONDS = 2.0
-TEXT_LIMIT = 64 << 20
 _CUT = "only the first"
 _COMPRESSION = 5
 _CONTROLS = bytes({*range(32), 127} - set(b"\t\n\r\b\f\x1b"))  # characters that text rarely has
 _PROVEN_KINDS = ("main", "agent", "workflow-agent", "orphaned", "superseded")
 _REFERENCE = re.compile(r'\{"\$v":"([0-9a-f]{64})"\}')
+_ASIDE = "damaged-"  # how the names of files begin that were set aside
 _MASKED = re.compile(r"\[redacted:([a-z-]+)\]")
 
 # How a transcript of one of 0.12.x's own summary calls begins.
@@ -79,6 +79,16 @@ class Record:
     redactions: dict[str, int]
 
 
+_KEYS = {  # what each kind of line has at least
+    "header": ({"schema", "capture", "open", "redaction"},),
+    "source": ({"i", "path", "kind", "bytes", "sha256", "rows", "bad_rows", "state"},),
+    "value": ({"id", "text"}, {"id", "file", "media", "bytes"}),
+    "event": ({"s", "n", "h", "row"},),
+    "proof": ({"request", "result", "why"},),
+    "end": ({"events", "values", "redactions"},),
+}
+
+
 def read(path: Path) -> Iterator[dict]:
     """Each line of a record. Raises Damaged when it does not end as it should."""
     last = None
@@ -86,10 +96,10 @@ def read(path: Path) -> Iterator[dict]:
         with gzip.open(path, "rb") as lines:
             for line in lines:
                 last = json.loads(line)
-                if not isinstance(last, dict) or "k" not in last:
+                if not isinstance(last, dict) or not any(keys <= last.keys() for keys in _KEYS[last.get("k")]):
                     raise ValueError("a line is not part of a record")
                 yield last
-    except (OSError, EOFError, ValueError, zlib.error) as error:
+    except (OSError, EOFError, ValueError, KeyError, TypeError, zlib.error) as error:
         if isinstance(error, FileNotFoundError):
             raise
         raise Damaged(f"{path}: {error}") from error
@@ -132,36 +142,64 @@ def load(path: Path) -> Record:
     return record
 
 
+@dataclass
+class Damage:
+    """What is wrong with a stored record: with itself, and with the files beside it."""
+    record: list[str] = field(default_factory=list)
+    # "files/..." -> what is wrong with it, and the rows with it that were in their source at the last capture
+    files: dict[str, tuple[str, set[tuple[int, str]]]] = field(default_factory=dict)
+
+    @property
+    def said(self) -> list[str]:
+        return self.record + [f"{name} is {state}" for name, (state, _) in self.files.items()]
+
+
 def verify(directory: Path) -> list[str]:
     """What is wrong with a stored record and its files; empty when all is well."""
-    problems, counts, rows_of = [], Counter(), Counter()
+    return damage(directory).said
+
+
+def damage(directory: Path) -> Damage:
+    found, counts, rows_of = Damage(), Counter(), Counter()
     promised: dict[int, int] = {}
+    broken: dict[str, str] = {}  # value id -> name of the file
     try:
         for item in read(directory / paths.RECORD_NAME):
             counts[item["k"]] += 1
             if item["k"] == "value" and "text" in item:
                 if hashlib.sha256(item["text"].encode()).hexdigest() != item["id"]:
-                    problems.append(f"value {item['id'][:12]} does not match its id")
+                    found.record.append(f"value {item['id'][:12]} does not match its id")
             elif item["k"] == "value":
-                file = directory / item["file"]
-                if not file.is_file():
-                    problems.append(f"{item['file']} is missing")
-                elif hashlib.sha256(file.read_bytes()).hexdigest() != item["id"]:
-                    problems.append(f"{item['file']} is damaged")
+                if state := _harm(directory / item["file"], item["id"]):
+                    broken[item["id"]] = item["file"]
+                    found.files[item["file"]] = state, set()
             elif item["k"] == "source" and item["state"] != "gone":
                 promised[item["i"]] = item["rows"]
             elif item["k"] == "event" and not item.get("old"):
                 rows_of[item["s"]] += 1
+                for name in broken.keys() & set(_REFERENCE.findall(rows.encode(item["row"]).decode()) if broken else ()):
+                    found.files[broken[name]][1].add((item["s"], item["h"]))
             elif item["k"] == "end" and (item["events"], item["values"]) != (counts["event"], counts["value"]):
-                problems.append("the end line counts other events or values")
+                found.record.append("the end line counts other events or values")
         if not counts["header"]:
-            problems.append("the header is missing")
+            found.record.append("the header is missing")
     except (Damaged, FileNotFoundError) as error:
-        problems.append(str(error))
+        found.record.append(str(error))
     except (KeyError, TypeError) as error:
-        problems.append(f"unexpected line, {error!r}")
-    problems += [f"source {i} has {rows_of[i]} of {n} rows" for i, n in promised.items() if rows_of[i] != n]
-    return problems
+        found.record.append(f"unexpected line, {error!r}")
+    found.record += [f"source {i} has {rows_of[i]} of {n} rows" for i, n in promised.items() if rows_of[i] != n]
+    return found
+
+
+def _harm(file: Path, sha256: str) -> str:
+    if not file.is_file():
+        return "missing"
+    return "" if hashlib.sha256(file.read_bytes()).hexdigest() == sha256 else "damaged"
+
+
+def earlier_pages(directory: Path) -> list[Path]:
+    """Pages of records that were damaged. They may show what the present record does not hold."""
+    return sorted(directory.glob(f"{_ASIDE}*-{paths.DETAIL_NAME}"))
 
 
 def _filled(value, values: dict):
@@ -190,8 +228,9 @@ _ESCAPED = re.compile(r"\$\$+(?:v|omitted)")
 
 @dataclass(frozen=True)
 class Result:
-    # "written", "unchanged", "empty" (no files), "own" (made by a Chronicle call) or
-    # "busy" (files were rewritten while being read; the last record still stands)
+    # "written", "unchanged", "empty" (no files), "own" (made by a Chronicle call), "busy" (files were
+    # rewritten while being read) or "damaged" (the last record is, and a new one would hold less than the
+    # page that was made from it). After the last two what was stored before still stands.
     status: str
     sha256: str = ""  # of the record file
     capture: int = 0
@@ -206,22 +245,27 @@ class Result:
     problems: tuple[str, ...] = ()
 
 
-def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> Result:
+Shown = Callable[[], "list[dict] | None"]
+
+
+def capture(session: sources.Session, out_dir: Path, *, force: bool = False, shown: Shown = lambda: None) -> Result:
     """Bring the record in `out_dir` up to date with the session's files.
 
-    With `force` it is written anew even if nothing changed, and the last one is set aside if it is damaged.
+    With `force` it is written anew even if nothing changed. `shown` gives the sources of the record that the page
+    was made from, or None when it does not say: a damaged record may not say any more what it held.
     The caller must hold the lock that keeps two captures of a session apart.
     """
     out_dir = Path(out_dir)
-    if not session.files and not (out_dir / paths.RECORD_NAME).exists():
-        return Result("empty")
-    if not (out_dir / paths.RECORD_NAME).exists() and _is_own(session):
-        return Result("own")
+    session = sources.with_stash(session, out_dir)
+    if not (out_dir / paths.RECORD_NAME).exists():
+        if not session.files:
+            return Result("empty")
+        if _is_own(session):
+            return Result("own")
     paths.make_dir(out_dir / paths.FILES_NAME)
     for directory in (out_dir, out_dir / paths.FILES_NAME):
         paths.remove_stale_temps(directory)
-    session = sources.with_stash(session, out_dir)
-    previous = _Previous(out_dir / paths.RECORD_NAME, to_end=force)
+    previous = _Previous(out_dir / paths.RECORD_NAME, force, shown)
     for attempt in range(1, TRIES + 1):
         started = time.monotonic()
         work = _Capture(session, out_dir, previous)
@@ -229,6 +273,9 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> 
             if not force and work.unchanged():
                 sources.clear_stash(out_dir, session.files)
                 return Result("unchanged", capture=previous.header["capture"])
+            work.plan()
+            if previous.problems and not work.has_news() and (work.lost() and (out_dir / paths.DETAIL_NAME).exists() or not work.parts):
+                return Result("damaged", problems=(*previous.problems, *work.problems, work.said_lost()))
             work.read_all()
             now = sources.with_stash(sources.refresh(session), out_dir)
             changed = sources.fingerprint(now) != sources.fingerprint(session)
@@ -238,7 +285,7 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> 
                 if not sound and previous.sources:
                     return Result("busy")
                 result = work.commit(still_open=changed)
-                sources.clear_stash(out_dir, session.files)
+                sources.clear_stash(out_dir, [part.file for part in work.parts if part.file])
                 return result
         except _Changed:
             now = sources.with_stash(sources.refresh(session), out_dir)
@@ -246,6 +293,38 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> 
             work.close()
         session = now
     return Result("busy")
+
+
+def repair(session: sources.Session, out_dir: Path, done: Result, shown: Shown) -> Result:
+    """Make good what is damaged in the record and its files, after the capture that ended as `done` says.
+
+    What the session's files do not hold any more stays as it is, and `problems` names it.
+    """
+    harm = damage(out_dir)
+    if harm.record:
+        return capture(session, out_dir, force=True, shown=shown)
+    if harm.files:
+        work = _Capture(sources.with_stash(session, out_dir), out_dir, _Previous(out_dir / paths.RECORD_NAME, False, shown))
+        try:
+            work.plan()
+            work.read_all()  # which puts back every file that a source holds
+        except _Changed:
+            pass  # another scan follows
+        finally:
+            work.close()
+        harm = damage(out_dir)
+    return replace(done, problems=(*done.problems, *(f"{name} is {state}, and no transcript holds it any more"
+                                                     for name, (state, _) in harm.files.items())))
+
+
+def beyond_repair(session: sources.Session, out_dir: Path, harm: Damage, shown: Shown) -> list[str]:
+    """What `repair` cannot bring back: sources of which only a damaged record has all rows, or damaged files."""
+    work = _Capture(sources.with_stash(session, out_dir), out_dir, _Previous(out_dir / paths.RECORD_NAME, True, shown))
+    work.plan()
+    if harm.record:
+        return work.lost() if work.parts else [f"{session.project}/{session.id}.jsonl"]
+    recorded = {(part.before["i"], item["h"]) for part in work.from_record for _, item in part.kept}
+    return [name for name, (_, holders) in harm.files.items() if holders <= recorded]
 
 
 class _Changed(Exception):
@@ -276,30 +355,36 @@ def _is_own(session: sources.Session) -> bool:
     return False
 
 
-_HEADER_KEYS = {"schema", "capture", "open", "redaction"}
-_SOURCE_KEYS = {"i", "path", "kind", "bytes", "sha256", "rows", "state"}
-
-
 class _Previous:
     """What the last capture stored. A damaged record gives what can still be read.
 
     Unless it is read `to_end`, damage is noticed only as far as rows and values are needed.
     """
 
-    def __init__(self, path: Path, to_end: bool):
+    def __init__(self, path: Path, to_end: bool, shown: Shown):
         self.path = path
         self.header: dict = {}
         self.sources: dict[str, dict] = {}
+        self.is_unknown = False  # whether nothing says what a damaged record held
         self.problems: list[str] = []
+        known = False
         for item in self._items():
-            if item["k"] == "header" and _HEADER_KEYS <= item.keys():
+            if item["k"] == "header":
                 self.header = item
-            elif item["k"] == "source" and self.header and _SOURCE_KEYS <= item.keys():
+            elif item["k"] == "source":
                 self.sources[item["path"]] = item
-            elif not to_end:
-                break
-        if path.exists() and not self.header and not self.problems:
-            self.problems = [f"{path}: the header is missing"]
+            else:
+                known = bool(self.header)  # the check of the header and the sources is done when anything follows them
+                if not to_end:
+                    break
+        if known:
+            return
+        self.header = {}
+        page_sources = shown()
+        self.sources = {line["path"]: line for line in page_sources or ()}
+        self.is_unknown = page_sources is None
+        if not self.problems and (path.exists() or page_sources):
+            self.problems = [f"{path}: {'the header' if path.exists() else 'the record'} is missing"]
 
     def _items(self) -> Iterator[dict]:
         if not self.path.exists():
@@ -323,11 +408,15 @@ class _Previous:
     def proofs(self) -> Iterator[dict]:
         return (item for item in self._items() if item["k"] == "proof")
 
-    def keep_damaged(self) -> None:
-        """Set a damaged record aside before it is replaced."""
-        if self.problems:
-            data = self.path.read_bytes()
-            paths.write_atomic(self.path.with_name(f"damaged-{_short_hash(data)[:8]}-{self.path.name}"), data)
+    def set_aside(self, *made: str) -> list[str]:
+        """Keep a damaged record beside the one that replaces it, and files `made` from it. Returns their new names."""
+        names = []
+        for file in map(self.path.with_name, (self.path.name, *made)):
+            if file.exists():
+                data = file.read_bytes()
+                names.append(f"{_ASIDE}{_short_hash(data)[:8]}-{file.name}")
+                paths.write_atomic(file.with_name(names[-1]), data)
+        return names
 
 
 @dataclass
@@ -347,6 +436,7 @@ class _Capture:
         self.target = out_dir / paths.RECORD_NAME
         self.previous = previous
         self.parts = _pair(session.files, previous.sources)
+        self.from_record: list[_Part] = []  # those that have, or may have, rows only in the last record
         self.problems: list[str] = []
         self.body = paths.temp_name(self.target)
         self.out: _Writer | None = None
@@ -360,14 +450,26 @@ class _Capture:
             if part.file is None:
                 if part.before["state"] != "gone":
                     return False
-            elif part.before is None or part.before["state"] == "gone" or part.before["path"] != part.file.rel:
-                return False
-            elif part.file.size != part.before["bytes"] or not _starts_with(part.file, part.before):
+            elif not _is_as_before(part) or part.before["path"] != part.file.rel:
                 return False
         return True
 
+    def has_news(self) -> bool:
+        """Whether a file holds anything that was not in the last record."""
+        return any(part.file and not _is_as_before(part) for part in self.parts)
+
+    def lost(self) -> list[str]:
+        """The sources whose rows only the last record held, if it is damaged. Known after `plan`."""
+        return [part.before["path"] for part in self.from_record] if self.previous.problems else []
+
+    def said_lost(self) -> str:
+        lost = self.lost()
+        if not lost:
+            return "nothing says any more what it held"
+        more = f" and {len(lost) - 1} more" if len(lost) > 1 else ""
+        return f"it cannot be made again, because Claude Code's files no longer hold all of {lost[0]}{more}"
+
     def read_all(self) -> None:
-        self._plan()
         self.redactor = redact.Redactor(sensitive.collect(self.session.files))
         self.out = _Writer(self.body)
         self.packer = Packer(self.target.parent / paths.FILES_NAME, self.redactor,
@@ -392,17 +494,23 @@ class _Capture:
 
     def commit(self, still_open: bool) -> Result:
         capture_number = self.previous.header.get("capture", 0) + 1
+        if self.lost() or self.previous.problems and self.previous.is_unknown:
+            kept = self.previous.set_aside(paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME)
+            self.problems += [*self.previous.problems, f"{self.said_lost()}. Beside the new one are {', '.join(kept)}"]
+        elif self.previous.problems:
+            self.previous.set_aside()
+        earlier = [page.name for page in earlier_pages(self.target.parent)]
         header = {
             "k": "header", "schema": SCHEMA, "session": self.session.id, "project": self.session.project,
             "capture": capture_number, "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "open": still_open,
             "redaction": redact.VERSION, "fingerprint": sources.fingerprint(self.session),
+            **({"earlier": earlier} if earlier else {}),
         }
         counts = dict(sorted(self.redactor.counts.items()))
         self.out.write(rows.encode({"k": "end", "events": self.events, "values": len(self.packer.values),
                                     "redactions": counts}))
         self.out.close()
         head = b"".join(rows.encode(item) + b"\n" for item in (header, *self.lines))
-        self.previous.keep_damaged()
         digest = hashlib.sha256()
         with open(self.body, "rb") as body:
             # The sources are known last but stand first: gzip files may be joined end to end.
@@ -412,8 +520,7 @@ class _Capture:
             "written", digest.hexdigest(), capture_number, still_open, sum(line["rows"] for line in self.lines
                                                                           if line["state"] != "gone"),
             self.events, self.old, len(self.packer.values), counts,
-            dict(Counter(proof["result"] for proof in self.proofs.values())), tuple(self.lines),
-            (*self.previous.problems, *self.problems))
+            dict(Counter(proof["result"] for proof in self.proofs.values())), tuple(self.lines), tuple(self.problems))
 
     def close(self) -> None:
         if self.out:
@@ -422,21 +529,28 @@ class _Capture:
 
     # --- Rows of the last record that its sources no longer have ---
 
-    def _plan(self) -> None:
-        grown, changed = set(), {}
+    def plan(self) -> None:
+        """Find the rows that must come from the last record."""
+        grown: set[int] = set()
+        hashes: dict[int, list[str]] = {}
         for part in self.parts:
             if part.before is None:
                 continue
+            index = part.before["i"]
             try:
                 if part.file and part.before["state"] != "gone" and _starts_with(part.file, part.before):
-                    grown.add(part.before["i"])
+                    if part.before["state"] == "present":
+                        continue
+                    grown.add(index)
+                hashes[index] = _hashes(part.file) if part.file else []
             except OSError as error:
                 self._give_up(part, error)
-            if part.before["i"] not in grown or part.before["state"] != "present":
-                changed[part.before["i"]] = part
-        stored = self.previous.rows(set(changed))
-        for index, part in changed.items():
-            part.kept = _kept(stored[index], _hashes(part.file) if part.file else [], index in grown)
+                grown.discard(index)
+            self.from_record.append(part)
+        stored = self.previous.rows({part.before["i"] for part in self.from_record})
+        for part in self.from_record:
+            index = part.before["i"]
+            part.kept = _kept(stored[index], hashes.get(index, []), index in grown)
 
     def _give_up(self, part: _Part, error: OSError) -> None:
         self.problems.append(f"{part.file.rel}: {error.strerror or error}")
@@ -526,8 +640,7 @@ class _Capture:
         while size < file.size and (chunk := handle.read(min(1 << 20, file.size - size))):
             digest.update(chunk)
             size += len(chunk)
-            if len(content) < TEXT_LIMIT:
-                content += chunk
+            content += chunk[:sources.KEPT_BYTES - len(content)]
         content = bytes(content)
         reason = f"{_CUT} {len(content)} of {size} bytes are kept" if len(content) < size else None
         if file.kind in sources.JSON_KINDS:
@@ -540,7 +653,7 @@ class _Capture:
             if "\ufffd" in text and not _is_utf8(content):
                 reason = reason or "invalid UTF-8"
             data = self.packer.row(text)
-        yield 1, size, digest.hexdigest()[:32], data, reason
+        yield 1, size, _short_hash(content), data, reason
 
     def _pack(self, row: dict | str, line: bytes, reason: str | None) -> tuple[bytes, str | None]:
         try:
@@ -618,6 +731,16 @@ def _place(rel: str) -> str:
     return rel.split("/", 1)[-1]
 
 
+def _is_as_before(part: _Part) -> bool:
+    """Whether a file holds exactly what it did at the last capture."""
+    before = part.before
+    try:
+        return before is not None and before["state"] != "gone" and part.file.size == before["bytes"] \
+            and _starts_with(part.file, before)
+    except OSError:
+        return False
+
+
 def _starts_with(file: sources.SourceFile, before: dict) -> bool:
     """Whether the file still begins with exactly the bytes captured last time."""
     left = before["bytes"]
@@ -635,7 +758,7 @@ def _hashes(file: sources.SourceFile) -> list[str]:
     with sources.open_file(file) as handle:
         if file.kind in sources.ROW_KINDS:
             return [_short_hash(line) for _, _, line in rows.lines(handle, file.size)]
-        return [hashlib.file_digest(handle, "sha256").hexdigest()[:32]]
+        return [_short_hash(handle.read(min(file.size, sources.KEPT_BYTES)))]
 
 
 def _kept(stored: list[dict], hashes: list[str], grown: bool) -> list[tuple[int, dict]]:

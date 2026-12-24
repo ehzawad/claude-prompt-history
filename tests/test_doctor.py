@@ -7,6 +7,7 @@ import time
 import pytest
 
 from chronicle import __version__
+from tests.support.sessions import call, image, png
 from tests.support.shell import Shell, from_source
 
 
@@ -50,11 +51,11 @@ def test_before_anything_was_recorded(tmp_path):
 
 def test_what_skip_projects_leaves_out_is_said(shell):
     said = " ".join(shell("config", "skip_projects", "gradn, API").out.split())
-    assert said == ("skip_projects = gradn, API This leaves out 1 of the 2 projects that Claude Code has now. Nothing is left out for "
-                    "gradn in skip_projects: no project of Claude Code has such a name.")
+    assert said == ("skip_projects = gradn, API Left out by skip_projects: 1 of 2 projects (api). Nothing is left out for gradn in "
+                    "skip_projects: no project fits.")
     assert "note: Nothing is left out for gradn in skip_projects" in doctor(shell)["settings"]
-    assert shell("config", "skip_projects", "garden").out.endswith("This leaves out 1 of the 2 projects that Claude Code has now.\n")
-    assert "note: " not in doctor(shell)["settings"]
+    assert shell("config", "skip_projects", "garden").out.endswith("Left out by skip_projects: 1 of 2 projects (garden).\n")
+    assert "note: " not in doctor(shell)["settings"] and "1 of 2 projects (garden)" in doctor(shell)["settings"]
 
 
 def test_claude_is_a_problem_only_for_automatic_summaries(shell):
@@ -173,9 +174,44 @@ def test_verify_reads_every_record(shell):
     assert "cannot be recorded again" in checks["records"] and "--force" not in checks["records"]
     transcript.with_suffix(".away").rename(transcript)
     told = shell("process", "--force", "--no-summaries")
-    assert told.code == 1 and f"incomplete: -work-api/{record.parent.name}: " in told.out  # what the damaged part held is not known
+    assert told.code == 0 and f"updated: -work-api/{record.parent.name}\n" in told.out  # the transcript has all that was damaged
     assert shell("process", "--no-summaries").code == 0
     assert "2 of 2 records" in doctor(shell, "--verify")["records"]
+
+
+def test_verify_promises_no_repair_that_will_not_happen(shell):
+    repair = "`chronicle process --force --no-summaries`"
+    session = shell.home.session(project="-work-shed")
+    session.main.prompt("Paint the door")
+    helper = session.agent(session.main.reply(call("Agent", prompt="Look"))[0])
+    helper.prompt([image(png(5))], origin="coordinator")
+    session.main.prompt([image()])
+    shell("process", "--no-summaries")
+    directory, = shell.chronicle.glob(f"sessions/*/{session.id}")
+    helper.path.unlink()
+    shell("process", "--no-summaries")
+
+    def verified(*damaged, problems=("records",)):
+        for file in damaged:
+            file.write_bytes(file.read_bytes()[:-9])
+        said = doctor(shell, "--verify", problems=problems)["records"].partition(f"{session.id}: ")[2].partition(". ")[2]
+        return said.partition("\n")[0]
+
+    pictures = {file.read_bytes(): file for file in (directory / "files").iterdir()}
+    assert verified(pictures[png()]) == f"{repair} repairs it."
+    assert verified(pictures[png(5)]) == f"No transcript holds files/{pictures[png(5)].name} any more, so {repair} repairs only the rest."
+    done = shell("process", "--force", "--no-summaries")
+    assert done.code == 1 and f"files/{pictures[png(5)].name} is damaged, and no transcript holds it any more" in done.out
+    assert verified(problems=("records", "index")) == f"No transcript holds files/{pictures[png(5)].name} any more."
+
+    lost = f"It cannot be recorded again, because Claude Code's files no longer hold all of -work-shed/{session.id}/subagents/{helper.path.name}."
+    shell("process", "--no-summaries")
+    assert verified(directory / "record.jsonl.gz") == f"{lost} detail.html still shows everything."
+    assert "Paint the door" in (directory / "detail.html").read_text()
+    done = shell("process", "--force", "--no-summaries")
+    assert done.code == 1 and "cannot be made again" in done.out and "Paint the door" in (directory / "detail.html").read_text()
+    shell("config", "skip_projects", "shed")
+    assert verified(problems=("records", "index")) == "The setting skip_projects leaves this session out, so it is not repaired."
 
 
 @pytest.mark.parametrize("gone", [False, True])

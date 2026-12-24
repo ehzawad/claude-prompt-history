@@ -137,6 +137,13 @@ def test_projects_are_named_by_folder_name_or_part(garden):
     assert several.code == 2 and "'work' fits 4 projects." in several.err and "\n  -work-tea-house  /work/tea-house" in several.err
 
 
+def test_a_project_is_left_out_as_the_shell_would_name_it(shell):
+    (shell.root / "work/beds").mkdir(parents=True)
+    work = shell.root / "work"
+    for typed, meant in ((".", work), ("./beds, ../work/", f"{work}/beds, {work}"), ("..", shell.root), ("beds", "beds")):
+        assert shell("config", "skip_projects", typed, cwd=work).out.startswith(f"skip_projects = {meant}\n")
+
+
 def test_project_of_the_current_folder(shell):
     folder = shell.root / "bed"
     (folder / "deep").mkdir(parents=True)
@@ -153,7 +160,7 @@ def test_project_of_the_current_folder(shell):
 def test_show_prints_facts_and_later_the_summary(garden):
     before = garden("show", 2)
     assert before.code == 0 and "Fix the retry loop in the uploader" in before.out
-    assert "There is no summary yet. Write one with `chronicle process`." in before.out
+    assert "There is no summary yet. Write one with `chronicle process --project=-work-api --limit 1`." in " ".join(before.out.split())
     assert re.search(r"^Folder +/work/api$", before.out, re.M) and garden.uploader.id in before.out
     garden("process")
     after = garden("show", garden.uploader.id[:8])
@@ -298,7 +305,7 @@ def test_restore(garden):
     garden("delete", 2, 4, "--yes")
     garden.seeds.main.path.unlink()
     listed = garden("restore").out
-    assert re.search(rf"^  {garden.uploader.id[:8]}  .{{12}}  -work-api$", listed, re.M)
+    assert re.search(rf"^  {garden.uploader.id[:8]}  .{{12}}  api$", listed, re.M)
     assert f"  {garden.seeds.id[:8]}  cannot come back: Claude Code no longer has its transcript" in listed
     done = garden("restore", 2)
     assert done.code == 0 and f"Recorded again: {garden.uploader.id[:8]}  api: Fix the retry loop" in done.out

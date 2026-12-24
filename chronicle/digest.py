@@ -18,8 +18,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 
-from .agents import Agent, Run, Workflow
-from .bodies import dig, dump, string
+from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
+from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
 from .facts import PROMPTS, output, short_path
 from .model import MAIN, Session, every_call
@@ -88,12 +88,21 @@ _SPEAKERS = {
     "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
     "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
 }
-_NOTICES = {  # not the recap that Claude Code writes when the user is away: it is late, and only repeats what was said
-    "queued, delivery unknown": "USER typed this, but it is not known whether Claude ever saw it",
-    "interrupted": "USER INTERRUPTED CLAUDE", "API error": "API ERROR",
+_PRINTS = ("command output", "local_command")
+_ATTACHED = ("file", "directory", "mcp_resource", "pdf_reference", "selected_lines_in_ide")
+_NOTICES = {  # what says why Claude went on: who speaks, and the kind of text whose limit it has
+    # Not the recap that Claude Code writes when the user is away: it is late, and only repeats what was said.
+    "queued, delivery unknown": ("USER typed this, but it is not known whether Claude ever saw it", "prompt"),
+    "interrupted": ("USER INTERRUPTED CLAUDE", "error"), "API error": ("API ERROR", "error"),
+    "meta": ("CLAUDE CODE told Claude", "error"), "expanded command": ("WHAT THAT COMMAND TELLS CLAUDE", "note"),
+    "edited_text_file": ("A FILE CHANGED since Claude last read it, by the user or a program", "error"),
+    **dict.fromkeys(_ATTACHED, ("ATTACHED to that", "report")),
+    **dict.fromkeys(_PRINTS, ("WHAT THAT COMMAND PRINTED", "error")),
 }
+_PRINTED = re.compile(r"</?(?:local-command|bash)-std(?:out|err)>")
+_CHANGED = re.compile(r"\ANote: (.*?) (?:changed on disk|was modified)\b.*")  # the changed lines follow, if they are told
+_ROUTINE = re.compile(r"\s*(?:<|\[Image: )")  # reminders of Claude Code itself, and the sizes of pictures
 _APART = {"rewound": " (the user later went back to before this)", "old": " (no longer in the transcript)"}
-_TASK = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 _TAG = re.compile(r"<(task-id|summary|event)>(.*?)</\1>", re.S)
 _OTHER_VERSION = re.compile(r"-old(-\d+)?$")  # the id of a row whose newer version is there as well
 _INVISIBLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\U000e0000-\U000e007f]")
@@ -138,6 +147,7 @@ class _Told:
         self.entries: list[tuple[str, str]] = []
         self.ids: set[str] = set()
         self._prompt = ""
+        self._commanded = False  # whether Claude has done nothing yet since the user ran a command
         self._calls: list[tuple[str, dict]] = []  # the calls of a run that is not told yet, with their steps
         self._done: set[str] = set()  # agents and workflows whose end is told
         self._agents = {agent.id: agent for agent in session.agents}
@@ -148,11 +158,12 @@ class _Told:
             for run in agent.runs:
                 if run.notice:
                     self._back[run.notice].append((agent, run))
+        self._saved = {node["id"]: _text(node["body"]) for node in session.nodes
+                       if node.get("kind") in ("saved output", "background output")}
         main = [node for node in session.threads[0].nodes
                 if node["branch"] != "inherited" and not _OTHER_VERSION.search(node["id"])]
-        self._announced = {name for node in main if node.get("origin") == "notification"
-                           for block in _TASK.findall(_text(node["body"])) for tag, name in _TAG.findall(block)
-                           if tag == "task-id"}
+        self._announced = {tags.get("task-id") for node in main if node.get("origin") == "notification"
+                           for tags, _ in _tasks(_text(node["body"]))}
         self._last_reply = next((node["id"] for node in reversed(main) if _is_reply(node)), None)
         for node in main:
             {"turn": self._turn, "step": self._step, "notice": self._notice}[node["t"]](node)
@@ -174,6 +185,7 @@ class _Told:
 
     def _turn(self, node: dict) -> None:
         origin, text = node["origin"], _with_files(node)
+        self._commanded = origin == "command"
         if origin == "notification":
             self._notification(node, text)
             return
@@ -189,14 +201,29 @@ class _Told:
         self._say(node["id"], _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), text, self.level.prompt)
 
     def _notice(self, node: dict) -> None:
-        text = _text(node["body"])
-        label = _NOTICES.get(node["kind"])
-        if label and not text.lstrip().startswith("<task-notification>"):
-            limit = self.level.prompt if node["kind"] == "queued, delivery unknown" else self.level.error
-            self._say(node["id"], label, text, limit)
+        kind, text = node["kind"], _text(node["body"])
+        if kind == "meta" and _ROUTINE.match(text) or text.lstrip().startswith("<task-notification>"):
+            return
+        if kind in ("meta", "skill") and self._commanded:
+            kind = "expanded command"
+        if kind not in _NOTICES:
+            return
+        label, limit = _NOTICES[kind]
+        if kind in _PRINTS:
+            text = _PRINTED.sub("", text)
+        elif kind in _ATTACHED:
+            text = "\n".join(unwrapped(string(part.get("text"))) for part in node["body"])
+        elif kind == "edited_text_file":
+            text = _CHANGED.sub(r"\1", unwrapped(text))
+            if self.level.run and "\n" not in text:
+                return  # a name without a change is not worth a break in a run of calls
+        if text.strip():
+            limit = getattr(self.level, limit)
+            self._say(node["id"], label, _gist(text, limit), limit)
 
     def _step(self, node: dict) -> None:
         name, undone = node["id"], node["branch"] == "rewound"
+        self._commanded = False
         for block in node["blocks"]:
             text = string(block.get("text")).strip()
             if block["t"] == "call":
@@ -249,11 +276,13 @@ class _Told:
             return " → no result recorded"
         if denial := string(dig(call, "permission", "denial")):
             return f" → NOT RUN ({_line(denial, 40)}): {_line(output(call), self.level.error)}"
+        # Of an output that was too long for Claude, or that came later, the result has only a part or nothing.
+        said = self._saved.get(string(dig(call, "result", "saved", "file"))) or output(call)
         if call["result"]["error"]:
-            return f" → FAILED: {_line(output(call), self.level.error, tail=call['tool'] in _SHELL)}"
+            return f" → FAILED: {_line(said, self.level.error, tail=call['tool'] in _SHELL)}"
         if call["tool"] in _SILENT or not self.level.output:
             return ""
-        text = _line(output(call), self.level.output, tail=call["tool"] in _SHELL)
+        text = _line(said, self.level.output, tail=call["tool"] in _SHELL)
         return f" → {text}" if text else ""
 
     def _run(self) -> None:
@@ -355,17 +384,18 @@ class _Told:
     def _notification(self, node: dict, text: str) -> None:
         for agent, run in self._back.get(node["id"], ()):
             self._agent_ended(agent, run)
-        for block in _TASK.findall(text) or [text]:
-            tags = dict(_TAG.findall(block))
+        for tags, result in _tasks(text) or [({"summary": text}, "")]:
             name = tags.get("task-id", "")
             if flow := self._tasks.get(name):
                 if flow.id not in self._done:
                     self._workflow_ended(flow)
             elif f"a-{name}" not in self._agents:
                 self._run()
-                said = _line(tags.get("summary") or block, self.level.error)
+                said = _line(tags.get("summary") or f"Task {name}", self.level.error)
                 event = _line(tags.get("event", ""), self.level.output)
-                self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else ""))
+                report = _gist(result, self.level.report)
+                self._add(f"{self._id(node['id'])} NOTICE: {said}" + (f" → {event}" if event else "")
+                          + (" It reported:" if report else ""), _quote(report, self.level.report))
 
     def _others(self, main: list[dict]) -> None:
         """Agents and workflows that the main thread did not start, such as those of other agents."""
@@ -398,6 +428,12 @@ def _ended(outcome: str) -> str:
 
 def _items(value: object) -> list:
     return value if isinstance(value, list) else []
+
+
+def _tasks(text: str) -> list[tuple[dict[str, str], str]]:
+    """The tags and the report of every task notification in a text."""
+    return [(dict(_TAG.findall(block.split("<result>")[0])), result[1] if (result := RESULT.search(block)) else "")
+            for block in NOTIFICATION.findall(text)]
 
 
 def _is_reply(node: dict) -> bool:

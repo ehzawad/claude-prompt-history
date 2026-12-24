@@ -89,6 +89,7 @@ class Session:
     proofs: dict[str, int]
     redactions: dict[str, int]
     sources: list[dict]
+    earlier: list[str]  # names of pages of records that were damaged
 
     @property
     def nodes(self) -> Iterator[dict]:
@@ -137,7 +138,8 @@ def derive(record: Record) -> Session:
         string(header.get("session")), string(header.get("project")), header.get("capture", 0), header.get("at"),
         bool(header.get("open")), threads, agents, workflows,
         list(shared.shapes.values()), _state(record, events, kinds), {}, dict(sorted(shared.rows.items())),
-        dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources)
+        dict(Counter(result for result, _ in record.proofs.values())), record.redactions, record.sources,
+        [string(name) for name in header.get("earlier", ())])
     everything = [one for group in (*transcripts.values(), own) for one in group] + shared.mains
     session.state.worked_ms = sum(one.worked_ms for one in shared.mains)
     session.state.model_calls = [call for one in everything for call in one.model_calls]

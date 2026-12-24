@@ -98,13 +98,13 @@ def test_a_check_looks_at_every_byte_and_repairs_the_damage(home, chronicle):
     assert capture(home, chronicle, check=True).status == "unchanged" and detail.read_bytes() == good
 
     flip(picture)
-    assert capture(home, chronicle, check=True).status == "written" and picture.read_bytes() == seen
+    assert capture(home, chronicle, check=True).status == "unchanged" and picture.read_bytes() == seen
     assert not list(directory.glob("damaged-*"))
 
     flip(stored)
     damaged = stored.read_bytes()
     made = capture(home, chronicle, check=True)
-    assert made.status == "written" and "record.jsonl.gz" in made.result.problems[0]
+    assert made.status == "written" and made.result.problems == ()  # the transcript has everything
     aside, = directory.glob("damaged-*")
     assert aside.read_bytes() == damaged
     assert record.verify(directory) == [] and page.is_whole(detail)

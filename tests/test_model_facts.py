@@ -1,7 +1,7 @@
 """Facts that code counts from a derived session."""
 import pytest
 
-from chronicle import facts, record
+from chronicle import facts, sources
 from tests.support import sessions
 from tests.support.models import calls, derive
 from tests.support.sessions import MODEL, call
@@ -152,10 +152,10 @@ def test_how_a_path_is_shortened(path, directories, shown):
 
 
 def test_an_output_that_was_cut_is_no_unreadable_row(home, out, monkeypatch):
-    monkeypatch.setattr(record, "TEXT_LIMIT", 1 << 20)
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
     main = home.session().main
     main.prompt("Go")
-    main.persisted(*main.reply(call("Bash", command="./drip")), "drip\n" * 250_000)
+    main.persisted(*main.reply(call("Bash", command="./drip")), "drip\n" * 9000)
     assert facts.compute(derive(home, out))["missing"] == {"saved outputs that were cut": 1}
 
 

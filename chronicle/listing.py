@@ -8,13 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
 
-from . import db, legacy, library, model, paths, record, summary
+from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
 from .digest import REQUESTS
 from .facts import output
 from .speaker import as_typed
-from .story import many, project_name
-from .terminal import Progress, columns, cut, one_line, pad, say, warn, width, wrap
+from .story import many
+from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn, width, wrap
 
 type Any = db.Stored | legacy.Old
 
@@ -34,7 +34,7 @@ def when(at: str | float | None) -> str:
 def folder(session: Any) -> str:
     """What a person calls the project of a session."""
     place = session.cwd if isinstance(session, db.Stored) else session.directory
-    return one_line(project_name([place], session.project))
+    return one_line(projects.called(session.project, [place]))
 
 
 def has_content(session: db.Stored) -> bool:
@@ -87,15 +87,20 @@ def candidates(found: Iterable[Any]) -> str:
 
 def _table(rows: list[tuple[str, ...]]) -> None:
     number, _, project, state, _ = (max(columns(cell) for cell in column) for column in zip(*rows))
-    project = min(project, max(12, width() // 4))
+    names = {cells[2] for cells in rows}
+    project = next(room for room in range(min(project, max(12, width() // 4)), project + 1)
+                   if len({_short(name, room) for name in names}) == len(names))  # none looks like another
     for cells in rows:
         begin = f"{cells[0]:>{number}}  {cells[1]:12}  {pad(_short(cells[2], project), project)}  {cells[3]:{state}}  "
         say(begin + cut(cells[4], max(20, width() - columns(begin))))  # a narrow terminal breaks the line itself
 
 
 def _short(name: str, room: int) -> str:
-    """Where Claude Code's name for a project stands in for its folder, `-home-kim-garden`, the end says most."""
-    return "…" + name[-(room - 1):] if name.startswith("-") and columns(name) > room else cut(name, room)
+    """The beginning and the end of a long name, because names in one folder often begin or end alike. projects.fits knows it so."""
+    if columns(name) <= room:
+        return name
+    begin = "" if name.startswith("-") else fitting(name, (room - 1) // 2)  # Claude Code's name, `-home-kim-garden`: the end says most
+    return begin + projects.CUT + fitting(name[::-1], room - 1 - columns(begin))[::-1]
 
 
 # --- search ---
@@ -104,12 +109,11 @@ def hits(text: str, project: str | None, everywhere: bool) -> int:
     """Print the sessions in which the text was found. Returns how many there are."""
     found = list(_everywhere(text, project) if everywhere else library.index(db.search, text, project, limit=200, per_session=3))
     found += legacy.search(text, project)
-    count = 0
+    old, count = {one.id: one for one in legacy.sessions(project)}, 0
     for session_id, group in groupby(found, key=lambda hit: hit.session_id):
         first, *others = group
         stored = library.index(db.get_session, session_id)
-        at = stored.ended_at if stored else first.at
-        name = folder(stored) if stored else first.project
+        at, name = (stored.ended_at, folder(stored)) if stored else (first.at, folder(old[session_id]))
         begin = f"{session_id[:8]}  {when(at):12}  "
         say(("\n" if count else "") + begin + cut(f"{name}: {first.title or 'without a title'}", width() - len(begin)))
         for hit in (first, *others[:2]):
@@ -127,13 +131,12 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
     with Progress() as progress:
         for number, session in enumerate(stored, 1):
             progress.show(f"Looking through session {number} of {len(stored)}")
-            file = paths.sessions_dir() / session.project / session.id / paths.RECORD_NAME
             try:
-                derived = model.derive(record.load(file))
+                nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id))
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
                 continue
-            texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in derived.nodes for kind, said in _texts(node))
+            texts = ((kind, node["id"], node["at"] or "", " ".join(said.split())) for node in nodes for kind, said in _texts(node))
             found = [text for text in texts if all(term in _folded(text[-1]) for term in terms)]
             yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, _around(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
@@ -175,11 +178,11 @@ def _strings(value: object) -> Iterator[str]:
 
 # --- show ---
 
-def told(session: db.Stored) -> str:
-    """The summary, or the facts where there is none, as plain text."""
+def told(session: db.Stored, why_none: str) -> str:
+    """The summary, or the facts and why there is none, as plain text."""
     directory = paths.sessions_dir() / session.project / session.id
     page = directory / paths.DETAIL_NAME
-    text = plain(summary.render(summary.read(directory), session.facts | {"title": session.title}, session.summary.note))
+    text = plain(summary.render(summary.read(directory), session.facts | {"title": session.title}, why_none))
     return f"{text}\n\nSession  {session.id}\nPage     {page}"
 
 

@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from chronicle import facts, page, record
+from chronicle import facts, page, sources
 from chronicle.model import every_call
 from tests.support import sessions
 from tests.support.models import derive, of
@@ -276,19 +276,16 @@ def test_facts_say_what_is_not_known(home, out):
     assert all(said in text for said in ("1a2b3c4", "not reported", "#7 (merged)"))
 
 
-def test_facts_say_which_commits_and_pushes_are_listed(home, out):
-    main = home.session().main
-    main.prompt("Try")
 @pytest.mark.parametrize("times", [1, 2])
 def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
-    monkeypatch.setattr(record, "TEXT_LIMIT", 1 << 20)
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
     session = home.session(requests=False)
     main = session.main
     main.prompt("Plant")
     for number in range(times):
         gone, cut, unlisted, helper = main.reply(*(call("Bash", command=f"./{name}") for name in ("gone", "cut", "dig")), call("Agent", prompt="Dig"))
         main.persisted(gone, "drop\n", keep=False)
-        main.persisted(cut, "drip\n" * 250_000)
+        main.persisted(cut, "drip\n" * 9000)
         main.result(unlisted, "", structured={"bashEditDiff": {"files": [], "unavailable": True}})
         main.result(helper, "Dug", structured={"agentId": f"a{number}", "status": "completed"})
         main.reply(call("Read", file_path="/bed"))
@@ -303,6 +300,9 @@ def test_what_is_not_there_is_counted_in_words(home, out, monkeypatch, times):
     assert found["saved outputs that were cut"] == found["unreadable rows"] == times
 
 
+def test_facts_say_which_commits_and_pushes_are_listed(home, out):
+    main = home.session().main
+    main.prompt("Try")
     for command, said in (("pytest -q", "1 passed in 0.1s"), ("git commit -m Plant", "[main 1a2b3c4] Plant"), ("git commit -qm Dig", ""),
                           ("git push", "To shed\n   1a2b3c4..2b3c4d5  main -> main")):
         made, = main.reply(call("Bash", command=command))
