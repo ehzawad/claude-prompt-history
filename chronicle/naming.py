@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import db, facts, legacy, library, paths, projects, settings, sources, story
+from . import db, facts, legacy, library, paths, pipeline, projects, settings, sources, story
 
 HERE = "."  # the project of the current folder
 
@@ -60,7 +60,7 @@ class Project:
     folders: list[str] = field(default_factory=list)  # for each session the project's own, or else the first that it ran in
     homes: dict[str, bool] = field(default_factory=dict)  # that a long name fits and every session was in, and whether all ended there
     recorded: bool = False
-    waiting: int = 0  # sessions that are not recorded
+    waiting: list[sources.Session] = field(default_factory=list)  # that are not recorded
 
     @property
     def called(self) -> str:
@@ -96,7 +96,7 @@ def every_project() -> dict[str, Project]:
     settled = library.index(db.states).keys() | set(library.removed())
     for session in sources.discover():
         if session.id not in settled:
-            of(session.project, sources.folders(session)).waiting += 1
+            of(session.project, sources.folders(session)).waiting.append(session)
     _tell_apart([one for one in known.values() if one.homes])
     return known
 
@@ -176,10 +176,11 @@ def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
 
 def _why_not(found: list[Project]) -> str:
     """Why nothing is recorded of these projects, and what to do."""
-    skipped, names = settings.load()["skip_projects"], " or ".join(one.called for one in found)
-    if all(all(one.left_out(skipped).values()) for one in found):
+    config, names = settings.load(), " or ".join(one.called for one in found)
+    waiting = [session for one in found for session in one.waiting]
+    if all(pipeline.is_left_out(session, config) for session in waiting):
         return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
-    count = story.many(sum(one.waiting for one in found), "session")
+    count = story.many(len(waiting), "session")
     return f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process --no-summaries` records what is new"
 
 

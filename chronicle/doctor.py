@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 
 from . import (
-    __version__, claude_cli, db, gate, install_hooks, library, naming, page, paths, pipeline, process, record, service,
+    __version__, claude_cli, db, gate, install_hooks, library, naming, page, paths, pipeline, process, projects, record, service,
     settings, sources,
 )
 from .bodies import seconds
@@ -92,10 +92,19 @@ def left_out(skipped: list[str]) -> tuple[str, str]:
     each = [part for one in known for part in one.left_out(skipped).items()]
     names = [name for name, is_left_out in each if is_left_out]
     idle = [entry for entry in skipped if not any(any(one.left_out([entry]).values()) for one in known)
-            and not any(library.is_left_out(one, {"skip_projects": [entry]}) for one in library.index(db.list_sessions))]
+            and not _keeps_a_session(entry)]
     more = f" and {len(names) - _SHOWN:,} more" if len(names) > _SHOWN else ""
     return (f"Left out by skip_projects: {len(names):,} of {many(len(each), 'project')} ({', '.join(names[:_SHOWN])}{more})." if names else "",
             f"Nothing is left out for {', '.join(idle)} in skip_projects: no project fits." if idle else "")
+
+
+def _keeps_a_session(entry: str) -> bool:
+    """Whether an entry of skip_projects that fits no project leaves out a session, because it was in such a folder for a time."""
+    if any(library.is_left_out(one, {"skip_projects": [entry]}) for one in library.index(db.list_sessions)):
+        return True
+    known, removed = library.index(db.states), set(library.removed())
+    return any(projects.leaves_out([entry], sources.been_in(session)) for session in sources.discover()
+               if session.id not in removed and library.is_changed(session, known.get(session.id)))
 
 
 def unusable(error: settings.SettingsError) -> str:
@@ -122,11 +131,11 @@ def _index() -> Iterator[Check]:
 
 
 def _sessions() -> Iterator[Check]:
-    projects = paths.claude_root() / "projects"
-    if not projects.is_dir():
-        yield Check("sessions", NOTE, f"{projects} does not exist. Claude Code makes it with its first session.")
+    folder = paths.claude_root() / "projects"
+    if not folder.is_dir():
+        yield Check("sessions", NOTE, f"{folder} does not exist. Claude Code makes it with its first session.")
     else:
-        yield Check("sessions", OK, f"{many(len(process.discover()), 'session')} of Claude Code in {projects}")
+        yield Check("sessions", OK, f"{many(len(process.discover()), 'session')} of Claude Code in {folder}")
 
 
 def _space() -> Iterator[Check]:

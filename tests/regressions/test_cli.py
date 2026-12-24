@@ -625,12 +625,13 @@ def test_nothing_goes_to_claude_of_a_session_that_was_in_a_folder_that_is_left_o
     entry = str(diary) if entry == "path" else "diary"
     moves(shell, *{"into": (shop, diary), "out of": (diary, shop), "through": (shop, diary, shop),
                    "through and elsewhere": (shop, diary, shop.with_name("garden"))}[way])
-    shell("config", "skip_projects", entry)
+    for command in (["config", "skip_projects", entry], ["doctor"]):
+        assert "Nothing is left out" not in said(shell(*command))
     only_passed = entry == "diary" and way.startswith("through")
     # Claude's own commands may have gone there, so a word alone, such as `docs`, does not keep the session out of the record.
     assert ("Skipped 1 session that the setting skip_projects keeps from Claude." if only_passed else
             "Not recorded: 1 session that the setting skip_projects leaves out.") in said(shell("process")) and not shell.claude.calls
-    assert len(rows(shell("list"))) == only_passed
+    assert len(rows(shell("list"))) == only_passed and "Nothing is left out" not in said(shell("doctor"))
     shell("config", "skip_projects", "")
     assert only_passed or "1 new" in shell("process", "--no-summaries").out
     assert "Nothing is left out" not in said(shell("config", "skip_projects", entry))
@@ -642,6 +643,25 @@ def test_nothing_goes_to_claude_of_a_session_that_was_in_a_folder_that_is_left_o
     assert not hook.context({"hook_event_name": "SessionStart", "source": "startup", "session_id": "", "cwd": str(shop),
                              "transcript_path": str(shell.home.root / "projects" / kept.name / "x.jsonl")})
     assert not shell.claude.calls
+
+
+def test_what_config_doctor_and_list_say_of_an_entry_is_what_process_does(shell):
+    shop = shell.root / "shop"
+    moves(shell, shop / "diary", shop)
+    shell("config", "skip_projects", "diary, cellar")
+    for command in (["config", "skip_projects", "diary, cellar"], ["doctor"]):
+        assert "Nothing is left out for cellar in skip_projects: no project fits." in said(shell(*command))
+    told = said(shell("list", "--project", "shop"))
+    assert "nothing of shop is recorded, because the setting skip_projects leaves it out" in told and "chronicle process" not in told
+    shell("config", "skip_projects", "")
+    session = shell.session(str(shop), "Sweep the shop")
+    assert "Recorded 2 sessions" in shell("process", "--no-summaries").out
+    session.main.prompt("Water the greenhouse")
+    shell.settle(session, str(shop / "greenhouse"))
+    for entry in (shop / "greenhouse", "greenhouse"):  # only what is new in a session is in the folder that the entry means
+        assert "Nothing is left out" not in said(shell("config", "skip_projects", entry)) + said(shell("doctor"))
+        shell("process")
+    assert [one["prompt"].count("greenhouse") for one in shell.claude.calls] == [0, 0]
 
 
 def test_what_is_new_in_a_session_that_is_left_out_later_is_announced_as_not_recorded(shell):
