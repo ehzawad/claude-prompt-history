@@ -173,7 +173,8 @@ class Placing(Findings):
         # Lines that rows store beside what was sent, by where they were not shown.
         self.stored: dict[str, tuple] = {}
         self.saved_shown: set[str] = set()
-        self.expected_side: dict[str, str] = {}
+        # The files with an output that has a node of its own, by thread the calls that name them.
+        self.expected_side: dict[str, dict[str, str]] = defaultdict(dict)
         self.sent_status: Counter = Counter()
         self.lost_outputs = self.queued_lost = 0
         self.compared: set[str] = set()

@@ -11,11 +11,12 @@ from beside import Beside
 from bodies import FILE_REFERENCE
 from placing import instant
 from rawsession import (
-    REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
+    COMMAND_OUTPUT_TAGS, REQUEST_SKIP, Row, Source, as_blocks, body_parts, leaves, parse, plain, prompt_of, result_blocks, written_beside,
 )
 from textmatch import clean, hidden, hidden_in, unwrapped
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+FOLDERS = {"/tool-results/": "saved output", "/workflows/scripts/": "workflow script"}
 ORIGINS = {"typed", "midturn", "command", "notification", "peer", "coordinator", "schedule", "compaction", "sdk",
            "other"}
 
@@ -403,7 +404,7 @@ class Nodes(Beside):
         self.check_beside(block, shown, details, bool(given.get("is_error")), where)
         live = node.get("branch") == "live" and source.rows[answered].branch == "live"
         place = self.file_beside(plain(given.get("content")), details, source.worked.names.get(call, ""))
-        self.check_saved(shown.get("saved"), *place, details, where, live)
+        self.check_saved(shown.get("saved"), *place, details, where, str(node.get("thread")), live)
 
     def file_beside(self, text: str, details: dict, tool: str) -> tuple[str | None, list[str], Source | None]:
         """(file in tool-results, paths where the output may be, the file with the output)"""
@@ -415,7 +416,7 @@ class Nodes(Beside):
         return kept, names, side
 
     def check_saved(self, saved, kept: str | None, names: list[str], side: Source | None, details: dict, where: str,
-                    live: bool) -> None:
+                    thread: str, live: bool) -> None:
         if saved is not None and not isinstance(saved, dict):
             self.fault("saved-output", where, why="not an object")
         saved = saved if isinstance(saved, dict) else {}
@@ -456,7 +457,7 @@ class Nodes(Beside):
         elif saved.get("bytes") not in (len(data) if side.held is None else side.limit, len(clean("".join(self.bodies.get(name, []))).encode())):
             self.fault("saved-output", where, why="wrong size")
         else:
-            self.expected_side.setdefault(side.name, where)
+            self.expected_side[side.name].setdefault(thread, where)
 
     def check_notice(self, node: dict) -> None:
         where = str(node.get("id"))
@@ -465,7 +466,10 @@ class Nodes(Beside):
         texts, raw = [], []
         for source, position in rows:
             if source.kind == "side":
-                self.claims.setdefault((source.name, 0, ""), where)
+                if self.claims.setdefault((source.name, 0, ""), where) != where:
+                    self.fault("counted-twice", where, first=self.claims[source.name, 0, ""])
+                if node.get("branch") != ("old" if source.old else "live"):
+                    self.fault("wrong-branch", where, shown=node.get("branch"))
                 raw.append(self.fields(source) or self.source_text(source))
                 texts.append(self.file_parts(source, node.get("body") or []))
                 continue
@@ -493,9 +497,37 @@ class Nodes(Beside):
                 self.fault("queue-label", where)
             texts.append(self.notice_parts(row, value, node.get("body"), where))
         self.at_right_time(node, rows)
+        for source, position in rows[:1]:
+            if source.kind != "side":
+                self.in_order(node, source, position)
+            wanted = self.label_of(source, position)
+            if wanted and node.get("kind") != wanted:
+                self.fault("wrong-label", where, wanted=wanted)
         repeated = [part for index, part in enumerate(texts) if part not in texts[:index]]
         self.check_body(node.get("body"), [part for parts in repeated for part in parts], raw, where, "notice")
         self.check_stored(node, raw, where)
+
+    def label_of(self, source: Source, position: int) -> str | None:
+        """What a reader is told that a notice is: the name Claude Code gives the row, or what the row came to be."""
+        if source.kind == "side":
+            return next((label for folder, label in FOLDERS.items() if folder in source.name), None)
+        row = source.rows[position]
+        if row.want == "step":
+            return "synthetic reply"
+        if row.want == "result":
+            beside = any(block.get("type") != "tool_result" for block in self.blocks_of(self.session.row(source, position)))
+            return "beside a result" if beside else "another result"
+        if row.type != "user":
+            return "unreadable row" if row.type == "unparsed" else row.type.rpartition("/")[2] if row.want != "queue" else None
+        value = self.session.row(source, position)
+        text = plain(value["message"].get("content"))
+        if "notification" in row.origins:
+            return "notification, not sent"
+        if text.startswith(COMMAND_OUTPUT_TAGS):
+            return "command output"
+        if value.get("isMeta"):
+            return "skill" if value.get("sourceToolUseID") else "meta"
+        return "interrupted" if text.strip().startswith("[Request interrupted by user") else None
 
     @staticmethod
     def fields(source: Source) -> dict:

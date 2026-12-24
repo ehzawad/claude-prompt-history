@@ -18,8 +18,7 @@ from unpack import Page
 
 STATIC = re.compile(r"""<(script|style).*?</\1>|>(?P<text>[^<]*[^<\s][^<]*)(?=<)|\s(?P<name>[\w-]+)=(["'])(?P<value>.*?)\4""", re.S)
 PARTS = 6
-NOT_NOTICED = {"notice.kind (str) changed": "the page's own word for a type of row; what the row holds is compared",
-               "class=changed": "how it looks", "class=removed": "how it looks",
+NOT_NOTICED = {"class=changed": "how it looks", "class=removed": "how it looks",
                "No longer in the transcript, but in an earlier capture changed": "its first words are compared",
                "Rewound: no part of how it ended changed": "its first word is compared",
                "Quiet commits and pushes, which report nothing, are only in the calls. changed": "what it names is compared"}

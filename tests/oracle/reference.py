@@ -199,7 +199,7 @@ class Builder(Stated):
         name = f"n-{hashlib.sha256(f'{source.name}:{p}'.encode()).hexdigest()[:10]}"
         self.node_of[source.name, p] = name
         self.remember(source, row, name)
-        label = kind or (str(row.get("type")) if isinstance(row, dict) else "unreadable row")
+        label = kind or self.label(row)
         held = row.get("attachment", {}) if isinstance(row, dict) else {}
         longer = [line for line in held.get("contentWithoutServedSkills", "").splitlines()
                   if line not in held["content"].splitlines()]
@@ -208,6 +208,16 @@ class Builder(Stated):
                            "branch": self.branch(source, p) if source.rows else "live",
                            "src": self.src(source, [p]), "body": body,
                            **({"unsent": [{"text": self.redact("\n".join(longer))}]} if longer else {})})
+
+    @staticmethod
+    def label(row) -> str:
+        if not isinstance(row, dict):
+            return "unreadable row"
+        if row["type"] == "user":
+            text = str(row["message"]["content"])
+            return "skill" if row.get("sourceToolUseID") else "command output" if text.startswith("<local-command-stdout>") \
+                else "notification, not sent" if text.startswith("<task-notification>") else "meta"
+        return row.get("subtype") or row.get("attachment", {}).get("type") or row["type"]
 
     def queue(self, source: Source) -> None:
         """Entries whose text never became a turn."""
@@ -401,9 +411,11 @@ class Builder(Stated):
 
     def build(self) -> None:
         for source in sorted(self.session.transcripts, key=lambda s: (s.agent or "", s.name)):
+            begin = len(self.nodes)
             self.transcript(source)
             self.queue(source)
             self.unanswered(source)
+            self.nodes[begin:] = sorted(self.nodes[begin:], key=lambda node: node["src"][0][1] if "src" in node else 0)
         for source in self.session.sources.values():
             if source.kind == "calls":
                 for p in range(len(source.rows)):
@@ -418,7 +430,12 @@ class Builder(Stated):
 
     def write_record(self) -> None:
         with gzip.open(self.out / "record.jsonl.gz", "wt", encoding="utf-8") as handle:
+            written = set()
+
             def put(item: dict) -> None:
+                if item["k"] == "value" and item["id"] in written:
+                    return
+                written.add(item.get("id"))
                 self.put[item["k"]] += 1
                 handle.write(json.dumps(item, ensure_ascii=False).encode("utf-8", "replace").decode() + "\n")
 
@@ -440,7 +457,8 @@ class Builder(Stated):
                 put({"k": "value", "id": self.sha(text.encode()), "text": text})
                 return {"$v": self.sha(text.encode())}
 
-            put({"k": "header", "schema": 1, "session": "s", "project": "p", "capture": 1, "open": False,
+            project, session = self.session.folders[0].split("/")
+            put({"k": "header", "schema": 1, "session": session, "project": project, "capture": 1, "open": False,
                  "at": "2030-01-03T08:00:30Z", "redaction": 1})
             sources = [source for source in self.session.sources.values() if not source.old]
             self.states = Counter("present" if source.held is None else "gone" for source in sources)
@@ -460,7 +478,7 @@ class Builder(Stated):
                     put({"k": "event", "s": number, "n": kept.number, "h": kept.digest, "row": held(kept.row), "old": True})
                 for request in source.requests.values():
                     put({"k": "proof", "s": number, "h": source.rows[request.n].digest, "request": request.id,
-                         "result": "verified" if request.proven else "unresolved", "why": "",
+                         "result": "verified" if request.proven else "unresolved", "why": "" if request.proven else "the digest differs",
                          "sent": self.session.sent_rows(source, request)})
             put({"k": "end", "events": self.put["event"], "values": self.put["value"], "redactions": {"key": 3}})
 

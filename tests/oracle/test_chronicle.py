@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +18,7 @@ import pytest
 import invented
 from invented import Transcript, text
 from oracle import Oracle
+from unpack import Page
 
 REPOSITORY = Path(__file__).parents[2]
 SECRET_FILE = "ALPHA=one and two\nBETA=three and four"
@@ -42,6 +47,19 @@ class Person:
     def stored(self) -> Path:
         [out] = (self.home / ".chronicle/sessions").glob("*/*/")
         return out
+
+    def damages(self, words: str, others: str) -> None:
+        """Exchange words in the nodes of the page, which is otherwise as Chronicle made it."""
+        def exchanged(segment: re.Match) -> str:
+            nodes = gzip.decompress(base64.b64decode(segment[2])).decode()
+            changed.append(words in nodes)
+            return segment[1] + base64.b64encode(gzip.compress(nodes.replace(words, others).encode())).decode()
+
+        page, changed = self.stored() / "detail.html", []
+        whole = re.sub(r'(<script type="application/x-chronicle"[^>]*>)([^<]+)', exchanged, page.read_text())
+        above, seal, rest = whole.rpartition("<!-- SHA-256 of all above: ")
+        page.write_text(f"{above}{seal}{hashlib.sha256(above.encode()).hexdigest()}{rest[64:]}")
+        assert any(changed)
 
     def report(self) -> dict:
         self.records()
@@ -193,6 +211,14 @@ def with_a_file_of_secrets_beside_other_files(rows):
     rows.reply(text("Both read."))
 
 
+def with_a_search_for_a_word_that_is_no_file(rows):
+    rows.typed("Where is it used?")
+    search = rows.call("Bash", {"command": "for name in Credential Token; do grep -n $name count.py | cut -c1-80; done"})
+    rows.reply(search, stop="tool_use")
+    rows.result(search["id"], "12:    seen: Counter[str] = Counter()\n13:    seen.update(words)")
+    rows.reply(text("In two lines."))
+
+
 def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
     def write(rows):
         rows.typed("Read both")
@@ -213,7 +239,8 @@ def test_a_saved_output_that_was_sent_beside_a_file_of_secrets(person):
 
 SESSIONS = (with_a_late_remark, with_a_reply_made_again, with_a_prompt_in_the_middle_of_a_reply,
             with_a_branch_left_and_taken_again, with_equal_replies, with_copies_of_another_session,
-            with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files)
+            with_work_from_before_a_branch, with_calls_inside_a_call, with_every_speaker, with_a_file_of_secrets_beside_other_files,
+            with_a_search_for_a_word_that_is_no_file)
 
 
 @pytest.mark.parametrize("write", SESSIONS, ids=lambda write: write.__name__)
@@ -243,6 +270,8 @@ def test_a_result_that_was_written_anew(before, person):
     person.records()
     person.transcript.write_bytes(person.transcript.read_bytes().replace(before.encode(), b"The new lily"))
     assert person.report()["faults"] == []
+    person.damages("The new lily", "The old tulip")
+    assert "result-text" in Oracle([person.transcript], person.stored()).report()["faults_by_code"]
 
 
 def test_two_copies_of_a_session(person):
@@ -259,6 +288,10 @@ def test_two_copies_of_a_session(person):
     copy.write_bytes(person.transcript.read_bytes().split(b"\n", 1)[1])
     person.records()
     assert Oracle([person.transcript, copy], person.stored()).report()["faults"] == []
+    unsent, sent, *_ = [node["id"] for _, node in Page(person.stored() / "detail.html").nodes()
+                        if node["t"] == "turn" and node["branch"] == "live"]
+    person.damages(f'{{"ref":"{sent}"}}', f'{{"ref":"{unsent}"}}')
+    assert "request-text" in Oracle([person.transcript, copy], person.stored()).report()["faults_by_code"]
 
 
 def test_a_transcript_that_went_on(person):
