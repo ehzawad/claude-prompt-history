@@ -212,12 +212,23 @@ def lacking() -> str:
     config, given = settings.load(), service.given()
     if not (config["summaries"] and given and claude_cli.find_claude()):
         return ""
-    if not claude_cli.find_claude(given):
+    shell = {name: value for name, value in os.environ.items() if name not in _SECRETS} | given
+    claude = claude_cli.find_claude(shell)
+    if claude is None:
         return ("The background service does not find `claude`, because it looks where the PATH led when the service was turned on. "
                 "`chronicle service on` tells it the PATH of now.")
-    return ""
+    keys = config["api_key_billing"]
+    only_here = [name for name in _SECRETS if name in claude_cli.environment(keys) and name not in claude_cli.environment(keys, shell)]
+    if not only_here:
+        return ""
+    login = claude_cli.login_in(claude_cli.about(claude, "auth", "status", api_key_billing=keys, shell=shell))
+    if login and claude_cli.is_usable(login, keys):
+        return ""
+    return (f"The background service is not signed in: it does not get the {only_here[0]} of this shell. Sign in with `claude auth login`, "
+            f"or put {only_here[0]} under `env` in {paths.claude_root() / 'settings.json'}.")
 
 
+_SECRETS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")  # which no service file holds
 _NO_LOGIN = {"third_party": "another provider", "api_key": "an API key", "api_key_helper": "the API key of a helper"}
 
 

@@ -155,18 +155,18 @@ def users_settings() -> dict:
     return content if isinstance(content, dict) else {}
 
 
-def users_environment() -> dict[str, str]:
+def users_environment(shell: Mapping[str, str] = os.environ) -> dict[str, str]:
     """What Claude Code has in its environment when the user starts it: the variables of its settings go before the others."""
     more = users_settings().get("env")
-    return os.environ | {name: value for name, value in (more.items() if isinstance(more, dict) else ()) if isinstance(value, str)}
+    return {**shell} | {name: value for name, value in (more.items() if isinstance(more, dict) else ()) if isinstance(value, str)}
 
 
-def environment(api_key_billing: bool) -> dict[str, str]:
+def environment(api_key_billing: bool, shell: Mapping[str, str] = os.environ) -> dict[str, str]:
     """That of a call."""
-    env = {name: value for name, value in users_environment().items()
+    env = {name: value for name, value in users_environment(shell).items()
            if _PASSED_ON.fullmatch(name) or api_key_billing and name == "ANTHROPIC_API_KEY"}
     return env | {
-        "PATH": _search_path(os.environ),
+        "PATH": _search_path(shell),
         "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",  # or `@path` in a transcript would read that file
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
         "CLAUDE_CODE_DISABLE_ULTRATHINK": "1",   # a word that a transcript may hold
@@ -176,10 +176,10 @@ def environment(api_key_billing: bool) -> dict[str, str]:
     }
 
 
-def about(claude: str, *arguments: str, api_key_billing: bool) -> subprocess.CompletedProcess | None:
-    """What `claude` answers of itself, with the environment of a call. None if it hangs or cannot start."""
+def about(claude: str, *arguments: str, api_key_billing: bool, shell: Mapping[str, str] = os.environ) -> subprocess.CompletedProcess | None:
+    """What `claude` answers of itself, with the environment of a call from this shell. None if it hangs or cannot start."""
     try:
-        return subprocess.run([claude, *arguments], env=environment(api_key_billing), cwd="/", stdin=subprocess.DEVNULL,
+        return subprocess.run([claude, *arguments], env=environment(api_key_billing, shell), cwd="/", stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, errors="replace", timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
