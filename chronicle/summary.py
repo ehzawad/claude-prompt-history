@@ -115,7 +115,8 @@ commands and code in backticks. Write "the user" and "Claude". Do not put ids an
 @dataclass(frozen=True)
 class Outcome:
     """`state` is "ok" (a new summary), "current" (nothing to do), "empty" (nothing to summarize), "deleted"
-    (the user deleted the session meanwhile), or the outcome of the call that failed.
+    (the user deleted the session meanwhile), "unwanted" (it must not be sent to Claude any more), or the outcome of the
+    call that failed.
 
     After limit, auth, config or cancelled no other session has a chance either.
     """
@@ -132,10 +133,11 @@ class Outcome:
                               claude_cli.Outcome.CANCELLED)
 
 
-def write(directory: Path, *, automatic: bool = False, fresh: bool = False) -> Outcome:
+def write(directory: Path, *, automatic: bool = False, fresh: bool = False, unwanted: Callable[[], str] = lambda: "") -> Outcome:
     """Bring the summary of a stored session up to date, with a call to Claude only if its content changed.
 
-    `fresh` asks again even if it did not. The caller must not hold the work lock: this waits for it, and a call takes minutes. A session that is captured
+    `fresh` asks again even if it did not. `unwanted` says before each call why the session must not be sent, if so.
+    The caller must not hold the work lock: this waits for it, and a call takes minutes. A session that is captured
     again meanwhile needs `refresh` afterwards. Raises record.Damaged when the record cannot be read.
     """
     deleted = deletions.known()
@@ -152,10 +154,12 @@ def write(directory: Path, *, automatic: bool = False, fresh: bool = False) -> O
     if old and old["input_hash"] == told.hash and not fresh:
         return settle(Outcome("current", old | {"record_sha256": sha256, "facts": facts}))
 
-    asking = _Asking(session.id, automatic, lambda: deletions.any_since(deleted, [session.id]))
+    asking = _Asking(session.id, automatic, lambda: deletions.any_since(deleted, [session.id]), unwanted)
     reply = _summarized(told, asking, fresh)
     if reply.outcome is not claude_cli.Outcome.OK:
-        return settle(Outcome(reply.outcome, old, reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint, reply.not_before,
+        why = unwanted() if reply.outcome is claude_cli.Outcome.CANCELLED else ""
+        return settle(Outcome("unwanted" if why else reply.outcome, old,
+                              why or reply.message or f"Claude gave no answer ({reply.outcome})", reply.hint, reply.not_before,
                               asking.calls))
     data = {"schema": SCHEMA_VERSION, "session": session.id, "project": session.project, "record_sha256": sha256,
             "input_hash": told.hash, "at": iso(time.time()), "model": reply.model, "effort": effort,
@@ -215,8 +219,8 @@ def _record_sha256(directory: Path) -> str:
 class _Asking:
     """The calls for one summary."""
 
-    def __init__(self, session_id: str, automatic: bool, gone: Callable[[], bool]):
-        self.options = {"purpose": "summary", "session_id": session_id, "automatic": automatic, "gone": gone}
+    def __init__(self, session_id: str, automatic: bool, gone: Callable[[], bool], unwanted: Callable[[], str]):
+        self.options = {"purpose": "summary", "session_id": session_id, "automatic": automatic, "gone": gone, "unwanted": unwanted}
         self.calls = 0
 
     def __call__(self, prompt: str, fresh: bool = False) -> gate.Reply:

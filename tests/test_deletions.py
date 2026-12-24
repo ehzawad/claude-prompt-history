@@ -1,7 +1,7 @@
-"""What the user does while Claude works: delete a session, restore it."""
+"""What the user does while Claude works: delete a session, restore it, turn summaries off, leave a project out."""
 import pytest
 
-from chronicle import db, deletions, gate, insight, library, paths, story, summary
+from chronicle import daemon, db, deletions, gate, insight, library, paths, settings, story, summary
 from chronicle.claude_cli import Outcome, Result
 from tests.support.sessions import Home
 
@@ -96,6 +96,34 @@ def test_no_further_part_of_a_deleted_session_is_sent(home, claude, restore):
     claude.meanwhile = deletes(session, restore)
     assert library.summarize(directory(session)).state == "deleted"
     assert len(claude.prompts) == 1 and not left_of("lavender")
+
+
+@pytest.mark.parametrize("name, value", [("summaries", False), ("skip_projects", ["garden"])])
+def test_what_is_turned_off_holds_for_the_rest_of_a_long_session(home, claude, name, value):
+    """For automatic summaries. It is no failure: turned on again, the parts that were paid for are not bought again."""
+    other, session = told(home, "Paint the gate", project="-work-house"), long(home)
+    other.main.path.write_text(other.main.path.read_text().replace("/work/garden", "/work/house"))
+    settings.save("summaries", True)
+    library.scan()
+    before = settings.load()[name]
+    claude.meanwhile = lambda: settings.save(name, value)
+    assert daemon._summarize_one([]) == {"next": 0} and len(claude.prompts) == 1
+    state = library.resolve(session.id).summary
+    assert (state.state, state.note, state.retry_at) == ("none", "", 0)
+    if name == "skip_projects":
+        daemon._summarize_one([])
+        assert library.resolve(other.id).summary.state == "ok" and len(claude.prompts) == 2, "the others go on"
+        assert daemon._summarize_one([]) == {"next": float("inf")}
+    settings.save(name, before)
+    daemon._summarize_one([])
+    assert library.resolve(session.id).summary.state == "ok" and len(claude.prompts) == len(set(claude.prompts))
+
+
+def test_by_hand_a_long_session_goes_on(home, claude):
+    session = long(home)
+    library.scan()
+    claude.meanwhile = lambda: settings.save("summaries", False)
+    assert library.summarize(directory(session)).state == "ok"
 
 
 def tells(session):

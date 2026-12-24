@@ -267,6 +267,12 @@ def _left_out(config: dict) -> str:
     return f"left out by skip_projects: {', '.join(config['skip_projects'])}"
 
 
+def is_left_out(session: db.Stored, config: dict) -> bool:
+    """Whether skip_projects means a project that a stored session is in or was in."""
+    places = (session.project, *map(paths.project_of, session.facts["directories"]))
+    return any(settings.leaves_out(config["skip_projects"], place) for place in places)
+
+
 def asides_now(config: dict) -> dict[str, db.Aside]:
     """The sessions that a scan with these settings leaves alone. Those that only other settings left out are not among them."""
     return {session_id: aside for session_id, aside in index(db.asides).items()
@@ -425,8 +431,18 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
 
     An error that concerns only this session comes back as an outcome with the state "failed".
     """
+    def unwanted() -> str:
+        """What the user turned off meanwhile holds from that moment, also between the parts of a long session."""
+        if not automatic:
+            return ""
+        config = settings.load()
+        if not config["summaries"]:
+            return "automatic summaries were turned off"
+        stored = index(db.get_session, directory.name)
+        return "its project was left out" if stored and is_left_out(stored, config) else ""
+
     try:
-        outcome = summary.write(directory, automatic=automatic, fresh=fresh)
+        outcome = summary.write(directory, automatic=automatic, fresh=fresh, unwanted=unwanted)
     except (sqlite3.Error, db.DatabaseTooNew, settings.SettingsError):
         raise
     except Exception as error:
@@ -434,7 +450,7 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False) 
     # Two threads that a signal stopped may come here together. What the index misses then is still in the files.
     with contextlib.suppress(Stopped), _working():
         stored = index(db.get_session, directory.name)
-        if outcome.state == "deleted" or stored is None:
+        if outcome.state in ("deleted", "unwanted") or stored is None:
             return outcome
         written = summary.read(directory)
         if written and written["record_sha256"] != stored.record_sha256:

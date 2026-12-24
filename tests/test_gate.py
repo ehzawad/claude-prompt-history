@@ -561,11 +561,18 @@ def test_a_question_about_what_was_deleted_meanwhile_is_not_asked_again(fake, mo
     assert ask(session_id=session_id).called, "after it was restored"
 
 
-def test_what_is_gone_is_not_asked(fake):
+def test_what_is_gone_or_not_wanted_any_more_is_not_asked(fake):
     for automatic in (True, False):
-        reply = ask(automatic=automatic, gone=lambda: True)
-        assert (reply.outcome, reply.calls) == (Outcome.CANCELLED, 0)
+        for reply in (ask(automatic=automatic, gone=lambda: True), ask(automatic=automatic, unwanted=lambda: "they were turned off")):
+            assert (reply.outcome, reply.calls) == (Outcome.CANCELLED, 0)
+        assert reply.message == "they were turned off"
     assert fake.calls == []
+
+
+def test_a_bad_answer_is_not_asked_for_again_when_it_is_not_wanted_any_more(fake):
+    fake.plan("invalid", "ok")
+    reply = auto(unwanted=lambda: "they were turned off" if fake.calls else "")
+    assert (reply.outcome, reply.calls, len(fake.calls)) == (Outcome.TRANSIENT, 1, 1)
 
 
 def _until(condition):

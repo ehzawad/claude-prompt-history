@@ -66,7 +66,7 @@ class Status:
 
 
 def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = None, automatic: bool = False,
-        fresh: bool = False, gone: Callable[[], bool] = lambda: False,
+        fresh: bool = False, gone: Callable[[], bool] = lambda: False, unwanted: Callable[[], str] = lambda: "",
         time_limit: float = TIME_LIMIT) -> Reply:
     """Claude's answer to `prompt`, matching `schema`, using the model and effort from the settings.
 
@@ -80,12 +80,12 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
     limit the first of them is made all the same, as the user may have bought more.
 
     Much can happen while Claude works. `gone` says whether the user deleted what the prompt tells: then it is not sent
-    and no answer to it is kept. It is asked before
-    each call, and the outcome then is cancelled.
+    and no answer to it is kept. `unwanted` says why it must not be sent any more, "" as long as it may. Both are asked
+    before each call, and the outcome then is cancelled.
     """
     global _tried
     options = {"purpose": purpose, "session_id": session_id, "automatic": automatic, "fresh": fresh, "gone": gone,
-               "time_limit": time_limit}
+               "unwanted": unwanted, "time_limit": time_limit}
     reply = _ask(prompt, schema, **options)
     if automatic or reply.called or reply.outcome is not Outcome.LIMIT:
         return reply
@@ -97,7 +97,7 @@ def ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None = Non
 
 
 def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, automatic: bool, fresh: bool,
-         gone: Callable[[], bool], time_limit: float, trial: bool = False) -> Reply:
+         gone: Callable[[], bool], unwanted: Callable[[], str], time_limit: float, trial: bool = False) -> Reply:
     global _tried
     config = settings.load()
     question = {
@@ -107,8 +107,8 @@ def _ask(prompt: str, schema: dict, *, purpose: str, session_id: str | None, aut
     while True:
         for late in list(_unwritten.values()):
             _finish(*late)
-        if gone():
-            taken = _no_call(Outcome.CANCELLED, _GONE)
+        if why := _GONE if gone() else unwanted():
+            taken = _no_call(Outcome.CANCELLED, why)
         else:
             taken = _reserve(question, time_limit, config, oldest, awaited, repeat=reply is not None, trial=trial)
         if isinstance(taken, _Elsewhere):
