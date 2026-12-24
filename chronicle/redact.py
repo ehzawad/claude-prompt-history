@@ -110,7 +110,7 @@ class Redactor:
     def text(self, text: str, name: str = "", is_id: bool = False) -> str:
         """The text with its secrets masked; `name` is the key it is stored under.
 
-        An id or a key of Claude Code's own rows may equal a value of a sensitive file and is still none.
+        An id of Claude Code's own rows may equal a value of a sensitive file and is still none.
         """
         if len(text) < _SHORTEST:
             return text

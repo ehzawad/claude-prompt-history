@@ -237,6 +237,17 @@ def test_an_edit_of_a_sensitive_file_with_the_names_of_fields_changes_no_row(mai
         assert row.keys() == kept.keys() and all(row.get(key) == kept.get(key) for key in ("uuid", "parentUuid", "type", "sessionId"))
 
 
+def test_the_ids_of_rows_stay_when_a_file_of_secrets_holds_one_of_them(main, stored):
+    first = main.prompt("Use the release token")
+    made, = main.reply(call("Read", file_path=".env"))
+    main.result(made, f"RELEASE_TOKEN={first['uuid']}\nSIGNING=q8Zt4Lw9Xv2K")
+    main.reply(f"It is {first['uuid']}.", call("mcp__garden__grant", rights={"q8Zt4Lw9Xv2K": "dana"}))
+    rows = stored("q8Zt4Lw9Xv2K")
+    for row, kept in zip(main.rows, rows, strict=True):
+        assert row.keys() == kept.keys() and all(row.get(key) == kept.get(key) for key in ("uuid", "parentUuid", "type", "sessionId"))
+    assert text(f"It is {MASK}.") in of(rows, "text") and {"rights": {MASK: "dana"}} in [use["input"] for use in of(rows, "tool_use")]
+
+
 @pytest.mark.parametrize("said", ["cat: .env: No such file or directory", "Exit code 1\ncat: .env: No such file or directory", "<tool_use_error>File does not exist.</tool_use_error>", "(No content)", ""])
 def test_what_a_tool_says_about_the_file_stays(main, stored, said):
     made, = main.reply(call("Bash", command="cat .env"))
