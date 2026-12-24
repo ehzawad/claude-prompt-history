@@ -409,7 +409,7 @@ def test_facts_say_which_commits_and_pushes_are_listed(home, out):
         main.result(made, said)
     text = Static(render(derive(home, out), out)).text
     assert "A quiet commit reports nothing, so it is only in the calls." in text
-    assert "A push is only in the calls when it was quiet, or when its report was cut short and may be that of a fetch." in text
+    assert "A quiet push, or one whose report was cut short and may be that of a fetch, is only in the calls." in text
     assert "Test runs" not in text
 
 

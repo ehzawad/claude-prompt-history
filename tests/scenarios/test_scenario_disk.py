@@ -31,13 +31,15 @@ def small_disk(tmp_path):
         return
     subprocess.run(["hdiutil", "create", "-quiet", "-size", "200m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
                    check=True)
-    subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", place, image], check=True)
+    attached = subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", place, image], check=True, capture_output=True, text=True)
+    device = attached.stdout.split()[0]  # the folder no longer leads to it once it is unmounted, which may be before it is let go
     yield place
-    for _ in range(20):  # macOS may still be busy with it
-        if subprocess.run(["hdiutil", "detach", "-quiet", "-force", place]).returncode == 0:
+    for _ in range(60):  # macOS may still be busy with it
+        done = subprocess.run(["hdiutil", "detach", "-force", device], capture_output=True, text=True)
+        if done.returncode == 0:
             return
         time.sleep(0.5)
-    raise AssertionError(f"cannot let go of {place}")
+    raise AssertionError(f"cannot let go of {device}: {done.stderr}")
 
 
 @pytest.fixture
