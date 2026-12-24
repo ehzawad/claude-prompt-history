@@ -86,7 +86,7 @@ def test_a_story(garden, fake):
     assert written == f"""\
 # The story of garden
 
-*Written by Claude (claude-example-5) on TODAY from the notes on 2 sessions, 2031-01-30 to 2031-04-10.*
+*Written by Claude (claude-example-5) on TODAY from the notes on 2 sessions, 2031-01-30 to 2031-03-02.*
 
 *{done.message}.*
 
@@ -128,6 +128,13 @@ The bed was dug by hand. ([2031-01-30][{bed[:8]}], [2031-03-02][{beans[:8]}])
     for link in re.findall(r"^\[\w+\]: (\S+)", written, re.M):
         assert (done.path.parent / link).is_file()
     assert done.path.stat().st_mode & 0o777 == 0o600 and done.path.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_period_is_that_of_the_sessions_with_notes(garden, fake):
+    fake.answer = answer(garden.add(0))
+    garden.add(40, "Later", notes=None)
+    story.write(GARDEN)
+    assert "from the notes on 1 session, 2031-03-01.*" in text()
 
 
 def test_claude_sees_the_notes_and_nothing_else(garden, fake):

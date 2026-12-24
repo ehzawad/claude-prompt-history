@@ -435,15 +435,15 @@ def _keep(path: Path) -> bool:
 
 def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
     name = projects.called(project, (session.directory for session in sessions))
-    dates = [day(session.at) for session in sessions if session.at]
-    span = f", {_period(dates[0], dates[-1])}" if dates else ""
+    used = [session for session in sessions if session.notes or not story]
+    dates = [day(session.at) for session in used if session.at]
+    span = many(len(used), "session") + (f", {_period(dates[0], dates[-1])}" if dates else "")
     if story:
-        noted = sum(bool(session.notes) for session in sessions)
-        made = f"Written by Claude ({prose(story.model)}) on {day(time.time())} from the notes on {many(noted, 'session')}{span}."
+        made = f"Written by Claude ({prose(story.model)}) on {day(time.time())} from the notes on {span}."
         body = [prose(story.overview), *_section("What is still open", map(_point, story.still_open)),
                 *_section("Turning points", map(_turn, story.turning_points)), *itertools.chain(*map(_chapter, story.chapters))]
     else:
-        made = f"{many(len(sessions), 'session')}{span}."
+        made = f"{span}."
         recent = [session for session in reversed(sessions) if session.notes and session.notes["open_items"]][:_RECENT]
         body = _section("Left open in the latest sessions, perhaps finished since",
                         (_point(Passage(item, [session])) for session in recent for item in session.notes["open_items"]))
