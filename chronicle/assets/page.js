@@ -10,8 +10,8 @@ const ROOM = 150000;        // elements that opening everything may add before t
 const PROMPTS = new Set(["typed", "midturn", "command", "sdk"]);
 const SPEAKERS = {
   typed: "You", midturn: "You, while Claude was working", command: "You", notification: "Task notification",
-  peer: "Message from another session", coordinator: "Message to this agent", schedule: "Scheduled prompt",
-  sdk: "Prompt from a program", compaction: "Conversation compacted", other: "Message",
+  peer: "Message from another session", agent: "Message from an agent of this session", coordinator: "Message to this agent",
+  schedule: "Scheduled prompt", sdk: "Prompt from a program", compaction: "Conversation compacted", other: "Message",
 };
 const BRANCHES = {rewound: "rewound", old: "no longer in the transcript", inherited: "copied from its parent"};
 const PROOFS = {

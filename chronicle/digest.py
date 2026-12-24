@@ -88,7 +88,8 @@ _SILENT = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep", "Glob",
 _SHELL = {"Bash", "BashOutput", "REPL"}  # what matters stands at the end of the output
 _SPEAKERS = {
     "typed": "USER", "midturn": "USER, while Claude was working", "command": "USER ran a command",
-    "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "coordinator": "MESSAGE FROM THE COORDINATOR",
+    "sdk": "PROMPT FROM A PROGRAM", "peer": "MESSAGE FROM ANOTHER SESSION", "agent": "MESSAGE FROM AN AGENT OF THIS SESSION",
+    "coordinator": "MESSAGE FROM THE COORDINATOR",
     "schedule": "SCHEDULED PROMPT", "other": "MESSAGE",
 }
 _PRINTS = ("command output", "local_command")
@@ -160,6 +161,8 @@ class _Told:
         self._commanded = False  # whether Claude has done nothing yet since the user ran a command
         self._calls: list[tuple[str, dict]] = []  # the calls of a run that is not told yet, with their steps
         self._done: set[str] = set()  # agents and workflows whose end is told
+        self._reports: list[str] = []  # long ones that are told already, as `_words`: a message may bring the same
+        self._messages: list[str] = []  # of agents, which are told already, in the same form
         self._agents = {agent.id: agent for agent in session.agents}
         self._flows = {flow.id: flow for flow in session.workflows}
         self._tasks = {flow.task_id: flow for flow in session.workflows if flow.task_id}
@@ -220,7 +223,15 @@ class _Told:
             text = as_typed(text) or text
         if origin in PROMPTS and node["branch"] != "rewound":
             self._prompt = _line(text, 200)
-        self._say(node["id"], _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), text, self.level.prompt)
+        label, limit = _SPEAKERS[origin] + when + _APART.get(node["branch"], ""), self.level.prompt
+        if origin == "agent":
+            limit, words = self.level.report, _words(text)
+            if any(report in words for report in self._reports):
+                self._run()
+                self._add(f"{self._id(node['id'])} {label}: its report, which is told above.")
+                return
+            self._messages.append(words)
+        self._say(node["id"], label, text, limit)
 
     def _notice(self, node: dict) -> None:
         kind, text = node["kind"], _text(node["body"])
@@ -383,9 +394,14 @@ class _Told:
     def _agent_ended(self, agent: Agent, run: Run) -> None:
         self._run()
         self._done.add(agent.id)
-        report = _gist(_text(run.report), self.level.report)
-        self._add(f"{self._id(agent.id)} AGENT {_ended(run.outcome)}: {_line(agent.description, 200)}."
-                  + (" It reported:" if report else ""), _quote(report, self.level.report))
+        report, words = _gist(_text(run.report), self.level.report), _words(_text(run.report))
+        ended = f"{self._id(agent.id)} AGENT {_ended(run.outcome)}: {_line(agent.description, 200)}."
+        if len(words) > 200:
+            if any(words in message for message in self._messages):
+                self._add(f"{ended} Its report is told above, in its message.")
+                return
+            self._reports.append(words)
+        self._add(ended + (" It reported:" if report else ""), _quote(report, self.level.report))
 
     def _workflow_started(self, flow: Workflow) -> None:
         self._run()
@@ -522,6 +538,11 @@ def digits(number: str) -> str:
 
 def _text(parts: Iterable[dict] | None) -> str:
     return "\n".join(string(part.get("text")) for part in parts or ())
+
+
+def _words(text: str) -> str:
+    """To compare texts by: in the message that brings a report its lines are indented."""
+    return " ".join(text.split())
 
 
 def _files(parts: Iterable[dict]) -> str:

@@ -405,6 +405,34 @@ def test_a_long_structured_result_is_outlined_not_cut(home, build):
     assert len(result) <= digest.LEVELS[0].report + 2
 
 
+@pytest.mark.parametrize("report", ["The beds are dug.", "The beds are dug.\nBut the gate is stuck. " * 20])
+@pytest.mark.parametrize("background", [False, True])
+def test_a_report_that_was_handed_back_is_told(home, build, background, report):
+    session = home.session()
+    main = session.main
+    main.prompt("Look after the garden")
+    made, = main.reply(call("Agent", description="Look after the garden", prompt="Look after it"))
+    child = session.agent(made, background=background)
+    deeper, = child.reply(call("Agent", description="Check the shed", prompt="Check it"))
+    session.hand_back(deeper, session.agent(deeper, parent=child, background=False), "The shed is locked.", parent=child)
+    session.hand_back(made, child, report, background=background)
+    main.reply("Good.")
+    told = build().text
+    assert "it is not repeated here" not in told and "ANOTHER SESSION" not in told
+    assert "Check the shed, completed: The shed is locked." in told and "AGENT ENDED, completed: Look after the garden. " in told
+    assert "MESSAGE FROM AN AGENT OF THIS SESSION, 2031" in told
+    assert told.count("The beds are dug.") == (2 if len(report) < 200 else 20)
+
+
+def test_equal_reports_of_two_agents_are_told_of_both(home, build):
+    session = home.session()
+    session.main.prompt("Dig two beds")
+    for _ in range(2):
+        made, = session.main.reply(call("Agent", description="Dig", prompt="Dig"))
+        session.finish_agent(made, session.agent(made, background=False), "The bed is dug. " * 20)
+    assert build().text.count("It reported:\n| The bed is dug.") == 2
+
+
 def test_agents_that_did_not_complete_are_named_when_there_are_many(home, build):
     session = home.session()
     session.main.prompt("Weed everything")
