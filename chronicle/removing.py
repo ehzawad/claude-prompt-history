@@ -26,7 +26,7 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     if not chosen:
         say("No recorded session is empty.")
         return OK
-    say(f"This deletes what Chronicle keeps of {many(len(chosen), 'session')}:")
+    say(wrap(f"This deletes what Chronicle keeps of {many(len(chosen), 'session')}:"))
     for one in chosen:
         begin = f"  {one.id[:8]}  {listing.when(one.ended_at):12}  {_size(one):>8}  "
         say(begin + cut(f"{listing.folder(one)}: {one.called}", width() - len(begin)))

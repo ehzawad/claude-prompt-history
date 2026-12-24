@@ -363,3 +363,29 @@ def test_a_title_of_several_words_needs_quotes_and_the_help_says_so(shell):
         assert "in quotes" in said(shell(*words)), words
     for words in (["show", session.id, "--fast"], ["restore", "Garden", "work"], ["list", "work"]):
         assert "quotes" not in said(shell(*words)), words
+
+
+def fits(done, width: int) -> bool:
+    """Whether every line fits, but for those with a path, which stays whole."""
+    return all(len(line) <= width or "/" in line for line in done.lines)
+
+
+@from_source
+def test_what_service_says_fits_the_terminal(shell):
+    for words, width in ((["on"], 80), (["status"], 60), (["off"], 80), (["status"], 60), (["off"], 60)):
+        done = shell.terminal("service", *words, columns=width)
+        assert done.code == 0 and fits(done, width), (words, done.lines)
+
+
+def test_what_commands_say_fits_a_narrow_terminal(shell):
+    three(shell)
+    for words in (["process", "--dry-run"], ["process"], ["process", "--force", "--limit", 1], ["process"], ["search", "zeppelins at the fence"],
+                  ["config", "summaries", "on"], ["service"], ["delete", "beds", "--yes"], ["restore", "beef"]):
+        assert fits(done := shell.terminal(*words, columns=40), 40), (words, done.lines)
+
+
+@pytest.mark.parametrize("width", [50, 60, 80])
+def test_every_help_fits_the_terminal(shell, width):
+    for words in ([], *([name] for name in COMMANDS)):
+        done = shell.terminal(*words, "-h", columns=width)
+        assert done.code == 0 and max(map(len, done.lines)) <= width, (words, max(done.lines, key=len))

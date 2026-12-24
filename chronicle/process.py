@@ -157,11 +157,11 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
         scan = library.scan(force=wanted.force, on_result=tell)
     states = Counter(result.status for result in scan.results)
     if recorded := states.total() - states["failed"]:
-        say(f"Recorded {many(recorded, 'session')}: " + ", ".join(
+        say(wrap(f"Recorded {many(recorded, 'session')}: " + ", ".join(
             f"{states[state]:,} {word}" for state, word in (("new", "new"), ("updated", "changed"), ("incomplete", "with gaps"))
-            if states[state]) + ".")
+            if states[state]) + "."))
     elif not states and not scan.stopped and (recorded := scan.found - scan.left_out):
-        say(f"Nothing new: every session is recorded already ({recorded:,}).")
+        say(wrap(f"Nothing new: every session is recorded already ({recorded:,})."))
     _say_not_recorded(scan.left_out)
     if is_terminal():
         for result in scan.results:
@@ -287,9 +287,9 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
     stopped = next((outcome for outcome in outcomes.values() if outcome.stops_all), None)
     left = len(choice.now) - sum(not outcome.stops_all for outcome in outcomes.values())
     calls, wrote = sum(one.calls for one in outcomes.values()), states["ok"]
-    say(f"Wrote {_count(wrote) if wrote else 'no summary'}"
-        + (f" with {many(calls, 'Claude call')}" if calls else ", without a new Claude call" if wrote else "")
-        + (f"; {states['current']:,} needed no change" if states["current"] else "") + ".")
+    say(wrap(f"Wrote {_count(wrote) if wrote else 'no summary'}"
+             + (f" with {many(calls, 'Claude call')}" if calls else ", without a new Claude call" if wrote else "")
+             + (f"; {states['current']:,} needed no change" if states["current"] else "") + "."))
     failed: dict[str, list[db.Stored]] = defaultdict(list)
     for session in choice.now:
         outcome = outcomes.get(session.id)

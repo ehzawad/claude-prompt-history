@@ -117,9 +117,9 @@ def search(given: Namespace) -> int:
     if not library.index(db.list_sessions):
         say(_nothing_yet())
         return OK
-    say(f"Nothing found for {text}.")
+    say(wrap(f"Nothing found for {text}."))
     if len(given.text) == 1 and '"' in text:
-        say("Without the quotes, the words need not stand together.")
+        say(wrap("Without the quotes, the words need not stand together."))
     if not given.full:
         say(wrap("`--full` also looks through what tools printed and what Claude noted for itself."))
     return OK
@@ -191,7 +191,7 @@ def delete(given: Namespace) -> int:
 
 def switch_service(given: Namespace) -> int:
     if given.state == "off":
-        say("The background service is off. `chronicle process --no-summaries` records sessions." if service.turn_off() else
+        say(wrap("The background service is off. `chronicle process --no-summaries` records sessions.") if service.turn_off() else
             "The background service was not on.")
         return OK
     if given.state == "on":
@@ -209,10 +209,11 @@ def switch_service(given: Namespace) -> int:
         say(wrap(f"The background service is on (process {now.pid}). It records sessions on this computer as they go quiet and starts "
                  "again when you log in."))
     elif now.pid:
-        say(f"The background service is on (process {now.pid})." if now.installed else f"The service is off, but a daemon runs (process {now.pid}).")
+        say(wrap(f"The background service is on (process {now.pid})." if now.installed else
+                 f"The service is off, but a daemon runs (process {now.pid})."))
         say(f"What it does is in {paths.daemon_log()}")
     else:
-        say("The background service is off. `chronicle service on` turns it on.")
+        say(wrap("The background service is off. `chronicle service on` turns it on."))
     _say_summaries()
     return OK
 
@@ -222,7 +223,7 @@ def _say_summaries() -> None:
         say(wrap("Automatic summaries are off. `chronicle config summaries on` turns them on; they use your Claude plan."))
         return
     state = gate.status()
-    say(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today.")
+    say(wrap(f"Automatic summaries are on: {state.automatic_today} of at most {many(state.daily_cap, 'Claude call')} made today."))
     for pause in state.pauses:
         say(wrap(f"They {doctor.waiting(pause)}"))
 
@@ -257,7 +258,7 @@ def configure(given: Namespace) -> int:
         say(wrap(f"The background service summarizes quiet sessions, the newest first, with at most {many(cap, 'Claude call')} a day "
                  "(`chronicle config daily_cap N`)."))
         if not service.status().pid:
-            say("The service is off now: `chronicle service on` turns it on.")
+            say(wrap("The service is off now: `chronicle service on` turns it on."))
     return OK
 
 

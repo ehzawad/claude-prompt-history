@@ -14,19 +14,12 @@ from . import (__version__, commands, daemon, db, doctor, install_hooks, library
                service, settings, uninstall, update)
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
 
-ABOUT = """\
-usage: chronicle COMMAND ...
-
-Keeps a readable record of every Claude Code session on this computer.
-
-{commands}
-
-ID is a number from the last `chronicle list`, the first 4 or more characters of
-a session's id, or words of its title, several of them in quotes.
-P is a project: its folder, the last part of that, or `.` for the current one.
-
-`chronicle COMMAND -h` explains a command, `chronicle --version` prints the
-version."""
+ABOUT = "Keeps a readable record of every Claude Code session on this computer."
+WORDS = (
+    "ID is a number from the last `chronicle list`, the first 4 or more characters of a session's id, or words of its title, "
+    "several of them in quotes.",
+    "P is a project: its folder, the last part of that, or `.` for the current one.")
+MORE = "`chronicle COMMAND -h` explains a command, `chronicle --version` prints the version."
 
 
 class _Parser(argparse.ArgumentParser):
@@ -57,7 +50,7 @@ class Command:
     either: tuple[str, ...] = ()  # options of which only one can be meant
 
     def parser(self, name: str) -> argparse.ArgumentParser:
-        parser = _Parser(prog=f"chronicle {name}", description=self.help[:1].upper() + self.help[1:] + ".", epilog=wrap(self.more) or None,
+        parser = _Parser(prog=f"chronicle {name}", description=wrap(self.help[:1].upper() + self.help[1:] + "."), epilog=wrap(self.more) or None,
                          formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False, color=False)
         group = parser.add_mutually_exclusive_group()
         for names, options in self.arguments:
@@ -178,7 +171,8 @@ def _help() -> str:
     for name, command in COMMANDS.items():
         if command.group:
             groups.setdefault(command.group, []).append(wrap(command.help, f"  {name:10} "))
-    return ABOUT.format(commands="\n\n".join("\n".join((group, *lines)) for group, lines in groups.items()))
+    listed = ("\n".join((group, *lines)) for group, lines in groups.items())
+    return "\n\n".join(("usage: chronicle COMMAND ...", wrap(ABOUT), *listed, "\n".join(map(wrap, WORDS)), wrap(MORE)))
 
 
 def main(words: list[str]) -> int:
