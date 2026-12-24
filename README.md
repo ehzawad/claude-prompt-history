@@ -47,7 +47,7 @@ Every prompt, reply, tool call and result in order, with the work of agents insi
 
 ## The big picture: `summary.md`
 
-What came of the session, what was decided and why, and what is still open. Decisions link to the place in the page where they were made. Claude writes the text; Chronicle counts the numbers in the table. Until a summary is written, the file holds only the table.
+What came of the session, what was decided and why, and what is still open. Decisions link to the place in the page where they were made. Claude writes the text; Chronicle counts the numbers in the table. Until a summary is written, the file holds only the facts.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/summary-dark.svg">
