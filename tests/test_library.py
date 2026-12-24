@@ -456,6 +456,19 @@ def test_a_stored_session_without_row_or_source_gets_its_row(home):
     assert not any(event.old for event in record.load(stored_dir / paths.RECORD_NAME).events)
 
 
+def test_a_session_that_vanished_before_its_first_capture_is_not_lost_with_its_output(home):
+    session = sessions.small(home)
+    session.task_output("b1", "drip drip")
+    found, = sources.discover()
+    directory = paths.session_dir(session.id, found.project)
+    sources.stash(found, directory)
+    session.main.path.unlink()
+    shutil.rmtree(home.tasks)
+    assert record.capture(sources.refresh(found), directory).status == "written"
+    assert [event.row for event in record.load(directory / paths.RECORD_NAME).events] == ["drip drip"]
+    assert not (directory / sources.STASH_NAME).exists()
+
+
 def test_saved_output_of_a_session_that_vanished_still_gets_into_the_record(home):
     session = sessions.small(home)
     library.scan()

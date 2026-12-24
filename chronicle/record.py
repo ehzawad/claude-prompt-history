@@ -206,14 +206,15 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False) -> 
     The caller must hold the lock that keeps two captures of a session apart.
     """
     out_dir = Path(out_dir)
-    if not session.files and not (out_dir / paths.RECORD_NAME).exists():
-        return Result("empty")
-    if not (out_dir / paths.RECORD_NAME).exists() and _is_own(session):
-        return Result("own")
+    session = sources.with_stash(session, out_dir)
+    if not (out_dir / paths.RECORD_NAME).exists():
+        if not session.files:
+            return Result("empty")
+        if _is_own(session):
+            return Result("own")
     paths.make_dir(out_dir / paths.FILES_NAME)
     for directory in (out_dir, out_dir / paths.FILES_NAME):
         paths.remove_stale_temps(directory)
-    session = sources.with_stash(session, out_dir)
     previous = _Previous(out_dir / paths.RECORD_NAME, to_end=force)
     for attempt in range(1, TRIES + 1):
         started = time.monotonic()
