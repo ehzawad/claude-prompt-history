@@ -77,6 +77,7 @@ def example(schema: dict) -> object:
 class _Run:
     def __init__(self, state: Path, args: list[str], prompt: str):
         self.state, self.args, self.prompt = state, args, prompt
+        self.limited = False
         self.schema = json.loads(args[args.index("--json-schema") + 1]) if "--json-schema" in args else {}
 
     # --- events ---
@@ -88,9 +89,9 @@ class _Run:
         self.say({"type": "system", "subtype": "init", "cwd": os.getcwd(), "tools": ["StructuredOutput"], "mcp_servers": [],
                   "model": MODEL, "permissionMode": "default", "apiKeySource": key_source, "claude_code_version": "2.1.357"})
 
-    def limits(self, status: str) -> None:
+    def limits(self, status: str, overage: bool = False) -> None:
         self.say({"type": "rate_limit_event", "rate_limit_info": {
-            "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour", "isUsingOverage": False}})
+            "status": status, "resetsAt": int(time.time()) + RESETS_IN, "rateLimitType": "five_hour", "isUsingOverage": overage}})
 
     def stay(self) -> None:
         """Until a signal comes, or whoever called has been gone for a while because a test killed it."""
@@ -130,7 +131,8 @@ class _Run:
         self.say({"type": "assistant", "parent_tool_use_id": None, "message": {
             "id": "msg_invented", "role": "assistant", "model": MODEL,
             "content": [{"type": "tool_use", "id": "toolu_invented", "name": "StructuredOutput", "input": answer}]}})
-        self.limits("allowed")
+        if not self.limited:
+            self.limits("allowed")
         self.finish(structured_output=answer, result=json.dumps(answer))
 
     def warning(self) -> None:
@@ -138,7 +140,14 @@ class _Run:
         self.ok()
 
     def extra_usage(self) -> None:
+        self.limited = True
         self.limits("rejected")
+        self.ok()
+
+    def overage(self) -> None:
+        """The same as Claude Code tells it when the account lets the call through."""
+        self.limited = True
+        self.limits("allowed", overage=True)
         self.ok()
 
     def slow(self) -> None:
@@ -172,6 +181,14 @@ class _Run:
 
     def invalid(self) -> None:
         self.finish(structured_output={"unexpected": 1}, result='{"unexpected": 1}')
+
+    def limit_and_invalid(self) -> None:
+        self.limits("rejected")
+        self.invalid()
+
+    def overage_and_invalid(self) -> None:
+        self.limits("allowed", overage=True)
+        self.invalid()
 
     def no_answer(self) -> None:
         self.finish(result="Here is what happened, in plain words.", stop_reason="end_turn")

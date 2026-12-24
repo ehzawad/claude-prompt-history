@@ -277,6 +277,12 @@ def _finish(call_id: int, call: dict, result: Result, trial: bool) -> None:
 
 
 def _pauses_after(conn: sqlite3.Connection, result: Result, settings_used: str, now: float) -> Iterator[tuple]:
+    if result.limit_reached:
+        until = min(max(result.resets_at or now + DEFAULT_LIMIT_PAUSE, now + 60), now + LONGEST_LIMIT_PAUSE)
+        if result.outcome is Outcome.LIMIT:
+            yield "limit", False, until, "", result.message, ""
+        else:
+            yield "extra", True, until, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
     if result.outcome in (Outcome.AUTH, Outcome.CONFIG):
         only_for = settings_used if result.outcome is Outcome.CONFIG else ""
         yield result.outcome, True, now + SETUP_PAUSE, only_for, result.message, result.hint
@@ -285,12 +291,6 @@ def _pauses_after(conn: sqlite3.Connection, result: Result, settings_used: str, 
     elif result.outcome is Outcome.TRANSIENT and _all_fail(conn):
         yield ("transient", True, now + SETUP_PAUSE, "",
                f"the last {GENERAL} questions to Claude failed, the latest with: {result.message}", CHANGE_SETUP)
-    elif result.limit_reached:
-        until = min(max(result.resets_at or now + DEFAULT_LIMIT_PAUSE, now + 60), now + LONGEST_LIMIT_PAUSE)
-        if result.outcome is Outcome.OK:
-            yield "extra", True, until, "", "your plan's usage is used up; more calls would be billed as extra usage", ""
-        else:
-            yield "limit", False, until, "", result.message, ""
 
 
 def _all_fail(conn: sqlite3.Connection) -> bool:

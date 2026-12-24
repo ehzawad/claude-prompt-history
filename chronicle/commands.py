@@ -117,9 +117,11 @@ def _written(write: Callable[[], story.Written], wanted: str) -> int:
     config = settings.load()
     if wanted:  # else there is nothing yet that Claude could be asked about
         say(wrap(f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}."))
+        process.say_usage()
     with claude_cli.stop_on_signals(), Progress() as progress:
         progress.show("Waiting for Claude")
         done = write()
+    process.say_usage(only_extra=True)
     if done.outcome is Outcome.CANCELLED:
         return INTERRUPTED
     if done.message:

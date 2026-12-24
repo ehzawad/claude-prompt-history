@@ -218,6 +218,22 @@ def test_what_the_users_claude_settings_say_about_the_way_to_claude_holds_for_th
     assert (billed["ANTHROPIC_API_KEY"], billed["USED_HELPER"]) == ("key", "print-a-key")
 
 
+@pytest.mark.parametrize("words", [("process",), ("story", "garden"), ("insight",)], ids=lambda words: words[0])
+def test_calls_that_cost_extra_are_named_before_and_after(shell, words):
+    """By hand they go on, automatic ones do not."""
+    shell.session("/work/garden")
+    assert shell("process").code == 0
+    shell.claude.plan("overage")
+    shell.session("/work/garden", "And onions?")
+    note = "calls are billed as extra usage now"
+    first = " ".join(shell(*words, *(("--force",) if words == ("process",) else ())).out.split())
+    assert first.count(note) == 1, first
+    before = len(shell.claude.calls)
+    assert note in " ".join(shell("process", "--force").out.partition("Wrote ")[0].split()) and len(shell.claude.calls) > before
+    shell("config", "summaries", "on")
+    assert "would be billed as extra usage" in " ".join(shell("doctor").out.split())
+
+
 @pytest.mark.parametrize("content", ["", "not json", "[1]", '{"env": [1]}'])
 def test_claude_settings_that_nobody_can_read_do_not_stop_the_calls(home, capture, fake, content):
     sessions.small(home)

@@ -52,7 +52,7 @@ class Result:
     message: str = ""
     hint: str = ""                   # what the user can do
     resets_at: float | None = None   # when the usage limit ends, if Claude said so
-    limit_reached: bool = False      # also true for an answer paid for with extra usage
+    limit_reached: bool = False      # also true for a call paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
     called: bool = True              # False when nobody tried to start claude
     spent: bool = True               # False when nobody can have read the question: no login, no network
@@ -278,7 +278,7 @@ class _Events:
         self._offset = 0
         self._rest = b""
         self.result: dict | None = None
-        self.limit: dict = {}      # the last rejection by a usage limit
+        self.limit: dict = {}      # what was said last of a usage limit that is reached
         self.error = ""            # Claude Code's own category for a failed request
         self.started = False       # False after a bad option or schema: nothing was sent
         self.api_key = ""          # where an API key came from, if one is used
@@ -300,7 +300,7 @@ class _Events:
         match event:
             case {"type": "result"}:
                 self.result = event
-            case {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"} as info}:
+            case {"type": "rate_limit_event", "rate_limit_info": ({"status": "rejected"} | {"isUsingOverage": True}) as info}:
                 self.limit = info
             case {"type": "assistant", "error": str(error)}:
                 self.error = error
@@ -365,19 +365,23 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     answer = result.get("structured_output")
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
-        return Result(Outcome.TRANSIENT, message=f"unusable answer: {problem or 'it is empty'}", bad_answer=True, **_usage(events))
+        return _failure(events, f"unusable answer: {problem or 'it is empty'}", bad_answer=True)
     return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(events))
 
 
-def _failure(events: _Events, reason: str) -> Result:
-    outcome, told = _why(events, reason), _usage(events)
-    bad_answer = outcome is Outcome.TRANSIENT and _broke_the_schema(events)
+def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
+    outcome, told = Outcome.TRANSIENT if bad_answer else _why(events, reason), _usage(events)
+    bad_answer = bad_answer or outcome is Outcome.TRANSIENT and _broke_the_schema(events)
+    if events.limit.get("status") == "rejected" and outcome is not Outcome.CANCELLED:
+        # It comes first, whatever else is wrong: until it ends no answer is better.
+        reason = reason if outcome is Outcome.LIMIT else "the usage limit is reached"
+        outcome, bad_answer = Outcome.LIMIT, False
     if outcome is None:
         # Perhaps it is about this question, such as a rule of the user's organization. So it counts as one that was read:
         # the gate gives up on it after a few times, and goes on with the others.
         outcome, told["spent"] = Outcome.TRANSIENT, True
     hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
-    limited = outcome is Outcome.LIMIT
+    limited = outcome is Outcome.LIMIT or bool(events.limit)
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
                   resets_at=_resets_at(events) if limited else None, **told)
 
@@ -400,7 +404,7 @@ def _why(events: _Events, reason: str) -> Outcome | None:
         return Outcome.REFUSED
     if _broke_the_schema(events):
         return Outcome.TRANSIENT
-    if _LIMIT.search(reason) or (events.limit and (status == 429 or events.error == "rate_limit")):
+    if _LIMIT.search(reason):
         return Outcome.LIMIT
     if status in (408, 429) or status and status >= 500:  # with words about too many tokens and the like
         return Outcome.CONFIG if _CONFIG.search(reason) else Outcome.TRANSIENT

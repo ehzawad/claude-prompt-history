@@ -182,7 +182,7 @@ def _summaries(wanted: Wanted, busy: list[str], config: dict) -> int:
         return NEEDS_USER
     say(wrap(f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}): "
              f"{_calls(len(choice.now))}{_LONG}."))
-    _say_usage()
+    say_usage()
     outcomes = _ask_for_all(choice.now, wanted.force)
     return _report(choice, outcomes, wanted)
 
@@ -237,7 +237,7 @@ def _report(choice: Choice, outcomes: dict[str, summary.Outcome], wanted: Wanted
         say(wrap(f"{'Not begun or not finished' if claude_cli.stopping() else 'Left to write'}: {_count(left)}."
                  + ("" if wanted.force else " The same command goes on from there.")))
     _say_skipped(choice, wanted)
-    _say_usage(only_extra=True)
+    say_usage(only_extra=True)
     if claude_cli.stopping() or states[Outcome.CANCELLED]:
         return INTERRUPTED
     return NEEDS_USER if stopped else SOME_FAILED if failed else OK
@@ -258,7 +258,8 @@ def after_the_limit() -> str:
     return f"Try again after {when(ends[0]).strip()}." if ends else "Try again when it has ended."
 
 
-def _say_usage(only_extra: bool = False) -> None:
+def say_usage(only_extra: bool = False) -> None:
+    """What a call costs or meets now, before one that the user asked for, and `only_extra` afterwards."""
     for pause in gate.status().pauses:
         if pause.kind == "extra":
             say(wrap("Note: the usage of your plan is used up, so calls are billed as extra usage now."))

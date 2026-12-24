@@ -325,11 +325,26 @@ def test_a_warning_does_not_pause(fake):
     assert auto().outcome is Outcome.OK and pauses() == {}
 
 
-def test_extra_usage_is_never_spent_automatically(fake):
-    fake.plan("extra_usage")
+@pytest.mark.parametrize("mode", ["extra_usage", "overage"])
+def test_extra_usage_is_never_spent_automatically(fake, mode):
+    fake.plan(mode)
     assert auto().outcome is Outcome.OK
-    assert auto("Another.").outcome is Outcome.LIMIT
-    assert ask("Another.").outcome is Outcome.OK
+    reply = auto("Another.")
+    assert (reply.outcome, reply.called) == (Outcome.LIMIT, False) and "extra usage" in reply.message
+    assert ask("Another.").outcome is Outcome.OK and len(fake.calls) == 2
+
+
+def test_a_bad_answer_that_cost_extra_is_not_asked_for_again_automatically(fake):
+    fake.plan("overage_and_invalid")
+    assert auto().called and not auto("Another.").called and len(fake.calls) == 1
+    assert ask("Another.").outcome is Outcome.TRANSIENT and len(fake.calls) == 3
+
+
+def test_a_limit_wins_over_what_else_is_wrong_with_the_answer(fake):
+    fake.plan("limit_and_invalid")
+    for question in ("One.", "Two."):
+        assert auto(question).outcome is Outcome.LIMIT
+    assert len(fake.calls) == 1 and pauses()["limit"].message == "the usage limit is reached"
 
 
 @pytest.mark.parametrize("mode, outcome", [("signed_out", Outcome.AUTH), ("bad_model", Outcome.CONFIG)])
