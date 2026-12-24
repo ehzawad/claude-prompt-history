@@ -25,6 +25,7 @@ from .prompts import Prover
 SCHEMA = 1
 TRIES = 3
 SLOW_SECONDS = 2.0
+_CUT = "only the first"
 _COMPRESSION = 5
 _CONTROLS = bytes({*range(32), 127} - set(b"\t\n\r\b\f\x1b"))  # characters that text rarely has
 _PROVEN_KINDS = ("main", "agent", "workflow-agent", "orphaned", "superseded")
@@ -104,6 +105,11 @@ def read(path: Path) -> Iterator[dict]:
         raise Damaged(f"{path}: {error}") from error
     if last is None or last["k"] != "end":
         raise Damaged(f"{path}: the end is missing")
+
+
+def is_cut(source: dict) -> bool:
+    """Whether the record holds only the start of a file."""
+    return any(str(reason).startswith(_CUT) for _, reason in source["bad_rows"])
 
 
 def load(path: Path) -> Record:
@@ -636,7 +642,7 @@ class _Capture:
             size += len(chunk)
             content += chunk[:sources.KEPT_BYTES - len(content)]
         content = bytes(content)
-        reason = f"only the first {len(content)} of {size} bytes are kept" if len(content) < size else None
+        reason = f"{_CUT} {len(content)} of {size} bytes are kept" if len(content) < size else None
         if file.kind in sources.JSON_KINDS:
             row, problem = rows.parse(content)
             data, reason = self._pack(row, content, reason or problem)

@@ -52,9 +52,9 @@ class Result:
     message: str = ""
     hint: str = ""                   # what the user can do
     resets_at: float | None = None   # when the usage limit ends, if Claude said so
-    limit_reached: bool = False      # also true for an answer paid for with extra usage
+    limit_reached: bool = False      # also true for a call paid for with extra usage
     bad_answer: bool = False         # Claude answered, but not as the schema demands
-    called: bool = True              # False when nobody tried to start claude
+    called: bool = True              # False when claude did not start
     spent: bool = True               # False when nobody can have read the question: no login, no network
     model: str = ""
     input_tokens: int = 0
@@ -206,7 +206,7 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
         except OSError as error:
             broken = error.errno not in _PASSING
             return Result(Outcome.CONFIG if broken else Outcome.TRANSIENT, message=f"cannot run {claude}: {error}",
-                          hint="Check that `claude --version` works." if broken else "", spent=False)
+                          hint="Check that `claude --version` works." if broken else "", called=False, spent=False)
 
 
 def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: float, api_key_billing: bool) -> Result:
@@ -226,7 +226,7 @@ def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: f
 
 
 def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_key_billing: bool) -> Result | None:
-    """Wait for the call and end its process group. Returns why it was cut short, if it was."""
+    """Wait for the call and end its process group. Returns why it was cut short or must not count, if so."""
     cut_short = None
     deadline = time.monotonic() + time_limit
     try:
@@ -235,9 +235,7 @@ def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_k
             if _stopping:
                 cut_short = Result(Outcome.CANCELLED, message="stopped")
             elif events.api_key and not api_key_billing:  # known shortly before the request is sent
-                cut_short = Result(Outcome.CONFIG, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
-                                   hint="Sign in to your plan with `claude auth login`, or allow this with "
-                                        "`chronicle config api_key_billing on`.")
+                break
             elif time.monotonic() > deadline:
                 cut_short = Result(Outcome.TRANSIENT, message=f"no answer within {time_limit:.0f} seconds")
             if cut_short:
@@ -248,6 +246,9 @@ def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_k
     finally:
         _end_group(process)
     events.read(last=True)
+    if events.api_key and not api_key_billing:  # also when the call was over before anybody looked
+        return Result(Outcome.CONFIG, message=f"Claude Code would bill an API key ({events.api_key})", spent=False,
+                      hint="Sign in to your plan with `claude auth login`, or allow this with `chronicle config api_key_billing on`.")
     return cut_short
 
 
@@ -282,7 +283,7 @@ class _Events:
         self._offset = 0
         self._rest = b""
         self.result: dict | None = None
-        self.limit: dict = {}      # the last rejection by a usage limit
+        self.limit: dict = {}      # what was said last of a usage limit that is reached
         self.error = ""            # Claude Code's own category for a failed request
         self.started = False       # False after a bad option or schema: nothing was sent
         self.api_key = ""          # where an API key came from, if one is used
@@ -304,7 +305,7 @@ class _Events:
         match event:
             case {"type": "result"}:
                 self.result = event
-            case {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"} as info}:
+            case {"type": "rate_limit_event", "rate_limit_info": ({"status": "rejected"} | {"isUsingOverage": True}) as info}:
                 self.limit = info
             case {"type": "assistant", "error": str(error)}:
                 self.error = error
@@ -369,19 +370,23 @@ def classify(events: _Events, exit_code: int, stderr: str, schema: dict) -> Resu
     answer = result.get("structured_output")
     problem = schema_problem(answer, schema) if answer is not None else "no structured answer"
     if problem or not _says_something(answer):
-        return Result(Outcome.TRANSIENT, message=f"unusable answer: {problem or 'it is empty'}", bad_answer=True, **_usage(events))
+        return _failure(events, f"unusable answer: {problem or 'it is empty'}", bad_answer=True)
     return Result(Outcome.OK, answer=answer, resets_at=_resets_at(events), limit_reached=bool(events.limit), **_usage(events))
 
 
-def _failure(events: _Events, reason: str) -> Result:
-    outcome, told = _why(events, reason), _usage(events)
-    bad_answer = outcome is Outcome.TRANSIENT and _broke_the_schema(events)
+def _failure(events: _Events, reason: str, bad_answer: bool = False) -> Result:
+    outcome, told = Outcome.TRANSIENT if bad_answer else _why(events, reason), _usage(events)
+    bad_answer = bad_answer or outcome is Outcome.TRANSIENT and _broke_the_schema(events)
+    if events.limit.get("status") == "rejected" and outcome is not Outcome.CANCELLED:
+        # It comes first, whatever else is wrong: until it ends no answer is better.
+        reason = reason if outcome is Outcome.LIMIT else "the usage limit is reached"
+        outcome, bad_answer = Outcome.LIMIT, False
     if outcome is None:
         # Perhaps it is about this question, such as a rule of the user's organization. So it counts as one that was read:
         # the gate gives up on it after a few times, and goes on with the others.
         outcome, told["spent"] = Outcome.TRANSIENT, True
     hint = {Outcome.AUTH: SIGN_IN, Outcome.CONFIG: CHANGE_SETUP}.get(outcome, "")
-    limited = outcome is Outcome.LIMIT
+    limited = outcome is Outcome.LIMIT or bool(events.limit)
     return Result(outcome, message=reason[-600:], hint=hint, bad_answer=bad_answer, limit_reached=limited,
                   resets_at=_resets_at(events) if limited else None, **told)
 
@@ -404,7 +409,7 @@ def _why(events: _Events, reason: str) -> Outcome | None:
         return Outcome.REFUSED
     if _broke_the_schema(events):
         return Outcome.TRANSIENT
-    if _LIMIT.search(reason) or (events.limit and (status == 429 or events.error == "rate_limit")):
+    if _LIMIT.search(reason):
         return Outcome.LIMIT
     if status in (408, 429) or status and status >= 500:  # with words about too many tokens and the like
         return Outcome.CONFIG if _CONFIG.search(reason) else Outcome.TRANSIENT

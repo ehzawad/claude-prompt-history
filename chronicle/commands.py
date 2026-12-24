@@ -121,10 +121,8 @@ def write_insight(given: Namespace) -> int:
 
 
 def _say_left_out(project: str | None) -> None:
-    config = settings.load()
-    if project:
-        process.say_if_left_out(project, config)
-    if count := sum(library.is_left_out(one, config, named=project) for one in library.index(db.list_sessions, project)):
+    config = process.with_named(project, settings.load())
+    if count := sum(library.is_left_out(one, config) for one in library.index(db.list_sessions, project)):
         say(wrap(f"Without {story.many(count, 'session')} that the setting skip_projects keeps from Claude."))
 
 
@@ -132,9 +130,11 @@ def _written(write: Callable[[], story.Written], wanted: str) -> int:
     config = settings.load()
     if wanted:  # else there is nothing yet that Claude could be asked about
         say(wrap(f"Asking Claude ({config['model']}, effort {config['effort']}) for {wanted}."))
+        process.say_usage()
     with claude_cli.stop_on_signals(), Progress() as progress:
         progress.show("Waiting for Claude")
         done = write()
+    process.say_usage(only_extra=True)
     if done.outcome is Outcome.CANCELLED:
         return INTERRUPTED
     if done.message:
