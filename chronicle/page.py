@@ -530,12 +530,12 @@ def _header(session: Session, facts: dict) -> str:
     places, cost = counted.folders(facts), facts["recorded_cost_usd"]
     troubles = "".join(f' <span class="bad">{count:,} {state}</span>' for state in ("failed", "denied")
                        if (count := facts[f"{state}_calls"]))
-    lines = sum(one["added"] for one in facts["files"]), sum(one["removed"] for one in facts["files"])
+    lines = counted.lines_changed(facts["files"])
     figures = [
         ("Prompts", _number(facts["prompts"])), ("Steps", _number(facts["steps"])),
         ("Tool calls", _number(facts["calls"]) + troubles),
         ("Agents", _number(facts["agents"]["count"])), ("Workflows", _number(facts["workflows"]["count"])),
-        ("Files changed", _number(len(facts["files"])) + (f" <small>+{lines[0]:,} −{lines[1]:,}</small>" if any(lines) else "")),
+        ("Files changed", _number(len(facts["files"])) + (f" <small>{lines}</small>" if lines else "")),
         ("Commits", _number(len(facts["commits"]))),
     ]
     into, how = counted.input_tokens(facts["usage"])
@@ -574,7 +574,7 @@ def _fact_lists(facts: dict, times: dict[str, str | None]) -> Iterator[tuple[str
     yield "Files changed", len(files), _table(("File", "Lines", "When"), [(
         f'<code class="path">{_text(one["path"])}</code>' + (f" ({one['state']})" if one["state"] != "changed" else "")
         + "".join(f'<br><small>in a worktree: <code class="path">{_text(place)}</code></small>' for place in one["copies"]),
-        f"+{one['added']:,} −{one['removed']:,}" + ("" if one["exact"] else " or more"),
+        counted.lines_changed([one]) or "not recorded",
         _links(one["calls"], times)) for one in files]) + (
             _quiet(f"Files may be missing here: Claude Code could not tell what {many(unknown, 'command')} changed.")
             if unknown else "")

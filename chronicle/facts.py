@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher
 
 from . import noted, projects, pushed, sources
@@ -162,6 +162,14 @@ def short_path(path: str, directories: Iterable[str]) -> str:
     """The path as seen from the outermost folder of the session that holds it, or all of it when none does."""
     places = {in_repository(f"{place}/") for place in directories}
     return path[len(min((place for place in places if path.startswith(place)), key=len, default="")):]
+
+
+def lines_changed(files: Iterable[dict], number: Callable[[int], str] = "{:,}".format) -> str:
+    """The lines that were added to these files and removed, at least as far as that is known, "" if it is not at all."""
+    files = list(files)
+    added, removed = (sum(one[what] for one in files) for what in ("added", "removed"))
+    exact = all(one["exact"] for one in files)
+    return f"+{number(added)} −{number(removed)}" + ("" if exact else " or more") if added or removed or exact else ""
 
 
 def _files(session: Session, calls: list[dict]) -> list[dict]:

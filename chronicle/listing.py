@@ -9,7 +9,7 @@ from datetime import datetime
 from . import db, legacy, library, model, paths, projects, record, summary
 from .bodies import dig, seconds, string
 from .digest import has_work
-from .facts import output
+from .facts import lines_changed, output
 from .markdown import unmarked
 from .speaker import as_typed
 from .terminal import Progress, columns, cut, fitting, one_line, pad, say, warn, width, wrap
@@ -270,6 +270,6 @@ def _figures(session: db.Stored) -> tuple[str, ...]:
     return (session.id[:8], when(session.started_at), number(facts["prompts"]), number(facts["steps"]), number(facts["calls"]),
             number(facts["failed_calls"]), number(facts["denied_calls"]), number(facts["agents"]["count"]),
             number(facts["workflows"]["count"]), number(len(files)),
-            f"+{sum(file['added'] for file in files):,} -{sum(file['removed'] for file in files):,}" if files else "",
+            lines_changed(files) if files else "",
             number(len(facts["commits"])), ", ".join(one["model"] for one in facts["models"]),
             number(facts["usage"]["output_tokens"]), many(minutes, "minute") if minutes else "")

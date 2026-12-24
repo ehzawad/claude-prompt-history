@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from tests.support.sessions import everything
+from tests.support.sessions import call, everything
 from tests.support.shell import Shell
 
 
@@ -38,3 +38,31 @@ def test_a_denied_call_is_no_failed_one(shell):
     assert "29 tool calls, 1 of them failed, 1 denied" in said(shell("show", session.id))
     compared = shell("show", session.id, "--diff", "which seeds").out
     assert re.search(r"^\* Failed calls +1 +-$", compared, re.M) and re.search(r"^\* Denied calls +1 +-$", compared, re.M)
+
+
+def test_a_count_of_lines_that_is_only_the_least_is_never_told_as_exact(shell):
+    session = shell.home.session()
+    session.main.prompt("Rename the beds")
+    for tool, given in (("Edit", {"file_path": "/work/garden/beds.py", "old_string": "a", "new_string": "b"}),
+                        ("Edit", {"file_path": "/work/garden/beds.py", "old_string": "a", "new_string": "b", "replace_all": True}),
+                        ("NotebookEdit", {"notebook_path": "/work/garden/plan.ipynb", "new_source": "x"})):
+        made, = session.main.reply(call(tool, **given))
+        session.main.result(made, "The file has been updated")
+    session.main.reply("Renamed.")
+    shell.settle(session)
+    shell.session("/work/garden", seed=2)
+    shell("process", "--no-summaries")
+    shown, words = said(shell("show", session.id)), page(shell, session)
+    written = (stored(shell, session) / "summary.md").read_text()
+    assert "Files changed 2 +1 −1 or more" in words and "/work/garden/beds.py +1 −1 or more" in words
+    assert "/work/garden/plan.ipynb not recorded" in words and "+0 −0" not in words
+    assert "| Files changed | 2, lines +1 −1 or more |" in written and "\n- `beds.py` +1 −1 or more\n- `plan.ipynb`\n" in written
+    assert "Files changed 2, lines +1 −1 or more" in shown and "- `beds.py` +1 −1 or more - `plan.ipynb` " in shown
+    assert re.search(r"^\* Lines +\+1 −1 or more +-$", shell("show", session.id, "--diff", "which seeds").out, re.M)
+    shell("process")
+    told = next(one["prompt"] for one in shell.claude.calls if "Rename the beds" in one["prompt"])
+    assert "beds.py (changed, +1 −1 or more); plan.ipynb (changed)\n" in told
+    shell("insight")
+    assert '"Lines added and removed","value":"+1 −1 or more"' in shell.claude.calls[-1]["prompt"].replace('": "', '":"').replace('", "', '","')
+    charts = (shell.chronicle / "stories/insight.html").read_text()
+    assert "lines +1 −1 or more" in charts and "+0 −0" not in charts
