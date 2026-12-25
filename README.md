@@ -55,6 +55,15 @@ What came of the session, what was decided and why, and what is still open. Deci
   <img src="images/summary-light.svg" alt="The summary of the same session: outcome, facts, what happened, decisions and what is still open.">
 </picture>
 
+## Your prompts: `chronicle prompts`
+
+Everything you typed, the oldest session first. Without a name it takes the project in this folder; `--session ID` takes one session and `--all` every project.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/prompts-dark.svg">
+  <img src="images/prompts-light.svg" alt="What chronicle prompts prints for an invented project: three sessions, the oldest first, and every prompt with its time.">
+</picture>
+
 ## What leaves your computer
 
 Recording sends nothing anywhere. A summary, a story and the observations on the charts are calls to Claude through your own `claude` login, and they use your plan. They happen only when you run the command. `chronicle config summaries on` writes summaries automatically, with at most 40 calls a day. Claude through Bedrock, Vertex or Foundry is not supported.

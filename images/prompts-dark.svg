@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 526" width="920" height="526" role="img" aria-label="What chronicle prompts prints for an invented project: three sessions, the oldest first, and every prompt with its time">
+<title>What chronicle prompts prints for an invented project: three sessions, the oldest first, and every prompt with its time</title>
+<style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<clipPath id="c"><rect width="920" height="526" rx="10"/></clipPath>
+<g clip-path="url(#c)"><rect width="920" height="526" fill="rgb(21, 24, 27)"/>
+<text x="44" y="52" textLength="8.43" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(157, 167, 175)">$</text>
+<text x="60.86" y="52" textLength="236" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="700" class="m" fill="#83c3e6">chronicle prompts recipe-box</text>
+<text x="44" y="84" textLength="67.44" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">d7a0cee7</text>
+<text x="128.3" y="84" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 12 09:18</text>
+<text x="246.3" y="84" textLength="429.9" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">recipe-box: Fix lost amounts when importing recipes</text>
+<text x="60.86" y="106" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 12 09:14</text>
+<text x="178.9" y="106" textLength="666" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Importing a recipe from a link drops the amounts for some sites: “½ cup butter”</text>
+<text x="178.9" y="128" textLength="632.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">arrives as “butter”. Find out why and fix it. Don’t change recipes that are</text>
+<text x="178.9" y="150" textLength="118" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">already saved.</text>
+<text x="60.86" y="172" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 12 09:15</text>
+<text x="178.9" y="172" textLength="640.7" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Keep the text as the site wrote it. Only the number we calculate with should</text>
+<text x="178.9" y="194" textLength="59.01" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">change.</text>
+<text x="60.86" y="216" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 12 09:18</text>
+<text x="178.9" y="216" textLength="295.1" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Good. Leave ranges for another day.</text>
+<text x="44" y="260" textLength="67.44" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">d24bf172</text>
+<text x="128.3" y="260" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 14 14:12</text>
+<text x="246.3" y="260" textLength="345.6" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">recipe-box: Count ranges such as 2–3 eggs</text>
+<text x="60.86" y="282" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 14 14:02</text>
+<text x="178.9" y="282" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Ranges next:</text>
+<text x="178.9" y="304" textLength="379.3" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">- “2–3 eggs” should count as 2 to 3, not as 2</text>
+<text x="178.9" y="326" textLength="354.1" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">- the shopping list should add them up too</text>
+<text x="60.86" y="348" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 14 14:12</text>
+<text x="178.9" y="348" textLength="488.9" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Run the migration on the test database first, then commit.</text>
+<text x="44" y="392" textLength="67.44" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">6c08cc63</text>
+<text x="128.3" y="392" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 15 08:40</text>
+<text x="246.3" y="392" textLength="328.8" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">recipe-box: Make the recipe search fast</text>
+<text x="60.86" y="414" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">Nov 15 08:40</text>
+<text x="178.9" y="414" textLength="640.7" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">The search page takes about 4 seconds with 900 recipes. Make it fast. No new</text>
+<text x="178.9" y="436" textLength="168.6" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">dependencies please.</text>
+<text x="44" y="480" textLength="202.3" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">6 prompts in 3 sessions.</text>
+</g>
+<rect x=".5" y=".5" width="919" height="525" rx="9.5" fill="none" stroke="#30373c"/>
+</svg>
