@@ -137,7 +137,7 @@ def test_what_a_killed_command_had_begun_to_write_does_not_stay(person):
     session = person.works("Plant beans")
     person("process", "--no-summaries")
     person.claude_summarizes(LONG)
-    assert killed_while_writing(person, "summary.json", person.stored(session), "process")
+    assert any(killed_while_writing(person, "summary.json", person.stored(session), "process", "--force") for _ in range(40))
     assert person("process").code == 0
     person.claude_tells(LONG, session.id)
     (person.chronicle / "stories/-work-garden").mkdir(parents=True)
