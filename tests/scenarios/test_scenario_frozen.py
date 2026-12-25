@@ -18,7 +18,8 @@ pytestmark = pytest.mark.skipif(not RELEASE, reason="needs a packed release in C
 COMMANDS = [("process", "--all"), ("process",), ("list", "--all"), ("show", "1"), ("show", "2", "--path"), ("search", "beans"),
             ("config",), ("config", "nonsense", "1"), ("show", "no such thing"), ("delete", "3", "--yes"), ("restore",), ("process", "--dry-run"),
             ("doctor", "--verify"), ("-h",), ("process", "-h"), ("nonsense",), ("story", "one"), ("insight",)]
-_CHANGING = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z|\b[0-9a-f]{64}\b|[\d.]+ [GM]B free")
+_CHANGING = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z|\b[0-9a-f]{64}\b|[\d.]+ [GM]B free"
+                       r"|(?<=, on )\d{4}-\d\d-\d\d \d\d:\d\d UTC")  # when a summary was written
 
 
 @pytest.fixture

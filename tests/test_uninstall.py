@@ -249,13 +249,16 @@ def test_an_interrupted_uninstall_changes_nothing(pc):
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGHUP], ids=["Ctrl-C", "the window is closed"])
 def test_the_same_command_finishes_a_purge_that_was_cut_short(pc, number):
     install(pc)
-    for session in range(4000):
+    (pc.root / "slow").mkdir()  # deleting takes 20 seconds, so that it is cut short on a busy computer too
+    (pc.root / "slow/sitecustomize.py").write_text(
+        "import os, shutil, time\nrmdir = os.rmdir\nos.rmdir = lambda *a, **k: (time.sleep(0.02), rmdir(*a, **k))[1]\n")
+    for session in range(1000):
         folder = pc.chronicle / f"sessions/-work-demo/22222222-2222-4222-8222-{session:012}"
         folder.mkdir()
         (folder / "record.jsonl.gz").touch()
     before = len(list(pc.chronicle.glob("sessions/*/*")))
-    going = subprocess.Popen([pc.command, "uninstall", "--purge"], env=pc.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, start_new_session=True)
+    going = subprocess.Popen([pc.command, "uninstall", "--purge"], env=pc.env | {"PYTHONPATH": str(pc.root / "slow")},
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     going.stdin.write("yes\nyes\n")
     going.stdin.flush()
     wait_for(lambda: len(list(pc.chronicle.glob("sessions/*/*"))) < before)
