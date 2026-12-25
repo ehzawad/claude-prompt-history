@@ -681,6 +681,19 @@ def test_changing_the_model_lifts_the_pause_it_caused(fake):
     assert auto().outcome is Outcome.OK
 
 
+def test_an_answer_with_the_model_before_does_not_lift_the_pause_of_the_new_one(fake):
+    fake.plan("waits", "bad_model")
+    replies = []
+    first = threading.Thread(target=lambda: replies.append(ask("With the old model.")))
+    first.start()
+    _until(lambda: fake.calls)
+    settings.save("model", "haiku")
+    ask("With the new model.")
+    (fake.state / "go").touch()
+    first.join()
+    assert replies[0].called and "config" in pauses() and not auto("Again.").called
+
+
 @pytest.mark.parametrize("mode, stays", [("bad_model", []), ("limit", ["limit"]), ("signed_out", ["auth"]), ("offline", ["transient"])])
 def test_a_daemon_that_starts_tries_again_only_what_its_environment_can_change(fake, mode, stays):
     fake.plan(mode)

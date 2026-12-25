@@ -727,6 +727,23 @@ def test_a_reply_that_was_taken_back_answers_what_was_typed_during_parallel_call
         "Only beds.": ("Look", "rewound"), "Only paint.": ("Look", "rewound"), "Painted.": ("Paint", "live")}
 
 
+def test_a_reply_after_going_back_does_not_answer_what_was_taken_back(home, out):
+    main = home.session(requests=False).main
+    look = main.prompt("Look")
+    main.reply("Looking.", beds := call("Bash", command="ls beds"))
+    result, context = main.result(beds, "peas"), main.context[:]
+    main.midturn("And the shed")
+    main.reply("Peas and a rake.")
+    main.parent, main.context = result["uuid"], context
+    main.reply("Only peas.")
+    main.parent = look["parentUuid"]
+    main.prompt("Paint")
+    main.reply("Painted.")
+    assert answers(derive(home, out)) == {
+        "Looking.": ("Look", "rewound"), "Peas and a rake.": ("And the shed", "rewound"), "Only peas.": ("Look", "rewound"),
+        "Painted.": ("Paint", "live")}
+
+
 def test_a_reply_that_left_the_transcript_belongs_to_the_prompt_it_was_made_from(home, out):
     main = home.session(requests=False).main
     colour = main.prompt("Which colour?")

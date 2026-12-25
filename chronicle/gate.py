@@ -355,8 +355,8 @@ def _finish(row: dict, result: Result, depends_on: str, gone: Callable[[], bool]
             else:
                 conn.execute("DELETE FROM calls WHERE id = ?", (row["id"],))
             answered = result.outcome in (Outcome.OK, Outcome.REFUSED) or result.bad_answer
-            if answered:  # so the login, the model and the network work
-                conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'config', 'transient')")
+            if answered:  # so the login, the network and the model as it was set when the call began work
+                conn.execute("DELETE FROM pauses WHERE kind IN ('auth', 'transient') OR kind = 'config' AND noted <= ?", (row["reserved_at"],))
             if result.in_plan:  # and the call began later than the one that was billed
                 conn.execute("DELETE FROM pauses WHERE kind = 'extra' AND noted <= ?", (row["reserved_at"],))
             if trial and (answered or result.resets_at):  # or Claude named another time: what was known of the limit is out of date

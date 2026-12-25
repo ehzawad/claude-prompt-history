@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import json
 import os
@@ -5,6 +6,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -219,7 +221,7 @@ def test_a_home_that_is_in_a_closed_folder_is_left_empty(pc):
 
 
 def test_an_interrupted_uninstall_changes_nothing(pc):
-    """Control-C while it waits for a daemon that is slow to stop."""
+    """Control-C while it waits for a daemon that is slow to stop, and more of them while it puts the service back."""
     install(pc)
     before, daemon = everything(pc), pc.holder()
     pc.set_flag("calls.log", False)
@@ -230,6 +232,10 @@ def test_an_interrupted_uninstall_changes_nothing(pc):
     wait_for(lambda: asked in pc.calls())
     os.killpg(going.pid, signal.SIGINT)
     os.kill(daemon, signal.SIGCONT)
+    while going.poll() is None:
+        time.sleep(0.05)
+        with contextlib.suppress(OSError):  # it has ended meanwhile
+            os.killpg(going.pid, signal.SIGINT)
     said = going.communicate(timeout=30)
     assert going.returncode != 0 and "Interrupted" in said[1] and "still here" in said[1] and "Still in" not in said[0], said
     assert everything(pc) == before and pc.service_pid() == pc.holder() is not None

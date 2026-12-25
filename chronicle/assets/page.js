@@ -789,8 +789,8 @@ async function lookFor(element, pattern) {
   for (const raw of element.querySelectorAll("details.raw")) raw.open = true;
   for (const more of element.querySelectorAll(".more")) more.click();
   ranges = marked();
-  // What nobody typed, such as the summary of a conversation, is under its first line.
-  for (const part of ranges ? [] : element.querySelectorAll(".plain, :scope.aside > .work")) {
+  // What nobody typed, such as the summary of a conversation, is under its first line, and much of it in parts.
+  for (const part of ranges ? [] : element.querySelectorAll(".plain, .work.part, :scope.aside > .work")) {
     const state = folds.get(part);
     if (state.isOpen) continue;
     await state.open();
@@ -853,8 +853,9 @@ const packed = text => JSON.stringify(text).slice(1, -1);
 
 // `raw` finds at least all that `pattern` does, in packed text: there line breaks and quotes are escaped, names have "_"
 // for a space, Markdown has marks between words and inside them, notifications have "&gt;" for ">", and changes a sign before each line.
+// The beginning of a long text is enough for that; a browser cannot match a pattern of thousands of parts.
 function patterns(query) {
-  const words = query.split(/[\s_*`~#<>&|[\]:\\+-]+/).filter(Boolean);
+  const words = [...query].slice(0, 200).join("").split(/[\s_*`~#<>&|[\]:\\+-]+/).filter(Boolean);
   const between = "(?:&(?:lt|gt|amp);|[\\s_*`~#<>&|[\\]:+-]|\\\\[nrt\\\\])+", within = "(?:[*`[\\]]|\\\\\\\\)*";
   return {pattern: new RegExp(query.trim().split(/\s+/).map(escaped).join("\\s+"), "giu"),
     raw: new RegExp(words.map(word => [...word].map(letter => escaped(packed(letter))).join(within)).join(between), "iu")};

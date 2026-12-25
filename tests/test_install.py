@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.computer import REPO, Computer, wait_for
+from tests.support.computer import REPO, Computer, script, wait_for
 
 PLATFORMS = ["darwin", "linux"]
 
@@ -660,6 +660,18 @@ def test_service_that_is_not_accepted_is_rolled_back(computers, platform):
     assert "undone" in failed(pc.install("--service"))
     assert snapshot(pc)["command"] is None and not pc.service_file().exists()
     ok(pc.install("--no-service"))
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_disk_without_room_for_a_folder_is_left_as_it_was(computers, recorded):
+    pc = computers()
+    pc.release("1.0.0")
+    script(pc.bin / "mktemp", "import os, sys\nif 'runtime' in sys.argv[-1]: sys.exit('No space left on device')\nos.execv('/usr/bin/mktemp', sys.argv)")
+    if recorded:
+        pc.chronicle.mkdir()
+        (pc.chronicle / "chronicle.db").touch()
+    assert "Cannot make a folder" in failed(pc.install())
+    assert os.listdir(pc.chronicle) == ["chronicle.db"] if recorded else not pc.chronicle.exists()
 
 
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])

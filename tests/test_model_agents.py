@@ -128,6 +128,21 @@ def test_a_late_notification_still_belongs_to_its_run(home, out):
     assert [said(run.report) for run in agent.runs] == ["Twelve.", "Three."]
 
 
+def test_a_failure_that_is_told_again_after_the_next_run_does_not_become_its_outcome(home, out):
+    session = home.session()
+    session.main.prompt("Go")
+    made = launch(session)
+    child = session.agent(made)
+    child.reply("No key.")
+    session.main.notification(child.agent_id, "failed", "No key.", tool_use_id=made.id)
+    session.resume(child, "Try again")
+    child.reply("Twelve.")
+    session.main.notification(child.agent_id, result="Twelve.", tool_use_id=made.id)
+    session.main.notification(child.agent_id, "failed", "No key.", tool_use_id=made.id)
+    agent, = derive(home, out).agents
+    assert [(run.outcome, said(run.report)) for run in agent.runs] == [("failed", "No key."), ("completed", "Twelve.")]
+
+
 def test_an_agent_that_ends_the_same_way_each_time(home, out):
     """The notification of a hand-back never holds the report, so it reads the same after each run."""
     session = home.session()

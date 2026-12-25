@@ -23,12 +23,12 @@ place = Path(os.environ["FAKE_GITHUB"])
 verb, *args = sys.argv[2:]
 known = json.loads((place / "known.json").read_text())
 names = [word for word in args if not word.startswith("-")]
-if verb == "list":
+if (place / "no answer").exists():
+    sys.exit("error connecting to api.github.com")
+if verb == "list" and "tagName,isDraft" in args:
+    print("\n".join(json.dumps(state == "draft") for tag, state in known.items() if f'"{tag}"' in args[-1]))
+elif verb == "list":
     print("\n".join(tag for tag, state in known.items() if state == "published"))
-elif verb == "view":
-    if names[0] not in known:
-        sys.exit("release not found")
-    print(json.dumps(known[names[0]] == "draft"))
 elif verb == "delete":
     del known[names[0]]
     shutil.rmtree(place / names[0])
@@ -129,6 +129,12 @@ def test_only_the_newest_version_becomes_the_latest(files, github, known, tag, l
     assert json.loads((github / "known.json").read_text()) == known | {tag: "prerelease" if "-" in tag else "published"}
     assert ((github / "latest").read_text() if (github / "latest").exists() else None) == latest
     assert sorted(path.name for path in (github / tag).iterdir()) == sorted(path.name for path in files.iterdir())
+
+
+def test_nothing_is_published_while_github_does_not_answer(files, github):
+    (github / "no answer").touch()
+    done = run("publish", files, TAG, github=github)
+    assert done.returncode == 1 and "Nothing was published" in done.stderr and json.loads((github / "known.json").read_text()) == {}
 
 
 def test_nothing_is_published_twice_or_damaged(files, github):

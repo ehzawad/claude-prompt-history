@@ -349,7 +349,9 @@ def _share(told: list[_Told], runs: list[Run]) -> list[_Told | None]:
         if not early:
             named = [one for one in left if run.call and one.call == run.call["tool_use_id"]]
             early = (named or (left if len(left) >= len(runs) - len(shares) else []))[:1]
-        shares.append(early[-1] if early else None)
+        # What was told of an earlier run may come once more, even after what this one ended with.
+        new = [one for one in early if not any(one.repeats(share) for share in shares if share)]
+        shares.append((new or early or [None])[-1])
         left = [one for one in left if one not in early]
     return shares
 

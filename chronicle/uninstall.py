@@ -146,6 +146,8 @@ def _some(problems: list[str]) -> str:
 
 
 def _put_back(before: service.Before, why: str) -> int:
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # else a second Ctrl-C leaves the service off
+        signal.signal(number, signal.SIG_IGN)
     try:
         service.put_back(before)
     except (service.ServiceError, OSError) as error:

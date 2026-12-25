@@ -32,11 +32,14 @@ check() {
 }
 
 publish() {
-    local files="$1" tag="$2" stored options newest
+    local files="$1" tag="$2" known stored options newest
     (check "$files")
-    case "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" in
-        false) fail "$tag is already published." ;;
-        true) gh release delete "$tag" --yes ;;
+    # From the list, where no answer is a failure and not taken for no release.
+    known="$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")" \
+        || fail "GitHub does not tell which releases there are. Nothing was published."
+    case "$known" in
+        *false*) fail "$tag is already published." ;;
+        *true*) gh release delete "$tag" --yes ;;
     esac
     gh release create "$tag" "$files"/* --draft --verify-tag --generate-notes --title "Chronicle ${tag#v}"
     stored="$(mktemp -d)"

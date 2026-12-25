@@ -386,6 +386,33 @@ def test_a_result_in_a_message_that_is_folded_opens_it(home, made):
     assert log == []
 
 
+def test_a_result_in_one_of_many_folded_notes_opens_its_part(home, made):
+    main = home.session().main
+    main.prompt("Plant")
+    main.reply("Planted.")
+    main.compact("The north bed has peas now.\n" + "All is well. " * 30 + "Mind the hedgehog.")
+    for number in range(160):
+        main.reminder(f"Kettle {number} boils.")
+    main.reply("Going on.")
+    _, address = made()
+    results, log = drive({"view": {"width": 1400}}, {"open": address}, *search("mind the hedgehog"), {"click": "#found a"}, marked("Mind the hedgehog"),
+                         *search("kettle 155 boils"), {"click": "#found a"}, marked("Kettle 155 boils"))
+    assert results[4] == results[9] == "1 result"
+    assert log == []
+
+
+def test_a_very_long_text_can_be_looked_for(home, made):
+    text = "Search me " * 400
+    main = home.session().main
+    main.prompt(f"Look: {text}")
+    main.reply("Looked.")
+    _, address = made()
+    results, log = drive({"view": {"width": 340}}, {"open": address}, *search(text), {"run": "document.querySelector('.kinds .label').getClientRects().length"},
+                         {"run": "document.querySelector('.kinds .label').offsetHeight < 30"})
+    assert results[4].startswith("1 result") and "damaged" not in results[4] and results[-1]
+    assert log == []
+
+
 def test_a_result_in_a_prompt_as_it_was_sent_opens_that(home, made):
     main = home.session().main
     main.prompt("Plant peas")

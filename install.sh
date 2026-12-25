@@ -72,14 +72,19 @@ checksum() {
     if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
 }
 
+# Removes the folders that this script made, if nothing is in them but this file.
+remove_empty() {
+    if rmdir "$CHRONICLE_HOME/runtime" 2>/dev/null; then
+        [ $# = 0 ] || rm -f "$CHRONICLE_HOME/$1"
+        rmdir "$CHRONICLE_HOME" 2>/dev/null || true
+    fi
+}
+
 clean_up() {
     [ -z "$DOWNLOAD" ] || rm -rf "$DOWNLOAD"
     if [ -n "$NEW" ] && [ "$(readlink "$(dirname "$NEW")/current" || true)" != "$(basename "$NEW")" ]; then
         rm -rf "$NEW"
-        if rmdir "$CHRONICLE_HOME/runtime" 2>/dev/null; then
-            rm -f "$CHRONICLE_HOME/chronicle-commands.lock"
-            rmdir "$CHRONICLE_HOME" 2>/dev/null || true
-        fi
+        remove_empty chronicle-commands.lock
     fi
 }
 
@@ -134,8 +139,10 @@ main() {
         fail "The download is damaged: its SHA-256 is $actual, not ${expected:-given}. Nothing was changed."
     fi
 
-    { mkdir -p "$CHRONICLE_HOME/runtime" && NEW="$(mktemp -d "$CHRONICLE_HOME/runtime/${version#v}-XXXXXX")"; } \
-        || fail "Cannot make a folder in $CHRONICLE_HOME/runtime. Nothing was changed. On a full disk, make room, then try again."
+    if ! mkdir -p "$CHRONICLE_HOME/runtime" || ! NEW="$(mktemp -d "$CHRONICLE_HOME/runtime/${version#v}-XXXXXX")"; then
+        remove_empty
+        fail "Cannot make a folder in $CHRONICLE_HOME/runtime. Nothing was changed. On a full disk, make room, then try again."
+    fi
     tar -xzf "$DOWNLOAD/$name" -C "$NEW" --strip-components 1 || fail "Cannot unpack the download. Nothing was changed."
     if [ "$target" = darwin-arm64 ]; then
         xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true

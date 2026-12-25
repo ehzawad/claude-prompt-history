@@ -22,6 +22,7 @@ def turns_above(links: dict[int, Link]) -> dict[int, int | None]:
     A row that names none that is there goes on from the one before it. Rows that are no longer in the file
     may go on from those that are, but not the other way round. What was typed while Claude worked hangs on the
     result of one call, and the next reply maybe on that of another call of the same reply: it answers both.
+    Once a reply hangs on it, one that does not comes from a branch without it.
     """
     above: dict[int, int | None] = {}
     after: dict[int, str] = {}  # the reply that a row is part of or follows from
@@ -34,7 +35,11 @@ def turns_above(links: dict[int, Link]) -> dict[int, int | None]:
         before = "" if parent is None or links[parent].prompt else after[parent]
         after[place] = link.reply or before
         if link.reply and before != link.reply:
-            above[place] = meanwhile.get((before, link.old), above[place])
+            typed = meanwhile.get((before, link.old), above[place])
+            if typed == above[place]:
+                for old in {True, link.old}:
+                    meanwhile.pop((before, old), None)
+            above[place] = typed
         for old in {True, link.old}:
             copies[link.uuid, old] = last[old] = place
             if before and link.turn and not link.prompt:
