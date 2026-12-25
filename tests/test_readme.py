@@ -20,7 +20,7 @@ def test_commands():
         if name.startswith("-"):
             continue
         given = cli.COMMANDS[name].parser(name).parse_args(rest)
-        if name == "config":
+        if name == "config" and rest:
             assert given.key in settings.SETTINGS
 
 

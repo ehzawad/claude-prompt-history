@@ -26,7 +26,7 @@ def pc(request, tmp_path):
 def install(pc: Computer, old: bool = True) -> None:
     if old:
         pc.old_install()
-    result = pc.install()
+    result = pc.install("--service")
     assert result.returncode == 0, result.stdout + result.stderr
     (pc.chronicle / "daemon-env.json").unlink()  # belongs to the pretend daemon
     for name in NEW_DATA:

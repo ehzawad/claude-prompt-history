@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 430" width="920" height="430" role="img" aria-label="Two switches decide what runs by itself. After the first installation both are off and nothing runs. The service records in the background without Claude. Automatic summaries need the service too and use your Claude plan" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<title>Two switches decide what runs by itself. After the first installation both are off and nothing runs. The service records in the background without Claude. Automatic summaries need the service too and use your Claude plan</title>
+<style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<rect x=".5" y=".5" width="919" height="429" rx="9.5" fill="#15181b" stroke="#30373c"/>
+<rect x="36.5" y="60.5" width="329" height="117" rx="10" fill="#1d2a32" stroke="#83c3e6"/>
+<text x="52.0" y="87" textLength="199.1" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#e2e6e9">After the first installation</text>
+<text x="52.0" y="112" textLength="214.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">Nothing runs in the background.</text>
+<text x="52.0" y="132" textLength="217.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">Nothing is recorded until you run</text>
+<text x="52.0" y="152" textLength="121.8" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">chronicle process.</text>
+<rect x="554.5" y="60.5" width="329" height="117" rx="10" fill="#1e2326" stroke="#30373c"/>
+<text x="570.0" y="87" textLength="148.5" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#e2e6e9">Recording by itself</text>
+<text x="570.0" y="112" textLength="233.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">Every session is recorded while the</text>
+<text x="570.0" y="132" textLength="218.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">service runs, again at each login.</text>
+<text x="570.0" y="152" textLength="107.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">No Claude calls.</text>
+<rect x="36.5" y="280.5" width="329" height="97" rx="10" fill="#1e2326" stroke="#30373c"/>
+<text x="52.0" y="307" textLength="60.1" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#e2e6e9">Waiting</text>
+<text x="52.0" y="332" textLength="242.3" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">Nothing runs. Summaries start when</text>
+<text x="52.0" y="352" textLength="156.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">you turn the service on.</text>
+<rect x="554.5" y="280.5" width="329" height="117" rx="10" fill="#1e2326" stroke="#30373c"/>
+<text x="570.0" y="307" textLength="221.8" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#e2e6e9">Recording and summarizing</text>
+<text x="570.0" y="332" textLength="236.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">Quiet sessions are summarized, the</text>
+<text x="570.0" y="352" textLength="232.3" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">newest first. At most 40 calls a day</text>
+<text x="570.0" y="372" textLength="193.7" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#e2e6e9">unless you change daily_cap.</text>
+<path d="M374 100H546" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M546 100m-7 -6l7 6l-7 6" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="381.7" y="91" textLength="156.5" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle service on</text>
+<path d="M546 138H374" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M374 138m7 -6l-7 6l7 6" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="377.8" y="157" textLength="164.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle service off</text>
+<path d="M374 318H546" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M546 318m-7 -6l7 6l-7 6" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="381.7" y="309" textLength="156.5" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle service on</text>
+<path d="M546 356H374" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M374 356m7 -6l-7 6l7 6" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="377.8" y="375" textLength="164.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle service off</text>
+<path d="M90 186V272" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M90 272m-6 -7l6 7l6 -7" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100.0" y="222" textLength="125.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle config</text>
+<text x="100.0" y="240" textLength="93.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">summaries on</text>
+<path d="M238 272V186" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M238 186m-6 7l6 -7l6 7" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="248.0" y="222" textLength="125.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle config</text>
+<text x="248.0" y="240" textLength="101.8" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">summaries off</text>
+<path d="M608 186V272" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M608 272m-6 -7l6 7l6 -7" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="618.0" y="222" textLength="125.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle config</text>
+<text x="618.0" y="240" textLength="93.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">summaries on</text>
+<path d="M756 272V186" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round"/><path d="M756 186m-6 7l6 -7l6 7" fill="none" stroke="#83c3e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="766.0" y="222" textLength="125.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">chronicle config</text>
+<text x="766.0" y="240" textLength="101.8" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#9da7af">summaries off</text>
+<text x="36.0" y="38" textLength="75.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" font-weight="600" fill="#9da7af">Service off</text>
+<text x="554.0" y="38" textLength="73.2" lengthAdjust="spacingAndGlyphs" font-size="14.5" font-weight="600" fill="#9da7af">Service on</text>
+</svg>

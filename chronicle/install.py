@@ -45,14 +45,14 @@ class Interrupted(BaseException):
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="chronicle finish-install")
-    parser.add_argument("--no-service", action="store_true")
+    parser.add_argument("--service", action=argparse.BooleanOptionalAction)
     options = parser.parse_args(argv)
     terminal.replace_what_the_locale_lacks()
     new = Path(sys.executable).resolve().parent
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, _interrupt)
     try:
-        install(new, with_service=not options.no_service)
+        install(new, with_service=options.service)
     except (InstallError, service.ServiceError, OSError, subprocess.SubprocessError) as error:
         _report(f"ERROR: {paths.told(error)}", error)
         return 1
@@ -62,8 +62,11 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-def install(new: Path, with_service: bool = True) -> None:
-    """Switch to the runtime in `new`, a directory in <home>/runtime, or change nothing."""
+def install(new: Path, with_service: bool | None = None) -> None:
+    """Switch to the runtime in `new`, a directory in <home>/runtime, or change nothing.
+
+    Without `with_service` the background work stays as it is, which is off on a new computer.
+    """
     check_modules()
     home = paths.home()
     if new.parent != paths.runtime_dir().resolve():
@@ -73,9 +76,9 @@ def install(new: Path, with_service: bool = True) -> None:
     upgrade_from_old = old is None and (paths.runtime_dir() / "chronicle").exists()
     had_service = service.is_ours()
     foreign_service = service.status().installed and not had_service
-    # Who turned the service off has the command. Without it these are files from a backup.
-    turned_off = old is not None and not had_service and os.path.lexists(links.command())
-    wanted = with_service and not turned_off and not foreign_service
+    # 0.12 had daemons that no service manager started. One of today's was started by hand, for as long as it runs.
+    worked = had_service or upgrade_from_old and locks.running_daemon() is not None
+    wanted = (worked if with_service is None else with_service) and not foreign_service
     if wanted:
         service.check_files()
     os.chmod(home, 0o700)
@@ -249,7 +252,8 @@ def _set_up_service(wanted: bool, had_service: bool, foreign: bool, before: serv
     if not wanted:
         if had_service:
             service.turn_off()
-        return "off (turn it on with `chronicle service on`)"
+        return ("off, nothing runs in the background. `chronicle service on` records sessions as they happen; "
+                "`chronicle process --no-summaries` records them once")
     try:
         pid = service.turn_on(keep_environment=True)
         if trouble := service.status().trouble:
@@ -262,9 +266,9 @@ def _set_up_service(wanted: bool, had_service: bool, foreign: bool, before: serv
         if before.pid is None:
             return f"starts at your next login: {error}. {_TURN_OFF}"
         pid = service.start_by_hand()  # as in `docker exec`: the daemon was there, but whoever started it cannot be asked
-        return f"on (process {pid}); the service manager takes over when this computer starts again: {error}. {_TURN_OFF}"
+        return f"on and running (process {pid}); the service manager takes over when this computer starts again: {error}. {_TURN_OFF}"
     calls = "" if _automatic_summaries() else " and makes no Claude calls by itself"
-    return f"on (process {pid}); it records sessions on this computer{calls}. {_TURN_OFF}"
+    return f"on and running (process {pid}); it records sessions on this computer{calls}. {_TURN_OFF}"
 
 
 def _automatic_summaries() -> bool:

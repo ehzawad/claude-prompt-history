@@ -34,6 +34,8 @@ _CARRIED = re.compile(
     "|(?i:https?_proxy|all_proxy|no_proxy)"
     "|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|CLAUDE_CODE_CERT_STORE|CLAUDE_CODE_CLIENT_(CERT|KEY)")
 
+_WATCHED = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME", "CLAUDE_CODE_TMPDIR")  # where the sessions are
+
 
 class ServiceError(RuntimeError):
     """The service could not be changed; the message says why and what to do."""
@@ -132,7 +134,7 @@ def turn_on(keep_environment: bool = False) -> int:
     """Install or refresh the service, restart the daemon and return its process id.
 
     `keep_environment` is for upgrades: what the installed service was given and
-    this environment lacks stays.
+    this environment lacks stays, and so do the sessions that it looks at.
     """
     manager = _manager()
     _refuse_foreign()
@@ -167,6 +169,9 @@ def write_file(keep_environment: bool = False) -> Path:
         before = manager.parse(file.read_bytes())[1]
         path = [*env["PATH"].split(os.pathsep), *before.get("PATH", "").split(os.pathsep)]
         env = before | env | {"PATH": os.pathsep.join(dict.fromkeys(filter(None, path)))}
+        if "CHRONICLE_HOME" in before:  # else 0.12 wrote it, which did not record all of these
+            env = {name: value for name, value in env.items() if name not in _WATCHED or name in before}
+            env |= {name: before[name] for name in _WATCHED if name in before}
     content = manager.render(command(), env)
     paths.make_dir(paths.home())
     try:

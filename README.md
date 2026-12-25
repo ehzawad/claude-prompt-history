@@ -18,24 +18,61 @@ curl -fsSLO https://github.com/ehzawad/claude-prompt-history/releases/latest/dow
 bash install.sh
 ```
 
-From then on Chronicle records in the background, starting with the sessions that are already there. To record only when you run `chronicle process`, install with `bash install.sh --no-service`.
+At the end the installer says whether anything runs in the background. After the first installation nothing does.
 
-## Use
+## You decide what runs
 
-| Command | What it does |
+There are two switches, and both are off at first: the background service, which records, and automatic summaries, which use your Claude plan.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/switches-dark.svg">
+  <img src="images/switches-light.svg" alt="Two switches decide what runs by itself. After the first installation both are off and nothing runs. The service records in the background without Claude. Automatic summaries need the service too and use your Claude plan.">
+</picture>
+
+| To | Run |
 |---|---|
-| `chronicle list` | list the sessions and number them |
+| record everything new once, now | `chronicle process --no-summaries` |
+| record in the background from now on | `chronicle service on` |
+| stop that; what is recorded stays | `chronicle service off` |
+| see whether it is running | `chronicle service` |
+| have summaries written automatically | `chronicle config summaries on` |
+
+- **Turned on again after a break,** the service first catches up: it records every session that is new or has changed, as long as Claude Code still has it.
+- **An update** leaves both switches as you set them, and the service goes on recording the same Claude Code folder. Turn the service off with Chronicle, not with `launchctl` or `systemctl`, or the next update starts it again.
+- **Coming from 0.12** with hooks only, run `chronicle service on` to go on recording automatically.
+- **While the service is off,** record at least every few weeks. What Claude Code deletes before Chronicle has recorded it is lost.
+- **To choose while installing,** use `bash install.sh --service` or `bash install.sh --no-service`.
+
+## Commands
+
+| Record | |
+|---|---|
+| `chronicle process` | record what is new, then summarize up to 10 of the newest sessions |
+| `chronicle process --no-summaries` | only record; Claude is not used |
+| `chronicle process --session ID` | record what is new, then summarize only this session |
+| `chronicle process --dry-run` | only say what would be done |
+
+| Look | |
+|---|---|
+| `chronicle list` | list the newest 25 sessions and number them; `--all` lists every one |
 | `chronicle open 3` | open the page with everything in session 3 |
 | `chronicle show 3` | print its summary and facts |
-| `chronicle search TEXT` | find sessions by what was said or done |
+| `chronicle search TEXT` | find sessions by what was said or done; `--full` also searches what tools printed |
 | `chronicle prompts` | print every prompt of the project in this folder |
-| `chronicle process` | record now, then summarize the 10 newest sessions |
-| `chronicle story` | tell how the project in this folder went |
-| `chronicle insight` | make a page of charts about how you use Claude Code |
-| `chronicle delete 3` | delete the record of session 3 |
-| `chronicle doctor` | check that everything works |
+| `chronicle story` | tell how the project in this folder went, from its summaries; uses Claude |
+| `chronicle insight` | make a page of charts about how you use Claude Code; uses Claude for the observations |
 
-`chronicle -h` lists the rest.
+| Tidy up and set up | |
+|---|---|
+| `chronicle delete 3` | delete what is recorded of session 3 and stop recording it |
+| `chronicle restore` | list the deleted sessions; with an ID, record again what Claude Code still has of it |
+| `chronicle service` | say whether the background service is running; `on` and `off` switch it |
+| `chronicle config` | show the settings and what they do |
+| `chronicle doctor` | check that everything works, and say what to do if not; `--verify` also reads every record |
+| `chronicle update` | install the latest version |
+| `chronicle uninstall` | remove Chronicle; what it recorded stays |
+
+A session is named by its number in the last list, the first 4 or more characters of its id, or words of its title in quotes. Add `-h` to any command to see all its options.
 
 ## Everything: `detail.html`
 
@@ -64,11 +101,33 @@ Everything you typed, the oldest session first. Without a name it takes the proj
   <img src="images/prompts-light.svg" alt="What chronicle prompts prints for an invented project: three sessions, the oldest first, and every prompt with its time.">
 </picture>
 
+## System design
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/design-dark.svg">
+  <img src="images/design-light.svg" alt="The system design: your commands or the background service start the recorder, which reads the session files of Claude Code and writes the records and the index in the folder .chronicle; summaries, stories and charts call Claude, through your own claude command.">
+</picture>
+
+- **There is no server.** Chronicle is one program for your user account. The background service is the same program, started by launchd on macOS and by systemd on Linux.
+- **The record is the source.** `detail.html`, the facts and the index are made from `record.jsonl.gz` and `files/`, and can be made again. What Claude wrote and the log of Claude calls cannot. For a backup, copy the whole folder.
+- **Claude is reached in one place,** for summaries, stories and the observations on the charts. Each call is noted before it starts, so a crash cannot hide one, and a stored answer to the same question is used again.
+
+## The way of one session
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/flow-dark.svg">
+  <img src="images/flow-light.svg" alt="The way of one session: Chronicle notices it, reads it, hides secrets, stores the record, makes the page and the index, all without Claude. Only when you ask, it shortens the session, asks Claude, checks the answer and writes the summary.">
+</picture>
+
+**When it records.** `chronicle process` records at once. The background service normally looks for changes every 20 seconds. It records a new session right away, and then again when nothing was written to it for 5 minutes, or at the latest 30 minutes after it was last recorded. So the newest prompts of a running session can be missing for a while.
+
+**When it summarizes.** `chronicle process` summarizes the newest sessions that need it, except those written to in the last 5 minutes. `--session ID` does so anyway. If a call fails, the last good summary stays.
+
 ## What leaves your computer
 
-Recording sends nothing anywhere. A summary, a story and the observations on the charts are calls to Claude through your own `claude` login, and they use your plan. They happen only when you run the command. `chronicle config summaries on` writes summaries automatically, with at most 40 calls a day. Claude through Bedrock, Vertex or Foundry is not supported.
+Recording sends nothing anywhere. A summary, a story and the observations on the charts are calls to Claude through your own `claude` login, and they use your plan. They happen only when you run the command, or, for summaries, when you turned them on; then at most 40 calls a day are made automatically. `chronicle config daily_cap N` changes that. The setting `session_titles`, which is off at first, shows Claude the titles of recent sessions when a session starts. Claude through Bedrock, Vertex or Foundry is not supported.
 
-Chronicle hides the passwords and keys it recognizes before it writes or sends anything. **No program recognizes all of them, so treat the records as you treat the sessions themselves.** Only your user account can read the files.
+Chronicle hides the passwords and keys it recognizes in the text that it records or sends. It cannot see them inside images and documents, and it keeps the output of commands that still run as it is until it records them, in a folder `pending`. **No program recognizes every secret, so treat the records as you treat the sessions themselves.** Only your user account can read the files.
 
 ## Files
 
@@ -76,13 +135,16 @@ Chronicle hides the passwords and keys it recognizes before it writes or sends a
 ~/.chronicle/sessions/PROJECT/SESSION/
     detail.html       everything
     summary.md        the big picture
-    summary.json      the same for programs
+    summary.json      the last summary, for programs
     record.jsonl.gz   what the others are made from
     files/            images and documents of the session
+~/.chronicle/stories/      what `story` and `insight` wrote
+~/.chronicle/chronicle.db  the index and the log of Claude calls
+~/.chronicle/config.json   your settings
 ```
 
 ## Update and remove
 
-`chronicle update` installs the latest version, also over 0.12, whose records stay as they are and can still be searched. If it fails with 0.12 on a new Linux system, run the two install lines instead.
+`chronicle update` installs the latest version, also over 0.12, whose records stay as they are and can still be read. If it fails with 0.12 on a new Linux system, run the two install lines instead.
 
 `chronicle uninstall` removes the program and keeps the records. `chronicle uninstall --purge` deletes them too, after asking.

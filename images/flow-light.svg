@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" width="920" height="560" role="img" aria-label="The way of one session: Chronicle notices it, reads it, hides secrets, stores the record, makes the page and the index, all without Claude; only when you ask it shortens the session, asks Claude, checks the answer and writes the summary" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<title>The way of one session: Chronicle notices it, reads it, hides secrets, stores the record, makes the page and the index, all without Claude; only when you ask it shortens the session, asks Claude, checks the answer and writes the summary</title>
+<style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<rect x=".5" y=".5" width="919" height="559" rx="9.5" fill="#fcfcfb" stroke="#dde1e4"/>
+<rect x="20.5" y="20.5" width="879" height="315" rx="14" fill="none" stroke="#c3cad0" stroke-dasharray="5 5"/>
+<text x="36.0" y="45" textLength="295.5" lengthAdjust="spacingAndGlyphs" font-size="13.5" font-weight="600" fill="#56606a">Recording: on your computer, without Claude</text>
+<rect x="20.5" y="356.5" width="879" height="183" rx="14" fill="none" stroke="#c3cad0" stroke-dasharray="5 5"/>
+<text x="64.0" y="381" textLength="462.0" lengthAdjust="spacingAndGlyphs" font-size="13.5" font-weight="600" fill="#56606a">Summary: only when you ask, or if you turned automatic summaries on</text>
+<rect x="36.5" y="60.5" width="263" height="117" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="52.0" y="87" textLength="67.7" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">1  Notice</text>
+<text x="52.0" y="112" textLength="193.7" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">You run chronicle process, or</text>
+<text x="52.0" y="132" textLength="189.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">the service looks every 20 s.</text>
+<text x="52.0" y="152" textLength="176.5" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">See “When it records” below.</text>
+<rect x="328.5" y="60.5" width="263" height="117" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="344.0" y="87" textLength="58.1" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">2  Read</text>
+<text x="344.0" y="112" textLength="195.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">The transcript, its agents and</text>
+<text x="344.0" y="132" textLength="172.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">workflows, and what tools</text>
+<text x="344.0" y="152" textLength="51.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">printed.</text>
+<rect x="620.5" y="60.5" width="263" height="117" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
+<text x="636.0" y="87" textLength="118.5" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">3  Hide secrets</text>
+<text x="636.0" y="112" textLength="189.2" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Passwords and keys that are</text>
+<text x="636.0" y="132" textLength="144.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">recognized in the text</text>
+<text x="636.0" y="152" textLength="106.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">become a mark.</text>
+<rect x="620.5" y="204.5" width="263" height="115" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="636.0" y="231" textLength="148.0" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">4  Store the record</text>
+<text x="636.0" y="256" textLength="191.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">record.jsonl.gz holds all of it.</text>
+<text x="636.0" y="276" textLength="178.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">It keeps what Claude Code</text>
+<text x="636.0" y="296" textLength="85.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">deletes later.</text>
+<rect x="328.5" y="204.5" width="263" height="115" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="344.0" y="231" textLength="134.2" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">5  Make the page</text>
+<text x="344.0" y="256" textLength="181.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">detail.html from the record,</text>
+<text x="344.0" y="276" textLength="188.2" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">with images in files/, and the</text>
+<text x="344.0" y="296" textLength="200.7" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">counted facts in summary.md.</text>
+<rect x="36.5" y="204.5" width="263" height="115" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="52.0" y="231" textLength="62.3" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">6  Index</text>
+<text x="52.0" y="256" textLength="184.3" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">chronicle.db, for list, search</text>
+<text x="52.0" y="276" textLength="190.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">and prompts. It can be made</text>
+<text x="52.0" y="296" textLength="154.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">again from the records.</text>
+<path d="M300 119H320" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M320 119m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M592 119H612" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M612 119m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M752 178V196" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M752 196m-6 -7l6 7l6 -7" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M620 262H600" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M600 262m7 -6l-7 6l7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M328 262H308" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M308 262m7 -6l-7 6l7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M50 320V388" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M50 388m-6 -7l6 7l6 -7" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="36.5" y="396.5" width="199" height="119" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="50.0" y="423" textLength="81.0" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">7  Shorten</text>
+<text x="50.0" y="448" textLength="155.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Who said and did what,</text>
+<text x="50.0" y="468" textLength="162.2" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">from the record. Secrets</text>
+<text x="50.0" y="488" textLength="126.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">are hidden already.</text>
+<rect x="254.5" y="396.5" width="199" height="119" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
+<text x="268.0" y="423" textLength="108.4" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">8  Ask Claude</text>
+<text x="268.0" y="448" textLength="159.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">One call with your login,</text>
+<text x="268.0" y="468" textLength="158.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">more for a long session.</text>
+<text x="268.0" y="488" textLength="140.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Claude gets no tools.</text>
+<rect x="472.5" y="396.5" width="199" height="119" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="486.0" y="423" textLength="69.0" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">9  Check</text>
+<text x="486.0" y="448" textLength="156.8" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">The form must be right,</text>
+<text x="486.0" y="468" textLength="157.8" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">unknown places go out,</text>
+<text x="486.0" y="488" textLength="161.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">new numbers are noted.</text>
+<rect x="690.5" y="396.5" width="193" height="119" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="704.0" y="423" textLength="69.6" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">10  Write</text>
+<text x="704.0" y="448" textLength="166.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">summary.md and .json. If</text>
+<text x="704.0" y="468" textLength="160.3" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">a call fails, the last good</text>
+<text x="704.0" y="488" textLength="104.2" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">summary stays.</text>
+<path d="M236 456H246" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M246 456m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M454 456H464" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M464 456m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M672 456H682" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M682 456m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

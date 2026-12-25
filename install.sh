@@ -2,7 +2,10 @@
 # Installs or updates Chronicle for the current user.
 #
 #   curl -fsSLO https://github.com/ehzawad/claude-prompt-history/releases/latest/download/install.sh
-#   bash install.sh [--version vX.Y.Z] [--no-service]
+#   bash install.sh [--version vX.Y.Z] [--service | --no-service]
+#
+# --service turns the background service on, --no-service turns it off. Without
+# them it stays as it is, which is off after the first installation.
 #
 # Environment:
 #   CHRONICLE_HOME      where Chronicle keeps its data and program (default: ~/.chronicle)
@@ -85,8 +88,8 @@ main() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --version) [ $# -ge 2 ] || fail "--version needs a version, such as v1.0.0"; version="$2"; shift ;;
-            --no-service) options+=(--no-service) ;;
-            -h|--help) echo "usage: bash install.sh [--version vX.Y.Z] [--no-service]"; return ;;
+            --service|--no-service) options=("$1") ;;
+            -h|--help) echo "usage: bash install.sh [--version vX.Y.Z] [--service | --no-service]"; return ;;
             *) fail "Unknown option: $1" ;;
         esac
         shift

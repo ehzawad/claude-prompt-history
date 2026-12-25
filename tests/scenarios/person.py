@@ -118,7 +118,7 @@ class Person(Shell):
     def installs(self, *options: str, **env: str) -> Done:
         """Chronicle from its first release, without the background service unless `service` is among the options."""
         self.release()
-        done = self.runs_installer(*(option for option in options or ("--no-service",) if option != "service"), **env)
+        done = self.runs_installer(*("--service" if option == "service" else option for option in options), **env)
         assert done.code == 0, done.out + done.err
         return done
 

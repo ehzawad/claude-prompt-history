@@ -216,7 +216,7 @@ def test_a_refusal_does_not_point_to_help_that_was_not_printed(account, system, 
     script(person.computer.bin / "uname", f'import sys\nprint({machine!r} if sys.argv[1:] == ["-m"] else {system!r})\n')
     script(person.computer.bin / "sysctl", "raise SystemExit(1)\n")
     person.release()
-    done = person.runs_installer()
+    done = person.runs_installer("--service")
     assert done.code == 1 and done.err.startswith("ERROR: There is no build for ") and done.err.count("\n") == 1
     assert not re.search("above|recipe|below", done.err) and not person.chronicle.exists()
 
@@ -224,7 +224,7 @@ def test_a_refusal_does_not_point_to_help_that_was_not_printed(account, system, 
 def test_a_program_that_the_system_cannot_load_is_noticed_before_the_running_version_is_stopped(account):
     person = account("linux")
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     daemon = person.computer.holder()
     loader = "libm.so.6: version `GLIBC_2.35' not found"
     person.release(NEWER, f"if '--version' in sys.argv: sys.exit({loader!r})")
@@ -249,7 +249,7 @@ def test_a_command_folder_that_cannot_be_written_changes_nothing(account, state)
     computer = person.computer
     person.release()
     if state == "installed":
-        ok(person.runs_installer())
+        ok(person.runs_installer("--service"))
         ok(person("config", "session_titles", "on"))
     else:
         computer.settings.write_text('{"model": "x"}')
@@ -292,7 +292,7 @@ def test_installing_updating_and_doctor_in_a_locale_with_few_characters(account,
     person = account()
     latin = {"LC_ALL": "en_US.ISO8859-1", "LANG": "en_US.ISO8859-1"}
     person.release()
-    done = person.runs_installer(CHRONICLE_HOME=str(person.computer.home / folder), **latin)
+    done = person.runs_installer("--service", CHRONICLE_HOME=str(person.computer.home / folder), **latin)
     assert "Traceback" not in done.err and "service  on" in ok(done)
     person.release(NEWER)
     assert "service  on" in ok(person("update", env=latin))
@@ -304,7 +304,7 @@ def test_installing_updating_and_doctor_in_a_locale_with_few_characters(account,
 def test_an_update_reads_no_start_files_and_renews_the_service_file(account, platform):
     person = account(platform)
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     for name in (".bash_profile", ".bash_login", ".profile", ".bashrc"):
         (person.computer.home / name).write_text("export PATH=/nowhere\nexit 0\n")
     file = person.computer.service_file()
@@ -378,7 +378,7 @@ def test_an_old_daemon_that_is_slow_to_stop_is_waited_for(account):
     assert hasty.count("36") == 2 and hasty.count("job_file.unlink()") == 2
     person.manager(hasty)
     person.release(VERSION, SLOW_TO_STOP)
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
 
     first = person.computer.holder()
     ok(person("install-daemon"))
@@ -406,7 +406,7 @@ def test_a_service_that_the_manager_does_not_stop_is_not_called_off(account, pla
 """)
     assert "Operation not permitted" in refuses and "Access denied" in refuses
     person.release(VERSION, "service.STOP_SECONDS = 0.5")
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     person.manager(refuses)
     file, daemon = person.computer.service_file(), person.computer.holder()
     for words in (("uninstall-daemon",), ("uninstall",)):
@@ -418,7 +418,7 @@ def test_a_service_that_the_manager_does_not_stop_is_not_called_off(account, pla
 def test_without_the_users_systemd_turning_the_service_off_still_ends_the_daemon(account):
     person = account("linux")
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     daemon = person.computer.holder()
     person.computer.set_flag("no-manager")
     assert "is off" in ok(person("uninstall-daemon"))
@@ -446,7 +446,7 @@ def test_an_update_from_another_kind_of_login_leaves_a_daemon_running(account, g
     person = account("linux")
     person.manager(_BUS + MANAGER)
     person.release(VERSION, _RUNTIME_DIRECTORY)
-    ok(person.runs_installer(XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}"))
+    ok(person.runs_installer("--service", XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}"))
     person.release(NEWER, _RUNTIME_DIRECTORY)
     done = person("update", env={"XDG_RUNTIME_DIR": given, "DBUS_SESSION_BUS_ADDRESS": given and f"unix:path={given}/bus"})
     assert "service  on" in ok(done) and person.daemon_runs()
@@ -456,7 +456,7 @@ def test_doctor_does_not_call_a_running_daemon_broken_when_systemd_cannot_be_ask
     """As in `docker exec`, or after `su`."""
     person = account("linux")
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     assert ok(person("doctor", "--json"))
     person.computer.set_flag("no-manager")
     done, checks = person.said_by_doctor()
@@ -482,7 +482,7 @@ def test_a_daemon_nobody_manages_is_ended_by_every_way_to_turn_chronicle_off(acc
 def test_daemon_stop_is_not_undone_by_the_service_manager(account, platform):
     person = account(platform)
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     daemon = person.computer.holder()
     ok(person("daemon", "--stop"))
     assert not alive(daemon) and person.computer.service_pid() is None and not person.computer.service_file().exists()
@@ -492,7 +492,7 @@ def test_daemon_stop_is_not_undone_by_the_service_manager(account, platform):
 def test_uninstall_ends_a_service_whose_file_somebody_deleted(account, platform):
     person = account(platform)
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     daemon, file = person.computer.holder(), person.computer.service_file()
     only_after_failure = (plistlib.loads(file.read_bytes())["KeepAlive"] == {"SuccessfulExit": False} if platform == "darwin"
                           else "\nRestart=on-failure\n" in file.read_text())
@@ -501,24 +501,25 @@ def test_uninstall_ends_a_service_whose_file_somebody_deleted(account, platform)
     assert not alive(daemon) and only_after_failure and person.log().endswith("Stopped.\n"), "so the manager does not start it again"
 
 
-def test_the_service_is_turned_on_when_chronicle_is_installed_over_restored_data(account):
+def test_the_service_can_be_turned_on_again_over_restored_data(account):
     """~/.chronicle came back from a backup on a new computer, the service file and the command did not."""
     person = account("darwin")
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     person.computer.run("launchctl", "bootout", "gui/501/com.chronicle.daemon")
     for path in (person.computer.service_file(), person.computer.command, person.computer.hook):
         path.unlink()
-    assert "service  on" in ok(person.runs_installer()) and person.daemon_runs()
+    assert "service  off" in ok(person.runs_installer()) and not person.daemon_runs()
+    assert "service  on" in ok(person.runs_installer("--service")) and person.daemon_runs()
 
 
 def test_an_update_leaves_a_service_that_was_turned_off_alone(account):
     person = account()
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     ok(person("service", "off"))
     person.release(NEWER)
-    assert "service  off (turn it on with `chronicle service on`)" in ok(person("update")) and not person.daemon_runs()
+    assert "service  off, nothing runs in the background." in ok(person("update")) and not person.daemon_runs()
     assert "service  off" in ok(person.runs_installer()) and person.computer.service_pid() is None
 
 
@@ -528,7 +529,7 @@ def test_a_log_that_the_user_cut_is_still_that_of_chronicle(account, platform, c
     """In place, as `: > daemon.log` and logrotate do it."""
     person = account(platform)
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     log = person.chronicle / "daemon.log"
 
     def shorten() -> None:
@@ -559,7 +560,7 @@ def test_a_service_that_records_nothing_is_not_called_on(account):
     """It lives, so that it goes on by itself once the file is repaired."""
     person = account()
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     config = person.chronicle / "config.json"
     config.write_text('{"summaries": ')
     turned = person("service", "on")
@@ -578,7 +579,7 @@ def test_an_update_is_refused_when_nothing_can_be_stored(account, runs):
     """The index can be read, so that everything looks well until something is recorded."""
     person = account()
     person.release()
-    ok(person.runs_installer(*([] if runs else ["--no-service"])))
+    ok(person.runs_installer(*(["--service"] if runs else [])))
     person.works("Plant beans")
     ok(person("process", "--no-summaries"))
     index, daemon = person.chronicle / "chronicle.db", person.computer.holder()
@@ -598,7 +599,7 @@ def test_an_update_is_refused_when_nothing_can_be_stored(account, runs):
 def test_process_and_doctor_leave_the_service_running(account):
     person = account()
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     daemon, calls = person.computer.holder(), person.computer.calls()
     person.works("Plant beans")
     person.claude.plan("hangs")
@@ -643,7 +644,7 @@ def test_doctor_tells_that_the_daemon_no_longer_finds_claude(account):
     (node / "v22/bin/claude").symlink_to(person.claude.command)
     person.env["PATH"] = person.env["PATH"].replace(str(person.claude.bin), str(node / "v22/bin"))
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     ok(person("config", "summaries", "on"))
     (node / "v22").rename(node / "v24")
     person.env["PATH"] = person.env["PATH"].replace("v22", "v24")
@@ -675,7 +676,7 @@ def test_doctor_is_content_with_the_short_path_of_cron(account):
     person = account()
     ours = person.computer.home / ".local/bin/claude"
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     ok(person("config", "session_titles", "on"))
     ours.symlink_to(person.claude.command)
     managers = person.root / "managers"
@@ -727,7 +728,7 @@ def test_a_program_whose_hook_cannot_be_taken_out_stays(account):
     assert person.starts_a_session("{}").returncode == 0
 
 
-@pytest.mark.parametrize("options", [[], ["--no-service"]])
+@pytest.mark.parametrize("options", [["--service"], []])
 def test_uninstall_finds_the_hook_in_another_config_directory(account, options):
     """The shell that uninstalls does not have to know the directory, and there need not be a service that does."""
     person = account()
@@ -809,7 +810,7 @@ def test_doctor_tells_why_the_hook_shows_no_titles(account):
 def test_words_that_a_command_does_not_know_change_nothing(account):
     person = account()
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     person.release(NEWER)
     daemon, file = person.computer.holder(), person.computer.service_file().read_bytes()
     before = sorted(os.listdir(person.root))
@@ -827,7 +828,7 @@ def test_a_printed_command_works_with_a_space_in_the_path(account):
     person = account()
     home = person.computer.home / "Application Support/chronicle"
     person.release()
-    ok(person.runs_installer(CHRONICLE_HOME=str(home)))
+    ok(person.runs_installer("--service", CHRONICLE_HOME=str(home)))
     refused = person("service", "on", env={"CHRONICLE_HOME": str(person.root / "second")})
     printed = re.search(r"`(CHRONICLE_HOME=.+ chronicle service off)`", refused.err)[1]
     done = person.computer.run("/bin/bash", "-c", printed)
@@ -837,7 +838,7 @@ def test_a_printed_command_works_with_a_space_in_the_path(account):
 def test_ctrl_c_while_the_first_index_is_made_leaves_nothing(account):
     person = account()
     person.release(change="import signal\nfrom chronicle import db\ndb.check_writable = lambda _: os.kill(os.getpid(), signal.SIGINT)")
-    done = person.runs_installer()
+    done = person.runs_installer("--service")
     assert done.code == 130 and done.err.endswith("Interrupted.\nNothing was changed.\n"), done
     assert not person.chronicle.exists()
 
@@ -847,7 +848,7 @@ def test_ctrl_c_while_the_first_index_is_made_leaves_nothing(account):
 def test_uninstalling_a_second_home_leaves_the_first_one_as_it_is(account):
     person = account()
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     ok(person("config", "session_titles", "on"))
     computer = person.computer
     before = computer.service_file().read_bytes(), computer.holder(), os.readlink(computer.command), os.readlink(computer.hook)
@@ -866,7 +867,7 @@ def test_uninstalling_a_second_home_leaves_the_first_one_as_it_is(account):
 def test_an_uninstall_that_cannot_take_the_service_off_changes_nothing(account, platform):
     person = account(platform)
     person.release()
-    ok(person.runs_installer())
+    ok(person.runs_installer("--service"))
     ok(person("config", "session_titles", "on"))
     computer, folder = person.computer, person.computer.service_file().parent
     before = computer.settings.read_bytes(), computer.service_file().read_bytes()
@@ -984,7 +985,7 @@ def test_a_chronicle_db_of_another_program_is_neither_moved_nor_deleted(account,
     file = person.chronicle / "chronicle.db"
     file.parent.mkdir()
     file.write_text(other)
-    refused = person.runs_installer()
+    refused = person.runs_installer("--service")
     assert refused.code == 1 and f"{file} is not a database of Chronicle. Move it away" in refused.err and "Nothing was changed." in refused.err
     file.unlink()
     ok(person.runs_installer())

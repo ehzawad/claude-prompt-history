@@ -1,33 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 342" width="920" height="342" role="img" aria-label="Chronicle reads the session files of Claude Code and writes two files for each session: detail.html with everything, and summary.md with the big picture" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 330" width="920" height="330" role="img" aria-label="Chronicle reads the session files of Claude Code and writes two files for each session: detail.html with everything, and summary.md with the big picture" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
 <title>Chronicle reads the session files of Claude Code and writes two files for each session: detail.html with everything, and summary.md with the big picture</title>
 <style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
-<clipPath id="c"><rect width="920" height="342" rx="10"/></clipPath>
-<g clip-path="url(#c)"><rect width="920" height="342" fill="rgb(252, 252, 251)"/>
-<rect x="24.5" y="104.5" width="225" height="133" rx="12" fill="rgb(243, 245, 246)" stroke="rgb(221, 225, 228)" stroke-width="1"/>
-<text x="45" y="140" textLength="115.4" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(29, 34, 38)">Claude Code</text>
-<text x="45" y="164.6" textLength="151.7" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(86, 96, 106)">~/.claude/projects</text>
-<text x="45" y="196" textLength="167.1" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">Its session files are only</text>
-<text x="45" y="219.3" textLength="148.9" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">read, never changed.</text>
-<rect x="334.5" y="82.5" width="235" height="177" rx="12" fill="rgb(233, 240, 244)" stroke="rgb(10, 90, 134)" stroke-width="1"/>
-<text x="355" y="118" textLength="86.7" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(29, 34, 38)">Chronicle</text>
-<text x="355" y="142.6" textLength="134.9" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(86, 96, 106)">on your computer</text>
-<text x="355" y="174" textLength="169.2" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">Follows every session in</text>
-<text x="355" y="197.3" textLength="183.4" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">the background and hides</text>
-<text x="355" y="220.5" textLength="181.9" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">the passwords and keys it</text>
-<text x="355" y="243.8" textLength="81.4" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">recognizes.</text>
-<rect x="654.5" y="24.5" width="241" height="133" rx="12" fill="rgb(243, 245, 246)" stroke="rgb(221, 225, 228)" stroke-width="1"/>
-<text x="675" y="60" textLength="97.8" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(29, 34, 38)">Everything</text>
-<text x="675" y="84.6" textLength="92.7" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(86, 96, 106)">detail.html</text>
-<text x="675" y="116" textLength="195.2" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">Each prompt, reply, tool call</text>
-<text x="675" y="139.3" textLength="177.6" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">and agent. Opens offline.</text>
-<rect x="654.5" y="182.5" width="241" height="135" rx="12" fill="rgb(243, 245, 246)" stroke="rgb(221, 225, 228)" stroke-width="1"/>
-<text x="675" y="218" textLength="136" lengthAdjust="spacingAndGlyphs" font-size="19" font-weight="700" fill="rgb(29, 34, 38)">The big picture</text>
-<text x="675" y="242.6" textLength="84.3" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(86, 96, 106)">summary.md</text>
-<text x="675" y="274" textLength="177.2" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">What came of it and why,</text>
-<text x="675" y="297.3" textLength="127.8" lengthAdjust="spacingAndGlyphs" font-size="15.5" fill="rgb(29, 34, 38)">written by Claude.</text>
-<path d="M256 171H322" fill="none" stroke="#0a5a86" stroke-width="2" stroke-linecap="round"/><path d="M322 171m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M576 138C616 138 606 91 642 91" fill="none" stroke="#0a5a86" stroke-width="2" stroke-linecap="round"/><path d="M642 91m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M576 204C616 204 606 250 642 250" fill="none" stroke="#0a5a86" stroke-width="2" stroke-linecap="round"/><path d="M642 250m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-</g>
-<rect x=".5" y=".5" width="919" height="341" rx="9.5" fill="none" stroke="#dde1e4"/>
+<rect x=".5" y=".5" width="919" height="329" rx="9.5" fill="#fcfcfb" stroke="#dde1e4"/>
+<rect x="24.5" y="98.5" width="225" height="121" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="40.0" y="125" textLength="101.2" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Claude Code</text>
+<text x="40.0" y="146" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">~/.claude/projects</text>
+<text x="40.0" y="171" textLength="158.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Its session files are only</text>
+<text x="40.0" y="191" textLength="140.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">read, never changed.</text>
+<rect x="330.5" y="71.5" width="247" height="175" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
+<text x="346.0" y="98" textLength="76.1" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Chronicle</text>
+<text x="346.0" y="119" textLength="125.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">on your computer</text>
+<text x="346.0" y="144" textLength="184.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Records each session when</text>
+<text x="346.0" y="164" textLength="160.3" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">you say so, or by itself if</text>
+<text x="346.0" y="184" textLength="151.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">you turn that on. Hides</text>
+<text x="346.0" y="204" textLength="159.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">the passwords and keys</text>
+<text x="346.0" y="224" textLength="133.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">it recognizes in text.</text>
+<rect x="658.5" y="24.5" width="237" height="129" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="674.0" y="51" textLength="85.9" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Everything</text>
+<text x="674.0" y="72" textLength="86.1" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">detail.html</text>
+<text x="674.0" y="97" textLength="157.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Each prompt, reply, tool</text>
+<text x="674.0" y="117" textLength="144.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">call and agent. Opens</text>
+<text x="674.0" y="137" textLength="45.8" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">offline.</text>
+<rect x="658.5" y="176.5" width="237" height="129" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="674.0" y="203" textLength="119.6" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">The big picture</text>
+<text x="674.0" y="224" textLength="78.3" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">summary.md</text>
+<text x="674.0" y="249" textLength="192.5" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Facts that are counted. What</text>
+<text x="674.0" y="269" textLength="178.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">came of it and why, written</text>
+<text x="674.0" y="289" textLength="165.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">by Claude when you ask.</text>
+<path d="M256 159H322" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M322 159m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M584 130C620 130 612 89 650 89" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M650 89m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M584 188C620 188 612 241 650 241" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M650 241m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

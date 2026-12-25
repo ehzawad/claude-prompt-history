@@ -228,7 +228,7 @@ def test_installing_into_a_home_that_cannot_be_written_to(newcomer):
     protect(home)
     try:
         before = sorted(home.rglob("*"))
-        done = newcomer.runs_installer()
+        done = newcomer.runs_installer("--service")
         assert done.code == 1 and "Permission denied" in done.err and "Traceback" not in done.err
         assert sorted(home.rglob("*")) == before
     finally:

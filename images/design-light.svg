@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 640" width="920" height="640" role="img" aria-label="The system design: your commands or the background service start the recorder, which reads the session files of Claude Code and writes the records and the index in ~/.chronicle; summaries, stories and charts call Claude, through your own claude command" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<title>The system design: your commands or the background service start the recorder, which reads the session files of Claude Code and writes the records and the index in ~/.chronicle; summaries, stories and charts call Claude, through your own claude command</title>
+<style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
+<rect x=".5" y=".5" width="919" height="639" rx="9.5" fill="#fcfcfb" stroke="#dde1e4"/>
+<rect x="20.5" y="20.5" width="215" height="599" rx="14" fill="none" stroke="#c3cad0" stroke-dasharray="5 5"/>
+<text x="36.0" y="45" textLength="83.5" lengthAdjust="spacingAndGlyphs" font-size="13.5" font-weight="600" fill="#56606a">Claude Code</text>
+<rect x="300.5" y="20.5" width="295" height="599" rx="14" fill="none" stroke="#c3cad0" stroke-dasharray="5 5"/>
+<text x="316.0" y="45" textLength="62.5" lengthAdjust="spacingAndGlyphs" font-size="13.5" font-weight="600" fill="#56606a">Chronicle</text>
+<rect x="660.5" y="20.5" width="239" height="599" rx="14" fill="none" stroke="#c3cad0" stroke-dasharray="5 5"/>
+<text x="676.0" y="45" textLength="77.0" lengthAdjust="spacingAndGlyphs" font-size="13.5" font-weight="600" fill="#56606a">~/.chronicle</text>
+<rect x="36.5" y="190.5" width="183" height="129" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="52.0" y="217" textLength="100.0" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Session files</text>
+<text x="52.0" y="238" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">~/.claude/projects</text>
+<text x="52.0" y="263" textLength="141.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Prompts, replies, tool</text>
+<text x="52.0" y="283" textLength="125.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">calls and agents of</text>
+<text x="52.0" y="303" textLength="90.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">each session.</text>
+<rect x="36.5" y="502.5" width="183" height="111" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="52.0" y="529" textLength="135.9" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">claude command</text>
+<text x="52.0" y="550" textLength="70.5" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">claude -p</text>
+<text x="52.0" y="575" textLength="126.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Your own login and</text>
+<text x="52.0" y="595" textLength="139.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">plan. It gets no tools.</text>
+<rect x="316.5" y="60.5" width="263" height="63" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="332.0" y="87" textLength="165.3" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">You type a command</text>
+<text x="332.0" y="108" textLength="86.1" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">chronicle …</text>
+<rect x="348.5" y="140.5" width="231" height="85" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="364.0" y="167" textLength="157.7" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Background service</text>
+<text x="364.0" y="188" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">launchd or systemd</text>
+<text x="364.0" y="213" textLength="149.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Off until you turn it on.</text>
+<rect x="316.5" y="266.5" width="263" height="107" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
+<text x="332.0" y="293" textLength="72.9" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Recorder</text>
+<text x="332.0" y="318" textLength="166.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Reads what is new, hides</text>
+<text x="332.0" y="338" textLength="179.9" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">secrets, then writes. Keeps</text>
+<text x="332.0" y="358" textLength="178.8" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">what Claude Code deletes.</text>
+<rect x="316.5" y="414.5" width="263" height="87" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
+<text x="332.0" y="441" textLength="214.3" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Summaries, stories, charts</text>
+<text x="332.0" y="466" textLength="162.3" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Shortens the records for</text>
+<text x="332.0" y="486" textLength="206.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Claude and checks the answer.</text>
+<rect x="316.5" y="528.5" width="263" height="83" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
+<text x="332.0" y="555" textLength="37.4" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Gate</text>
+<text x="332.0" y="580" textLength="196.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Logs each call before it starts</text>
+<text x="332.0" y="600" textLength="178.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">and keeps to the daily cap.</text>
+<rect x="676.5" y="60.5" width="207" height="85" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="692.0" y="87" textLength="99.4" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">chronicle.db</text>
+<text x="692.0" y="112" textLength="162.8" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Index for list and search,</text>
+<text x="692.0" y="132" textLength="130.0" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">and the log of calls.</text>
+<rect x="676.5" y="200.5" width="207" height="299" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="692.0" y="227" textLength="74.6" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">sessions/</text>
+<text x="692.0" y="250" textLength="117.4" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" class="m" fill="#1d2226">record.jsonl.gz</text>
+<text x="692.0" y="268" textLength="150.4" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">all the rest comes from it</text>
+<text x="692.0" y="300" textLength="86.1" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" class="m" fill="#1d2226">detail.html</text>
+<text x="692.0" y="318" textLength="53.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">the page</text>
+<text x="692.0" y="350" textLength="47.0" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" class="m" fill="#1d2226">files/</text>
+<text x="692.0" y="368" textLength="140.6" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">images and documents</text>
+<text x="692.0" y="400" textLength="78.3" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" class="m" fill="#1d2226">summary.md</text>
+<text x="692.0" y="418" textLength="61.6" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">for people</text>
+<text x="692.0" y="450" textLength="93.9" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" class="m" fill="#1d2226">summary.json</text>
+<text x="692.0" y="468" textLength="141.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">the same, for programs</text>
+<rect x="676.5" y="530.5" width="207" height="65" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
+<text x="692.0" y="557" textLength="60.0" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">stories/</text>
+<text x="692.0" y="582" textLength="125.2" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Stories and charts.</text>
+<path d="M220 296H308" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M308 296m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="251.1" y="288" textLength="33.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">reads</text>
+<path d="M464 226V258" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M464 258m-6 -7l6 7l6 -7" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="474.0" y="247" textLength="34.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">starts</text>
+<path d="M332 124V258" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M332 258m-6 -7l6 7l6 -7" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M676 84H588" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M588 84m7 -6l-7 6l7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="611.1" y="76" textLength="33.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">reads</text>
+<path d="M580 340H668" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M668 340m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="609.7" y="332" textLength="36.6" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">writes</text>
+<path d="M580 282H606V126H668" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M668 126m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="610.5" y="118" textLength="49.0" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">updates</text>
+<path d="M676 440H588" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M588 440m7 -6l-7 6l7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="611.1" y="432" textLength="33.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">reads</text>
+<path d="M580 494H616V563H668" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M668 563m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M580 476H668" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M668 476m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="611.7" y="468" textLength="36.6" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">writes</text>
+<path d="M448 502V520" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M448 520m-6 -7l6 7l6 -7" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M316 556H228" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M228 556m7 -6l-7 6l7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="254.4" y="548" textLength="27.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">asks</text>
+<path d="M220 590H308" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round"/><path d="M308 590m-7 -6l7 6l-7 6" fill="none" stroke="#0a5a86" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="243.1" y="608" textLength="49.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="#56606a">answers</text>
+</svg>

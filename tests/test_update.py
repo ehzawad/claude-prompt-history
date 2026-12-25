@@ -13,7 +13,7 @@ from tests.support.computer import Computer, wait_for
 def pc(tmp_path):
     computer = Computer(tmp_path / "pc")
     computer.release("1.0.0")
-    result = computer.install()
+    result = computer.install("--service")
     assert result.returncode == 0, result.stderr
     computer.set_flag("calls.log", False)
     yield computer

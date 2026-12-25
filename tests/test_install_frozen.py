@@ -180,7 +180,8 @@ def test_real_service():
     def daemon() -> str:
         return (chronicle / "daemon.pid").read_text().splitlines()[0]
 
-    assert "service  on" in run("/bin/bash", mirror / "install.sh")
+    assert "service  off" in run("/bin/bash", mirror / "install.sh") and not (chronicle / "daemon.pid").exists()
+    assert "service  on and running" in run("/bin/bash", mirror / "install.sh", "--service")
     first = daemon()
     wait_for(recorded(home).exists, 90)
     assert "service  on" in run("/bin/bash", mirror / "install.sh"), "again, over a running daemon"
