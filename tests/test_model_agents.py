@@ -402,6 +402,19 @@ def test_a_workflow_that_crashed_but_was_told(home, out):
     assert flow.status == "failed" and flow.ended
 
 
+def test_a_workflow_that_ended_with_its_session_is_stopped_as_the_next_one_tells(home, out):
+    """That notice is for the user alone; Claude is not sent it."""
+    session = home.session()
+    session.main.prompt("Go")
+    run = session.workflow("sow", ["carrot"], status=None)
+    launched, = derive(home, out).workflows
+    session.main.prompt(f"<task-notification>\n<task-id>{launched.task_id}</task-id>\n<status>stopped</status>\n"
+                        "<summary>It didn't finish before the previous session ended</summary>\n</task-notification>",
+                        origin="task-notification", source="system", sent=False, queueTranscriptOnly=True)
+    flow, = derive(home, out).workflows
+    assert (flow.id, flow.status, flow.ended is None) == (f"w-{run.run_id}", "stopped", False)
+
+
 def test_background_commands_of_a_workflow_agent(home, out):
     session = home.session()
     session.main.prompt("Go")

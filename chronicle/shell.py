@@ -156,6 +156,10 @@ class _Reader:
         if len(now.inner) < _MOST_VALUES:
             now.inner += self._outputs.get(name, ())
         more = _given(piece, self.values) or [piece[0]] if name else [piece[piece.lastgroup]]
+        if len(word) == len(more) == 1:
+            start = word.pop()  # held by nothing else, a long string grows without being copied
+            start += more[0]
+            return [start]
         most = _MOST_VALUES if len(word[0]) < _LONGEST_VALUE else 1
         return [start + end for start in word for end in more][:most]
 

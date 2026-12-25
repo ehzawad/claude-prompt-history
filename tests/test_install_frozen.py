@@ -135,12 +135,12 @@ def test_real_service():
         return ok(subprocess.run([str(a) for a in args], env=env, capture_output=True, text=True, timeout=120, **options))
 
     def daemon() -> str:
-        return (chronicle / "daemon.pid").read_text().splitlines()[0]
+        return ((chronicle / "daemon.pid").read_text().splitlines() or [""])[0]  # empty for an instant while it starts
 
     assert "service  off" in run("/bin/bash", mirror / "install.sh") and not (chronicle / "daemon.pid").exists()
     assert "service  on and running" in run("/bin/bash", mirror / "install.sh", "--service")
-    first = daemon()
     wait_for(recorded(home).exists, 90)
+    first = daemon()
     assert "service  on" in run("/bin/bash", mirror / "install.sh"), "again, over a running daemon"
     assert daemon() != first
     broken = Path(RELEASE).parent / "broken/download" / f"v{released_version()}"
@@ -150,6 +150,7 @@ def test_real_service():
                             capture_output=True, text=True, timeout=300)
     assert failed.returncode == 1 and "everything is as it was before" in failed.stderr, failed.stdout + failed.stderr
     assert "service is on" in run(command, "service")
+    wait_for(daemon)
     second = daemon()
     os.kill(int(second), 9)
     wait_for(lambda: daemon() not in ("", second), 40)  # the manager starts it again

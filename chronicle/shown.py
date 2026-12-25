@@ -79,9 +79,9 @@ def shows(tool_input: object) -> str:
     if not script:
         return TOLD if "pattern" in tool_input else ""
     parts, code = list(shell.parts(script)), [script]
-    for (head, _), (document, is_document) in zip(parts, parts[1:]):
-        if is_document and not shell.INTERPRETER.search(head.rstrip("\n").rsplit("\n", 1)[-1]):
-            code = [text for text, is_document in parts if not is_document]
+    if any(is_document and not shell.INTERPRETER.search(head.rstrip("\n").rsplit("\n", 1)[-1])
+           for (head, _), (_, is_document) in zip(parts, parts[1:])):
+        code = [text for text, is_document in parts if not is_document]
     shown = _Shown()
     shown.add(shell.commands("".join(text for text, is_document in parts if not is_document)))
     for (head, _), (document, is_document) in zip(parts, parts[1:]):

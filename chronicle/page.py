@@ -518,7 +518,7 @@ def _entry(name: str, what: str, title: str, outcome: str, notes: list, begun: s
     start, end = seconds(begun), seconds(ended)
     took = _duration(end - start) if start and end and end - start >= 1 else None
     state = "running when captured" if outcome == "running" else outcome
-    kind = {"completed": "good", "running": "", "interrupted": "warn", "unknown": "warn"}.get(outcome, "bad")
+    kind = {"completed": "good", "running": "", "interrupted": "warn", "stopped": "warn", "unknown": "warn"}.get(outcome, "bad")
     said = "".join(f"<span>{_text(note)}</span>" for note in (*notes, took) if note)
     return (f'<li id="{_text(name)}" tabindex="-1"><div class="card"><span class="what">{what}</span> '
             f'<strong>{_text(short(title, 200))}</strong> <span class="state {kind}">{_text(state)}</span> '

@@ -18,6 +18,7 @@ IDLE_SECONDS = 30 * 60  # an open run counts as interrupted when nothing was wri
 
 NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 _TAG = re.compile(r"<(task-id|tool-use-id|status)>(.*?)</\1>", re.S)
+NOT_SENT = "notification, not sent"  # what a session that is resumed tells of the tasks that ended with the one before
 RESULT = re.compile(r"<result>(.*)</result>", re.S)
 _RUN_ID = re.compile(r"\bRun ID: (wf_[\w-]+)")
 _STATES = {"done": "completed", "error": "failed"}  # of agents in a workflow's run file
@@ -196,7 +197,7 @@ def _find_notifications(threads: dict[str, list[Transcript]]) -> dict[str, list[
     """Task notifications by task id, oldest first. A copy counts only where its original is gone."""
     found: dict[str, list[_Told]] = defaultdict(list)
     turns = [node for transcripts in threads.values() for one in transcripts for node in one.nodes
-             if node.get("origin") == "notification"]
+             if node.get("origin") == "notification" or node.get("kind") == NOT_SENT]
     for node in sorted(_that_count(turns), key=_is_copy):
         for text in NOTIFICATION.findall("\n".join(string(part.get("text")) for part in node["body"])):
             tags, result = dict(_TAG.findall(text.split("<result>")[0])), RESULT.search(text)
