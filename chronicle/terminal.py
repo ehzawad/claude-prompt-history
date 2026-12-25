@@ -135,9 +135,21 @@ def _fitted(line: str, first: str) -> str:
     return wrap(line.removeprefix(point), first + point)
 
 
+class NoOutput(BrokenPipeError):
+    """What is printed cannot be written, which has been told. As with a reader that is gone, nothing more is printed."""
+
+
 def say(text: str = "", stream: TextIO | None = None) -> None:
     stream = stream or sys.stdout
-    print(fitted(text, stream), file=stream, flush=True)
+    try:
+        print(fitted(text, stream), file=stream, flush=True)
+    except BrokenPipeError:
+        raise
+    except OSError as error:  # such as a full disk under `chronicle prompts > file`
+        if stream is sys.stderr:
+            raise
+        warn(f"the output cannot be written: {error.strerror or error}")
+        raise NoOutput from error
 
 
 def warn(text: str) -> None:

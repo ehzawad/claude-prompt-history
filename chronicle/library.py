@@ -135,13 +135,24 @@ def _entries(session: model.Session, facts: dict, directory: Path) -> Iterator[d
     yield db.Entry("title", facts["title"] or "")
     for thread in session.threads:
         if thread.id not in (model.MODEL_CALLS, model.FILES):
-            for node in sorted(thread.nodes, key=lambda node: node["branch"] == "inherited"):  # its own come first among the finds
-                yield from _entries_of(node)
+            nodes = sorted(thread.nodes, key=lambda node: node["branch"] == "inherited")  # its own come first among the finds
+            yield from said_once((entry for node in nodes for entry in _entries_of(node)), lambda entry: (entry.kind, entry.ref, entry.text))
     for file in facts["files"]:
         yield db.Entry("file", file["path"], file["calls"][0])
     for thread, node in in_earlier_pages(directory, {node["id"] for node in session.nodes}):
         if thread not in (model.MODEL_CALLS, model.FILES):
             yield from (replace(entry, ref="") for entry in _entries_of(node))
+
+
+def said_once[Said](found: Iterable[Said], what: Callable[[Said], tuple[str, str, str]]) -> Iterator[Said]:
+    """These without what the older version of a rewritten row says again. `what` tells the kind, the id of the node and the words."""
+    known = set()
+    for one in found:
+        kind, ref, text = what(one)
+        key = kind, model.OTHER_VERSION.sub("", ref), hash(text)
+        if key not in known:
+            known.add(key)
+            yield one
 
 
 def _entries_of(node: dict) -> Iterator[db.Entry]:
@@ -160,19 +171,23 @@ def _entries_of(node: dict) -> Iterator[db.Entry]:
                 yield db.Entry("error", counted.output(call)[:SEARCHED_LENGTH], call["id"], at)
 
 
-def every_node(directory: Path) -> Iterator[dict]:
-    """The nodes of a stored session, also those that only a page still shows because the record was damaged."""
+def every_node(directory: Path, lacking: Callable[[], object] = lambda: None) -> Iterator[dict]:
+    """The nodes of a stored session, also those that only a page still shows because the record was damaged.
+
+    `lacking` is called when the page is damaged too, so that some are missing."""
     try:
         nodes = list(model.derive(record.load(directory / paths.RECORD_NAME)).nodes)
     except record.Damaged:
         nodes = [node for thread, node in page.nodes(directory / paths.DETAIL_NAME) if thread != page.SHAPES]
         if not nodes:
             raise
+        if not page.is_whole(directory / paths.DETAIL_NAME):
+            lacking()
     yield from nodes
     yield from (node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes}))
 
 
-def prompts(directory: Path) -> list[dict]:
+def prompts(directory: Path, lacking: Callable[[], object] = lambda: None) -> list[dict]:
     """The turns of a stored session in which something was asked. Its page is read, if that is whole and shows all of the record,
     because it takes less time."""
     detail, stored = directory / paths.DETAIL_NAME, directory / paths.RECORD_NAME
@@ -180,7 +195,7 @@ def prompts(directory: Path) -> list[dict]:
         nodes = [node for thread, node in page.nodes(detail) if thread != page.SHAPES]
         nodes += [node for _, node in in_earlier_pages(directory, {node["id"] for node in nodes})]
     else:
-        nodes = every_node(directory)
+        nodes = every_node(directory, lacking)
     return [node for node in nodes if node["t"] == "turn" and node["origin"] in counted.PROMPTS
             and node["thread"] != model.MODEL_CALLS and not model.is_repeated(node) and not model.OTHER_VERSION.search(node["id"])]
 

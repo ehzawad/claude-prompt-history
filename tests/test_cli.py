@@ -3,15 +3,17 @@ import errno
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 import webbrowser
 from pathlib import Path
 
 import pytest
 
-from chronicle import __version__, cli, commands
+from chronicle import __version__, cli, commands, listing
 from chronicle.cli import COMMANDS
-from tests.support.computer import wait_for
+from tests.support.computer import REPO, wait_for
 from tests.support.sessions import branched, call, everything, image
 from tests.support.shell import Shell, from_source
 
@@ -355,6 +357,61 @@ def test_prompts_are_printed_once_after_their_rows_were_rewritten(shell):
     assert "1 prompt in 1 session." in before and after.splitlines()[1:] == before.splitlines()[1:]
 
 
+def test_a_prompt_whose_row_was_rewritten_is_found_once(shell):
+    session = shell.session("/work/garden", "Plant beans", hours=3)
+    shell("process", "--no-summaries")
+    path = session.main.path
+    path.write_text(path.read_text().replace('"gitBranch":"main"', '"gitBranch":"beds"'))
+    shell.settle(session, hours=2)
+    shell("process", "--no-summaries")
+    for words in (["beans"], ["--full", "beans"]):
+        assert re.findall(r"^  prompt|^  message", shell("search", *words).out, re.M).__len__() == 1, words
+
+
+@pytest.mark.parametrize("one, other, same", [
+    ("Use hunter2 there", "Use [redacted:password] there", True), ("[redacted:key]", "hunter2", True), ("Use a and b", "Use [redacted:key] and [redacted:key]", True),
+    ("Use hunter2 there", "Use [redacted:password] here", False), ("Use", "Use [redacted:key] and", False), ("Plant beans", "Plant leeks", False),
+    ("aXa", "aXa[redacted:key]Xa", False)])
+def test_prompts_are_the_same_where_only_one_of_them_is_masked(one, other, same):
+    assert listing._is_same(one, other) == listing._is_same(other, one) == same
+
+
+def test_what_is_lost_of_a_damaged_session_is_told(shell, monkeypatch):
+    session = shell.home.session()
+    for number in range(400):
+        session.main.prompt(f"Plant row {number} " + os.urandom(2000).hex())
+        session.main.reply("Planted.")
+    shell.settle(session, "/work/garden", hours=2)
+    shell("process", "--no-summaries")
+    directory, = shell.chronicle.glob(f"sessions/*/{session.id}")
+    page = directory / "detail.html"
+    lines = page.read_bytes().splitlines(keepends=True)
+    data = [number for number, line in enumerate(lines) if b"H4sI" in line]
+    lines[data[-1]] = lines[data[-1]].replace(b"H4sI", b"H4sJ")
+    page.write_bytes(b"".join(lines))
+    (directory / "record.jsonl.gz").write_bytes(b"no record")
+    for words in (["prompts", "--session", session.id], ["search", "--full", "Plant row 1"]):
+        done = shell(*words)
+        assert "Plant row 1" in done.out and f"the record and the page of session {session.id[:8]} are damaged" in " ".join(done.err.split()), done
+
+
+@pytest.mark.parametrize("words", [["-h"], ["prompts", "--all"]], ids=" ".join)
+def test_a_full_disk_under_the_output_is_told_in_one_line(garden, words):
+    code = """if True:
+        import errno, io, os, sys
+        from chronicle import cli
+        class Full(io.RawIOBase):
+            def writable(self): return True
+            def fileno(self): return 1
+            def write(self, data): raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        sys.stdout = io.TextIOWrapper(io.BufferedWriter(Full(), 64), "utf-8")
+        code = cli.main(sys.argv[1:])
+        sys.stderr.flush()
+        os._exit(code)"""
+    done = subprocess.run([sys.executable, "-c", code, *words], cwd=REPO, env=garden.env, capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (1, "") and done.stderr == "chronicle: the output cannot be written: No space left on device\n", done
+
+
 def test_prompts_that_a_page_does_not_show_yet_are_printed(shell):
     session = shell.session("/work/garden", "Plant beans", hours=3)
     shell("process", "--no-summaries")
@@ -563,7 +620,7 @@ def test_the_service_records_a_first_session_soon_although_it_goes_on(shell):
     shell("service", "on")
     shell.session("/work/garden", hours=0)
     said = " ".join(shell("list").out.split())
-    assert "Claude Code has 1 session here. The background service records them within a minute, or `chronicle process --no-summaries`" in said
+    assert "Claude Code has 1 session here. The background service is recording them, which takes some minutes for a very large one." in said
     shell("service", "off")
     shell("service", "on")  # which looks at once, not only after some seconds
     end = time.monotonic() + 60

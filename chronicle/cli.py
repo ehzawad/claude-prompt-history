@@ -13,7 +13,7 @@ from itertools import pairwise
 
 from . import (__version__, commands, daemon, db, doctor, install_hooks, library, listing, locks, naming, paths, process, record, removing,
                service, settings, uninstall, update)
-from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
+from .terminal import INTERRUPTED, NEEDS_USER, NoOutput, OK, SOME_FAILED, USAGE, replace_what_the_locale_lacks, say, warn, wrap
 
 ABOUT = "Keeps a readable record of every Claude Code session on this computer."
 WORDS = (
@@ -187,9 +187,11 @@ def main(words: list[str]) -> int:
         code = _run(words)
         if sys.stdout:
             sys.stdout.flush()
-    except BrokenPipeError:
+    except BrokenPipeError as error:
         # `| head` has seen enough. Python would flush again at the end and complain.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        if isinstance(error, NoOutput):
+            code = SOME_FAILED
     return code
 
 

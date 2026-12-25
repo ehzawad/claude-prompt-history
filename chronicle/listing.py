@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +18,7 @@ from .speaker import as_typed
 from .terminal import Progress, columns, cut, fitted, fitting, one_line, pad, say, warn, width, wrap
 from .wording import many
 
+_MASKED = re.compile(r"\[redacted:[\w-]+\]")
 LISTED = 25  # sessions, when the user names no number
 _FILES_SHOWN = 12
 
@@ -138,15 +140,20 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
         for number, session in enumerate(stored, 1):
             progress.show(f"Looking through session {number} of {len(stored)}")
             try:
-                nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id))
+                nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id, lambda: _tell_of_loss(session)))
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
                 nodes = []
-            texts = chain(((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node)),
+            every = ((kind, node["id"], node["at"] or "", said) for node in nodes for kind, said in _texts(node))
+            texts = chain(library.said_once(every, lambda one: (one[0], one[1], one[3])),
                           ((one.kind, one.ref, one.at, one.text) for one in library.index(db.entries, session.id, _NO_NODES)))
             found = [text for text in texts if db.holds(text[-1], terms)]
             yield from (db.Hit(session.id, session.project, session.title, kind, ref, at, db.snippet(said, terms[0]), len(found))
                         for kind, ref, at, said in found[:3])
+
+
+def _tell_of_loss(session: db.Stored) -> None:
+    warn(f"the record and the page of session {session.id[:8]} are damaged. What cannot be read of it is left out")
 
 
 def _texts(node: dict) -> Iterator[tuple[str, str]]:
@@ -181,22 +188,22 @@ def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
 
     Returns how many prompts there are, in how many sessions, and how many sessions could not be read.
     """
-    printed: set[tuple[str, str]] = set()
+    printed: dict[str, list[str]] = defaultdict(list)  # by their time
     count = asked_in = unread = 0
     for session in sorted(sessions, key=lambda one: seconds(one.started_at) or 0):
         try:
-            asked = library.prompts(paths.sessions_dir() / session.project / session.id)
+            asked = library.prompts(paths.sessions_dir() / session.project / session.id, lambda: _tell_of_loss(session))
         except (record.Damaged, OSError) as error:
             warn(f"the prompts of session {session.id[:8]} cannot be read: {library.said(error)}")
             unread += 1
             continue
         new, moment = [], 0.0
         for node in asked:
-            one = node["at"] or "", typed(node).strip("\n") or f"[{page.files_said(node)}]"
-            moment = seconds(one[0]) or moment  # without a time it stays behind the one before it
-            if not one[0] or one not in printed:
-                new.append((moment, *one))
-                printed.add(one)
+            at, text = node["at"] or "", typed(node).strip("\n") or f"[{page.files_said(node)}]"
+            moment = seconds(at) or moment  # without a time it stays behind the one before it
+            if not at or not any(_is_same(text, other) for other in printed[at]):
+                new.append((moment, at, text))
+                printed[at].append(text)
         if not new:
             continue
         begin = f"{session.id[:8]}  {when(session.ended_at):12}  "
@@ -209,6 +216,23 @@ def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
         count += len(new)
         asked_in += 1
     return count, asked_in, unread
+
+
+def _is_same(one: str, other: str) -> bool:
+    """Whether two prompts have the same words, also where a secret is masked in only one of them."""
+    return one == other or _is_masked(one, other) or _is_masked(other, one)
+
+
+def _is_masked(marked: str, text: str) -> bool:
+    first, *others = _MASKED.split(marked)
+    if not others or not text.startswith(first):
+        return False
+    at = len(first)
+    for words in others[:-1]:
+        if (found := text.find(words, at)) < 0:
+            return False
+        at = found + len(words)
+    return text.endswith(others[-1]) and at <= len(text) - len(others[-1])
 
 
 # --- show ---
