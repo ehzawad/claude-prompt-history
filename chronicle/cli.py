@@ -99,7 +99,7 @@ COMMANDS = {
         _argument("--limit", metavar="N", type=_count, help=f"how many (default {listing.LISTED})"),
         _argument("--all", action="store_true", help="all of them")),
         "Other commands take the numbers until the next list. The column Summary says yes, no, older (the session went on after "
-        "it), failed (`chronicle show ID` says why), - (nothing to summarize) or 0.12 (written by Chronicle 0.12).",
+        "it), failed (`chronicle show ID` says why) or - (nothing to summarize).",
         either=("--limit", "--all")),
     "show": Command("Look", "print the summary and the facts of a session", commands.show, (
         _ID, _argument("--diff", metavar="ID", nargs="?", const="", help="compare with another session; without ID the one before it"))),
@@ -148,29 +148,6 @@ COMMANDS = {
 _WITHOUT_INDEX = {"config", "service", "doctor", "update", "uninstall", "daemon"}
 _WITHOUT_HOME_LOCK = {"uninstall", "daemon"}  # the first takes it alone, and stops the second
 
-# How commands of 0.12 are typed, and what they are now. N is a number, kept where the new command has it.
-_OLD_NAMES = {
-    "query projects": "list", "query timeline": "list", "query sessions": "list --project", "query search": "search",
-    "query show": "list --project", "query": "list --project",
-    "rewind --since N": "list --project", "rewind --summary N": "story", "rewind --diff N": "show N --diff",
-    "rewind --delete N": "delete N", "rewind --prune": "delete --prune --empty", "rewind N": "show N", "rewind": "list --project",
-    "install-daemon": "service on", "uninstall-daemon": "service off", "daemon --bg": "service on", "daemon --stop": "service off",
-    "daemon --status": "service status", "install-hooks": "config session_titles on",
-}
-
-
-def _renamed(words: list[str]) -> tuple[list[str], str]:
-    """The command line in today's words, and the number of a session in it, which today's command may have no use for."""
-    for old, new in _OLD_NAMES.items():
-        pattern = old.split()
-        begin = words[:len(pattern)]
-        if len(begin) == len(pattern) and all(given.isdigit() if known == "N" else given == known for known, given in zip(pattern, begin)):
-            number = next((given for known, given in zip(pattern, begin) if known == "N"), "")
-            now = [number if word == "N" else word for word in new.split()]
-            warn(f"`{' '.join(['chronicle', *begin])}` is now `{' '.join(['chronicle', *now])}`.")
-            return now + words[len(pattern):], number
-    return words, ""
-
 
 def _with_dashes(words: list[str], command: Command, parser: argparse.ArgumentParser) -> list[str]:
     """Names of projects begin with dashes, two for a folder like /.config, and argparse would take them for options."""
@@ -218,7 +195,6 @@ def main(words: list[str]) -> int:
 
 def _run(words: list[str]) -> int:
     try:
-        words, number = _renamed(words)
         if not words or words[0] in ("-h", "--help") or words == ["help"]:
             say(_help())
             return OK
@@ -240,8 +216,6 @@ def _run(words: list[str]) -> int:
                 return SOME_FAILED
             if name not in _WITHOUT_INDEX:
                 _fill_index()
-            if number:
-                naming.listed(number)  # an old command with a number that no session has did nothing either
             return COMMANDS[name].run(given)
     except SystemExit as end:  # argparse
         return end.code

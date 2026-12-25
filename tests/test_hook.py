@@ -120,16 +120,6 @@ def test_closed_output_never_fails():
     assert result.returncode == 0
 
 
-@pytest.mark.parametrize("name", ["chronicle-hook", "chronicle"], ids=["", "the system does not pass on the name"])
-def test_entries_of_0_12_do_nothing(home, name):
-    """Their command is chronicle-hook, without arguments."""
-    fill(["Rename a function"])
-    settings.save("session_titles", True)
-    for event in ("SessionStart", "Stop", "UserPromptSubmit", "SessionEnd"):
-        result = run(json.dumps(EVENT | {"hook_event_name": event, "prompt": "x" * 200_000}), [f"/x/{name}"])
-        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-
-
 @pytest.mark.parametrize("stdin", ["", "hello", '{"a": 1}'])
 def test_the_command_alone_still_says_how_it_is_used(stdin):
     assert "usage: chronicle" in (said := run(stdin, ["/x/chronicle"])).stdout + said.stderr

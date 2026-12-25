@@ -20,7 +20,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -31,7 +30,6 @@ from tests.support.sessions import Home, Session
 from tests.support.shell import Done, Shell
 
 RELEASE = os.environ.get("CHRONICLE_TEST_RELEASE")
-OLD_RELEASE = os.environ.get("CHRONICLE_TEST_OLD_RELEASE")
 PLATFORM = "darwin" if sys.platform == "darwin" else "linux"
 VERSION = chronicle.__version__
 

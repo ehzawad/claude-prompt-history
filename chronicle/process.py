@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import math
-import os
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Collection

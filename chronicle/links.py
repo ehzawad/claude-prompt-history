@@ -1,6 +1,6 @@
-"""The commands in ~/.local/bin: links into the runtime of one Chronicle home.
+"""The command in ~/.local/bin: a link into the runtime of one Chronicle home.
 
-There is one pair of them per user account, so a second Chronicle in another home has none of its own.
+There is one per user account, so a second Chronicle in another home has none of its own.
 """
 from __future__ import annotations
 
@@ -17,11 +17,6 @@ def command() -> Path:
     return Path.home() / ".local/bin/chronicle"
 
 
-def hook() -> Path:
-    """What 0.12 put into Claude Code's settings. It does nothing now."""
-    return command().with_name("chronicle-hook")
-
-
 def target(link: Path) -> str | None:
     try:
         return os.readlink(link)
@@ -31,18 +26,13 @@ def target(link: Path) -> str | None:
 
 def owner(link: Path) -> Path | None:
     """The Chronicle home that a link belongs to."""
-    to = target(link)
-    if link == hook() and to in ("chronicle", str(command())):
-        to = target(command())
-    found = re.fullmatch(r"(/.+)/runtime/(?:current/)?chronicle", to or "")
+    found = re.fullmatch(r"(/.+)/runtime/current/chronicle", target(link) or "")
     return Path(found[1]) if found else None
 
 
 def is_ours(link: Path) -> bool:
     found = owner(link)
-    if found is None:
-        return link == hook() and target(link) == "chronicle"  # only Chronicle makes this one, and its command is gone
-    return os.path.realpath(found) == os.path.realpath(paths.home())
+    return found is not None and os.path.realpath(found) == os.path.realpath(paths.home())
 
 
 def is_of_others(link: Path) -> bool:

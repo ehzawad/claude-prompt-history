@@ -49,7 +49,7 @@ def is_version(name: str) -> bool:
 
 _ID = f"(?i:{paths.SESSION_ID.pattern})"
 _PROJECT = ".+"  # as the user or Claude Code named it
-_SHARED = {_PROJECT, "sessions", "stories", "deleted", "projects", "runtime"}  # a directory of this name counts for what is in it
+_SHARED = {_PROJECT, "sessions", "stories", "deleted", "runtime"}  # a directory of this name counts for what is in it
 _PAGE = _holds(paths.END_OF_PAGE)
 _INSIGHT = _holds('<meta name="chronicle-sessions" ')
 
@@ -68,15 +68,11 @@ _SESSION: Layout = {
     paths.FILES_NAME: {r"[0-9a-f]{64}\.\w+": FILE}, sources.STASH_NAME: {"tmp": ALL}}
 
 
-def _is_settings(old: bool) -> Callable[[Path], bool]:
-    """Chronicle's own config.json can be by 0.12."""
-    def is_ours(file: Path) -> bool:
-        try:
-            names = set(json.loads(file.read_text("utf-8-sig")))
-        except (OSError, ValueError, TypeError):
-            return False
-        return names <= settings.SETTINGS.keys() | settings.OLD_NAMES and bool(names & settings.OLD_NAMES) == old
-    return is_ours
+def _is_settings(file: Path) -> bool:
+    try:
+        return set(json.loads(file.read_text("utf-8-sig"))) <= settings.SETTINGS.keys()
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 _PID = _holds(r"\A\d+\n.*\n")  # and how the daemon is
@@ -92,68 +88,21 @@ RECORDED: Layout = {
     "sessions": {_PROJECT: {_ID: _SESSION}},
     "stories": {r"insight\.html": If(_INSIGHT), _PROJECT: {r"story\.md": If(_PAGE), r"insight\.html": If(_INSIGHT)}},
     "deleted": {rf"{_ID}(\.restored)?": If(_holds(r"\A([0-9a-f]{16})?\Z"))},
-    r"config\.json": If(_is_settings(old=False)),
+    r"config\.json": If(_is_settings),
     r"chronicle\.db(-wal|-shm)?": If(lambda _: not db.is_of_others()),
     r"chronicle\.lock": If(_holds(r"\A\Z")),
     r"daemon\.log": If(_is_log),
     r"daemon\.pid": If(_PID),
     r"chronicle\.damaged|chronicle-hooked\.json": FILE}
 
-# By 0.6 to 0.12, which wrote X first as X.tmp.
-_OLD_SESSIONS: Layout = {r"(\d{4}-\d\d-\d\d_\d{4}|unknown)_[^_]{1,8}(_.*)?\.md(\.tmp)?": If(_holds(r"\*\*Session\*\*: "))}
-
-
-def _is_old_project(folder: Path) -> bool:
-    """Claude wrote the story and the insight page, so nothing in them tells that it was for Chronicle. What lies beside
-    them does: a session, or the list of all, which stays when the last session is deleted."""
-    stored = folder / "sessions"
-    return _holds("<!-- (/timeline|details) -->")(folder / "chronicle.md") or stored.is_dir() and has_ours(stored, _OLD_SESSIONS)
-
-
-def _was_home_of_0_12(home: Path) -> bool:
-    marked = home / ".processed"
-    return _is_packed(home / "runtime/chronicle") or marked.is_dir() and all(re.fullmatch(_MARKED, name) for name in _left(marked))
-
-
-def _by_0_12(sign: str) -> If:
-    """For what tells nothing by itself, such as a number or an empty file."""
-    return If(lambda file: _was_home_of_0_12(file.parent) and _holds(sign)(file))
-
-
-_MARKED = r"[0-9a-f]{16}(\.attempts)?"
-
-OLD: Layout = {
-    "projects": {_PROJECT: If(_is_old_project, {
-        r"(chronicle|story)\.md(\.tmp)?|insight\.html": FILE, "sessions": If(Path.is_dir, _OLD_SESSIONS)})},
-    r"\.processed": {_MARKED: FILE},
-    r"\.failed": {r"[0-9a-f]{16}\.json": FILE},
-    r"config\.(json|tmp)": If(_is_settings(old=True)),
-    r"events\.jsonl": If(lambda file: file.with_name("events.offset").exists() or _holds('"chronicle_timestamp"')(file)),
-    r"events\.(offset|tmp)": If(_holds(r"\A\d+\s*\Z")),
-    r"daemon\.log": If(lambda file: not _is_log(file) and (_holds(r"(?m)^\[chronicle\] ")(file) or _was_home_of_0_12(file.parent))),
-    r"daemon\.pid": _by_0_12(r"\A\d+\Z"),
-    r"processing\.lock": _by_0_12(r"\A\Z"),
-    r"hook-errors\.log": If(_holds(r"(?m)^--- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ---$")),
-    r"install-errors\.log": If(_holds("chronicle"))}
-
-
-def _is_packed(item: Path) -> bool:
-    """Whether a program of Chronicle lies here, whole."""
-    return (item.parent / "chronicle").is_file() and (item.parent / "_internal").is_dir()
-
-
 _VERSION = r"\d+\.\d+\.\d+[\w.-]*-\w{6}"
-_COMMANDS = "chronicle(-hook)?"
-_PACKED: Layout = {_COMMANDS: If(_is_packed), "_internal": If(_is_packed, ALL)}
-RUNTIME: Layout = {  # 0.12 had its program directly in runtime/
-    "current": If(lambda link: is_version(links.target(link) or "")), _VERSION: {_COMMANDS: FILE, "_internal": ALL}, **_PACKED}
-LEFTOVERS: Layout = {r"runtime\.(new|old)": _PACKED}  # by interrupted installs of 0.12
-PROGRAM: Layout = {"runtime": RUNTIME, **LEFTOVERS}
+RUNTIME: Layout = {"current": If(lambda link: is_version(links.target(link) or "")), _VERSION: {"chronicle": FILE, "_internal": ALL}}
+PROGRAM: Layout = {"runtime": RUNTIME}
 
 
 def is_ours(file: Path) -> bool:
-    """Whether this file of the home has a name that Chronicle or 0.12 gave, and was made by it."""
-    kinds = [kind for layout in (RECORDED, OLD) for name, kind in layout.items() if re.fullmatch(name, file.name)]
+    """Whether this file of the home has a name that Chronicle gave, and was made by it."""
+    kinds = [kind for name, kind in RECORDED.items() if re.fullmatch(name, file.name)]
     return any(not isinstance(kind, If) or kind.is_ours(file) for kind in kinds)
 
 

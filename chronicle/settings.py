@@ -29,13 +29,6 @@ SETTINGS = {
                              "ever in one is not sent to Claude", 'a list in brackets, such as ["garden"]'),
 }
 
-# What 0.12 and older versions kept in the same file and this one has no use for.
-OLD_NAMES = {"processing_mode", "concurrency", "poll_interval_seconds", "quiet_minutes", "scan_interval_minutes", "max_retries",
-             "fallback_model"}
-
-# Together in one file these are not a choice of the user: up to 0.8.9 the first run wrote them by itself.
-_WRITTEN_BY_0_8 = {"model": "opus", "fallback_model": "sonnet", "max_retries": 3}
-
 
 class SettingsError(ValueError):
     """The settings file or a new value cannot be used; the message says why."""
@@ -97,8 +90,6 @@ def _read() -> dict:
         raise SettingsError(f"cannot read {file}: {error}. Repair the file or delete it.") from error
     if not isinstance(content, dict):
         raise SettingsError(f"{file} must hold a JSON object. Repair the file or delete it.")
-    if _WRITTEN_BY_0_8.items() <= content.items():
-        return {name: value for name, value in content.items() if name not in _WRITTEN_BY_0_8}
     return content
 
 

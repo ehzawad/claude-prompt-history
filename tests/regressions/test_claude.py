@@ -690,7 +690,7 @@ def test_claude_reads_other_scripts_as_they_were_written(garden, fake):
     assert len(prompts) == 2 and all(title in prompt and "\\u" not in prompt for prompt in prompts)
 
 
-# --- Titles for new sessions, and what 0.12 left ---
+# --- Titles for new sessions ---
 
 @pytest.mark.parametrize("left", ["a title", "a command"])
 def test_sessions_in_which_nothing_was_asked_do_not_push_real_titles_out(shell, monkeypatch, left):
@@ -720,50 +720,6 @@ def test_a_title_with_tags_is_shown_and_found_as_it_was_written(shell):
     for words in (("list",), ("show", session.id[:8]), ("search", "with <details>")):
         done = shell(*words)
         assert done.code == 0 and "<details>" in done.out and "&lt;" not in done.out, (words, done.out)
-
-
-@pytest.mark.parametrize("words", [("list",), ("show", "accordion"), ("search", "with <details>")], ids=lambda words: words[0])
-def test_a_title_with_tags_from_an_earlier_version_is_shown_and_found_as_it_was_written(shell, monkeypatch, words):
-    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
-    Project("-work-garden").add_old(1, TAGS.replace("<", "&lt;").replace(">", "&gt;"), written="## Summary\n\nAn accordion of `&lt;details&gt;`.\n")
-    done = shell(*words)
-    assert done.code == 0 and "with <details>" in " ".join(done.out.split()) and "&lt;" not in done.out, done.out
-
-
-def test_a_decision_that_quotes_headings_does_not_change_the_other_decisions(garden, fake):
-    garden.add_old(1, written="""\
-## Key decisions
-
-### Keep a changelog by hand
-**Rationale**: Entries go under this heading:
-
-```markdown
-## Unreleased
-### Added
-- Something new
-```
-
-The old one ended like this:
-
-```markdown
-## Turn-by-turn log
-```
-
-### Tag from main only
-**Rationale**: It is simple
-
-### Drop nightly builds
-**Rationale**: Nobody used them
-
-## Open questions
-
-- Who tags?
-""")
-    fake.plan("overloaded")
-    story.write(GARDEN)
-    given = json.loads(re.search("<sessions>\n(.*)\n</sessions>", fake.calls[0]["prompt"])[1])
-    assert [one["what"] for one in given["decisions"]] == ["Keep a changelog by hand", "Tag from main only", "Drop nightly builds"]
-    assert given["open_items"] == ["Who tags?"]
 
 
 # --- The commands ---

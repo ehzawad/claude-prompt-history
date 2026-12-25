@@ -307,7 +307,6 @@ def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], str |
     return db.states(conn), db.get_meta(conn, _CHECKED)
 
 
-_OWN = "made by Chronicle itself"
 
 
 def _left_out(config: dict) -> str:
@@ -340,7 +339,7 @@ def is_unwanted(aside: db.Aside | None, config: dict) -> bool:
 def asides_now(config: dict) -> dict[str, db.Aside]:
     """The sessions that a scan with these settings leaves alone. Those that only other settings left out are not among them."""
     return {session_id: aside for session_id, aside in index(db.asides).items()
-            if aside.tries or aside.why == _OWN or is_unwanted(aside, config)}
+            if aside.tries or is_unwanted(aside, config)}
 
 
 def _today() -> str:
@@ -446,9 +445,8 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config, force)
             if captured.status == "busy":
                 raise LibraryError("its files were rewritten while they were read")
-            if captured.status in ("own", "skipped"):
-                why = _OWN if captured.status == "own" else _left_out(config)
-                index(db.set_aside, session.id, db.Aside(why, 0, math.inf))
+            if captured.status == "skipped":
+                index(db.set_aside, session.id, db.Aside(_left_out(config), 0, math.inf))
                 return None
             problems = "; ".join(captured.result.problems) if captured.result else ""
             if captured.status == "damaged":

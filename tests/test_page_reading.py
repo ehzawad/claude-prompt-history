@@ -8,7 +8,7 @@ from chronicle import page
 from tests.browser.chrome import drive, needs_chrome
 from tests.browser.steps import STATUS, search, shown, write_page
 from tests.support import sessions
-from tests.support.models import calls, named, of
+from tests.support.models import calls, of
 from tests.support.sessions import call
 
 pytestmark = needs_chrome

@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import zip_longest
 
-from .bodies import body, clean, dig, dump, fields, iso, plain, plain_id, seconds, string
+from .bodies import body, clean, dig, dump, iso, plain, plain_id, seconds, string
 from .transcript import Call, Transcript
 
 IDLE_SECONDS = 30 * 60  # an open run counts as interrupted when nothing was written for so long

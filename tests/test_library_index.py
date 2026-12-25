@@ -1,7 +1,6 @@
 """library: finding sessions, removing them, and an index that was lost."""
 import json
 import math
-import os
 import re
 import shutil
 import subprocess

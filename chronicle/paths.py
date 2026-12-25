@@ -148,11 +148,6 @@ def story_file(project: str) -> Path:
     return stories_dir() / project / "story.md"
 
 
-def legacy_projects_dir() -> Path:
-    """Session folders written by 0.12.x. Never written to."""
-    return home() / "projects"
-
-
 def find_session_dir(session_id: str) -> Path | None:
     """The directory a session is already stored in, under whichever project."""
     _checked(session_id)

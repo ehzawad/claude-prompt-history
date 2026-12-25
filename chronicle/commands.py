@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from . import (claude_cli, db, doctor, gate, insight, install_hooks, legacy, library, listing, naming, paths, process, removing, service,
+from . import (claude_cli, db, doctor, gate, insight, install_hooks, library, listing, locks, naming, paths, process, removing, service,
                settings, story)
 from .claude_cli import Outcome
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, is_terminal, say, warn, wrap
@@ -67,12 +67,8 @@ def show(given: Namespace) -> int:
     session = naming.session(given.id)
     if given.diff is not None:
         other = naming.session(given.diff) if given.diff else None
-        if isinstance(session, legacy.Old) or isinstance(other, legacy.Old):
-            raise library.NotFound("Chronicle 0.12 kept no figures of its sessions that could be compared")
         first, second = (session, other) if other else (listing.before(session), session)
         say(listing.compared(first, second))
-    elif isinstance(session, legacy.Old):
-        say(listing.told_by_0_12(session))
     else:
         say(listing.told(session, process.why_none(session)))
     return OK
@@ -80,8 +76,6 @@ def show(given: Namespace) -> int:
 
 def open_page(given: Namespace) -> int:
     session = naming.session(given.id)
-    if isinstance(session, legacy.Old):
-        raise library.LibraryError(f"Chronicle 0.12 made no page of this session. `chronicle show {session.id[:8]}` prints what it wrote.")
     page = paths.sessions_dir() / session.project / session.id / paths.DETAIL_NAME
     if not page.exists():
         raise library.LibraryError(f"{page} is missing. `chronicle process --no-summaries` makes it again.")
@@ -104,14 +98,8 @@ def search(given: Namespace) -> int:
     if not db.terms(text):
         raise library.NotFound("there is nothing to look for")
     project = naming.project(given.project) if given.project is not None else None
-    found, without_page = listing.hits(text, project, given.full)
-    if found:
-        told = [f"{many(found, 'session')}."]
-        if found > without_page:
-            told.append("`chronicle open ID` opens one; the page has a search of its own.")
-            told += [f"{without_page:,} of them {'has' if without_page == 1 else 'have'} no page:"] if without_page else []
-        told += ["`chronicle show ID` prints what Chronicle 0.12 wrote."] if without_page else []
-        say("\n" + wrap(" ".join(told)))
+    if found := listing.hits(text, project, given.full):
+        say("\n" + wrap(f"{many(found, 'session')}. `chronicle open ID` opens one; the page has a search of its own."))
         return OK
     if not library.index(db.list_sessions):
         say(_nothing_yet())
@@ -125,24 +113,16 @@ def search(given: Namespace) -> int:
 
 
 def print_prompts(given: Namespace) -> int:
-    old: list[legacy.Old] = []
     if given.session is not None:
-        session = naming.session(given.session)
-        if isinstance(session, legacy.Old):
-            raise library.LibraryError(f"Chronicle 0.12 recorded this session. `chronicle show {session.id[:8]}` prints all that it wrote, "
-                                       "the prompts at the end.")
-        sessions = [session]
+        sessions = [naming.session(given.session)]
     else:
         project = None if given.all else naming.project(naming.HERE if given.project is None else given.project)
-        sessions, old = library.index(db.list_sessions, project), legacy.sessions(project)
-        if not sessions and not old:
+        sessions = library.index(db.list_sessions, project)
+        if not sessions:
             say(_nothing_yet())
             return OK
     count, asked_in, unread = listing.prompts(sessions)
     told = [f"{many(count, 'prompt')} in {many(asked_in, 'session')}." if count else "No prompt was found."]
-    if old:
-        told.append(f"{many(len(old), 'session')} more {'is' if len(old) == 1 else 'are'} known from Chronicle 0.12 only: "
-                    "`chronicle show ID` prints what was asked there.")
     say(("\n" if count else "") + wrap(" ".join(told)))
     return SOME_FAILED if unread else OK
 
@@ -213,15 +193,18 @@ def delete(given: Namespace) -> int:
 # --- Setting up ---
 
 def switch_service(given: Namespace) -> int:
-    if given.state == "off":
-        say(wrap("The background service is off. `chronicle process --no-summaries` records sessions.") if service.turn_off() else
-            "The background service was not on.")
-        return OK
-    if given.state == "on":
-        try:
-            service.turn_on()
-        except service.ManagerUnavailable as error:
-            raise service.ServiceError(f"{error}. `chronicle process --no-summaries` records sessions without the service") from error
+    if given.state in ("on", "off"):
+        with locks.program_lock() as alone:
+            if not alone:
+                raise service.ServiceError("An installation, or another `chronicle service`, is running. Try again when it is done.")
+            if given.state == "off":
+                say(wrap("The background service is off. `chronicle process --no-summaries` records sessions.") if service.turn_off() else
+                    "The background service was not on.")
+                return OK
+            try:
+                service.turn_on()
+            except service.ManagerUnavailable as error:
+                raise service.ServiceError(f"{error}. `chronicle process --no-summaries` records sessions without the service") from error
     now, found = service.status(), service.problems()
     if found:
         for problem in found:

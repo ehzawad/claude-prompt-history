@@ -356,15 +356,6 @@ def test_no_files_and_no_record_is_empty(home, out):
     assert not out.exists()
 
 
-def test_transcripts_of_old_summary_calls_are_recognised(home, out):
-    main = home.session().main
-    main.linked("user", message={"role": "user", "content": record._OLD_CALL + " for the turn below."})
-    main.rows[-1]["entrypoint"] = "sdk-cli"
-    main.path.write_text(json.dumps(main.rows[-1]) + "\n")
-    assert capture(home, out).status == "own"
-    main.rows[-1]["entrypoint"] = "cli"
-    main.path.write_text(json.dumps(main.rows[-1]) + "\n")
-    assert capture(home, out).status == "written"
 
 
 @pytest.mark.parametrize("damage", [

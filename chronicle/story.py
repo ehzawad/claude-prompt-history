@@ -1,6 +1,6 @@
 """story.md: what was done in a project over time, where it turned and why, and what is still open.
 
-It is made from what was written about each session (summary.json, or what 0.12 kept), never from
+It is made from what was written about each session (summary.json), never from
 transcripts. Claude writes the text and names the sessions each part rests on. Code sets the order,
 the dates and the links, and lists every session, so without Claude the list with its outcomes remains.
 """
@@ -17,12 +17,11 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, deletions, gate, legacy, library, locks, paths, projects, settings
+from . import db, deletions, gate, library, locks, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .listing import has_content
 from .markdown import one_line, prose, sentence
-from .redact import Redactor
 from .wording import many
 
 BY_CLAUDE = "<!-- chronicle: the text above was written by Claude -->\n"
@@ -175,24 +174,10 @@ _NOTES = {
 
 
 def _sessions(project: str) -> list[Session]:
-    """The sessions in which something happened, oldest first. What 0.12 wrote stands in where 1.0 has no summary."""
-    config, kept = library.with_named(settings.load(), project), legacy.by_id()
-    masked = Redactor()  # 0.12 did not mask anything
-    found = []
-    for stored in library.index(db.list_sessions, project):
-        old = kept.get(stored.id)
-        if library.is_left_out(stored, config) or not has_content(stored) and not old:
-            continue
-        session = _stored(stored, project)
-        if old and not session.notes:
-            notes = _each_text(legacy.digest(old), masked.text)
-            session = replace(session, notes=notes, title=session.title or notes["title"])
-        found.append(session)
-    for old in legacy.sessions(project):
-        if not projects.leaves_out(config["skip_projects"], projects.places([project], filter(None, [old.directory]))):
-            notes = _each_text(legacy.digest(old), masked.text)
-            found.append(Session(old.id, old.id, notes["title"], old.started, old.directory, _link(old.path, project),
-                                 "kept by Chronicle 0.12", notes))
+    """The sessions in which something happened, oldest first."""
+    config = library.with_named(settings.load(), project)
+    found = [_stored(stored, project) for stored in library.index(db.list_sessions, project)
+             if not library.is_left_out(stored, config) and has_content(stored)]
     short = {}
     for session in sorted(found, key=lambda session: (session.at, session.id)):
         label = session.id[:8] if session.id[:8] not in short else session.id

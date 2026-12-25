@@ -1,11 +1,8 @@
 """Deleting: which sessions are empty, and what the user reads first about what cannot come back."""
-import re
-from pathlib import Path
 
 import pytest
 
-from chronicle import legacy, library, paths, removing
-from tests.support import notes
+from chronicle import library, paths, removing
 from tests.support.library import age, home, rows, stored  # noqa: F401
 from tests.support.sessions import Home, Session, call, small
 
@@ -198,12 +195,3 @@ def test_no_transcript_at_all_is_named(home, capsys):
     session.main.path.unlink()
     said = told(capsys, session, other)
     assert f"No transcript is left of {session.id[:8]}: deleting it cannot be undone." in said and "for good" not in said
-
-
-def test_a_session_of_which_only_0_12_has_a_summary_is_kept(home, capsys):
-    session = noted(home)
-    old = paths.make_dir(paths.legacy_projects_dir() / "work-garden/sessions") / f"2031-01-01_1000_{session.id[:8]}_dig.md"
-    old.write_text(notes.old_file(session.id, "Dig a bed", notes.START, "/work/garden", notes.WRITTEN))
-    said = prune(home, capsys)
-    assert "Chronicle 0.12 wrote a summary of it" in said and "Deleted" not in said
-    assert "Dig a bed" in legacy.text(legacy.by_id()[session.id])

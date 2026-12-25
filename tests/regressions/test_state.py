@@ -773,8 +773,7 @@ def test_a_settings_file_that_is_a_link_stays_one(shell):
 
 
 @from_source
-@pytest.mark.parametrize("words", [("service", "on"), ("service", "off"), ("install-daemon",), ("uninstall-daemon",),
-                                   ("config", "summaries", "on"), ("uninstall",)], ids=" ".join)
+@pytest.mark.parametrize("words", [("service", "on"), ("service", "off"), ("config", "summaries", "on"), ("uninstall",)], ids=" ".join)
 def test_no_command_replaces_settings_it_cannot_read(shell, words):
     shell.chronicle.mkdir()
     broken = '{"skip_projects": ["cellar"], "model": "opus",}'
@@ -869,7 +868,7 @@ def test_a_story_that_an_editor_saved_in_another_encoding(home, fake, encoding, 
     path.write_bytes(saved)
     fake.plan("overloaded")
     assert story.write(GARDEN).path == path and path.read_bytes() == saved
-    assert [str(path) in line for line in removing._still_told([library.resolve(session.id)], {})] == [True]
+    assert [str(path) in line for line in removing._still_told([library.resolve(session.id)])] == [True]
     told(home, "Mow the lawn")
     library.scan()
     library.remove([session.id])
@@ -1033,17 +1032,17 @@ def test_a_call_that_another_process_did_not_finish_is_made_again(shell):
 
 @from_source
 def test_starting_a_daemon_that_runs_already(shell):
-    first = shell("daemon", "--bg")
-    second = shell("daemon", "--bg")
+    first = shell("service", "on")
+    second = shell("service", "on")
     pid = json.loads((shell.manager / "job.json").read_text())["pid"]
     assert (first.code, second.code) == (0, 0) and f"process {pid}" in re.sub(r"\s+", " ", second.out) and is_alive(pid)
     assert "Automatic summaries are off" in re.sub(r"\s+", " ", second.out)
     shell.session("/work/garden")
-    assert f"on (process {pid})" in shell("daemon", "--status").out
+    assert f"on (process {pid})" in shell("service").out
 
 
 @from_source
 def test_a_daemon_that_no_manager_can_start(shell):
     (shell.manager / "no-manager").touch()
-    done = shell("daemon", "--bg")
+    done = shell("service", "on")
     assert done.code == 1 and "chronicle process" in re.sub(r"\s+", " ", done.err)

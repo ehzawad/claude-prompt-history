@@ -33,15 +33,6 @@ def three(shell, *names: str):
     return [shell.session(f"/work/{name}", f"Work on the {name}", hours=10 + place) for place, name in enumerate(names or ("beds", "shed", "roof"))]
 
 
-def by_0_12(shell, title: str, text: str = "Nothing else.", letters: str = "0c0c0c0c", key: str = "work-garden", day: str = "2026-01-02"):
-    """A file as Chronicle 0.12 left it."""
-    file = shell.chronicle / "projects" / key / "sessions" / f"{day}_1000_{letters}_{title.lower().replace(' ', '-')}.md"
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"# {title}\n\n**Session**: {letters} | **Date**: {day} 10:00:00 | **Branch**: main | **Turns**: 2\n"
-                    f"**Project**: /work/garden\n\n## Summary\n\n{text}\n")
-    return file
-
-
 def test_a_session_without_words_in_its_first_prompt_has_one_name(shell):
     session = shell.home.session()
     session.main.prompt([image()])
@@ -60,11 +51,10 @@ def test_a_session_without_words_in_its_first_prompt_has_one_name(shell):
 
 def test_search_and_list_call_a_session_the_same(shell):
     session, = three(shell, "garden")
-    by_0_12(shell, "Beans by old", "Tie them to the trellis.", letters=session.id[:8])
     shell("process", "--no-summaries")
     row, = rows(shell("list"))
-    found = shell("search", "trellis").out
-    assert "Work on the garden" in row and "garden: Work on the garden\n" in found and "Beans by old" not in found.split("\n")[0]
+    found = shell("search", "garden").out
+    assert "Work on the garden" in row and "garden: Work on the garden\n" in found
 
 
 def test_show_prints_the_title_of_the_list_and_what_it_prints_finds_the_session(shell):
@@ -207,28 +197,6 @@ def test_a_file_of_a_long_folder_that_is_left_out_keeps_a_session_out_also_under
     assert "Skipped 1 session that the setting skip_projects keeps from Claude." in said(shell("process")) and not shell.claude.calls
 
 
-@pytest.mark.parametrize("day", ["2026-01-10", "2026-01-12"])
-def test_a_session_that_0_12_kept_twice_is_one_session(shell, day):
-    first = by_0_12(shell, "Gate first", "Oak was bought.", key="-work-garden", day=day)
-    last = by_0_12(shell, "Gate finished", "Oak was painted.", day="2026-01-12")
-    by_0_12(shell, "Fence", letters="0d0d0d0d", day="2026-01-11")
-    listed = rows(shell("list"))
-    assert ["Gate finished" in listed[0], "Fence" in listed[1], len(listed)] == [True, True, 2]
-    for name in (1, "0c0c", "gate"):
-        assert "Oak was painted." in shell("show", name).out, name
-    assert "Fence" in shell("show", 2).out
-    assert "\n1 session" in shell("search", "gate").out
-    assert f"Delete them yourself: {first}, {last}" in said(shell("delete", 1, "--yes")) and first.exists() and last.exists()
-
-
-def test_every_file_of_0_12_that_still_tells_of_a_deleted_session_is_named(shell):
-    session, = three(shell, "garden")
-    files = [by_0_12(shell, title, letters=session.id[:8], key=key) for title, key in (("Gate first", "-work-garden"), ("Gate finished", "work-garden"))]
-    shell("process", "--no-summaries")
-    done = said(shell("delete", session.id, "--yes"))
-    assert all(f"Still tells of what you deleted: {file} Chronicle 0.12 wrote this file" in done for file in files)
-
-
 def test_a_project_in_which_nothing_was_asked_is_not_said_to_have_its_summaries(shell):
     session = shell.home.session(project="-work-empty")
     session.main.command("/exit")
@@ -253,16 +221,6 @@ def test_a_session_that_is_not_recorded_yet_can_be_named(shell):
     last = shell.session("/work/well", "Work on the well")
     assert f"summary ok: -work-well/{last.id}" in shell("process", "--session", last.id).out
     assert "no recorded session fits 'cafe'" in shell("process", "--session", "cafe").err
-
-
-def test_an_unrecorded_session_that_0_12_knows_can_be_named(shell):
-    session, = three(shell, "garden")
-    by_0_12(shell, "Gate first", letters=session.id[:8])
-    done = shell("process", "--session", "gate first")
-    assert done.code == 0 and f"summary ok: -work-garden/{session.id}" in done.out
-    by_0_12(shell, "Fence", letters="0d0d0d0d")
-    gone = shell("process", "--session", "fence")
-    assert gone.code == 2 and "session 0d0d0d0d is known from Chronicle 0.12 only, and Claude Code no longer has it" in said(gone)
 
 
 def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
@@ -309,18 +267,6 @@ def test_a_dry_run_foresees_that_a_session_which_may_go_on_is_skipped(shell, rec
     for words in (["--session", session.id], ["--force"]):
         assert "Then up to 1 summary would be written" in said(shell("process", "--dry-run", *words)), words
     assert not shell.claude.calls
-
-
-def test_search_names_the_command_that_shows_what_it_found(shell):
-    by_0_12(shell, "Mend it", "The roof leaks.")
-    only_old = said(shell("search", "leaks"))
-    assert only_old.endswith("1 session. `chronicle show ID` prints what Chronicle 0.12 wrote.")
-    three(shell, "roof")
-    shell("process", "--no-summaries")
-    both = said(shell("search", "roof"))
-    assert both.endswith("2 sessions. `chronicle open ID` opens one; the page has a search of its own. "
-                         "1 of them has no page: `chronicle show ID` prints what Chronicle 0.12 wrote.")
-    assert said(shell("search", "on the roof")).endswith("1 session. `chronicle open ID` opens one; the page has a search of its own.")
 
 
 @pytest.mark.parametrize("words", [["delete", "shed"], ["uninstall", "--purge"]])
@@ -401,8 +347,7 @@ def test_what_service_says_fits_the_terminal(shell):
 def test_what_commands_say_fits_a_narrow_terminal(shell):
     three(shell)
     assert "without using Claude" in said(done := shell.terminal("list", columns=40)) and fits(done, 40), done.lines
-    by_0_12(shell, "Mend it", "The roof leaks where the two halves meet, and rain comes in there.\n\n- Tar holds for a year, and new boards for ten.")
-    for words in (["show", "0c0c"], ["process", "--dry-run"], ["process"], ["process", "--force", "--limit", 1], ["process"], ["search", "zeppelins at the fence"],
+    for words in (["show", "shed"], ["process", "--dry-run"], ["process"], ["process", "--force", "--limit", 1], ["process"], ["search", "zeppelins at the fence"],
                   ["config", "summaries", "on"], ["service"], ["open", "shed"], ["story", "shed"], ["doctor"],
                   ["delete", "beds", "--yes"], ["restore", "beef"]):
         assert fits(done := shell.terminal(*words, columns=40), 40), (words, done.lines)
@@ -419,12 +364,11 @@ def test_a_path_is_never_broken(monkeypatch, path):
 @from_source
 def test_what_config_update_and_uninstall_say_fits_the_terminal(shell):
     three(shell, "shed")
-    by_0_12(shell, "Mend it")
     shell("service", "on")
     (shell.root / "home/.local/bin").mkdir(parents=True)
     (shell.root / "home/.local/bin/chronicle").write_text("another program")
     for words in (["config"], ["update"], ["uninstall", "--purge"], ["uninstall"]):
-        done = shell.terminal(*words, typed="yes\nno\n", columns=60)
+        done = shell.terminal(*words, typed="yes\n", columns=60)
         lines = Done(done.code, done.out.replace("confirm: ", "confirm:\n"))  # what was typed ahead stands above the question
         assert done.code == (2 if "update" in words else 0) and fits(lines, 60), (words, lines.lines)
 

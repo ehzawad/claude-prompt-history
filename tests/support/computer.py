@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import plistlib
 import shutil
 import signal
 import subprocess
@@ -85,11 +84,17 @@ def launchctl(verb, *rest):
         if busy.exists():
             busy.unlink()
             say(5, "Bootstrap failed: 5: Input/output error")
-        if flag("reject") or job():
+        if flag("reject") or job() or flag("disabled"):
             say(5, "Bootstrap failed: 5: Input/output error")
         plist = plistlib.loads(Path(rest[1]).read_bytes())
         launch(plist["ProgramArguments"], plist["EnvironmentVariables"], plist["WorkingDirectory"], plist["StandardOutPath"])
-    elif verb != "enable":
+    elif verb == "print-disabled":
+        print('disabled services = {\n\t"com.other" => disabled\n\t"com.chronicle.daemon" => ' + ("disabled" if flag("disabled") else "enabled") + "\n}")
+    elif verb == "disable":
+        (state / "disabled").touch()
+    elif verb == "enable":
+        (state / "disabled").unlink(missing_ok=True)
+    else:
         say(64, "unexpected: " + verb)
 
 def expand(text):
@@ -131,6 +136,9 @@ def systemctl(user, verb, *rest):
         if "--quiet" not in rest:
             print(state)
         sys.exit(0 if job() else 3)
+    elif verb == "is-enabled":
+        print("enabled" if link.is_symlink() else "disabled")
+        sys.exit(0 if link.is_symlink() else 1)
     elif verb == "daemon-reload":
         reload(unit)
     elif verb in ("enable", "disable"):  # both reload by themselves
@@ -209,62 +217,42 @@ sys.path.insert(0, REPO)
 import chronicle
 from chronicle import paths, service
 chronicle.__version__ = VERSION
-service.START_SECONDS, service.STEADY_SECONDS = 4.0, 0.3
+service.START_SECONDS = 4.0
 sys.frozen, sys.executable, sys.platform = True, os.path.realpath(__file__), PLATFORM
 
-if os.path.basename(sys.argv[0]) != "chronicle-hook":
-    verb = sys.argv[1] if len(sys.argv) > 1 else ""
-    if verb == "--version":
-        print(f"chronicle {VERSION}")
-        sys.exit()
-    from chronicle import _entrypoint
-    _entrypoint._know_our_home()
-    if verb == "daemon":
-        if DAEMON == "crash":
-            print("Traceback: the new daemon cannot start")
-            sys.exit(1)
-        from chronicle.locks import DaemonLock
-        lock = DaemonLock.acquire()
-        if lock is None:
-            sys.exit("another daemon is running")
-        if DAEMON == "trouble":
-            lock.tell("The daemon cannot work now: no access to the sessions")
-        (paths.home() / "daemon-env.json").write_text(json.dumps({"version": VERSION, **os.environ}))
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-        end = time.monotonic() + 120
-        while time.monotonic() < end and paths.home().exists():
-            time.sleep(0.1)
-        sys.exit()
-    if verb == "uninstall":
-        from chronicle.uninstall import uninstall
-        sys.exit(uninstall(purge="--purge" in sys.argv))
-    if verb == "update":
-        from chronicle.update import update
-        sys.exit(update(*sys.argv[2:]))
-    if verb == "service":
-        service.turn_on() if sys.argv[2] == "on" else service.turn_off()
-        sys.exit()
+verb = sys.argv[1] if len(sys.argv) > 1 else ""
+if verb == "--version":
+    print(f"chronicle {VERSION}")
+    sys.exit()
+from chronicle import _entrypoint
+_entrypoint._know_our_home()
+if verb == "daemon":
+    if DAEMON == "crash":
+        print("Traceback: the new daemon cannot start")
+        sys.exit(1)
+    from chronicle import locks
+    lock = locks.DaemonLock.acquire()
+    if lock is None:
+        sys.exit("another daemon is running")
+    (paths.home() / "daemon-env.json").write_text(json.dumps({"version": VERSION, **os.environ}))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    lock.tell("The daemon cannot work now: no access to the sessions" if DAEMON == "trouble" else locks.WORKING)
+    end = time.monotonic() + 120
+    while time.monotonic() < end and paths.home().exists():
+        time.sleep(0.1)
+    sys.exit()
+if verb == "uninstall":
+    from chronicle.uninstall import uninstall
+    sys.exit(uninstall(purge="--purge" in sys.argv))
+if verb == "update":
+    from chronicle.update import update
+    sys.exit(update(*sys.argv[2:]))
+if verb == "service":
+    service.turn_on() if sys.argv[2] == "on" else service.turn_off()
+    sys.exit()
 from chronicle._entrypoint import main
 sys.exit(main())
 '''
-
-OLD_PROGRAM = r'''
-import fcntl, os, signal, sys, time
-from pathlib import Path
-home = Path(os.environ.get("CHRONICLE_HOME") or Path.home() / ".chronicle")
-if sys.argv[1:] == ["--version"]:
-    print("chronicle 0.12.6")
-elif sys.argv[1:] == ["daemon"]:
-    fd = os.open(home / "daemon.pid", os.O_CREAT | os.O_WRONLY, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    os.write(fd, str(os.getpid()).encode())
-    os.ftruncate(fd, len(str(os.getpid())))
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    end = time.monotonic() + 120
-    while time.monotonic() < end and home.exists():
-        time.sleep(0.1)
-'''
-
 
 def script(path: Path, body: str, **names: object) -> Path:
     settings = "".join(f"{name} = {value!r}\n" for name, value in names.items())
@@ -283,7 +271,6 @@ class Computer:
         self.releases = root / "releases"
         self.bin = root / "bin"
         self.command = self.home / ".local/bin/chronicle"
-        self.hook = self.home / ".local/bin/chronicle-hook"
         self.settings = self.home / ".claude/settings.json"
         for directory in (self.home / ".claude", self.state, self.releases, self.bin, root / "tmp"):
             directory.mkdir(parents=True)
@@ -354,105 +341,6 @@ class Computer:
 
     def install(self, *args, **env: str) -> subprocess.CompletedProcess:
         return self.run("/bin/bash", REPO / "install.sh", *args, **env)
-
-    def old_install(self, service: bool = True) -> dict[str, str]:
-        """The state 0.12.6 leaves behind in background mode. Returns the hashes of its data."""
-        script(self.chronicle / "runtime/chronicle", OLD_PROGRAM)
-        (self.chronicle / "runtime/_internal").mkdir()
-        (self.chronicle / "runtime/_internal/library").write_text("old library")
-        for name in ("chronicle", "_internal"):
-            os.utime(self.chronicle / "runtime" / name, (0, 0))
-        self.command.parent.mkdir(parents=True)
-        self.command.symlink_to(self.chronicle / "runtime/chronicle")
-        self.hook.symlink_to("chronicle")
-        data = {
-            "projects/tmp-demo/chronicle.md": "# demo\n\n## Uploader retries\n",
-            "projects/tmp-demo/sessions/2026-01-01_1000_0a0a0a0a.md": "# Uploader retries\n\n**Session**: 0a0a0a0a\n\nThree attempts.\n",
-            ".processed/0a0a0a0a00000001": "",
-            ".failed/0a0a0a0a00000002.json": '{"attempts": 2, "terminal": false}\n',
-            "events.jsonl": '{"hook_event_name":"Stop","session_id":"0a0a0a0a-0000-4000-8000-000000000001"}\n',
-            "events.offset": "84",
-            "processing.lock": "",
-            "hook-errors.log": "\n--- 2026-01-01T10:00:00Z ---\nTraceback (most recent call last):\n",
-            "config.json": json.dumps({"processing_mode": "background" if service else "foreground", "concurrency": 5,
-                                       "model": None, "skip_projects": []}, indent=2),
-        }
-        for name, text in data.items():
-            file = self.chronicle / name
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(text)
-        self.old_settings()
-        if service:
-            self.old_service()
-        return self.hashes()
-
-    def hashes(self) -> dict[str, str]:
-        """Every file 0.12.x wrote, also config.json, which an upgrade does not need to touch."""
-        found = {}
-        for top in ("projects", ".processed", ".failed", "events.jsonl", "events.offset", "processing.lock",
-                    "hook-errors.log", "config.json"):
-            item = self.chronicle / top
-            for file in sorted(item.rglob("*")) if item.is_dir() else [item]:
-                if file.is_file():
-                    found[str(file.relative_to(self.chronicle))] = (
-                        f"{hashlib.sha256(file.read_bytes()).hexdigest()} {file.stat().st_mtime_ns}")
-        return found
-
-    def old_settings(self) -> None:
-        """A settings.json linked from a dotfiles folder, with Chronicle's four hooks among others."""
-        hook = {"type": "command", "command": str(self.hook), "args": []}
-        content = {
-            "permissions": {"allow": ["Bash(ls:*)"]},
-            "language": "Türkçe",
-            "hooks": {
-                "SessionStart": [
-                    {"matcher": "startup", "hooks": [{"type": "command", "command": "/opt/tools/chronicle-hook-stats"}]},
-                    {"hooks": [hook | {"statusMessage": "Loading chronicle context..."}]}],
-                "Stop": [{"hooks": [{"type": "command", "command": "say done"}, hook | {"async": True}]}],
-                "UserPromptSubmit": [{"hooks": [hook | {"async": True}]}],
-                "SessionEnd": [{"hooks": [hook | {"async": True}]}],
-                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard", "args": ["-x"]}]}],
-            },
-            "statusLine": {"type": "command", "command": "status"},
-        }
-        real = self.home / "dotfiles/claude-settings.json"
-        real.parent.mkdir()
-        real.write_text(json.dumps(content, indent=4, ensure_ascii=False) + "\n", "utf-8")
-        real.chmod(0o640)
-        self.settings.symlink_to(real)
-
-    def old_service(self) -> None:
-        program, file = self.chronicle / "runtime/chronicle", self.service_file()
-        file.parent.mkdir(parents=True)
-        if self.platform == "darwin":
-            file.write_bytes(plistlib.dumps({
-                "Label": "com.chronicle.daemon", "ProgramArguments": [str(program), "daemon"],
-                "WorkingDirectory": str(self.home), "RunAtLoad": True, "KeepAlive": True, "ExitTimeOut": 20,
-                "EnvironmentVariables": {"PATH": "/opt/old/bin:/usr/bin:/bin", "HOME": str(self.home)},
-                "StandardOutPath": str(self.chronicle / "daemon.log"),
-                "StandardErrorPath": str(self.chronicle / "daemon.log")}))
-            self.run("launchctl", "bootstrap", "gui/501", file)
-        else:
-            file.write_text(f"""[Unit]
-Description=Decision Chronicle Daemon
-After=default.target
-
-[Service]
-Type=simple
-WorkingDirectory=%h
-Environment="PATH=/opt/old/bin:/usr/bin:/bin"
-ExecStart={program} daemon
-Restart=on-failure
-RestartSec=10
-TimeoutStopSec=20s
-KillMode=control-group
-
-[Install]
-WantedBy=default.target
-""")
-            for verb in (["daemon-reload"], ["enable", "--now", file.name]):
-                self.run("systemctl", "--user", *verb)
-        wait_for(lambda: self.holder() == self.service_pid())
 
     def holder(self) -> int | None:
         """The process id in daemon.pid."""

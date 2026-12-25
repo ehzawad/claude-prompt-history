@@ -1,7 +1,6 @@
 """`chronicle uninstall`: takes Chronicle off this account.
 
-What people recorded stays unless they ask for `--purge`, and what 0.12.x wrote
-gets a question of its own, because it cannot be made again.
+What people recorded stays unless they ask for `--purge`.
 """
 from __future__ import annotations
 
@@ -26,17 +25,16 @@ class Plan:
     """What an uninstall would remove."""
     service: Path | None = None
     hooks: int = 0
-    links: list[Path] = field(default_factory=list)
+    command: Path | None = None
     runtime: list[Path] = field(default_factory=list)
     data: list[Path] = field(default_factory=list)
-    old_data: list[Path] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def program(self) -> list[str]:
         """The parts that are not data, in words."""
         return [*([f"the background service, {self.service}"] if self.service else []),
                 *([f"{many(self.hooks, 'hook')} in Claude Code's settings"] if self.hooks else []),
-                *map(str, self.links), *map(str, self.runtime)]
+                *([str(self.command)] if self.command else []), *map(str, self.runtime)]
 
 
 def plan() -> Plan:
@@ -47,14 +45,12 @@ def plan() -> Plan:
     elif service.status().installed:
         found.notes.append(f"{service.service_file()} is not this Chronicle's; it stays.")
     found.hooks = install_hooks.count()
-    for link in (links.command(), links.hook()):
-        if links.is_ours(link):
-            found.links.append(link)
-        elif os.path.lexists(link):
-            found.notes.append(f"{link} is not this Chronicle's; it stays.")
+    if links.is_ours(links.command()):
+        found.command = links.command()
+    elif os.path.lexists(links.command()):
+        found.notes.append(f"{links.command()} is not this Chronicle's; it stays.")
     found.runtime = belongings.found(belongings.PROGRAM)
     found.data = belongings.found(belongings.RECORDED)
-    found.old_data = belongings.found(belongings.OLD)
     return found
 
 
@@ -87,21 +83,18 @@ def _uninstall(purge: bool, ask: Callable[[str], bool | None]) -> tuple[int, boo
         return _stopped(error), False
     for note in found.notes:
         _tell(note)
-    if not found.program() and not (purge and (found.data or found.old_data)):
+    if not found.program() and not (purge and found.data):
         _tell("Chronicle is not installed for this user.")
         return 0, False
 
-    unwanted: list[tuple[belongings.Layout, list[Path]]] = []
-    if purge:
-        for layout, items, what in ((belongings.RECORDED, found.data, "Everything Chronicle recorded"),
-                                    (belongings.OLD, found.old_data, "Written by Chronicle 0.12, which cannot be made again")):
-            if items:
-                _tell(f"{what}:", map(_shown, items))
-                if ask("Delete this for ever?"):
-                    unwanted.append((layout, items))
-    home, layouts = paths.home(), [*(layout for layout, _ in unwanted), belongings.PROGRAM]
+    unwanted: list[Path] = []
+    if purge and found.data:
+        _tell("Everything Chronicle recorded:", map(_shown, found.data))
+        if ask("Delete this for ever?"):
+            unwanted = found.data
+    home, layouts = paths.home(), [*([belongings.RECORDED] if unwanted else []), belongings.PROGRAM]
     if obstacles := [*(why for layout in layouts for why in belongings.obstacles(home, layout)),
-                     *(why for link in found.links for why in belongings.in_the_way(link))]:
+                     *(belongings.in_the_way(found.command) if found.command else [])]:
         return _stopped(_some(obstacles)), False
 
     before = service.remember()
@@ -121,14 +114,14 @@ def _uninstall(purge: bool, ask: Callable[[str], bool | None]) -> tuple[int, boo
             raise
         problems, interrupted = [], True
         with contextlib.suppress(KeyboardInterrupt):
-            for layout, _ in unwanted:
-                problems += belongings.delete(home, layout)
+            if unwanted:
+                problems += belongings.delete(home, belongings.RECORDED)
             interrupted = False
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # what is left to do and to say takes an instant
         if not interrupted:  # The command goes last, because it is what finishes an uninstall that was cut short.
-            problems += _delete_program(home, found.links)
+            problems += _delete_program(home, found.command)
 
-    for word, items in (("Removed", found.program()), ("Deleted", [item for _, items in unwanted for item in items])):
+    for word, items in (("Removed", found.program()), ("Deleted", unwanted)):
         gone = [item for item in items if not os.path.lexists(item)]
         if gone:
             _tell(f"{word}:", gone)
@@ -137,13 +130,13 @@ def _uninstall(purge: bool, ask: Callable[[str], bool | None]) -> tuple[int, boo
     return (_INTERRUPTED if interrupted else 1 if problems else 0), True
 
 
-def _delete_program(home: Path, commands: Iterable[Path]) -> list[str]:
+def _delete_program(home: Path, command: Path | None) -> list[str]:
     problems = belongings.delete(home, belongings.PROGRAM) if home.is_dir() else []
-    for link in commands:
+    if command:
         try:
-            link.unlink(missing_ok=True)
+            command.unlink(missing_ok=True)
         except OSError as error:
-            problems.append(f"cannot remove {link}: {error}")
+            problems.append(f"cannot remove {command}: {error}")
     return problems
 
 

@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from chronicle import belongings, db, paths, service
-from chronicle.belongings import OLD, PROGRAM, RECORDED
+from chronicle.belongings import PROGRAM, RECORDED
 
 ID = "11111111-1111-4111-8111-111111111111"
 
@@ -38,7 +38,6 @@ def session(directory):
 
 STORY = f"# Garden\n\n{paths.WRITTEN_AGAIN}\n\nMy notes.\n"
 INSIGHT = '<!doctype html><meta name="chronicle-sessions" content="x">'
-OLD_SESSION = "# Dig the bed\n\n**Session**: 0a0a0a0a | **Date**: unknown\n"
 
 
 def test_whole_directories_are_named_and_others_item_by_item(home):
@@ -66,7 +65,7 @@ def test_nothing_goes_for_the_folder_it_is_in(home):
 
 def everything_stays(home):
     before = set(home.rglob("*"))
-    for layout in (RECORDED, OLD, PROGRAM):
+    for layout in (RECORDED, PROGRAM):
         assert belongings.found(layout) == [] == belongings.delete(home, layout)
     assert set(home.rglob("*")) == before
     return len(files(home))
@@ -130,7 +129,7 @@ def test_what_the_daemon_wrote_goes(home):
     for text in (f"{said}cannot load a library\n", f"[chronicle] daemon stopped\n{said}", f"cut in the middle of a line\n{said}", "", "\n",
                  "chronicle: a file in the way\n"):
         write(home / "daemon.log", text=text)
-        assert belongings.found(OLD) == [] and home / "daemon.log" in belongings.found(RECORDED)
+        assert home / "daemon.log" in belongings.found(RECORDED)
     assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []
 
 
@@ -139,8 +138,8 @@ def test_an_empty_folder_of_the_user_stays(home, name):
     (home / name).mkdir(parents=True)
     write(home / "stories/-work-garden/story.md", text=STORY)
     session(home / "sessions/-work-garden")
-    assert not [path for layout in (RECORDED, OLD, PROGRAM) for path in belongings.found(layout) if (home / name).is_relative_to(path)]
-    for layout in (RECORDED, OLD, PROGRAM):
+    assert not [path for layout in (RECORDED, PROGRAM) for path in belongings.found(layout) if (home / name).is_relative_to(path)]
+    for layout in (RECORDED, PROGRAM):
         assert belongings.delete(home, layout) == []
     assert (home / name).is_dir() and files(home) == set()
 
@@ -162,46 +161,18 @@ def test_temporary_files_are_left_over_only_when_nobody_else_uses_the_home(home)
     assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []
 
 
-def test_what_old_versions_wrote(home):
-    write(*(home / name for name in (
-        "projects/work-garden/chronicle.md", "projects/work-garden/story.md", "projects/work-garden/insight.html", "projects/work-garden/chronicle.md.tmp",
-        ".processed/0123456789abcdef", ".processed/0123456789abcdef.attempts", ".failed/0123456789abcdef.json")))
-    write(home / "processing.lock", text="")
-    write(home / "daemon.pid", text="4711")
-    write(home / "daemon.log", text="Traceback (most recent call last):\n")
-    write(home / "hook-errors.log", text="cut off\n\n--- 2026-01-01T10:00:00Z ---\nTraceback (most recent call last):\n")
-    write(home / "install-errors.log", text="Thu Jan  1 10:00:00 UTC 2026: chronicle-hook: rebuild lock held too long\n")
-    write(home / "projects/work-garden/sessions/2026-01-01_1000_0a0a0a0a_dig-the-bed.md", home / "projects/-old/sessions/unknown_0a0a0a0a.md",
-          text=OLD_SESSION)
-    write(home / "events.jsonl", text='{"hook_event_name": "Stop", "chronicle_timestamp": "2026-01-01T10:00:00Z"}\n')
-    write(home / "events.offset", home / "events.tmp", text="84")
-    assert belongings.found(RECORDED) == [] and len(belongings.found(OLD)) == 11
-    assert belongings.delete(home, OLD) == [] and list(home.iterdir()) == []
-
-
-def test_a_project_of_which_0_12_deleted_the_last_session(home):
-    folder = home / "projects/work-garden"
-    write(folder / "chronicle.md", text="# Chronicle: garden\n\n| Date | Session | Decisions | Summary |\n<!-- /timeline -->\n\n<!-- details -->\n")
-    write(folder / "story.md", folder / "insight.html", text="# Written by Claude")
-    (folder / "sessions").mkdir()
-    write(home / "projects/shop/sessions/yoga.md", home / "projects/shop/chronicle.md", home / "projects/shop/story.md", text="# Mine")
-    assert belongings.found(OLD) == [folder]
-    assert belongings.delete(home, OLD) == [] and not folder.exists() and len(files(home)) == 3
-
-
 @pytest.mark.parametrize("content, whose", [
-    ("{}", RECORDED), (json.dumps({"summaries": True}), RECORDED), (json.dumps({"summaries": True, "processing_mode": "foreground"}), OLD),
-    (json.dumps({"summaries": True, "port": 80}), None), ("[1]", None), ("{", None)])
+    ("{}", RECORDED), (json.dumps({"summaries": True}), RECORDED), (json.dumps({"summaries": True, "port": 80}), None), ("[1]", None), ("{", None)])
 def test_settings_belong_to_whom_they_were_written_by(home, content, whose):
     write(home / "config.json", text=content)
-    assert [layout for layout in (RECORDED, OLD) if belongings.found(layout)] == ([whose] if whose else [])
+    assert [layout for layout in (RECORDED,) if belongings.found(layout)] == ([whose] if whose else [])
 
 
-def test_programs_of_every_age(home):
-    for place in ("runtime/1.0.0-aB3xYz", "runtime/1.0.1rc1-aB3xYz", "runtime", "runtime.new", "runtime.old"):
+def test_programs(home):
+    for place in ("runtime/1.0.0-aB3xYz", "runtime/1.0.1rc1-aB3xYz"):
         write(home / place / "chronicle", home / place / "_internal/lib/library")
     (home / "runtime/current").symlink_to("1.0.0-aB3xYz")
-    assert belongings.found(PROGRAM) == [home / "runtime", home / "runtime.new", home / "runtime.old"]
+    assert belongings.found(PROGRAM) == [home / "runtime"]
     write(home / "runtime/mine")
     assert belongings.delete(home, PROGRAM) == [] and files(home) == {"runtime/mine"}
 
@@ -245,7 +216,7 @@ def test_what_is_in_the_way_is_known_before(home, tmp_path):
     write(home / "sessions/-work-garden/mine/notes.md", home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
     write(tmp_path / "disk/database")
     (home / "chronicle.db").symlink_to(tmp_path / "disk/database")
-    assert not [why for layout in (RECORDED, OLD, PROGRAM) for why in belongings.obstacles(home, layout)] and belongings.obstacles(home / "none", OLD) == []
+    assert not [why for layout in (RECORDED, PROGRAM) for why in belongings.obstacles(home, layout)] and belongings.obstacles(home / "none", RECORDED) == []
     if os.access("/", os.W_OK):
         pytest.skip("this user can write anything")
     for layout, name in ((RECORDED, ""), (RECORDED, "sessions"), (RECORDED, "sessions/-work-garden"), (RECORDED, f"sessions/-work-garden/{ID}/files"),

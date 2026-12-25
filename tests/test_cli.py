@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from chronicle import __version__, cli, commands
-from chronicle.cli import _OLD_NAMES, COMMANDS
+from chronicle.cli import COMMANDS
 from tests.support.computer import wait_for
 from tests.support.sessions import branched, call, everything, image
 from tests.support.shell import Shell, from_source
@@ -38,14 +38,6 @@ def garden(shell):
     assert shell("process", "--no-summaries").code == 0
     assert shell("list").code == 0
     return shell
-
-
-def old_session(shell, project="work-shed", day=1, letter="0a", title="Uploader retries", text="Three attempts, then a pause."):
-    """A file as Chronicle 0.12 left it."""
-    file = shell.chronicle / "projects" / project / "sessions" / f"2026-01-0{day}_1000_{letter * 4}.md"
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"# {title}\n\n**Session**: {letter * 4}\n\n{text}\n")
-    return file
 
 
 # --- The command line itself ---
@@ -410,14 +402,6 @@ def test_prompts_are_read_from_the_record_where_the_page_is_damaged(garden):
     assert "3 prompts in 3 sessions." in done.out and MENU in done.out
 
 
-def test_prompts_says_what_only_0_12_knows(garden):
-    old_session(garden)
-    assert "4 prompts in 4 sessions. 1 session more is known from Chronicle 0.12 only: `chronicle show ID`" in " ".join(garden("prompts", "--all").out.split())
-    assert "No prompt was found. 1 session more is known" in " ".join(garden("prompts", "shed").out.split())
-    done = garden("prompts", "--session", "0a0a")
-    assert (done.code, done.out) == (1, "") and "`chronicle show 0a0a0a0a` prints all that it wrote" in " ".join(done.err.split())
-
-
 # --- Story and insight ---
 
 def test_story_and_insight(garden):
@@ -501,13 +485,10 @@ def test_restore(garden):
 def test_delete_warns_of_what_cannot_come_back_and_what_still_tells(garden):
     garden.claude.plan("crash")
     garden("story", "api")
-    old = old_session(garden, "work-api", letter=garden.uploader.id[:2], title="An older summary")
-    old = old.rename(old.with_name(f"2026-01-01_1000_{garden.uploader.id[:8]}.md"))
     garden.uploader.main.path.unlink()
     said = " ".join(garden("delete", 2, "--yes").out.split())
     assert f"No transcript is left of {garden.uploader.id[:8]}: deleting it cannot be undone." in said
-    assert "stories/-work-api/story.md Delete this file. " in said  # no session is left to write it again from
-    assert f"{old} Chronicle 0.12 wrote this file" in said and old.exists()
+    assert "stories/-work-api/story.md Delete this file." in said  # no session is left to write it again from
 
 
 def test_delete_all_empty_sessions(garden):
@@ -640,90 +621,9 @@ def test_update_and_uninstall_from_source(garden):
     done = garden("update")
     assert done.code == 2 and "This Chronicle runs from its source code." in done.err
     assert garden("uninstall").code == 0 and (garden.chronicle / "sessions").exists()
-    old = old_session(garden)
-    kept = garden("uninstall", "--purge", input="yes\nno\n")
-    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out and "Written by Chronicle 0.12" in kept.out
-    assert not (garden.chronicle / "sessions").exists() and old.exists()
-
-
-# --- What 0.12 left ---
-
-def test_sessions_of_0_12_can_be_read_and_nothing_else(garden):
-    first, second = old_session(garden), old_session(garden, day=2, letter="0b", title="Paint the shed", text="Green \x1b[31mit is.")
-    before = {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in (first, second)}
-    rows = garden("list").lines[5:7]
-    assert [row.split()[0] for row in rows] == ["5", "6"] and all(" 0.12 " in row for row in rows)
-    shown = garden("show", 6)
-    assert f"Written by Chronicle 0.12: {first}" in shown.out and "Three attempts, then a pause." in shown.out
-    assert garden("show", "0a0a").out == garden("show", "0a0a0a0a").out == shown.out
-    assert "\x1b" not in garden("show", "paint shed").out
-    assert re.search(r"^  0\.12 +.*then a pause\.$", garden("search", "pause").out, re.M)
-    for words, code, says in ((["open", 6], 1, "0.12 made no page"), (["delete", 6, "--yes"], 1, f"Delete it yourself: {first}"),
-                              (["show", 6, "--diff"], 2, "0.12 kept no figures"),
-                              (["show", 2, "--diff", 6], 2, "0.12 kept no figures"),
-                              (["process", "--session", 6], 2, "is known from Chronicle 0.12 only")):
-        done = garden(*words)
-        assert done.code == code and says in done.err, words
-    assert "0.12" in garden("list", "--project", "shed").out
-    assert {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in before} == before
-
-
-def test_what_0_12_wrote_stands_in_until_there_is_a_new_summary(shell):
-    session = shell.session("/work/shed", "Investigate the onion beds")
-    kept = old_session(shell, letter="0c", title="The onion story", text="## Summary\n\nIndigo was the reason for the delay.")
-    kept = kept.rename(kept.with_name(f"2026-01-01_1000_{session.id[:8]}.md"))
-    shell("process", "--no-summaries")
-    row, = [line for line in shell("list").lines if "onion beds" in line]
-    assert " 0.12 " in row and "The onion story" not in shell("list").out
-    shown = shell("show", "onion story").out
-    assert f"Written by Chronicle 0.12: {kept}" in shown and "Indigo was the reason" in shown
-    assert "written no summary of it yet. Write one with `chronicle process" in " ".join(shown.split()) and f"Session  {session.id}" in shown
-    shell.session("/work/shed", "Dig a bed", hours=50)
-    shell("process", "--no-summaries")
-    compared = shell("show", "dig a bed", "--diff", "onion beds").out
-    assert "\nTHE SECOND SESSION, WRITTEN BY CHRONICLE 0.12\nIndigo was the reason for the delay.\n" in compared
-    found = shell("search", "Indigo").out
-    assert re.search(r"^  0\.12 +.*Indigo\s+was\s+the\s+reason", found, re.M) and "\n1 session." in found
-    assert "\n1 session." in shell("search", "onion").out  # which both hold
-
-    label = session.id[:8]
-    shell.claude.answer = {"overview": "Onions.", "chapters": [{"title": "Onions", "paragraphs": [{"text": "Late.", "sessions": [label]}]}],
-                           "turning_points": [], "still_open": []}
-    told = shell("story", "shed")
-    assert "Asking Claude" in told.out and "Indigo was the reason" in shell.claude.calls[-1]["prompt"]
-
-    (shell.claude.state / "answer").unlink()
-    assert shell("process").code == 0
-    assert "yes" in shell("list").out and "Indigo" not in shell("show", 1).out
-    assert "Nothing found" in shell("search", "Indigo").out and kept.exists()
-
-
-@pytest.mark.parametrize("old, new", [
-    ("query projects", "list"), ("query timeline --limit 2", "list --limit 2"), ("query sessions garden", "list --project garden"),
-    ("query show garden", "list --project garden"), ("query garden", "list --project garden"), ("query search beans", "search beans"),
-    ("rewind", "list --project"), ("rewind --project garden", "list --project garden"), ("rewind --since 3", "list --project"),
-    ("rewind 2", "show 2"), ("rewind --diff 2", "show 2 --diff"), ("rewind --delete 2", "delete 2"),
-    ("rewind --prune", "delete --prune --empty"), ("rewind --summary 3", "story"),
-    ("uninstall-daemon", "service off"), ("daemon --stop", "service off"), ("daemon --status", "service status"),
-    ("install-hooks", "config session_titles on"),
-])
-def test_old_names_work_and_name_the_new_one(garden, old, new):
-    done, now = garden(*old.split()), garden(*new.split())
-    note, _, rest = done.err.partition("\n")
-    assert re.fullmatch(r"chronicle: `chronicle .+` is now `chronicle .+`\.", note)
-    assert (done.code, done.out, rest) == (now.code, now.out, now.err)
-
-
-@from_source
-def test_old_names_that_start_the_service(shell):
-    for old in ("install-daemon", "daemon --bg"):
-        assert re.search(r"The background service is on \(process \d+\)", shell(*old.split()).out)
-
-
-@pytest.mark.parametrize("old", _OLD_NAMES)
-def test_h_after_an_old_name_only_prints_help(shell, old):
-    done = shell(*old.replace("N", "1").split(), "-h")
-    assert done.code == 0 and done.out.startswith("usage: chronicle ") and not shell.chronicle.exists()
+    kept = garden("uninstall", "--purge", input="yes\n")
+    assert kept.code == 0 and "Everything Chronicle recorded:" in kept.out
+    assert not (garden.chronicle / "sessions").exists()
 
 
 def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):

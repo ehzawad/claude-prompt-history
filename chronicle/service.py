@@ -25,7 +25,6 @@ UNIT = "chronicle-daemon.service"
 EXIT_SECONDS = 20    # how long the manager lets a stopping daemon finish
 STOP_SECONDS = 30.0
 START_SECONDS = 30.0
-STEADY_SECONDS = 2.0  # one of 0.12, which does not say how it is, has started when it lives this long
 
 # Besides PATH and the homes: what the daemon needs to find sessions, and what
 # `claude` needs to reach the network. No tokens: the file would store them.
@@ -85,13 +84,7 @@ def installed_for() -> Path | None:
         return None
     if command[-1:] != ["daemon"]:
         return None
-    if env.get("CHRONICLE_HOME"):
-        return Path(env["CHRONICLE_HOME"])
-    # Written by 0.12.x, which did not record the home.
-    if Path(command[0]).name != "chronicle":
-        return None
-    root = re.fullmatch(r"(/.+)/runtime/chronicle", command[0])
-    return Path(root[1]) if root else Path.home() / ".chronicle"
+    return Path(env["CHRONICLE_HOME"]) if env.get("CHRONICLE_HOME") else None
 
 
 def given() -> dict[str, str]:
@@ -102,6 +95,20 @@ def given() -> dict[str, str]:
 def is_ours() -> bool:
     found = installed_for()
     return found is not None and os.path.realpath(found) == os.path.realpath(paths.home())
+
+
+def is_enabled() -> bool:
+    """Whether the installed service starts at login. `launchctl` and `systemctl` can disable it without Chronicle."""
+    try:
+        return _manager().enabled()
+    except ManagerUnavailable:
+        return True
+
+
+def check() -> None:
+    """Refuse where the service cannot be turned on. Raises ManagerUnavailable or another ServiceError."""
+    _refuse_foreign()
+    _manager().check()
 
 
 def problems() -> list[str]:
@@ -168,10 +175,8 @@ def write_file(keep_environment: bool = False) -> Path:
     if keep_environment and file.exists():
         before = manager.parse(file.read_bytes())[1]
         path = [*env["PATH"].split(os.pathsep), *before.get("PATH", "").split(os.pathsep)]
-        env = before | env | {"PATH": os.pathsep.join(dict.fromkeys(filter(None, path)))}
-        if "CHRONICLE_HOME" in before:  # else 0.12 wrote it, which did not record all of these
-            env = {name: value for name, value in env.items() if name not in _WATCHED or name in before}
-            env |= {name: before[name] for name in _WATCHED if name in before}
+        env = before | {name: value for name, value in env.items() if name not in _WATCHED}
+        env["PATH"] = os.pathsep.join(dict.fromkeys(filter(None, path)))
     content = manager.render(command(), env)
     paths.make_dir(paths.home())
     try:
@@ -227,6 +232,7 @@ class Before:
     """How the background work of this home was, for putting it back."""
     file: bytes | None   # None: the account has no service, or one that is not of this home
     running: bool        # by the service manager
+    enabled: bool        # it starts at login
     by_hand: bool        # a daemon that the service manager did not start, or cannot start again from here
     pid: int | None
 
@@ -235,7 +241,7 @@ def remember() -> Before:
     now = status()
     ours = is_ours()
     running = bool(ours and now.loaded)
-    return Before(now.file.read_bytes() if ours else None, running, now.pid is not None and not running, now.pid)
+    return Before(now.file.read_bytes() if ours else None, running, ours and is_enabled(), now.pid is not None and not running, now.pid)
 
 
 def put_back(before: Before) -> None:
@@ -247,6 +253,8 @@ def put_back(before: Before) -> None:
             paths.write_atomic(service_file(), before.file)
         if before.running:
             start()
+        if not before.enabled:
+            _manager().disable()
     elif is_ours():
         turn_off()
     if before.by_hand and locks.running_daemon() is None:
@@ -255,12 +263,10 @@ def put_back(before: Before) -> None:
 
 def start_by_hand() -> int:
     """Start a daemon without the service manager, in the background, and return its process id."""
-    oldest = paths.runtime_dir() / "chronicle"
     log, begin = _begin_log()
     with open(log, "ab", opener=paths.private) as out:
-        subprocess.Popen([str(oldest), "daemon"] if oldest.exists() and not (paths.runtime_dir() / "current").exists() else command(),
-                         env=os.environ | {"CHRONICLE_HOME": str(paths.home())}, cwd=Path.home(), stdin=subprocess.DEVNULL,
-                         stdout=out, stderr=out, start_new_session=True)
+        subprocess.Popen(command(), env=os.environ | {"CHRONICLE_HOME": str(paths.home())}, cwd=Path.home(),
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
     return _wait_until_it_works(log, begin)
 
 
@@ -319,12 +325,9 @@ def _stop_process() -> None:
 
 def _wait_until_it_works(log: Path, begin: int) -> int:
     deadline = time.monotonic() + START_SECONDS
-    seen, since = None, 0.0
     while time.monotonic() < deadline:
         pid, state = locks.running_daemon(), locks.daemon_state()
-        if pid != seen:
-            seen, since = pid, time.monotonic()
-        elif pid is not None and state != locks.LOOKING and (state or time.monotonic() - since >= STEADY_SECONDS):
+        if pid is not None and state not in ("", locks.LOOKING):
             return pid
         time.sleep(0.1)
     raise ServiceError(f"The daemon did not start.{_new_log_lines(log, begin)}")
@@ -412,6 +415,14 @@ class _Launchd:
         cls.loaded()
 
     @classmethod
+    def enabled(cls) -> bool:
+        return not re.search(rf'"{re.escape(LABEL)}" => (disabled|true)', _run("launchctl", "print-disabled", cls._domain()).stdout)
+
+    @classmethod
+    def disable(cls) -> None:
+        _run("launchctl", "disable", cls._target())
+
+    @classmethod
     def stop(cls) -> None:
         if not cls.loaded():
             return
@@ -456,10 +467,6 @@ class _Launchd:
         try:
             job = plistlib.loads(content)
         except Exception as error:  # expat's error is not a ValueError
-            # 0.12.x wrote "&" in a path as it is, which makes the file unreadable.
-            old = re.search(rb"<string>(/[^\n]+/chronicle)</string>\s*<string>daemon</string>", content)
-            if old:
-                return [old[1].decode(), "daemon"], {}
             raise ValueError(str(error)) from error
         return list(job["ProgramArguments"]), dict(job.get("EnvironmentVariables", {}))
 
@@ -480,6 +487,14 @@ class _Systemd:
     @classmethod
     def check(cls) -> None:
         cls._call("show", "--property=Version")
+
+    @classmethod
+    def enabled(cls) -> bool:
+        return cls._call("is-enabled", UNIT).stdout.strip() != "disabled"
+
+    @classmethod
+    def disable(cls) -> None:
+        cls._call("disable", UNIT)
 
     @classmethod
     def stop(cls) -> None:
@@ -537,8 +552,7 @@ class _Systemd:
         start = re.search(r"^ExecStart=(.+)$", text, re.M)
         if not start:
             raise ValueError("no ExecStart")
-        old = re.fullmatch(r"([^\"]+/chronicle) daemon", start[1])  # 0.12.x did not quote
-        program, *arguments = [old[1], "daemon"] if old else _unquoted(start[1])
+        program, *arguments = _unquoted(start[1])
         assignments = [part for line in re.findall(r"^Environment=(.+)$", text, re.M) for part in _unquoted(line)]
         return [program, *(a.replace("$$", "$") for a in arguments)], dict(part.split("=", 1) for part in assignments if "=" in part)
 

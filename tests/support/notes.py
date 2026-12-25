@@ -1,9 +1,8 @@
-"""What Chronicle keeps about invented sessions once they are summarized: index rows, summary.json and files of 0.12.
+"""What Chronicle keeps about invented sessions once they are summarized: index rows and summary.json.
 
     garden = Project("-home-kim-garden")
     session = garden.add(day=3, title="Plant beans", files=2)     # with a summary
     garden.add(day=4, notes=None)                                 # without one
-    garden.add_old(day=1, title="Dig a bed")                      # kept by 0.12
 """
 from __future__ import annotations
 
@@ -76,106 +75,6 @@ class Project:
         if given is not None:
             (directory / paths.SUMMARY_DATA_NAME).write_text(json.dumps(given | {"schema": 1, "session": session, "facts": facts}))
         return session
-
-    def add_old(self, day: float, title: str = "Dig a bed", written: str | None = None, whole_id: bool = True) -> str:
-        """A session as 0.12 stored it; its id."""
-        session, start = self._new(day)
-        folder = paths.legacy_projects_dir() / self.name.removeprefix("-") / "sessions"
-        folder.mkdir(parents=True, exist_ok=True)
-        slug = "".join(letter if letter.isalnum() else "-" for letter in title.lower())[:40].rstrip("-")
-        (folder / f"{start:%Y-%m-%d_%H%M}_{session[:8]}_{slug}.md").write_text(
-            old_file(session, title, start, self.directory, WRITTEN if written is None else written), "utf-8")
-        if whole_id:
-            markers = paths.home() / ".processed"
-            markers.mkdir(exist_ok=True)
-            (markers / hashlib.sha256(session.encode()).hexdigest()[:16]).write_text(f"{session}\n{start.isoformat()}\n0.0000\n")
-        return session
-
-
-WRITTEN = """\
-## Summary
-
-The bed is dug.
-It is two metres long.
-
-## What happened
-
-First the lawn was cut away.
-
-Then the spade broke.
-
-## Key decisions
-
-### Dig by hand
-**Context**: The ground is soft
-**Rationale**: A digger would
-crush the roots.
-**Alternatives considered**:
-- Rent a digger
-
-### Fence the bed _deferred_
-
-## Problems solved
-
-**Problem**: The spade broke
-**Solution**: Borrow one
-
-## Planning
-
-**Initial plan**: One bed
-
-**Deferred**:
-- The fence
-
-## Open questions
-
-- Which beans?
-- How deep?
-"""
-
-
-def old_file(session: str, title: str, start: datetime, directory: str, written: str) -> str:
-    """A session file as 0.12.6 writes it, with a log that quotes such a file."""
-    return f"""\
-# {title}
-
-**Session**: {session[:8]} | **Date**: {start:%Y-%m-%d %H:%M:%S} | **Branch**: main | **Turns**: 12
-**Project**: {directory}
-
-{written}
-## Turn-by-turn log
-
-### Turn index
-
-- `T001` · {start:%H:%M:%S} · USER #1 — Please dig the new bed
-
-### Full chronological log
-
-<details><summary>Full chronological log — 1 turns, 0 tool calls, 0 tool outputs · untruncated</summary>
-
-T001 · [{start:%H:%M:%S}] · USER #1
-
-````
-Please dig the new bed
-
-```
-## Summary
-
-Only quoted here.
-```
-````
-
-</details>
-
----
-
-<details><summary>User prompts (verbatim)</summary>
-
-**Prompt 1** ({start:%Y-%m-%d %H:%M:%S}):
-> Please dig the new bed
-
-</details>
-"""
 
 
 def tree(directory: Path) -> dict[str, tuple]:

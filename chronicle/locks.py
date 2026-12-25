@@ -82,6 +82,12 @@ def directory_lock(directory: Path, shared: bool = False, wait: bool = True):
     return _flock(directory, os.O_RDONLY, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))
 
 
+def program_lock():
+    """Held while the program or its service changes. Yields False if something else is changing them."""
+    directory = paths.runtime_dir()
+    return directory_lock(directory, wait=False) if directory.is_dir() else contextlib.nullcontext(True)
+
+
 LOOKING, WORKING = "looking", "working"
 
 
@@ -135,7 +141,7 @@ def running_daemon() -> int | None:
 
 
 def daemon_state() -> str:
-    """What the running daemon said last: LOOKING, WORKING or its trouble. "" without one, or when it says nothing, as that of 0.12."""
+    """What the running daemon said last: LOOKING, WORKING or its trouble. "" without one, or when it has not said anything yet."""
     return _told_by_daemon()[1]
 
 

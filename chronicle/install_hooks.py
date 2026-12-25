@@ -1,7 +1,6 @@
 """Chronicle's entries in Claude Code's settings.json.
 
 The one hook is SessionStart, and only while the setting `session_titles` is on.
-0.12.x put entries under four events; sync() and remove() take all of them out.
 """
 from __future__ import annotations
 
@@ -29,8 +28,8 @@ def _here() -> Path:
 
 
 def settings_files() -> list[Path]:
-    """Where entries may be. 0.12.x used ~/.claude even when CLAUDE_CONFIG_DIR was set."""
-    return _different([Path.home() / ".claude/settings.json", _here(), *_hooked()])
+    """Where entries may be."""
+    return _different([_here(), *_hooked()])
 
 
 def _different(files: list[Path]) -> list[Path]:
@@ -51,9 +50,9 @@ def _wanted_in() -> list[Path]:
     return _hooked() or [_here()]
 
 
-def sync(here: bool = False) -> int:
+def sync(here: bool = False) -> None:
     """Make the entries match the setting: in the files that have the hook, and with `here` also in the
-    settings that this shell uses. Returns how many outdated entries were removed."""
+    settings that this shell uses."""
     wanted = settings.load()["session_titles"]
     if wanted and links.is_of_others(links.command()):
         raise HooksError(f"{links.whose(links.command())}, and there is only one such command for each user.")
@@ -61,13 +60,11 @@ def sync(here: bool = False) -> int:
     if hooked:
         paths.make_dir(paths.home())
         paths.write_atomic(paths.hooked_file(), json.dumps([str(file) for file in hooked], indent=2) + "\n")
-    removed = 0
     for file in settings_files():
         if file == _here() or file.parent.is_dir():  # a directory of Claude Code that is gone does not come back
-            removed += _edit(file, lambda hooks: _replace(hooks, [_entry_group()] if file in hooked else []))
+            _edit(file, lambda hooks: _replace(hooks, [_entry_group()] if file in hooked else []))
     if not wanted:
         paths.hooked_file().unlink(missing_ok=True)
-    return removed
 
 
 def remove() -> int:
@@ -131,15 +128,7 @@ def _entry_group() -> dict:
 def _is_ours(entry: object) -> bool:
     if not isinstance(entry, dict) or entry.get("type", "command") != "command":
         return False
-    command = entry.get("command")
-    if command == str(links.command()) and entry.get("args") == links.TITLES:
-        return not links.is_of_others(links.command())
-    if command == str(paths.runtime_dir() / "chronicle-hook"):
-        return True
-    if links.is_of_others(links.hook()):
-        return False
-    # The second is how 0.12.3 and older wrote it, for a shell.
-    return command == str(links.hook()) or command == "chronicle-hook" and "args" not in entry
+    return entry.get("command") == str(links.command()) and entry.get("args") == links.TITLES and not links.is_of_others(links.command())
 
 
 def _ours(hooks: dict) -> list[tuple[str, dict]]:

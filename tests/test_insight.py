@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from chronicle import charts, claude_cli, db, gate, insight, paths, story
+from chronicle import charts, claude_cli, db, insight, paths, story
 from chronicle.claude_cli import Outcome
 from tests.browser.chrome import drive, needs_chrome
 from tests.support.fake_claude import FakeClaude
@@ -184,12 +184,6 @@ def test_lines_that_nobody_counted_are_not_told_as_none(garden, fake, known, say
     assert given(fake.calls[0]["prompt"])[0].get("Lines added and removed", "") == says.removeprefix(", lines ")
 
 
-def test_what_0_12_kept_is_only_mentioned(garden):
-    garden.add(0)
-    garden.add_old(-20)
-    assert "1 session that only Chronicle 0.12 stored is left out" in page().text
-
-
 def test_nothing_to_show(garden, fake):
     assert insight.write().path is None and insight.write(GARDEN).path is None
     garden.add(0, prompts=0, calls=0, models={"claude-test-1": 0})
@@ -216,7 +210,6 @@ def test_one_of_a_thing_is_not_told_as_several(garden, fake):
     garden.add(0, prompts=1, calls=1, failed=1, models={"claude-test-1": 1, "claude-test-2": 0}, usage=one, denied_calls=1,
                api_errors=1, recorded_cost_usd=.5)
     garden.add(0, prompts=1, calls=0, failed=0, files=0, models={"claude-test-1": 0}, usage=dict.fromkeys(one, 0))
-    garden.add_old(-1)
     fake.plan("ok")
     fake.answer = observations(("A step", "It was one step.", ["f1"]))
     shown = page()

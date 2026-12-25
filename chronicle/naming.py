@@ -1,6 +1,6 @@
 """What a user means by a number, an id, words of a title or the name of a project.
 
-library.resolve knows only what 1.0 recorded. Here the sessions of 0.12 can be meant too.
+library.resolve knows ids. Here a number of the last list or a project can be meant too.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from itertools import chain, takewhile
 from pathlib import Path
 
-from . import db, legacy, library, paths, pipeline, projects, settings, sources
+from . import db, library, paths, pipeline, projects, settings, sources
 from .wording import many
 
 HERE = "."  # the project of the current folder
@@ -22,18 +22,13 @@ class AmbiguousProject(library.LibraryError):
     pass
 
 
-def session(text: str) -> db.Stored | legacy.Old:
+def session(text: str) -> db.Stored:
     """The session that `text` names. Raises library.NotFound or library.Ambiguous."""
     if re.fullmatch("-?[0-9]{1,3}", text) or numbered(text):
         return listed(text)
     try:
         return library.resolve(text)
     except library.NotFound:
-        found = [library.index(db.get_session, old.id) or old for old in legacy.find(text)]
-        if len(found) > 1:
-            raise library.Ambiguous(text, found) from None
-        if found:
-            return found[0]
         if why := _why_not_recorded(text):
             raise library.NotFound(why) from None
         if not library.index(db.list_sessions):
@@ -43,13 +38,9 @@ def session(text: str) -> db.Stored | legacy.Old:
 
 
 def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
-    """Like `session`, but where that finds nothing that 1.0 recorded, the one of Claude Code's that will be recorded now."""
+    """Like `session`, but where that finds nothing, the one of Claude Code's that will be recorded now."""
     try:
-        named = session(text)
-        if isinstance(named, db.Stored):
-            return named
-        start, unknown = named.id, library.NotFound(_why_not_recorded(named.id) or f"session {named.id[:8]} is known from Chronicle "
-                                                    "0.12 only, and Claude Code no longer has it")
+        return session(text)
     except library.NotFound as error:
         start, unknown = text.strip().lower(), error
     config, removed = settings.load(), library.removed()
@@ -73,11 +64,11 @@ def _why_not_recorded(start: str) -> str:
     return f"session {session.id[:8]} is not recorded yet. `chronicle process --no-summaries` records what is new"
 
 
-def listed(number: str) -> db.Stored | legacy.Old:
+def listed(number: str) -> db.Stored:
     """The session with this number in the last list. Raises library.NotFound."""
-    if not (session_id := numbered(number)):
+    if not numbered(number):
         raise library.NotFound(f"number {number} is not in the last list. `chronicle list` numbers the sessions")
-    return next((old for old in legacy.sessions() if old.id == session_id), None) or library.resolve(number)
+    return library.resolve(number)
 
 
 def numbered(text: str) -> str | None:
@@ -125,8 +116,6 @@ def every_project() -> dict[str, Project]:
 
     for stored in library.index(db.list_sessions):
         of(stored.project, stored.facts["directories"]).recorded = True
-    for old in legacy.sessions():
-        of(old.project, [old.directory]).recorded = True
     settled = library.index(db.states).keys() | set(library.removed())
     for session in sources.discover():
         if session.id not in settled:

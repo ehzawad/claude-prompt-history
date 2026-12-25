@@ -38,8 +38,7 @@ There are two switches, and both are off at first: the background service, which
 | have summaries written automatically | `chronicle config summaries on` |
 
 - **Turned on again after a break,** the service first catches up: it records every session that is new or has changed, as long as Claude Code still has it.
-- **An update** leaves both switches as you set them, and the service goes on recording the same Claude Code folder. Turn the service off with Chronicle, not with `launchctl` or `systemctl`, or the next update starts it again.
-- **Coming from 0.12** with hooks only, run `chronicle service on` to go on recording automatically.
+- **An update** leaves both switches as you set them, and the service goes on recording the same Claude Code folder.
 - **While the service is off,** record at least every few weeks. What Claude Code deletes before Chronicle has recorded it is lost.
 - **To choose while installing,** use `bash install.sh --service` or `bash install.sh --no-service`.
 
@@ -145,6 +144,6 @@ Chronicle hides the passwords and keys it recognizes in the text that it records
 
 ## Update and remove
 
-`chronicle update` installs the latest version, also over 0.12, whose records stay as they are and can still be read. If it fails with 0.12 on a new Linux system, run the two install lines instead.
+`chronicle update` installs the latest version. If a new version does not start, the one before is put back.
 
 `chronicle uninstall` removes the program and keeps the records. `chronicle uninstall --purge` deletes them too, after asking.

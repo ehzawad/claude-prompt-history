@@ -1,7 +1,7 @@
 """What the user does while Claude works: delete a session, restore it, turn summaries off, leave a project out."""
 import pytest
 
-from chronicle import daemon, db, deletions, gate, insight, library, paths, settings, story, summary
+from chronicle import daemon, db, deletions, gate, insight, library, paths, settings, story
 from chronicle.claude_cli import Outcome, Result
 from tests.support.sessions import Home
 

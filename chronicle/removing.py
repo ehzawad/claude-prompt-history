@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import claude_cli, db, legacy, library, listing, naming, paths, process, remains, sources
+from . import claude_cli, db, library, listing, naming, paths, process, remains, sources
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
 from .wording import many
 
@@ -21,7 +21,7 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     if all_empty:
         chosen = [one for one in library.index(db.list_sessions) if not listing.has_content(one) and not stays(one.id)]
     else:
-        chosen = list({one.id: one for one in map(_recorded, ids)}.values())
+        chosen = list({one.id: one for one in map(naming.session, ids)}.values())
     _say_kept(kept)
     if not chosen:
         say("No recorded session is empty.")
@@ -36,7 +36,6 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
     if not agreed:
         say(wrap("Nothing was deleted." + (" There was nobody to ask; `--yes` deletes without asking." if agreed is None else "")))
         return OK if agreed is False else USAGE
-    old = legacy.files()
     process.say_if_waiting()
     begun: list[db.Stored] = []
     kept.clear()
@@ -47,8 +46,8 @@ def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
         warn(f"{session_id} is not deleted completely: {why}")
     if gone := [one for one in begun if one.id not in problems and one.id not in kept]:
         say(f"Deleted {many(len(gone), 'session')}.")
-        for path in (*_still_told(gone, old), *(f"{path} Chronicle only had a link to it. Delete it yourself."
-                                                for one in gone for path in linked[one.id])):
+        for path in (*_still_told(gone), *(f"{path} Chronicle only had a link to it. Delete it yourself."
+                                           for one in gone for path in linked[one.id])):
             say(wrap(f"Still tells of what you deleted: {path}"))
     if len(begun) < len(chosen):
         say(f"Stopped. Not deleted: {many(len(chosen) - len(begun), 'session')}.")
@@ -87,15 +86,6 @@ def _until_stopped(chosen: list[db.Stored], begun: list[db.Stored]) -> Iterator[
         yield one.id
 
 
-def _recorded(text: str) -> db.Stored:
-    session = naming.session(text)
-    if isinstance(session, legacy.Old):
-        files = [str(old.path) for old in legacy.files() if old.id == session.id]
-        raise library.LibraryError(f"session {session.id} was written by Chronicle 0.12, whose files this version never changes. "
-                                   f"Delete {'it' if len(files) == 1 else 'them'} yourself: {', '.join(files)}")
-    return session
-
-
 def _size(session: db.Stored) -> str:
     directory = paths.sessions_dir() / session.project / session.id
     size = sum(file.stat().st_size for file in directory.rglob("*") if file.is_file())
@@ -108,20 +98,17 @@ def _behind_links(session: db.Stored) -> list[Path]:
     return [file.resolve() for file in sorted(directory.glob("*")) if file.is_symlink() and file.is_file()]
 
 
-def _still_told(gone: list[db.Stored], old: list[legacy.Old]) -> Iterator[str]:
-    """What was written from several sessions, or by 0.12, and names one of these."""
+def _still_told(gone: list[db.Stored]) -> Iterator[str]:
+    """What was written from several sessions and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
         if path.suffix in (".md", ".html") and path.is_file() and any(
                 one.id in paths.read_edited(path) for one in gone):
             command = "story" if path.suffix == ".md" else "insight"
             project = None if path == paths.insight_page() else path.parent.name
-            left = library.index(db.list_sessions, project) or legacy.sessions(project)
+            left = library.index(db.list_sessions, project)
             again = f", or write it again with `chronicle {command}{f' {project}' if project else ''}`" if left else ""
             yield f"{path} Delete this file{again}."
-    for one in old:
-        if any(one.id == session.id for session in gone):
-            yield f"{one.path} Chronicle 0.12 wrote this file, and this version never changes those. Delete it yourself."
 
 
 def restore(text: str | None) -> int:

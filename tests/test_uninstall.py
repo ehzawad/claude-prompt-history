@@ -23,9 +23,7 @@ def pc(request, tmp_path):
     computer.shut_down()
 
 
-def install(pc: Computer, old: bool = True) -> None:
-    if old:
-        pc.old_install()
+def install(pc: Computer) -> None:
     result = pc.install("--service")
     assert result.returncode == 0, result.stdout + result.stderr
     (pc.chronicle / "daemon-env.json").unlink()  # belongs to the pretend daemon
@@ -40,7 +38,7 @@ def uninstall(pc: Computer, *args, answers: str = "") -> subprocess.CompletedPro
 
 
 def program_is_gone(pc: Computer) -> bool:
-    return not (os.path.lexists(pc.command) or os.path.lexists(pc.hook) or pc.service_file().exists()
+    return not (os.path.lexists(pc.command) or pc.service_file().exists()
                 or (pc.chronicle / "runtime").exists() or pc.service_pid() or list(pc.home.rglob("*.wants/*")))
 
 
@@ -48,17 +46,19 @@ def data_left(pc: Computer) -> bool:
     return all((pc.chronicle / name).exists() for name in NEW_DATA)
 
 
+def hook(pc: Computer) -> dict:
+    return {"type": "command", "command": str(pc.command), "args": ["session-titles"], "timeout": 5}
+
+
 def test_keeps_every_record(pc):
     install(pc)
-    before = pc.hashes()
     result = uninstall(pc)
-    assert result.returncode == 0 and program_is_gone(pc) and data_left(pc) and pc.hashes() == before
-    assert "chronicle-hook\"" not in pc.settings.read_text() and "Type yes" not in result.stdout
+    assert result.returncode == 0 and program_is_gone(pc) and data_left(pc) and "Type yes" not in result.stdout
 
 
 def test_takes_its_hooks_along(pc):
-    install(pc, old=False)
-    entry = {"type": "command", "command": str(pc.hook), "args": []}
+    install(pc)
+    entry = hook(pc)
     pc.settings.write_text(json.dumps({"model": "x", "hooks": {"SessionStart": [{"hooks": [entry]}], "Stop": [
         {"hooks": [entry, {"type": "command", "command": "say done"}]}]}}))
     assert "2 hooks" in uninstall(pc).stdout
@@ -66,28 +66,16 @@ def test_takes_its_hooks_along(pc):
         {"hooks": [{"type": "command", "command": "say done"}]}]}}
 
 
-@pytest.mark.parametrize("answers, new, old", [("yes\nyes\n", False, False), ("yes\nno\n", False, True),
-                                              ("\nyes\n", True, False), ("", True, True)])
-def test_purge_asks_about_new_and_old_records_separately(pc, answers, new, old):
+@pytest.mark.parametrize("answer, stays", [("yes\n", False), ("no\n", True), ("", True)])
+def test_purge_asks(pc, answer, stays):
     install(pc)
-    before = pc.hashes()
-    result = uninstall(pc, "--purge", answers=answers)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.count("Type yes") == 2 and "which cannot be made again" in result.stdout
-    assert program_is_gone(pc)
-    assert data_left(pc) is new and pc.hashes() == (before if old else {}), "the settings are by 0.12 too"
-    assert pc.chronicle.exists() is (new or old)
-
-
-def test_purge_without_old_records_asks_once(pc):
-    install(pc, old=False)
-    result = uninstall(pc, "--purge", answers="yes\n")
-    assert result.stdout.count("Type yes") == 1
-    assert program_is_gone(pc) and not pc.chronicle.exists()
+    result = uninstall(pc, "--purge", answers=answer)
+    assert result.returncode == 0 and result.stdout.count("Type yes") == 1, result.stderr
+    assert program_is_gone(pc) and data_left(pc) is stays and pc.chronicle.exists() is stays
 
 
 def test_files_of_others_in_the_home_survive_a_purge(pc):
-    install(pc, old=False)
+    install(pc)
     (pc.chronicle / "my notes.txt").write_text("mine")
     result = uninstall(pc, "--purge", answers="yes\n")
     assert result.returncode == 0 and os.listdir(pc.chronicle) == ["my notes.txt"] and "my notes.txt" in result.stdout
@@ -95,24 +83,24 @@ def test_files_of_others_in_the_home_survive_a_purge(pc):
 
 def test_hooks_that_cannot_be_removed_stop_everything(pc):
     install(pc)
-    pc.settings.write_text('{"hooks": {"Stop": [{"hooks": [{"command": "' + str(pc.hook) + '", "args": []}]}]},}')
-    result = uninstall(pc, "--purge", answers="yes\nyes\n")
+    pc.settings.write_text('{"hooks": {"Stop": [{"hooks": [{"command": "' + str(pc.command) + '", "args": ["session-titles"]}]}]},}')
+    result = uninstall(pc, "--purge", answers="yes\n")
     assert result.returncode == 1 and "The program and its records are still here" in result.stderr
     assert pc.command.exists() and pc.service_pid() == pc.holder() is not None and data_left(pc)
 
 
 def test_foreign_commands_and_unknown_service_stay(pc):
-    install(pc, old=False)
-    pc.hook.unlink()
-    pc.hook.write_text("mine")
-    result = uninstall(pc)
-    assert result.returncode == 0 and pc.hook.read_text() == "mine" and f"{pc.hook} is not this Chronicle's" in result.stdout
-    assert not os.path.lexists(pc.command) and pc.service_pid() is None
+    install(pc)
+    program = pc.command.resolve()
+    pc.command.unlink()
+    pc.command.write_text("mine")
+    result = pc.run(program, "uninstall")
+    assert result.returncode == 0 and pc.command.read_text() == "mine" and f"{pc.command} is not this Chronicle's" in result.stdout
+    assert not (pc.chronicle / "runtime").exists() and pc.service_pid() is None
 
 
 def everything(pc: Computer) -> tuple:
-    return (pc.service_file().read_bytes(), pc.settings.exists() and pc.settings.read_text(), os.readlink(pc.command), os.readlink(pc.hook), pc.runtimes(), pc.hashes(),
-            data_left(pc))
+    return (pc.service_file().read_bytes(), pc.settings.exists() and pc.settings.read_text(), os.readlink(pc.command), pc.runtimes(), data_left(pc))
 
 
 @pytest.mark.parametrize("name, mode", [("chronicle-commands.lock", fcntl.LOCK_SH), ("chronicle.lock", fcntl.LOCK_EX)])
@@ -121,17 +109,17 @@ def test_nothing_changes_while_another_command_runs(pc, name, mode):
     before = everything(pc)
     with (pc.chronicle / name).open("a") as lock:
         fcntl.flock(lock, mode)
-        result = uninstall(pc, "--purge", answers="yes\nyes\n")
+        result = uninstall(pc, "--purge", answers="yes\n")
     assert result.returncode == 1 and "Another `chronicle` command is running" in result.stderr
     assert everything(pc) == before and pc.service_pid() == pc.holder() is not None
-    assert uninstall(pc, "--purge", answers="yes\nyes\n").returncode == 0 and program_is_gone(pc) and not data_left(pc)
+    assert uninstall(pc, "--purge", answers="yes\n").returncode == 0 and program_is_gone(pc) and not data_left(pc)
 
 
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_the_daemon_runs_again_when_the_hooks_cannot_be_changed(pc, by_hand):
     """The settings can be read, but not written."""
     install(pc)
-    entry = {"type": "command", "command": str(pc.hook), "args": []}
+    entry = hook(pc)
     pc.settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [entry]}]}}))
     if by_hand:
         assert pc.run(pc.command, "service", "off").returncode == 0
@@ -156,10 +144,11 @@ def test_a_folder_that_cannot_be_written_to_stops_everything(pc, closed):
     work = pc.home / "work/settings.json"
     folder = {"the service files": pc.service_file().parent, "the commands": pc.command.parent, "the second settings": work.parent,
               "the home": pc.chronicle, "the program": pc.chronicle / "runtime"}[closed]
-    entry = {"type": "command", "command": str(pc.hook), "args": []}
+    entry = hook(pc)
     for file in (pc.settings, work):
         file.parent.mkdir(exist_ok=True)
         file.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [entry]}], "SessionEnd": [{"hooks": [{"type": "command", "command": "x"}]}]}}))
+    (pc.chronicle / "chronicle-hooked.json").write_text(json.dumps([str(pc.settings), str(work)]))
     before = (*everything(pc), work.read_text(), list(pc.home.rglob("*.wants/*")))
     folder.chmod(0o500)
     try:
@@ -173,11 +162,11 @@ def test_a_folder_that_cannot_be_written_to_stops_everything(pc, closed):
     assert (*everything(pc), work.read_text(), list(pc.home.rglob("*.wants/*"))) == before
     assert pc.service_pid() == pc.holder() is not None
     assert pc.run(pc.command, "uninstall", CLAUDE_CONFIG_DIR=str(work.parent)).returncode == 0 and program_is_gone(pc)
-    assert str(pc.hook) not in pc.settings.read_text() + work.read_text()
+    assert str(pc.command) not in pc.settings.read_text() + work.read_text()
 
 
 @pytest.mark.parametrize("closed", ["sessions", "sessions/-work-demo", "sessions/-work-demo/11111111-1111-4111-8111-111111111111", "deleted",
-                                    "stories/x", "projects/tmp-demo/sessions", ".processed", "runtime/VERSION", "runtime/VERSION/_internal"])
+                                    "stories/x", "runtime/VERSION", "runtime/VERSION/_internal"])
 def test_a_folder_that_cannot_be_emptied_stops_everything(pc, closed):
     install(pc)
     folder = pc.chronicle / closed.replace("VERSION", next(name for name in pc.runtimes() if name.startswith("1.0.0")))
@@ -186,17 +175,17 @@ def test_a_folder_that_cannot_be_emptied_stops_everything(pc, closed):
     try:
         if os.access(folder, os.W_OK):
             pytest.skip("this user can write anything")
-        result = uninstall(pc, "--purge", answers="yes\nyes\n")
+        result = uninstall(pc, "--purge", answers="yes\n")
     finally:
         folder.chmod(0o700)
     assert result.returncode == 1 and f"cannot write to {folder}: Permission denied" in result.stderr, result
     assert "The program and its records are still here" in result.stderr and not {"Deleted:", "Removed:"} & set(result.stdout.split())
     assert everything(pc) == before and pc.holder() == pc.service_pid() == daemon, "it was not even stopped"
-    assert uninstall(pc, "--purge", answers="yes\nyes\n").returncode == 0 and program_is_gone(pc) and not pc.chronicle.exists()
+    assert uninstall(pc, "--purge", answers="yes\n").returncode == 0 and program_is_gone(pc) and not pc.chronicle.exists()
 
 
 def test_a_closed_folder_does_not_matter_when_nothing_in_it_goes(pc):
-    install(pc, old=False)
+    install(pc)
     folder = pc.chronicle / "sessions/-work-demo"
     folder.chmod(0o500)
     try:
@@ -207,7 +196,7 @@ def test_a_closed_folder_does_not_matter_when_nothing_in_it_goes(pc):
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="files are locked like this on a Mac")
 def test_a_file_that_the_finder_locked_stops_everything(pc):
-    install(pc, old=False)
+    install(pc)
     before, page = everything(pc), pc.chronicle / "stories/x/story.md"
     os.chflags(page, stat.UF_IMMUTABLE)
     try:
@@ -218,7 +207,7 @@ def test_a_file_that_the_finder_locked_stops_everything(pc):
 
 
 def test_a_home_that_is_in_a_closed_folder_is_left_empty(pc):
-    install(pc, old=False)
+    install(pc)
     pc.home.chmod(0o500)
     try:
         if os.access(pc.home, os.W_OK):
@@ -259,7 +248,7 @@ def test_the_same_command_finishes_a_purge_that_was_cut_short(pc, number):
     before = len(list(pc.chronicle.glob("sessions/*/*")))
     going = subprocess.Popen([pc.command, "uninstall", "--purge"], env=pc.env | {"PYTHONPATH": str(pc.root / "slow")},
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    going.stdin.write("yes\nyes\n")
+    going.stdin.write("yes\n")
     going.stdin.flush()
     wait_for(lambda: len(list(pc.chronicle.glob("sessions/*/*"))) < before)
     os.killpg(going.pid, number)
@@ -269,12 +258,12 @@ def test_the_same_command_finishes_a_purge_that_was_cut_short(pc, number):
     if number == signal.SIGINT:
         assert going.returncode == 130 and err == "Interrupted. The same command deletes the rest.\n", err
         assert f"{pc.chronicle}/chronicle.db\n" in out.split("Deleted:")[1] and out.endswith("\n  runtime\n  sessions\n  stories\n"), out
-    result = uninstall(pc, "--purge", answers="yes\nyes\n")
+    result = uninstall(pc, "--purge", answers="yes\n")
     assert result.returncode == 0 and program_is_gone(pc) and not pc.chronicle.exists(), result
 
 
 def test_twice(pc):
-    install(pc, old=False)
+    install(pc)
     program = (pc.chronicle / "runtime/current/chronicle").resolve()
     copy = pc.root / "copy/chronicle"
     copy.parent.mkdir()

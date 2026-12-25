@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from chronicle import claude_cli, db, gate, paths, settings, story
+from chronicle import claude_cli, db, gate, paths, story
 from chronicle.claude_cli import Outcome
 from chronicle.gate import Reply
 from tests.support.fake_claude import FakeClaude
@@ -76,7 +76,7 @@ def between(prompt, tag):
 
 def test_a_story(garden, fake):
     beans = garden.add(1, "Plant beans", files=2)
-    bed = garden.add_old(-30, "Dig a bed")
+    bed = garden.add(-30, "Dig a bed", files=0)
     water = garden.add(40, "Water", notes=None, prompts=1, files=0)
     fake.answer = answer(bed, beans)
     done = story.write(GARDEN)
@@ -108,7 +108,7 @@ The bed was dug by hand. ([2031-01-30][{bed[:8]}], [2031-03-02][{beans[:8]}])
 
 ### January 2031
 
-- [2031-01-30][{bed[:8]}] Dig a bed (kept by Chronicle 0.12)
+- [2031-01-30][{bed[:8]}] Dig a bed (3 prompts)
 
 ### March 2031
 
@@ -118,7 +118,7 @@ The bed was dug by hand. ([2031-01-30][{bed[:8]}], [2031-03-02][{beans[:8]}])
 
 - [2031-04-10][{water[:8]}] Water (1 prompt, no summary)
 
-[{bed[:8]}]: ../../projects/home-kim-garden/sessions/2031-01-30_1000_{bed[:8]}_dig-a-bed.md "Dig a bed"
+[{bed[:8]}]: ../../sessions/-home-kim-garden/{bed}/summary.md "Dig a bed"
 [{beans[:8]}]: ../../sessions/-home-kim-garden/{beans}/summary.md "Plant beans"
 [{water[:8]}]: ../../sessions/-home-kim-garden/{water}/summary.md "Water"
 
@@ -158,14 +158,14 @@ def test_the_period_is_that_of_the_sessions_with_notes(garden, fake):
 
 def test_claude_sees_the_notes_and_nothing_else(garden, fake):
     beans = garden.add(1)
-    bed = garden.add_old(-30)
+    bed = garden.add(-30)
     garden.add(40, "Water the shed", notes=None)
     Project("-home-kim-shed").add(1, "Paint the shed")
     fake.answer = answer(bed, beans)
     story.write(GARDEN)
     call, = fake.calls
     first, second = map(json.loads, between(call["prompt"], "sessions"))
-    assert first["id"] == bed[:8] and first["date"] == "2031-01-30" and first["open_items"] == ["Which beans?", "How deep?", "The fence"]
+    assert first["id"] == bed[:8] and first["date"] == "2031-01-30" and first["open_items"] == ["Look at Plant beans again."]
     assert second == {"id": beans[:8], "date": "2031-03-02"} | made_up("Plant beans", decisions=[
         {"what": "Begin Plant beans", "why": "It was due.", "alternatives": ["Wait"]}])
     assert "the shed" not in call["prompt"] and "Only quoted here" not in call["prompt"]
@@ -310,29 +310,6 @@ def test_a_story_that_names_a_deleted_session_does_not_stay(garden, fake):
 
 
 # --- What the sessions hold ---
-
-def test_0_12_stands_in_for_a_missing_summary(garden, fake):
-    session = garden.add_old(1, "Dig a bed", written="## Summary\n\nPassword = \"hunter2-Zq81x\" was set.\n")
-    held = paths.make_dir(paths.sessions_dir() / GARDEN / session)
-    (held / paths.RECORD_NAME).write_text("invented")
-    (held / paths.DETAIL_NAME).write_text("invented")
-    with db.connect() as conn:
-        db.save_session(conn, db.Session(session, GARDEN, title="", started_at="2031-03-02T10:00:00Z", prompts=4,
-                                         facts={"project": GARDEN, "steps": 9, "turns": {"typed": 4}, "been_in": []}), [])
-    fake.plan("overloaded")
-    done = story.write(GARDEN)
-    assert "no summary" not in done.message and "zq81x" not in (text() + fake.calls[0]["prompt"]).lower()
-    assert "[redacted:named-secret]" in fake.calls[0]["prompt"]
-    assert f"] Dig a bed (4 prompts)\n" in text() and f"]: ../../sessions/{GARDEN}/{session}/detail.html" in text()
-
-
-def test_what_0_12_wrote_in_a_folder_that_is_left_out_stays_out(garden, fake):
-    garden.add(1, "Dig a bed")
-    garden.directory = "/home/kim-garden"  # which has the same name for Claude Code
-    garden.add_old(2, "Private diary")
-    settings.save("skip_projects", ["/home/kim-garden"])
-    assert story.write(GARDEN).path and "Dig a bed" in fake.calls[0]["prompt"] and "Private diary" not in fake.calls[0]["prompt"] + text()
-
 
 @pytest.mark.parametrize("content", ["", "null", "[]", "{", '{"title": 1}', '{"title": "T", "outcome": "O"}', "\x00"])
 def test_a_damaged_summary_counts_as_none(garden, content):

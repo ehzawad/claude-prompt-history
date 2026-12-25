@@ -22,7 +22,7 @@ from pathlib import Path
 from string import Template
 from urllib.parse import quote
 
-from . import charts, db, gate, legacy, library, paths, projects, settings
+from . import charts, db, gate, library, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
@@ -516,7 +516,6 @@ def _sessions_shown(used: Use) -> str:
 
 
 def _about(used: Use) -> str:
-    old = len(legacy.sessions(used.project))
     now = datetime.now().astimezone()
     said = [
         f"Made on {long_date(now.date())} from the sessions that Chronicle has stored and in which something happened. "
@@ -526,7 +525,4 @@ def _about(used: Use) -> str:
         "What was rewound, and what an agent copied from its parent, is not counted.",
         "Tokens and failures are known for each session, not for each day. A session that lasted several days has them "
         "shared out in proportion to what was said and done on each."]
-    if old:
-        said.append(f"{many(old, 'session')} that only Chronicle 0.12 stored {'is' if old == 1 else 'are'} left out, "
-                    "because it kept no such numbers.")
     return "".join(f"<p>{escape(line)}</p>\n" for line in said)

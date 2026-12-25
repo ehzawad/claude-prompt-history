@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import hook, legacy
+from chronicle import hook
 from tests.support import notes
 from tests.support.sessions import Home, branched, call
 from tests.support.shell import PROGRAM, REPO, Shell, from_source
@@ -52,22 +52,9 @@ def recorded(shell, *folders: str) -> None:
     assert shell("process", "--no-summaries").code == 0
 
 
-def old(shell, written: str, folder: str = "/work/shed", key: str = "work-shed", title: str = "Dig a bed", letter: str = "0a") -> Path:
-    """A session that 0.12 summarized."""
-    file = shell.chronicle / "projects" / key / "sessions" / f"2031-01-01_1000_{letter * 4}_dig.md"
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(notes.old_file(letter * 4, title, datetime(2031, 1, 1, 10, tzinfo=UTC), folder, written), "utf-8")
-    return file
-
-
 def told(shell) -> list[dict]:
     """What the last call to Claude was given about sessions."""
     return [json.loads(line) for line in shell.claude.calls[-1]["prompt"].split("<sessions>\n")[1].split("\n</sessions>")[0].splitlines()]
-
-
-def digest(shell, monkeypatch) -> dict:
-    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
-    return legacy.digest(legacy.sessions()[0])
 
 
 def claude_codes_name(folder: str) -> str:
@@ -782,8 +769,7 @@ def test_sessions_of_the_same_minute_stand_in_order(shell):
 
 
 @pytest.mark.parametrize("words", [["show", "0"], ["show", "99"], ["show", "-1"], ["open", "0"], ["delete", "0", "--yes"], ["delete", "-1", "--yes"],
-                                   ["show", "1", "--diff", "0"], ["rewind", "0"], ["rewind", "--diff", "0"], ["rewind", "--delete", "0"],
-                                   ["rewind", "--summary", "-3"], ["rewind", "--summary", "0"], ["rewind", "--summary", "2"], ["rewind", "--since", "2"]], ids=" ".join)
+                                   ["show", "1", "--diff", "0"]], ids=" ".join)
 def test_a_number_that_no_session_has_is_refused(shell, words):
     here = shell.root / "here-1"  # which stands in the title
     here.mkdir()
@@ -796,22 +782,7 @@ def test_a_number_that_no_session_has_is_refused(shell, words):
     assert len(rows(shell("list"))) == 1
 
 
-@pytest.mark.parametrize("words", [["rewind", "--summary"], ["rewind", "--since"], ["rewind"], ["rewind", "--diff"], ["rewind", "--delete"]], ids=" ".join)
-def test_the_number_of_an_old_command_is_not_looked_for_in_titles(shell, words):
-    here = shell.root / "here"
-    here.mkdir()
-    recorded(shell, str(here), "/work/shop")
-    shell.session(str(here), "Goals for 2031")
-    shell("process")
-    rows(shell("list"))
-    paid = len(shell.claude.calls)
-    done = shell(*words, "2031", cwd=here)
-    assert (done.code, done.out) == (2, "") and "number 2031 is not in the last list" in done.err and len(shell.claude.calls) == paid
-    assert shell("show", "2031").code == 0  # today's commands do look there
-
-
-@pytest.mark.parametrize("words", [["list", "--limit", "-1"], ["list", "--limit", "-10"], ["process", "--limit", "-1"],
-                                   ["query", "timeline", "--limit", "-1"]], ids=" ".join)
+@pytest.mark.parametrize("words", [["list", "--limit", "-1"], ["list", "--limit", "-10"], ["process", "--limit", "-1"]], ids=" ".join)
 def test_a_negative_limit_is_refused(shell, words):
     recorded(shell, "/work/a", "/work/b", "/work/c")
     done = shell(*words)
@@ -820,12 +791,10 @@ def test_a_negative_limit_is_refused(shell, words):
 
 # --- Options ---
 
-@pytest.mark.parametrize("words", [["rewind", "3", "--delete", "1"], ["rewind", "--since", "4", "--prune"],
-                                   ["rewind", "--summary", "2", "--diff", "2"], ["rewind", "--delete", "1", "--prune"], ["delete", "1", "--prune", "--empty"]], ids=" ".join)
-def test_actions_that_exclude_each_other_are_refused(shell, words):
+def test_a_session_and_prune_exclude_each_other(shell):
     recorded(shell, "/work/a", "/work/b", "/work/c", "/work/d")
     rows(shell("list"))
-    done = shell(*words, input="yes\n")
+    done = shell("delete", "1", "--prune", "--empty", input="yes\n")
     assert (done.code, done.out) == (2, "") and not shell.claude.calls
     assert len(rows(shell("list"))) == 4
 
@@ -849,21 +818,6 @@ def test_a_session_together_with_another_project_is_refused(shell):
     assert done.code == 0 and "ok: -work-api/" in done.out and len(shell.claude.calls) == 1 and said(done).count("because you named it") == 1
 
 
-@pytest.mark.parametrize("line, code, says", [
-    ("query my api", 2, "unrecognized arguments: api"), ("query shop --help", 0, "usage: chronicle list"),
-    ("query --project shop search T", 2, "unrecognized arguments: search T")])
-def test_the_old_shortcut_for_a_project_ignores_nothing(shell, line, code, says):
-    recorded(shell, "/work/shop", "/work/my-api")
-    done = shell(*line.split())
-    assert done.code == code and says in done.out + done.err and "Work in" not in done.out
-
-
-def test_the_old_shortcut_for_a_project_honours_a_project_option(shell):
-    recorded(shell, "/work/shop", "/work/my-api")
-    row, = rows(shell("query", "shop", "--project", "my-api"))
-    assert "Work in /work/my-api" in row
-
-
 # --- Searching ---
 
 @pytest.mark.parametrize("term", ["--no-verify", "-rf", "--full-path", "-f"])
@@ -878,61 +832,50 @@ def test_a_flag_can_be_looked_for(shell, term):
 @pytest.mark.parametrize("words", [[""], [" "], ["--full", " "], ['" "'], ["--full", " ", '"  "']], ids=repr)
 def test_a_search_for_nothing_is_refused(shell, words):
     recorded(shell, "/work/shop")
-    old(shell, notes.WRITTEN)
     done = shell("search", *words)
     assert (done.code, done.out) == (2, "") and "there is nothing to look for" in done.err
 
 
 @pytest.mark.parametrize("stored, typed", [("NFD", "NFC"), ("NFC", "NFD")])
-@pytest.mark.parametrize("place", ["index", "full", "old"])
+@pytest.mark.parametrize("place", ["index", "full"])
 def test_accents_are_found_however_they_are_composed(shell, place, stored, typed):
     text = unicodedata.normalize(stored, "It printed café-fm.txt")
-    if place == "old":
-        recorded(shell, "/work/shop")
-        old(shell, f"## Summary\n\n{text}\n")
-    else:
-        shell.session("/work/shop", text)
-        shell("process", "--no-summaries")
+    shell.session("/work/shop", text)
+    shell("process", "--no-summaries")
     done = shell("search", *(["--full"] if place == "full" else []), unicodedata.normalize(typed, "café"))
     assert "\n1 session." in done.out
 
 
-@pytest.mark.parametrize("place", ["index", "full", "old"])
+@pytest.mark.parametrize("place", ["index", "full"])
 @pytest.mark.parametrize("stored", ["FAILED  tests/unit.py", "FAILED tests/unit.py", "FAILED\n\ttests/unit.py"], ids=repr)
 def test_words_that_stand_together_are_found_whatever_space_is_between_them(shell, place, stored):
     recorded(shell, "/work/web")
-    if place == "old":
-        old(shell, f"## Summary\n\nIt said {stored} twice.\n")
-    else:
-        session = shell.home.session(project="-work-shop")
-        session.main.prompt("Run the tests")
-        made, = session.main.reply(call("Bash", command="make   all"))
-        session.main.result(made, stored, error=True)
-        shell.settle(session, "/work/shop")
-        shell("process", "--no-summaries")
-        assert "\n1 session." in shell("search", "make   all").out and "\n1 session." in shell("search", "make all").out
+    session = shell.home.session(project="-work-shop")
+    session.main.prompt("Run the tests")
+    made, = session.main.reply(call("Bash", command="make   all"))
+    session.main.result(made, stored, error=True)
+    shell.settle(session, "/work/shop")
+    shell("process", "--no-summaries")
+    assert "\n1 session." in shell("search", "make   all").out and "\n1 session." in shell("search", "make all").out
     for typed in ("FAILED  tests/unit.py", "failed tests/unit.py", "FAILED\ttests/unit.py", '"FAILED   tests/unit.py"'):
         done = shell("search", *(["--full"] if place == "full" else []), typed)
         assert "\n1 session." in done.out and "FAILED tests/unit.py" in said(done), typed
     assert 'Nothing found for "tests/unit.py FAILED".' in shell("search", "tests/unit.py  FAILED").out
 
 
-@pytest.mark.parametrize("place, stored, typed, shown", [(place, *words) for place in ("index", "full", "old") for words in (
+@pytest.mark.parametrize("place, stored, typed, shown", [(place, *words) for place in ("index", "full") for words in (
     (unicodedata.normalize("NFD", "café-fm.txt"), "café", "café-fm.txt"), ("café-fm.txt", unicodedata.normalize("NFD", "CAFÉ"), "café-fm.txt"),
     ("die lange hauptstraße", "HAUPTSTRAßE", "lange hauptstraße"), ("die lange HAUPTSTRASSE", "hauptstrasse", "lange HAUPTSTRASSE"))] + [
-    (place, "die lange hauptstraße", "HAUPTSTRASSE", "lange hauptstraße") for place in ("full", "old")])
+    ("full", "die lange hauptstraße", "HAUPTSTRASSE", "lange hauptstraße")])
 def test_the_excerpt_shows_the_place_that_was_found(shell, place, stored, typed, shown):
     text = f"{'Straße ' * 40}{stored} {'and more ' * 40}"  # ß counts as two letters where case does not matter
     recorded(shell, "/work/web")
-    if place == "old":
-        old(shell, f"## Summary\n\n{text}\n")
-    else:
-        session = shell.home.session(project="-work-shop")
-        session.main.prompt("List the files")
-        made, = session.main.reply(call("Bash", command="ls"))
-        session.main.result(made, text, error=place == "index")
-        shell.settle(session, "/work/shop")
-        shell("process", "--no-summaries")
+    session = shell.home.session(project="-work-shop")
+    session.main.prompt("List the files")
+    made, = session.main.reply(call("Bash", command="ls"))
+    session.main.result(made, text, error=place == "index")
+    shell.settle(session, "/work/shop")
+    shell("process", "--no-summaries")
     done = shell("search", *(["--full"] if place == "full" else []), typed)
     assert "\n1 session." in done.out
     assert shown in said(done) and len(done.out) < 500
@@ -945,11 +888,10 @@ def test_colours_in_what_a_command_printed_do_not_reach_the_terminal(shell):
         made, = session.main.reply(call("Bash", command="pytest --color=yes"))
         session.main.result(made, printed, error=failed)
     shell.settle(session, "/work/shop")
-    old(shell, "## Summary\n\nIt printed \x1b[2J\x1b]0;owned\x07radishes.\n")
     shell("process", "--no-summaries")
-    for words in (["search", "--full", "marrows"], ["search", "--full", "leeks"], ["search", "leeks"], ["search", "radishes"], ["show", "dig bed"]):
+    for words in (["search", "--full", "marrows"], ["search", "--full", "leeks"], ["search", "leeks"]):
         done = shell(*words)
-        assert words[-1] in done.out or words[0] == "show" and "radishes" in done.out
+        assert words[-1] in done.out
         assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f]", done.out + done.err), words
 
 
@@ -1010,73 +952,20 @@ def test_every_paragraph_and_question_of_a_summary_is_shown(shell):
     assert "- Who rotates the other keys?\n- Which region is next?" in text
 
 
-# --- What 0.12 wrote ---
-
-def test_headings_in_the_log_of_an_old_session_are_not_decisions(shell):
-    dug = old(shell, "## Summary\n\nDug.\n\n## Key decisions\n\n### Dig by hand\n")
-    old(shell, "## Summary\n\nNothing was asked.\n", letter="0b", title="Nothing")
-    assert "\n### Turn index\n" in dug.read_text("utf-8").partition("### Dig by hand\n")[2]
-    shell("story", "shed")
-    assert [[one["what"] for one in session["decisions"]] for session in told(shell)] == [["Dig by hand"], []]
-
-
-def test_all_of_an_old_summary_is_told(shell, monkeypatch):
-    old(shell, "## Summary\n\nThe keys were rotated.\n\nThe migration was rolled back.\n\n## Open questions\n\n- Which region?\n- When?\n\n")
-    assert digest(shell, monkeypatch)["outcome"] == "The keys were rotated. The migration was rolled back."
-    assert digest(shell, monkeypatch)["open_items"] == ["Which region?", "When?"]
-    assert "The migration was rolled back." in shell("show", "0a0a0a0a").out
-
-
-def test_an_old_question_with_a_line_break_is_told_whole(shell, monkeypatch):
-    old(shell, "## Summary\n\nDug.\n\n## Open questions\n\n- Which beans,\nthe white or the brown ones?\n- How deep?\n\n")
-    assert digest(shell, monkeypatch)["open_items"] == ["Which beans, the white or the brown ones?", "How deep?"]
-
-
-@pytest.mark.parametrize("what, whole", [
-    ("Move the version check into __init__", "Move the version check into __init__"),
-    ("Rename the package to _core_", "Rename the package to _core_"),
-    ("Move to another database _rejected_", "Move to another database (rejected)"),
-    ("Rename the package to _core_ _deferred_", "Rename the package to _core_ (deferred)")])
-def test_an_underscored_name_at_the_end_of_an_old_decision_is_no_status(shell, monkeypatch, what, whole):
-    old(shell, f"## Summary\n\nDug.\n\n## Key decisions\n\n### {what}\n**Rationale**: It is clearer\n\n")
-    assert [one["what"] for one in digest(shell, monkeypatch)["decisions"]] == [whole]
-
-
-def test_records_from_before_0_10_belong_to_the_same_project(shell):
-    old(shell, notes.WRITTEN, "/work/garden", key="-work-garden")  # up to 0.9.1 the first dash was kept
-    old(shell, notes.WRITTEN, "/work/garden/beds", key="work-garden", letter="0b")
-    old(shell, notes.WRITTEN, "/.work/garden", key="-work-garden", letter="0c")  # later
-    recorded(shell, "/work/garden")
-    assert len(rows(shell("list", "--project", "/work/garden"))) == 3
-    assert len(rows(shell("list", "--project", "/.work/garden"))) == 1
-
-
-def test_settings_that_an_old_version_wrote_by_itself_do_not_choose_the_model(shell):
-    shell.chronicle.mkdir()
-    (shell.chronicle / "config.json").write_text(json.dumps({  # the first run of 0.8.6 to 0.8.9 left this
-        "processing_mode": "foreground", "concurrency": 5, "model": "opus", "poll_interval_seconds": 5, "quiet_minutes": 5,
-        "scan_interval_minutes": 30, "max_retries": 3, "skip_projects": [], "fallback_model": "sonnet"}))
-    shell.session("/work/shop")
-    assert shell("process").code == 0
-    args = shell.claude.calls[0]["args"]
-    assert "--fallback-model" not in args and args[args.index("--model") + 1] != "opus"
-
-
 # --- Files that move, vanish or cannot be read ---
 
 def test_project_folders_behind_links_are_shown_like_others(shell):
     recorded(shell, "/work/shop", "/work/web")
-    old(shell, notes.WRITTEN)
     elsewhere = shell.root / "notes"
     elsewhere.mkdir()
-    for folder in ("sessions/-work-shop", "projects/work-shed"):
+    for folder in ("sessions/-work-shop",):
         moved = shutil.move(shell.chronicle / folder, elsewhere / folder.replace("/", "-"))
         (shell.chronicle / folder).symlink_to(moved)
     for _ in range(2):
-        assert len(rows(shell("list"))) == 3
-        assert "\n3 sessions." in shell("search", "work").out and "\n1 session." in shell("search", "spade").out
+        assert len(rows(shell("list"))) == 2
+        assert "\n2 sessions." in shell("search", "work").out
         assert "Work in /work/shop" in shell("search", "--full", "/work/shop").out
-        assert "Work in /work/shop" in shell("show", "shop").out and "The bed is dug." in shell("show", "dig bed").out
+        assert "Work in /work/shop" in shell("show", "shop").out
         (shell.chronicle / "chronicle.db").unlink()  # the index is then made again from the folders
     assert shell("doctor", "--verify").code == 0
 
@@ -1110,19 +999,6 @@ def test_a_record_that_vanished_hides_no_other(shell):
     done = shell("search", "--full", "work")
     assert "\n2 sessions." in done.out and "one session cannot be searched" in done.err and "Traceback" not in done.err
     assert shell("list").code == shell("search", "work").code == shell("show", "work in /work/a").code == 0
-
-
-def test_an_old_file_that_cannot_be_read_hides_no_other(shell):
-    recorded(shell, "/work/shop")
-    old(shell, notes.WRITTEN)
-    old(shell, notes.WRITTEN, letter="0b").unlink()
-    (shell.chronicle / "projects/work-shed/sessions/2031-01-01_1000_0b0b0b0b_dig.md").symlink_to(shell.root / "moved.md")
-    listed = shell("list")
-    assert "Work in /work/shop" in listed.out and "Dig a bed" in listed.out, listed.err
-    searched = shell("search", "work")  # a word of the prompt in the new session, and of the folder in the old one
-    assert "\n2 sessions." in searched.out and searched.err.count("one file of Chronicle 0.12 cannot be read: ") == 1
-    shell("story", "shed")
-    assert "Dig a bed" in (shell.chronicle / "stories/-work-shed/story.md").read_text()
 
 
 # --- Settings and places ---
@@ -1208,7 +1084,7 @@ def test_running_the_tests_touches_nothing_of_the_person_who_runs_them(tmp_path)
     env = os.environ | {"HOME": str(tmp_path / "home"), "CHRONICLE_HOME": str(tmp_path / "data"), "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"),
                         "BROWSER": str(browser), "PYTHONDONTWRITEBYTECODE": "1"}
     before = notes.tree(tmp_path)
-    tests = [*(f"tests/test_{name}.py" for name in ("capture_settings", "hook", "library", "install_hooks", "legacy")),
+    tests = [*(f"tests/test_{name}.py" for name in ("capture_settings", "hook", "library", "install_hooks")),
              *(f"tests/test_cli.py::test_{name}" for name in ("config", "story_and_insight", "open_starts_the_browser"))]
     done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist", f"--basetemp={tmp_path}-inner", *tests],
                           cwd=REPO, env=env, capture_output=True, text=True, timeout=120)

@@ -470,18 +470,6 @@ def test_a_session_that_ends_the_process_every_time_is_left_for_later(home, monk
     assert statuses(library.scan()) == ["new"]
 
 
-def test_a_session_made_by_chronicle_itself_is_never_looked_at_again(home, monkeypatch):
-    session = home.session()
-    row = session.main.prompt(record._OLD_CALL + " of this session")
-    text = session.main.path.read_text().replace('"entrypoint":"cli"', '"entrypoint":"sdk-cli"')
-    session.main.path.write_text(text)
-    assert row and library.scan().results == [] and rows() == []
-    no_capture(monkeypatch)
-    session.main.reply("Done.")
-    for waiting in (False, True):
-        scan = library.scan(wait_for_quiet=waiting)
-        assert scan.results == [] and scan.look_again == math.inf
-
 
 def test_unusable_settings_are_raised(home):
     paths.make_dir(paths.home())

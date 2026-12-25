@@ -22,7 +22,7 @@ from .agents import NOTIFICATION, RESULT, Agent, Run, Workflow
 from .bodies import dig, dump, string, unwrapped
 from .claude_cli import estimate_tokens
 from .facts import PROMPTS, folders, lines as changed_lines, output, short_path
-from .model import MAIN, OTHER_VERSION, Session, every_call, is_repeated
+from .model import OTHER_VERSION, Session, every_call, is_repeated
 from .speaker import as_typed
 from .terminal import ESCAPES
 from .wording import many

@@ -1,8 +1,8 @@
-"""The packed program itself: installed, upgraded from the published 0.12.6, and removed.
+"""The packed program itself: installed, updated and removed.
 
 Runs only where packaging/build.sh was run before:
 
-    CHRONICLE_TEST_RELEASE=dist [CHRONICLE_TEST_OLD_RELEASE=dir] pytest tests/test_install_frozen.py
+    CHRONICLE_TEST_RELEASE=dist pytest tests/test_install_frozen.py
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ import pytest
 from tests.support.computer import TARGETS, Computer, wait_for
 
 RELEASE = os.environ.get("CHRONICLE_TEST_RELEASE")
-OLD_RELEASE = os.environ.get("CHRONICLE_TEST_OLD_RELEASE")
 REAL_SERVICE = os.environ.get("CHRONICLE_TEST_REAL_SERVICE")
 SESSION = "11111111-1111-4111-8111-111111111111"
 
@@ -36,10 +35,8 @@ def released_version() -> str:
 
 
 @pytest.fixture
-def pc(tmp_path, request):
-    # 0.12.6 could not run its service from a folder with these characters.
-    home = "home" if "old_version" in request.node.name else "First & Last"
-    computer = Computer(tmp_path / "pc", "darwin" if sys.platform == "darwin" else "linux", home)
+def pc(tmp_path):
+    computer = Computer(tmp_path / "pc", "darwin" if sys.platform == "darwin" else "linux", "First & Last")
     shutil.copytree(RELEASE, computer.releases / f"v{released_version()}")
     (computer.releases / "latest").symlink_to(f"v{released_version()}")
     yield computer
@@ -94,8 +91,9 @@ def ok(result: subprocess.CompletedProcess) -> str:
 def test_install_record_uninstall(pc):
     write_session(pc.home)
     said = ok(pc.run("/bin/bash", pc.releases / "latest/install.sh"))
-    assert f"Chronicle {released_version()} is installed." in said
+    assert f"Chronicle {released_version()} is installed." in said and "service  off" in said and pc.service_pid() is None
     assert ok(pc.run(pc.command, "--version")) == f"chronicle {released_version()}\n"
+    ok(pc.run(pc.command, "service", "on"))
     assert pc.holder() == pc.service_pid() is not None
     wait_for(recorded(pc.home).exists, 90)
     assert "Add a retry to the uploader" in recorded(pc.home).read_text()
@@ -105,63 +103,22 @@ def test_install_record_uninstall(pc):
     entry, = json.loads(pc.settings.read_text())["hooks"]["SessionStart"][0]["hooks"]
     started = time.monotonic()
     assert "Add a retry to the uploader" in ok(pc.run(entry["command"], *entry["args"], input=event)) and time.monotonic() - started < 5
-    for name in (pc.hook, pc.command):  # some systems do not pass on the name that a program was started by
-        result = pc.run("/bin/bash", "-c", 'exec -a "$0" "$1"', name, pc.hook, input=event)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), "entries of 0.12 do nothing"
     assert "usage: chronicle" in pc.run(pc.command, input="").stdout
     assert "latest version" in ok(pc.run(pc.command, "update"))
 
     ok(pc.run(pc.command, "uninstall", "--purge", input="yes\n"))
     assert pc.service_pid() is None and not pc.chronicle.exists() and not pc.service_file().exists()
-    assert not os.path.lexists(pc.command) and not os.path.lexists(pc.hook)
+    assert not os.path.lexists(pc.command)
 
 
 def test_a_failed_update_is_rolled_back(pc):
-    ok(pc.run("/bin/bash", pc.releases / "latest/install.sh"))
+    ok(pc.run("/bin/bash", pc.releases / "latest/install.sh", "--service"))
     before, daemon = os.readlink(pc.chronicle / "runtime/current"), pc.holder()
     break_daemon(pc.releases / f"v{released_version()}")
     failed = pc.run("/bin/bash", pc.releases / "latest/install.sh")
     assert failed.returncode == 1 and "this daemon cannot start" in failed.stderr and "everything is as it was before" in failed.stderr
     assert os.readlink(pc.chronicle / "runtime/current") == before and pc.runtimes() == [before]
     assert pc.holder() == pc.service_pid() not in (None, daemon) and "service is on" in ok(pc.run(pc.command, "service"))
-
-
-@pytest.mark.skipif(not OLD_RELEASE, reason="needs the published 0.12.6")
-def test_upgrade_from_the_published_old_version(pc):
-    old = pc.root / "old/download/v0.12.6"
-    shutil.copytree(OLD_RELEASE, old)
-    pc.settings.write_text(json.dumps({"model": "x", "hooks": {"Stop": [{"hooks": [
-        {"type": "command", "command": "say done"}]}]}}, indent=2))
-    (pc.home / ".local/bin").mkdir(parents=True)
-    shutil.copy(pc.bin / "claude", pc.home / ".local/bin/claude")
-    # The pretend curl only knows the new address, so the old installer gets the real one and a local mirror.
-    (pc.bin / "curl").rename(pc.root / "curl")
-    ok(pc.run("/bin/bash", old / "install.sh", CHRONICLE_VERSION="v0.12.6",
-              CHRONICLE_BASE_URL=f"file://{old.parent.parent}"))
-    (pc.root / "curl").rename(pc.bin / "curl")
-    assert ok(pc.run(pc.command, "--version")) == "chronicle 0.12.6\n"
-    ok(pc.run(pc.command, "install-daemon"))
-    wait_for(lambda: pc.holder() is not None)
-    assert pc.settings.read_text().count("chronicle-hook") == 4
-    for name in ("projects/work-demo/chronicle.md", ".processed/x", ".failed/y.json", "events.offset"):
-        (pc.chronicle / name).parent.mkdir(parents=True, exist_ok=True)
-        (pc.chronicle / name).write_text("old data")
-    ok(pc.run(pc.hook, input='{"hook_event_name": "Stop", "session_id": "x"}'))
-    before, old_daemon = pc.hashes(), pc.holder()
-    assert "events.jsonl" in before
-    write_session(pc.home)
-
-    said = ok(pc.run("/bin/bash", pc.releases / "latest/install.sh"))
-    assert "Removed 4 hooks" in said
-    assert json.loads(pc.settings.read_text()) == {"model": "x", "hooks": {"Stop": [{"hooks": [
-        {"type": "command", "command": "say done"}]}]}}
-    assert ok(pc.run(pc.command, "--version")) == f"chronicle {released_version()}\n"
-    assert pc.holder() == pc.service_pid() not in (None, old_daemon)
-    wait_for(recorded(pc.home).exists, 90)
-    assert pc.hashes() == before
-
-    ok(pc.run(pc.command, "uninstall", "--purge", input="yes\nno\n"))
-    assert pc.hashes() == before
 
 
 @pytest.mark.skipif(not REAL_SERVICE or not os.environ.get("CI"), reason="changes the account it runs in")

@@ -7,7 +7,6 @@ test_install.py, test_service.py, test_install_hooks.py, test_uninstall.py, test
 from __future__ import annotations
 
 import contextlib
-import gzip
 import json
 import os
 import plistlib
@@ -33,7 +32,6 @@ _SETTING = """
 import shutil, subprocess
 sys.platform = {platform!r}
 from chronicle import claude_cli, service
-service.STEADY_SECONDS = 0.3
 # Only programs of this test and of the system: the usual places could hold the real `claude`.
 _usual = claude_cli._search_path
 claude_cli._search_path = lambda shell: ":".join(p for p in _usual(shell).split(":") if p.startswith(({root!r}, "/usr/bin", "/bin", "/usr/sbin", "/sbin")))
@@ -338,28 +336,13 @@ def test_the_systems_programs_do_not_get_the_packed_programs_libraries(account, 
         script(computer.bin / name, "import os, sys\nopen(LOG, 'a').write(os.environ.get('LD_LIBRARY_PATH', '') + '\\n')\n"
                "os.execv(REAL, [REAL, *sys.argv[1:]])\n", LOG=str(log), REAL=str(itself / name))
     person.release(VERSION, _START_CODE)
-    # The updater of 0.12 hands its own variables on. bash sets them here, because macOS takes them away from system programs.
-    given = {"LD_LIBRARY_PATH": f"{person.chronicle}/runtime/_internal"} | ({"LD_LIBRARY_PATH_ORIG": original} if original else {})
-    exports = " ".join(f"{name}='{value}'" for name, value in given.items())
-    done = computer.run("/bin/bash", "-c", f"export {exports}; . '{computer.releases}/latest/install.sh'")
-    assert done.returncode == 0, done.stderr
+    ok(person.runs_installer(**({"LD_LIBRARY_PATH": original} if original else {})))
     person.release(NEWER, _START_CODE)
     user = {"LD_LIBRARY_PATH": original or None}
     ok(person("update", env=user))
     ok(person("service", "on", env=user))
     seen = log.read_text().splitlines()
     assert len(seen) > 10 and set(seen) == {original} and person.daemon_runs()
-
-
-def test_leftovers_of_an_old_failed_update_go(account):
-    person = account()
-    person.computer.old_install()
-    shutil.copytree(person.chronicle / "runtime", person.chronicle / "runtime.new")
-    person.release()
-    ok(person.runs_installer())
-    assert not (person.chronicle / "runtime.new").exists()
-    ok(person("uninstall"))
-    assert not list(person.chronicle.glob("runtime*"))
 
 
 # --- A service manager that takes its time, refuses or cannot be reached ---
@@ -381,7 +364,7 @@ def test_an_old_daemon_that_is_slow_to_stop_is_waited_for(account):
     ok(person.runs_installer("--service"))
 
     first = person.computer.holder()
-    ok(person("install-daemon"))
+    ok(person("service", "on"))
     assert person.daemon_runs() and person.computer.holder() != first and not alive(first)
 
     person.release(NEWER, SLOW_TO_STOP)
@@ -409,7 +392,7 @@ def test_a_service_that_the_manager_does_not_stop_is_not_called_off(account, pla
     ok(person.runs_installer("--service"))
     person.manager(refuses)
     file, daemon = person.computer.service_file(), person.computer.holder()
-    for words in (("uninstall-daemon",), ("uninstall",)):
+    for words in (("service", "off"), ("uninstall",)):
         done = person(*words)
         assert done.code == 1 and re.search("Operation not permitted|Access denied", done.err) and "is off" not in done.out, done
         assert file.exists() and person.computer.holder() == daemon and person.daemon_runs() and person.command.exists()
@@ -421,7 +404,7 @@ def test_without_the_users_systemd_turning_the_service_off_still_ends_the_daemon
     ok(person.runs_installer("--service"))
     daemon = person.computer.holder()
     person.computer.set_flag("no-manager")
-    assert "is off" in ok(person("uninstall-daemon"))
+    assert "is off" in ok(person("service", "off"))
     assert not alive(daemon) and not person.computer.service_file().exists()
     assert not list(person.computer.home.rglob("*.wants/*")), "it does not come back at the next login"
 
@@ -469,23 +452,13 @@ def test_a_daemon_nobody_manages_is_ended_by_every_way_to_turn_chronicle_off(acc
     person = account()
     person.release()
     ok(person.runs_installer("--no-service"))
-    for words in (("uninstall-daemon",), ("daemon", "--stop"), ("uninstall",)):
+    for words in (("service", "off"), ("uninstall",)):
         stray = person.start("daemon", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_for(lambda: person.computer.holder() == stray.pid)
         done, checks = person.said_by_doctor()
         assert f"a daemon runs (process {stray.pid})" in checks["service"], "doctor tells of it"
         ok(person(*words))
         assert stray.wait(5) == 0
-
-
-@pytest.mark.parametrize("platform", PLATFORMS)
-def test_daemon_stop_is_not_undone_by_the_service_manager(account, platform):
-    person = account(platform)
-    person.release()
-    ok(person.runs_installer("--service"))
-    daemon = person.computer.holder()
-    ok(person("daemon", "--stop"))
-    assert not alive(daemon) and person.computer.service_pid() is None and not person.computer.service_file().exists()
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
@@ -507,7 +480,7 @@ def test_the_service_can_be_turned_on_again_over_restored_data(account):
     person.release()
     ok(person.runs_installer("--service"))
     person.computer.run("launchctl", "bootout", "gui/501/com.chronicle.daemon")
-    for path in (person.computer.service_file(), person.computer.command, person.computer.hook):
+    for path in (person.computer.service_file(), person.computer.command):
         path.unlink()
     assert "service  off" in ok(person.runs_installer()) and not person.daemon_runs()
     assert "service  on" in ok(person.runs_installer("--service")) and person.daemon_runs()
@@ -704,10 +677,11 @@ def test_settings_with_a_byte_order_mark_are_edited_like_others(account):
 
 def test_settings_with_a_byte_that_is_not_utf_8_are_named_in_one_line(account):
     person = account()
-    person.computer.old_install()
-    content = person.computer.settings.read_text().replace("Türkçe", "T\xfcrk").encode("latin-1")
-    person.computer.settings.write_bytes(content)
     person.release()
+    ok(person.runs_installer("--service"))
+    ok(person("config", "session_titles", "on"))
+    content = b'{"language": "T\xfcrk"}'
+    person.computer.settings.write_bytes(content)
     told = ok(person.runs_installer())
     assert f"cannot read {person.computer.settings}" in told and person.daemon_runs()
     done, checks = person.said_by_doctor()
@@ -742,33 +716,9 @@ def test_uninstall_finds_the_hook_in_another_config_directory(account, options):
     assert json.loads((work / "settings.json").read_text()) == {}, "a hook is left that starts a program which is gone"
 
 
-def old_events(person: Account) -> list[str]:
-    transcript = str(person.home.projects / "-work-garden/11111111-1111-4111-8111-111111111111.jsonl")
-    given = {"SessionStart": {"source": "startup"}, "UserPromptSubmit": {"prompt": f"Use {KEY}"},
-             "Stop": {"last_assistant_message": f"I used {KEY}"}, "SessionEnd": {"reason": "exit"}}
-    return [json.dumps({"hook_event_name": name, "session_id": "11111111-1111-4111-8111-111111111111", "transcript_path": transcript,
-                        "cwd": "/work/garden", **more}) for name, more in given.items()]
-
-
-def test_hooks_of_the_old_version_write_nothing_and_start_nothing(account):
-    """They stay when the settings of Claude Code cannot be edited during the upgrade."""
-    person = account()
-    before = person.computer.old_install(service=False)
-    person.computer.settings.write_text(person.computer.settings.read_text() + "// a comment")
-    person.release()
-    ok(person.runs_installer("--no-service"))
-    for event in old_events(person):
-        done = person.computer.run(person.computer.hook, input=event)
-        assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
-    assert person.computer.hashes() == before and not (person.chronicle / "daemon.pid").exists()
-
-    person.works(f"Use {KEY}", f"I used {KEY}")
-    ok(person("process"))
-    kept = [path for path in person.chronicle.rglob("*") if path.is_file() and "runtime" not in path.parts]
-    assert any(path.name == "detail.html" for path in kept)
-    for path in kept:
-        content = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
-        assert KEY.encode() not in content, path
+def start_of_a_session(person: Account) -> str:
+    return json.dumps({"hook_event_name": "SessionStart", "source": "startup", "session_id": "11111111-1111-4111-8111-111111111111", "cwd": "/work/garden",
+                       "transcript_path": str(person.home.projects / "-work-garden/11111111-1111-4111-8111-111111111111.jsonl")})
 
 
 def test_the_hook_reads_and_writes_utf_8_in_every_locale(account):
@@ -780,7 +730,7 @@ def test_the_hook_reads_and_writes_utf_8_in_every_locale(account):
     ok(person("process", "--no-summaries"))
     said = set()
     for locale in ("de_DE.ISO8859-1", "en_US.UTF-8", "C"):
-        done = person.starts_a_session(old_events(person)[0], LC_ALL=locale, LANG=locale)
+        done = person.starts_a_session(start_of_a_session(person), LC_ALL=locale, LANG=locale)
         said.add(json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"].splitlines()[-1])
     assert said == {"- Größe der Datei prüfen — 日本語"}
 
@@ -797,12 +747,12 @@ def test_doctor_tells_why_the_hook_shows_no_titles(account):
     database.chmod(0)
     if writable(database):
         pytest.skip("this user can write anything")
-    done = person.starts_a_session(old_events(person)[0])
+    done = person.starts_a_session(start_of_a_session(person))
     assert done.returncode == 0 and done.stdout == ""
     done, checks = person.said_by_doctor()
     database.chmod(0o600)
     assert done.code == 1 and str(database) in checks["index"]
-    assert "Plant beans" in person.starts_a_session(old_events(person)[0]).stdout
+    assert "Plant beans" in person.starts_a_session(start_of_a_session(person)).stdout
 
 
 # --- What can be typed ---
@@ -814,10 +764,10 @@ def test_words_that_a_command_does_not_know_change_nothing(account):
     person.release(NEWER)
     daemon, file = person.computer.holder(), person.computer.service_file().read_bytes()
     before = sorted(os.listdir(person.root))
-    for words in ("install-daemon", "uninstall-daemon", "daemon --stop", "update", "install-hooks", "uninstall", "service off"):
+    for words in ("service on", "service off", "daemon", "update", "uninstall"):
         for more, code in (("--help", 0), ("-h", 0), ("--no-such-option", 2)):
             assert person(*words.split(), more).code == code, (words, more)
-    for words in ("install-hooks settings.json", "uninstall-daemon now", "uninstall now", "uninstall --purge --yes"):
+    for words in ("service on now", "service off now", "uninstall now", "uninstall --purge --yes"):
         assert person(*words.split()).code == 2, words
     assert person.computer.holder() == daemon and person.daemon_runs() and person.computer.service_file().read_bytes() == file
     assert person("--version").out == f"chronicle {VERSION}\n" and not person.computer.settings.exists()
@@ -851,7 +801,7 @@ def test_uninstalling_a_second_home_leaves_the_first_one_as_it_is(account):
     ok(person.runs_installer("--service"))
     ok(person("config", "session_titles", "on"))
     computer = person.computer
-    before = computer.service_file().read_bytes(), computer.holder(), os.readlink(computer.command), os.readlink(computer.hook)
+    before = computer.service_file().read_bytes(), computer.holder(), os.readlink(computer.command)
     settings = computer.settings.read_text()
     trial = person.root / "trial"
     person.works("Plant beans")
@@ -859,7 +809,7 @@ def test_uninstalling_a_second_home_leaves_the_first_one_as_it_is(account):
     assert trial.exists()
     ok(person("uninstall", "--purge", input="yes\n", env={"CHRONICLE_HOME": str(trial)}))
     assert not trial.exists() and person.daemon_runs()
-    assert (computer.service_file().read_bytes(), computer.holder(), os.readlink(computer.command), os.readlink(computer.hook)) == before
+    assert (computer.service_file().read_bytes(), computer.holder(), os.readlink(computer.command)) == before
     assert computer.settings.read_text() == settings, "the hook belongs to the first home too"
 
 
@@ -971,11 +921,11 @@ def test_purge_keeps_files_that_chronicle_did_not_make(account):
     ok(person("process", "--no-summaries"))
     person.claude_observes("Beans came first.")
     ok(person("insight"))
-    done = person("uninstall", "--purge", input="yes\nyes\n")
+    done = person("uninstall", "--purge", input="yes\n")
     assert done.code == 0 and {file for file in home.rglob("*") if file.is_file()} == set(mine), done.out
     assert {file.read_text() for file in mine} == {'{"port": 80}'} and all(map(os.path.isdir, empty))
     told = done.out.split("Still in")[0].split()
-    assert "Written by Chronicle 0.12" not in done.out and not {str(path) for path in (*mine, *empty, home / "sessions", home / "stories")} & set(told)
+    assert not {str(path) for path in (*mine, *empty, home / "sessions", home / "stories")} & set(told)
 
 
 @pytest.mark.parametrize("other", ["beans=3\n" * 1000, ""], ids=["in another format", "empty"])

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
 
-from . import db, legacy, library, model, page, paths, projects, record, sources, summary
+from . import db, library, model, page, paths, projects, record, sources, summary
 from .bodies import dig, seconds, string
 from .digest import has_work
 from .facts import lines, output, typed
@@ -16,8 +16,6 @@ from .markdown import unmarked
 from .speaker import as_typed
 from .terminal import Progress, columns, cut, fitted, fitting, one_line, pad, say, warn, width, wrap
 from .wording import many
-
-type Any = db.Stored | legacy.Old
 
 LISTED = 25  # sessions, when the user names no number
 _FILES_SHOWN = 12
@@ -33,7 +31,7 @@ def when(at: str | float | None) -> str:
     return local.strftime("%b %e %H:%M" if recent else "%b %e  %Y")
 
 
-def folder(session: Any) -> str:
+def folder(session: db.Stored) -> str:
     """What a person calls the project of a session."""
     return project_called(session.project, session.cwd if isinstance(session, db.Stored) else session.directory)
 
@@ -60,14 +58,9 @@ class _Row:
     title: str
 
 
-def _row(session: Any, stands_in: bool = False) -> _Row:
-    """`stands_in`: there is a summary by 0.12, which counts as long as this version has none."""
-    if isinstance(session, legacy.Old):
-        return _Row(session.id, session.started, folder(session), legacy.KIND, session.title)
+def _row(session: db.Stored) -> _Row:
     state = {"ok": "yes", "stale": "older"}.get(session.summary.state, "no")
-    if stands_in and state == "no":
-        state = legacy.KIND
-    elif not has_content(session):
+    if not has_content(session):
         state = "-"
     elif session.summary.failed and state != "yes":
         state = "failed"
@@ -76,8 +69,7 @@ def _row(session: Any, stands_in: bool = False) -> _Row:
 
 def sessions(project: str | None, limit: int | None) -> tuple[int, set[str]]:
     """Print the newest sessions and number them. Returns how many there are in all, and which of the printed have no summary."""
-    old = legacy.by_id()
-    rows = [_row(one, one.id in old) for one in (*library.index(db.list_sessions, project), *legacy.sessions(project))]
+    rows = [_row(one) for one in library.index(db.list_sessions, project)]
     rows.sort(key=lambda row: seconds(row.at) or 0, reverse=True)
     shown = rows[:limit]
     library.remember(row.id for row in shown)
@@ -87,7 +79,7 @@ def sessions(project: str | None, limit: int | None) -> tuple[int, set[str]]:
     return len(rows), {row.id for row in shown if row.summary == "no"}
 
 
-def candidates(found: Iterable[Any]) -> str:
+def candidates(found: Iterable[db.Stored]) -> str:
     """Sessions to choose from, by their ids."""
     lines = []
     for one in found:
@@ -116,28 +108,23 @@ def _short(name: str, room: int) -> str:
 
 # --- search ---
 
-def hits(text: str, project: str | None, everywhere: bool) -> tuple[int, int]:
-    """Print the sessions in which the text was found. Returns how many there are, and how many of them only 0.12 stored."""
+def hits(text: str, project: str | None, everywhere: bool) -> int:
+    """Print the sessions in which the text was found. Returns how many there are."""
     found: dict[str, list[db.Hit]] = {}
     for hit in _everywhere(text, project) if everywhere else library.index(db.search, text, project, per_session=3):
         found.setdefault(hit.session_id, []).append(hit)
-    old = legacy.by_id()
     stored = {one.id: one for one in library.index(db.list_sessions)}
-    for hit in legacy.search(text, project):
-        if hit.session_id not in stored or stored[hit.session_id].summary.state not in ("ok", "stale"):
-            found.setdefault(hit.session_id, []).append(hit)
     for number, (session_id, group) in enumerate(found.items()):
-        session, first = stored.get(session_id) or old.get(session_id), group[0]
-        at = session.ended_at if isinstance(session, db.Stored) else first.at
+        session, first = stored.get(session_id), group[0]
+        at = session.ended_at if session else first.at
         begin = f"{session_id[:8]}  {when(at):12}  "
         name = folder(session) if session else first.project  # deleted just now
-        say(("\n" if number else "") + begin + cut(f"{name}: {session.called if isinstance(session, db.Stored) else first.title}", width() - len(begin)))
-        shown = [*(hit for hit in group if hit.kind != legacy.KIND)][:3] + [hit for hit in group if hit.kind == legacy.KIND]
-        for hit in shown:
+        say(("\n" if number else "") + begin + cut(f"{name}: {session.called if session else first.title}", width() - len(begin)))
+        for hit in group[:3]:
             say(wrap(hit.snippet, f"  {hit.kind:9} "))
-        if (more := sum({hit.kind == legacy.KIND: hit.in_session for hit in group}.values()) - len(shown)) > 0:
+        if (more := first.in_session - len(group[:3])) > 0:
             say(f"  {'':9} and {more:,} more")
-    return len(found), len(found.keys() - stored.keys())
+    return len(found)
 
 
 _NO_NODES = ("title", "file", "summary")  # what the index holds of a session that no node of it says
@@ -229,24 +216,10 @@ def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
 def told(session: db.Stored, why_none: str) -> str:
     """The summary, or the facts and why there is none, as plain text."""
     directory = paths.sessions_dir() / session.project / session.id
-    written, old = summary.read(directory), legacy.by_id().get(session.id)
-    text = summary.render(written, session.facts | {"title": session.title}, why_none)
-    text = text.replace(summary.PAGE, f"the detail page, which `chronicle open {session.id[:8]}` opens")
-    if old and not written:
-        text = text.replace(summary.NONE_YET, "This version has written no summary of it yet.")
-        text = f"{_by_0_12(old)}\n\n{legacy.written(old)}\n\n{plain(text)}"
-    else:
-        text = plain(text)
-    title = [wrap(session.called, "Title    ")] if written or old else []  # what the other commands call it, where that is not its heading
-    return "\n".join((f"{text}\n", *title, f"Session  {session.id}", f"Page     {directory / paths.DETAIL_NAME}"))
-
-
-def told_by_0_12(old: legacy.Old) -> str:
-    return f"{_by_0_12(old)}\n\n{legacy.text(old).strip()}"
-
-
-def _by_0_12(old: legacy.Old) -> str:
-    return f"Written by Chronicle 0.12: {old.path}"
+    written = summary.read(directory)
+    text = summary.render(written, session.facts | {"title": session.title}, why_none).replace(summary.PAGE, f"the detail page, which `chronicle open {session.id[:8]}` opens")
+    title = [wrap(session.called, "Title    ")] if written else []  # what the other commands call it, where that is not its heading
+    return "\n".join((f"{plain(text)}\n", *title, f"Session  {session.id}", f"Page     {directory / paths.DETAIL_NAME}"))
 
 
 _EVIDENCE = re.compile(r" \((?:\[[^\]]+\]\(detail\.html#[^)]*\)(?:, )?)+\)$")  # nothing can be clicked here
@@ -291,13 +264,9 @@ def compared(first: db.Stored, second: db.Stored) -> str:
             mark = " " if values[0] == values[1] else "*"
             text.append(f"{mark} {name:15}" + "".join(pad(cut(value or "-", room), room + 2) for value in values).rstrip())
     text.append("\nA star marks what differs.")
-    old = legacy.by_id()
     for which, one in zip(("first", "second"), both):
-        data, by = summary.read(paths.sessions_dir() / one.project / one.id), ""
-        if not data and one.id in old:
-            data, by = legacy.digest(old[one.id]), ", written by Chronicle 0.12"
-        if data:
-            text += [f"\nTHE {which} SESSION{by}".upper(), wrap(data["outcome"]), *(wrap(made["what"], "- ") for made in data["decisions"])]
+        if data := summary.read(paths.sessions_dir() / one.project / one.id):
+            text += [f"\nTHE {which} SESSION".upper(), wrap(data["outcome"]), *(wrap(made["what"], "- ") for made in data["decisions"])]
     files = [{file["path"] for file in one.facts["files"]} for one in both]
     for which, group in (("both", files[0] & files[1]), ("the first only", files[0] - files[1]), ("the second only", files[1] - files[0])):
         if group:

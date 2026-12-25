@@ -96,10 +96,6 @@ main() {
     done
 
     umask 077
-    # Chronicle 0.12 runs this with its own libraries in the way of the system's programs.
-    case "${LD_LIBRARY_PATH:-}" in
-        */runtime/_internal*) export LD_LIBRARY_PATH="${LD_LIBRARY_PATH_ORIG:-}"; [ -n "$LD_LIBRARY_PATH" ] || unset LD_LIBRARY_PATH ;;
-    esac
     [ -n "${HOME:-}" ] || fail "HOME is not set."
     if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
         fail "Run this as yourself, without sudo. Chronicle is installed for one user."

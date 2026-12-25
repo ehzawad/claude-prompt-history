@@ -1,7 +1,6 @@
 """install.sh from start to end, on a pretend Mac and a pretend Linux computer."""
 from __future__ import annotations
 
-import json
 import os
 import plistlib
 import re
@@ -10,7 +9,6 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -98,7 +96,7 @@ def test_clean_install_and_uninstall(computers, platform, home):
     (pc.chronicle / "sessions").mkdir()
     said = ok(pc.run(pc.command, "uninstall"))
     assert not alive(daemon) and pc.service_pid() is None
-    assert not os.path.lexists(pc.command) and not os.path.lexists(pc.hook)
+    assert not os.path.lexists(pc.command)
     assert not pc.service_file().exists() and not (pc.chronicle / "runtime").exists()
     assert (pc.chronicle / "sessions").is_dir() and "Still in" in said
 
@@ -112,7 +110,7 @@ def test_path_that_systemd_cannot_start(computers):
     ok(pc.run(pc.command, "--version"))
 
 
-def test_piped_into_bash_like_the_updater_of_0_12_does(computers):
+def test_piped_into_bash(computers):
     pc = computers()
     pc.release("1.0.0")
     ok(pc.run("/bin/bash", input=(REPO / "install.sh").read_text()))
@@ -223,122 +221,104 @@ def test_second_home_does_not_take_over(computers):
     assert not (pc.home / "isolated").exists()
 
 
-# --- Upgrade from 0.12.6 ---
+# --- What was there before ---
 
-@pytest.mark.parametrize("platform", PLATFORMS)
-def test_upgrade_from_old_version(computers, platform):
-    pc = computers(platform)
-    pc.release("1.0.0")
-    before = pc.old_install()
-    old_daemon = pc.holder()
-    said = ok(pc.install())
-
-    assert pc.hashes() == before, "what 0.12.6 wrote is read-only"
-    assert not alive(old_daemon) and pc.holder() == pc.service_pid() != old_daemon
-    assert pc.daemon_env()["version"] == "1.0.0"
-    assert "/opt/old/bin" in pc.daemon_env()["PATH"].split(":")
-    assert "Removed 4 hooks" in said and "untouched and still readable" in said
-
-    assert pc.settings.is_symlink()
-    real = pc.settings.resolve()
-    assert stat.S_IMODE(real.stat().st_mode) == 0o640
-    assert not [f for f in real.parent.iterdir() if f != real]
-    text = real.read_text("utf-8")
-    assert '\n    "permissions"' in text and "Türkçe" in text and text.endswith("}\n")
-    content = json.loads(text)
-    assert content == {
-        "permissions": {"allow": ["Bash(ls:*)"]},
-        "language": "Türkçe",
-        "hooks": {
-            "SessionStart": [{"matcher": "startup", "hooks": [
-                {"type": "command", "command": "/opt/tools/chronicle-hook-stats"}]}],
-            "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
-            "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard", "args": ["-x"]}]}],
-        },
-        "statusLine": {"type": "command", "command": "status"},
-    }
-
-    # A command of the old version may still run, so its files stay until the next update.
-    assert (pc.chronicle / "runtime/_internal/library").exists()
-    pc.release("1.0.1")
-    ok(pc.run(pc.command, "update"))
-    assert not (pc.chronicle / "runtime/_internal").exists() and not (pc.chronicle / "runtime/chronicle").exists()
-    assert pc.hashes() == before
-
-
-def test_upgrade_from_a_service_file_the_old_version_broke(computers):
-    pc = computers("darwin", "First & Last")
-    pc.release("1.0.0")
-    pc.old_install()
-    os.kill(pc.service_pid(), signal.SIGKILL)
-    (pc.state / "job.json").unlink()
-    text = pc.service_file().read_text()
-    pc.service_file().write_text(text.replace("First &amp; Last", "First & Last"))
-    assert "service  on" in ok(pc.install())
-    assert pc.holder() == pc.service_pid() is not None
-
-
-def test_upgrade_from_old_foreground_mode(computers):
-    """Nothing ran in the background, and nothing does so afterwards unless the user wants it."""
+def test_0_12_is_refused_before_anything_changes(computers):
     pc = computers()
     pc.release("1.0.0")
-    before = pc.old_install(service=False)
-    assert "service  off" in ok(pc.install()) and pc.service_pid() is None and not pc.service_file().exists() and pc.hashes() == before
-    assert "service  on" in ok(pc.install("--service")) and pc.service_pid() == pc.holder() is not None and pc.hashes() == before
+    for name in ("runtime/chronicle", "runtime/_internal/library", "projects/garden/chronicle.md", "events.jsonl"):
+        file = pc.chronicle / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("old")
+    before = sorted(pc.home.rglob("*"))
+    said = failed(pc.install("--service"))
+    assert "belongs to Chronicle 0.12, which this version cannot update" in said and "Nothing was changed." in said
+    assert sorted(pc.home.rglob("*")) == before and pc.service_pid() is None
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_service_that_was_disabled_without_chronicle_stays_off(computers, platform):
+    pc = computers(platform)
+
+    def disable():
+        for words in (("launchctl", "bootout", "gui/501/com.chronicle.daemon"), ("launchctl", "disable", "gui/501/com.chronicle.daemon")
+                      ) if platform == "darwin" else (("systemctl", "--user", "disable", "--now", "chronicle-daemon.service"),):
+            assert pc.run(*words).returncode == 0
+    start_with(pc, "new")
+    disable()
+    pc.release("1.0.1", daemon="crash")
+    before = snapshot(pc)
+    assert "everything is as it was before" in failed(pc.install("--service")) and snapshot(pc) == before
+    asked = pc.run("launchctl", "print-disabled", "gui/501") if platform == "darwin" else pc.run("systemctl", "--user", "is-enabled", "x")
+    assert ('"com.chronicle.daemon" => disabled' if platform == "darwin" else "disabled\n") in asked.stdout
+    pc.release("1.0.2")
+    assert "service  off, nothing runs" in ok(pc.install()) and pc.service_pid() is None
+    assert "service  on" in ok(pc.install("--service")) and pc.service_pid() == pc.holder() is not None
+
+
+def test_what_another_command_recorded_meanwhile_survives_a_failed_install(computers):
+    pc = computers()
+    pc.release("1.0.0", daemon="crash")
+    pc.set_flag("hang")
+    going = subprocess.Popen(["/bin/bash", REPO / "install.sh", "--service"], env=pc.env, start_new_session=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    wait_for((pc.state / "hanging").exists)
+    pc.set_flag("hang", False)
+    record = pc.chronicle / "sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz"
+    record.parent.mkdir(parents=True)
+    record.write_text("mine")
+    os.killpg(going.pid, signal.SIGTERM)
+    assert "undone" in going.communicate(timeout=30)[0] and going.returncode == 130
+    assert record.read_text() == "mine" and (pc.chronicle / "chronicle.db").exists() and not os.path.lexists(pc.command)
 
 
 @pytest.mark.parametrize("options", [[], ["--no-service"]])
-def test_daemon_that_no_service_manager_started_is_replaced(computers, options):
-    pc = computers()
-    pc.release("1.0.0")
-    pc.old_install(service=False)
-    stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
-    wait_for(lambda: pc.holder() == stray.pid)
-    said = ok(pc.install(*options))
-    assert stray.wait(5) == 0 and (options or pc.holder() == pc.service_pid() != stray.pid)
-    assert (f"(process {stray.pid}) was stopped" in said) == bool(options)
-
-
-def test_a_daemon_in_a_terminal_does_not_become_a_service(computers):
+def test_a_daemon_in_a_terminal_does_not_become_a_service(computers, options):
     pc = computers()
     pc.release("1.0.0")
     ok(pc.install())
     stray = subprocess.Popen([pc.command, "daemon"], env=pc.env, start_new_session=True)
     wait_for(lambda: pc.holder() == stray.pid)
-    said = ok(pc.install())
+    said = ok(pc.install(*options))
     assert stray.wait(5) == 0 and "service  off" in said and f"(process {stray.pid}) was stopped" in said
     assert pc.service_pid() is None and not pc.service_file().exists()
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
-def test_daemon_that_no_service_manager_started_runs_again_after_a_failed_upgrade(computers, platform):
+def test_daemon_that_no_service_manager_started_runs_again_after_a_failed_update(computers, platform):
     pc = computers(platform)
-    pc.old_install(service=False)
-    stray = subprocess.Popen([pc.chronicle / "runtime/chronicle", "daemon"], env=pc.env, start_new_session=True)
+    pc.release("1.0.0")
+    ok(pc.install())
+    stray = subprocess.Popen([pc.command, "daemon"], env=pc.env, start_new_session=True)
     wait_for(lambda: pc.holder() == stray.pid)
-    pc.release("1.0.0", daemon="crash")
-    assert "everything is as it was before" in failed(pc.install())
+    pc.release("1.0.1", daemon="crash")
+    assert "everything is as it was before" in failed(pc.install("--service"))
     assert stray.wait(5) == 0 and pc.holder() and alive(pc.holder()) and pc.service_pid() is None and not pc.service_file().exists()
-    assert "/runtime/chronicle daemon" in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pc.holder())], capture_output=True, text=True).stdout
+    assert "/runtime/current/chronicle daemon" in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pc.holder())], capture_output=True, text=True).stdout
 
 
 @pytest.mark.parametrize("spoil", ["invalid", "read-only"])
 def test_settings_that_cannot_be_edited(computers, spoil):
+    """An uninstall took the hook out, and the setting stayed on."""
     pc = computers()
     pc.release("1.0.0")
-    pc.old_install()
-    if spoil == "invalid":
-        pc.settings.write_text(pc.settings.read_text() + "// comment")
-    else:
-        pc.settings.resolve().chmod(0o400)
+    pc.settings.write_text("{} // comment" if spoil == "invalid" else "{}")
+    pc.settings.chmod(0o400 if spoil == "read-only" else 0o600)
     text = pc.settings.read_text()
     said = ok(pc.install())
-    assert "Old hooks may remain" in said and pc.settings.read_text() == text
-    assert pc.holder() == pc.service_pid() is not None
-    # The hooks that remain do nothing.
-    event = json.dumps({"hook_event_name": "Stop", "session_id": "x", "transcript_path": "/x/y.jsonl"})
-    result = pc.run(pc.hook, input=event)
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert "session_titles" not in said, "Claude Code's settings do not matter without it"
+    (pc.chronicle / "config.json").write_text('{"session_titles": true}')
+    said = ok(pc.install())
+    assert "session_titles is on, but Claude Code's own settings could not be changed: " in said and pc.settings.read_text() == text
+    pc.settings.chmod(0o600)
+    pc.settings.write_text("{}")
+    assert "session_titles" not in ok(pc.install()) and "session-titles" in pc.settings.read_text()
+
+
+def without_index(home: Path) -> Path:
+    for file in home.glob("chronicle.db*"):
+        file.unlink()
+    return home
 
 
 @pytest.mark.parametrize("spoil, says", [
@@ -348,13 +328,13 @@ def test_settings_that_cannot_be_edited(computers, spoil):
     (lambda home: (home / "chronicle.lock").symlink_to("/"), "Is a directory: "),
     (lambda home: index(home).chmod(0o400), "attempt to write a readonly database"),
     (lambda home: index(home).with_name("chronicle.db-wal").mkdir(), "chronicle.db cannot be used now: "),
-    (lambda home: sqlite3.connect(home / "chronicle.db").execute("CREATE TABLE beans (kind)").connection.close(), "not a database of Chronicle"),
-    (lambda home: (home / "chronicle.db").write_text("beans=3\n" * 1000), "not a database of Chronicle")])
+    (lambda home: sqlite3.connect(without_index(home) / "chronicle.db").execute("CREATE TABLE beans (kind)").connection.close(), "not a database of Chronicle"),
+    (lambda home: (without_index(home) / "chronicle.db").write_text("beans=3\n" * 1000), "not a database of Chronicle")])
 @pytest.mark.parametrize("options", [[], ["--no-service"]])
-def test_an_upgrade_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says, options):
+def test_an_update_that_could_record_nothing_is_refused_before_anything_changes(computers, spoil, says, options):
     pc = computers()
     pc.release("1.0.0")
-    pc.old_install()
+    ok(pc.install("--service"))
     spoil(pc.chronicle)
     if "readonly" in says and os.access(pc.chronicle / "chronicle.db", os.W_OK):
         pytest.skip("this user can write anything")
@@ -418,7 +398,7 @@ def test_temporary_files_that_somebody_still_writes_survive_an_update(computers)
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
-@pytest.mark.parametrize("state", ["nothing", "old", "new"])
+@pytest.mark.parametrize("state", ["nothing", "new"])
 def test_a_daemon_that_runs_but_can_record_nothing_is_rolled_back(computers, platform, state):
     """Such as one that may not read a folder which the terminal may."""
     pc = computers(platform)
@@ -546,14 +526,12 @@ def spoil_version(pc):
 def test_refused_download_leaves_the_old_install_alone(computers, prepare, args, reason):
     pc = computers()
     pc.release("1.0.0")
-    before = pc.old_install()
-    settings, daemon, calls = pc.settings.read_text(), pc.holder(), pc.calls()
+    ok(pc.install("--service"))
+    before, daemon, calls = snapshot(pc), pc.holder(), pc.calls()
     prepare(pc)
-    assert reason in failed(pc.install(*args))
-    assert pc.hashes() == before and pc.settings.read_text() == settings
+    assert reason in failed(pc.install(*args)) and snapshot(pc) == before
     assert pc.holder() == daemon and alive(daemon)
     assert "launchctl" not in pc.calls().removeprefix(calls)
-    assert pc.runtimes() == ["_internal", "chronicle"]
 
 
 def test_new_installer_with_an_old_latest_release(computers):
@@ -574,12 +552,11 @@ def test_checksum_failure_on_an_empty_computer_leaves_nothing(computers):
     assert not pc.chronicle.exists() and not pc.command.parent.exists()
 
 
-@pytest.mark.parametrize("name", ["chronicle", "chronicle-hook"])
 @pytest.mark.parametrize("kind", ["file", "link", "directory"])
-def test_foreign_command_in_the_way(computers, name, kind):
+def test_foreign_command_in_the_way(computers, kind):
     pc = computers()
     pc.release("1.0.0")
-    file = pc.command.with_name(name)
+    file = pc.command
     file.parent.mkdir(parents=True)
     if kind == "file":
         file.write_text("mine")
@@ -599,7 +576,8 @@ def test_foreign_service_file_stays(computers):
     pc.service_file().parent.mkdir(parents=True)
     pc.service_file().write_bytes(plistlib.dumps({"Label": "com.chronicle.daemon", "ProgramArguments": ["/bin/other"]}))
     before = pc.service_file().read_bytes()
-    assert "belongs to another" in ok(pc.install("--service"))
+    assert "was not written by Chronicle" in (said := failed(pc.install("--service"))) and "Nothing was changed." in said
+    assert "service  off for this Chronicle, because the service of this account belongs to another" in ok(pc.install())
     assert pc.service_file().read_bytes() == before and pc.service_pid() is None
     ok(pc.run(pc.command, "uninstall"))
     assert pc.service_file().read_bytes() == before
@@ -610,7 +588,6 @@ def test_foreign_service_file_stays(computers):
 def snapshot(pc: Computer) -> dict:
     return {
         "command": os.readlink(pc.command) if pc.command.is_symlink() else None,
-        "hook": os.readlink(pc.hook) if pc.hook.is_symlink() else None,
         "service": pc.service_file().read_bytes() if pc.service_file().exists() else None,
         "runs": pc.service_pid() is not None,
         "settings": pc.settings.read_text() if pc.settings.exists() else None,
@@ -620,15 +597,13 @@ def snapshot(pc: Computer) -> dict:
 
 
 def start_with(pc: Computer, state: str) -> None:
-    if state == "old":
-        pc.old_install()
-    elif state == "new":
+    if state == "new":
         pc.release("1.0.0")
         ok(pc.install("--service"))
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
-@pytest.mark.parametrize("state", ["nothing", "old", "new"])
+@pytest.mark.parametrize("state", ["nothing", "new"])
 def test_daemon_that_does_not_start_is_rolled_back(computers, platform, state):
     pc = computers(platform)
     start_with(pc, state)
@@ -688,7 +663,7 @@ def test_service_that_is_not_accepted_is_rolled_back(computers, platform):
 
 
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
-@pytest.mark.parametrize("state", ["nothing", "old", "new"])
+@pytest.mark.parametrize("state", ["nothing", "new"])
 def test_interrupted_install_is_undone(computers, number, state):
     pc = computers()
     start_with(pc, state)
@@ -728,7 +703,7 @@ sys.exit(main())"""
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
-@pytest.mark.parametrize("state", ["nothing", "old", "new"])
+@pytest.mark.parametrize("state", ["nothing", "new"])
 def test_killed_install_can_be_repeated(computers, platform, state):
     pc = computers(platform)
     start_with(pc, state)
@@ -754,7 +729,9 @@ def test_two_installs_at_once(computers):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_for((pc.state / "hanging").exists)
     pc.set_flag("hang", False)
-    assert "Another installation is running" in failed(pc.install("--service"))
+    assert "Another installation or `chronicle service` is running" in failed(pc.install("--service"))
+    held = subprocess.run([sys.executable, "-m", "chronicle", "service", "off"], cwd=REPO, env=pc.env, capture_output=True, text=True, timeout=60)
+    assert held.returncode == 1 and "An installation, or another `chronicle service`, is running." in " ".join(held.stderr.split())
     os.killpg(first.pid, signal.SIGTERM)
     first.wait(30)
     ok(pc.install())
@@ -782,27 +759,29 @@ def test_without_a_service_manager(computers, platform):
     pc = computers(platform)
     pc.release("1.0.0")
     pc.set_flag("no-manager")
-    said = ok(pc.install("--service"))
-    assert "not available" in said and "chronicle process" in said
-    assert not pc.service_file().exists()
+    said = failed(pc.install("--service"))
+    assert "cannot be turned on here" in said and "Install without `--service`" in said and "Nothing was changed." in said
+    assert not os.path.lexists(pc.command)
+    assert "service  off" in ok(pc.install()) and not pc.service_file().exists()
     ok(pc.run(pc.command, "uninstall"))
     assert not (pc.chronicle / "runtime").exists()
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 @pytest.mark.parametrize("runs", [False, True])
-def test_upgrade_where_the_service_manager_cannot_be_asked(computers, platform, runs):
+def test_update_where_the_service_manager_cannot_be_asked(computers, platform, runs):
     """Over ssh, where nobody is logged in, the service waits for the next login. A daemon that ran goes on running."""
     pc = computers(platform)
     pc.release("1.0.0")
-    pc.old_install()
+    ok(pc.install("--service"))
+    pc.release("1.0.1")
     if not runs:
         pc.run("launchctl", "bootout", "gui/501/com.chronicle.daemon") if platform == "darwin" else pc.run("systemctl", "--user", "stop", "x")
     pc.set_flag("no-manager")
     said = ok(pc.install())
     if runs:
         assert "takes over when this computer starts again" in said and "was stopped" not in said
-        assert pc.daemon_env()["version"] == "1.0.0" and alive(pc.holder()) and f"on and running (process {pc.holder()})" in said
+        assert pc.daemon_env()["version"] == "1.0.1" and alive(pc.holder()) and f"on and running (process {pc.holder()})" in said
     else:
-        assert "starts at your next login" in said and not alive(pc.holder())
+        assert "service  not running now" in said and "set to start at your next login" in said and not alive(pc.holder())
     assert b"runtime/current/chronicle" in pc.service_file().read_bytes()

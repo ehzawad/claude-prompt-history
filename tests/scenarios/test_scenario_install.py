@@ -1,14 +1,12 @@
 """Chronicle comes, is replaced by a newer one, refuses to become an older one, and goes."""
 import hashlib
-import json
 import os
-import shutil
 import sqlite3
 
 import pytest
 
 from tests.scenarios.checks import is_quiet_failure, is_whole, listed, rows, said
-from tests.scenarios.person import DOES_NOT_START, OLD_RELEASE, VERSION
+from tests.scenarios.person import DOES_NOT_START, VERSION
 from tests.support import sessions
 
 NEWER, BROKEN = "99.0.8", "99.0.9"  # than any real one
@@ -78,73 +76,7 @@ def test_first_process_without_the_service(person):
     assert person.computer.service_pid() is None
 
 
-# --- From 0.12.6 ---
-
-def upgrades(person, project: str, session: str) -> None:
-    """What every upgrade must do, whatever 0.12.6 left: this session in this project."""
-    person.release()
-    before, old_daemon = person.computer.hashes(), person.computer.holder()
-    new = person.works("Plant onions")
-    done = person.runs_installer()
-    assert done.code == 0 and "Removed 4 hooks" in said(done) and "untouched and still readable" in said(done)
-    assert version(person) == f"chronicle {VERSION}\n" and daemon_runs(person) and person.computer.holder() != old_daemon
-    assert str(person.computer.hook) not in person.computer.settings.read_text()
-    person.wait_for(lambda: person.is_stored(new), 40)
-    assert person("process").code == 0
-    person.claude_tells("The garden grows.", session)
-    assert person("story", project).code == 0
-    is_whole(person, new)
-    assert person.computer.hashes() == before
-    assert person("doctor").code == 0
-
-
-def test_upgrade_from_0_12_6(newcomer):
-    person = newcomer
-    person.computer.old_install()
-    upgrades(person, "tmp-demo", "0a0a0a0a")
-    old, = (line for line in person("list", "--all").lines if " 0.12 " in line)
-    assert "Uploader retries" in old
-    assert "Three attempts." in person("show", "0a0a0a0a").out and "Uploader retries" in person("search", "three attempts").out
-    refused = person("delete", "0a0a0a0a", "--yes")
-    assert is_quiet_failure(refused) and "files this version never changes" in said(refused)
-
-
-@pytest.mark.skipif(not OLD_RELEASE, reason="needs the published 0.12.6")
-def test_upgrade_from_the_published_0_12_6(newcomer):
-    """The published program installs itself, records and summarizes a session, and is replaced."""
-    person = newcomer
-    computer = person.computer
-    download = person.root / "old/download/v0.12.6"
-    shutil.copytree(OLD_RELEASE, download)
-    computer.settings.write_text(json.dumps({"model": "x"}))
-    pretend, aside = computer.bin / "curl", person.root / "curl"
-    pretend.rename(aside)  # the old installer reads a local copy of its release with the real one
-    done = computer.run("/bin/bash", download / "install.sh", CHRONICLE_VERSION="v0.12.6", CHRONICLE_BASE_URL=f"file://{download.parent.parent}")
-    aside.rename(pretend)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert version(person) == "chronicle 0.12.6\n" and computer.settings.read_text().count("chronicle-hook") == 4
-
-    beans = person.works("Plant beans", "Beans are in.", hours=60)
-    person.claude_says({"type": "result", "subtype": "success", "is_error": False, "result": "", "total_cost_usd": 0.0, "structured_output": {
-        "is_empty": False, "title": "Beans", "summary": "The beans were planted.", "narrative": "A row of beans.",
-        "decisions": [{"what": "Beans first", "why": "It is warm."}], "problems_solved": []}})
-    hook = json.dumps({"hook_event_name": "SessionEnd", "session_id": beans.id, "transcript_path": str(beans.main.path), "cwd": "/work/garden"})
-    computer.run(computer.hook, input=hook)
-    old = person("process")
-    assert old.code == 0 and list(person.chronicle.glob("projects/*/sessions/*.md")), old
-    assert computer.run(person.command, "install-daemon").returncode == 0
-    person.wait_for(lambda: computer.holder() is not None)
-    person.has_claude()
-
-    upgrades(person, "garden", beans.id)
-    assert json.loads(computer.settings.read_text()) == {"model": "x"} or json.loads(computer.settings.read_text()) == {"model": "x", "hooks": {}}
-    is_whole(person, beans)  # its transcript still exists, so it is now a session like any other
-    beans.main.path.unlink()
-    person("delete", beans.id[:8], "--yes")
-    assert "Beans" not in person("list").out  # 0.12 still has it, and still nobody writes there
-
-
-# --- Newer and older ---
+# --- Another version ---
 
 def test_update_to_a_newer_version(newcomer):
     person = newcomer
@@ -243,7 +175,7 @@ def test_a_failed_update_is_rolled_back(newcomer, trouble):
 
 def program_is_gone(person) -> bool:
     computer = person.computer
-    return not (os.path.lexists(computer.command) or os.path.lexists(computer.hook) or computer.service_file().exists()
+    return not (os.path.lexists(computer.command) or computer.service_file().exists()
                 or computer.service_pid() or (person.chronicle / "runtime").exists())
 
 
@@ -268,16 +200,13 @@ def test_uninstall_keeps_what_was_recorded(newcomer):
 
 def test_uninstall_purge(newcomer):
     person = newcomer
-    old = person.computer.old_install()
-    person.release()
-    assert person.runs_installer().code == 0
+    person.installs("service")
     person.works("Plant beans")
     assert person("process").code == 0
     transcripts = {path: path.read_bytes() for path in person.home.projects.rglob("*.jsonl")}
-    done = person("uninstall", "--purge", input="yes\nno\n")
-    assert done.code == 0 and program_is_gone(person) and done.out.count("Type yes to confirm") == 2
+    done = person("uninstall", "--purge", input="yes\n")
+    assert done.code == 0 and program_is_gone(person) and done.out.count("Type yes to confirm") == 1
     assert not (person.chronicle / "sessions").exists() and not list(person.chronicle.glob("chronicle.db*"))
-    assert person.computer.hashes() == old
     assert {path: path.read_bytes() for path in transcripts} == transcripts  # these are Claude Code's
 
 

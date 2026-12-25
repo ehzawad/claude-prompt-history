@@ -37,9 +37,6 @@ _MADE = (paths.DETAIL_NAME, paths.SUMMARY_NAME, paths.SUMMARY_DATA_NAME)  # what
 _MASKED = re.compile(r"\[redacted:([a-z-]+)\]")
 _MASKED_STRING = re.compile(r'"(?:[^"\\]|\\.)*\[redacted:(?:[^"\\]|\\.)*"')  # in JSON
 
-# How a transcript of one of 0.12.x's own summary calls begins.
-_OLD_CALL = "You are writing a high-fidelity engineering chronicle"
-
 
 class Damaged(Exception):
     """The record cannot be read to its end."""
@@ -254,7 +251,7 @@ _ESCAPED = re.compile(r"\$\$+(?:v|omitted)")
 
 @dataclass(frozen=True)
 class Result:
-    # "written", "unchanged", "empty" (no files), "own" (made by a Chronicle call), "busy" (files were
+    # "written", "unchanged", "empty" (no files), "busy" (files were
     # rewritten while being read) or "damaged" (the last record is, and a new one would hold less than the
     # page that was made from it). After the last two what was stored before still stands.
     status: str
@@ -286,8 +283,6 @@ def capture(session: sources.Session, out_dir: Path, *, force: bool = False, sho
     if not (out_dir / paths.RECORD_NAME).exists():
         if not session.files:
             return Result("empty")
-        if _is_own(session):
-            return Result("own")
     paths.make_dir(out_dir / paths.FILES_NAME)
     for directory in (out_dir, out_dir / paths.FILES_NAME):
         paths.remove_stale_temps(directory)
@@ -382,24 +377,6 @@ def _only_grew(before: sources.Session, after: sources.Session) -> bool:
     now = {file.rel: file for file in after.files}
     return all(file == now.get(file.rel) or file.rel in now and now[file.rel].inode == file.inode
                and now[file.rel].size > file.size for file in before.files)
-
-
-def _is_own(session: sources.Session) -> bool:
-    for file in session.mains:
-        try:
-            with sources.open_file(file) as handle:
-                for number, (_, _, line) in enumerate(rows.lines(handle, 1 << 20)):
-                    row = rows.parse(line)[0]
-                    if isinstance(row, dict) and row.get("type") == "user":
-                        message = row.get("message")
-                        content = message.get("content") if isinstance(message, dict) else None
-                        return (row.get("entrypoint") == "sdk-cli" and isinstance(content, str)
-                                and content.startswith(_OLD_CALL))
-                    if number > 50:
-                        break
-        except OSError:
-            continue
-    return False
 
 
 @dataclass

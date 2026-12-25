@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from . import agents as links
 from .agents import Agent, Workflow
 from .bodies import blocks, body, dig, dump, fields, iso, plain, plain_id, seconds, string
-from .record import Event, File, Record, tally
+from .record import Event, Record, tally
 from .sources import OWN_KINDS
 from .speaker import as_typed
 from .transcript import Shared, Transcript, copied_from, copied_rows

@@ -84,7 +84,6 @@ jobs:
     timeout-minutes: 60
     env:
       CHRONICLE_TEST_RELEASE: ${{ github.workspace }}/release
-      CHRONICLE_TEST_OLD_RELEASE: ${{ github.workspace }}/old-release
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -99,13 +98,6 @@ jobs:
           pattern: release-*
           path: release
           merge-multiple: true
-      - name: Fetch the last 0.12 release, to upgrade from
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.12.6 --repo "$GITHUB_REPOSITORY" --dir old-release
-          gh api "repos/$GITHUB_REPOSITORY/contents/install.sh?ref=v0.12.6" \
-            --header "Accept: application/vnd.github.raw" >old-release/install.sh
       - name: In an empty home
         run: python -m pytest -v tests/test_install_frozen.py
       - name: What people do with it, from the first install to the last
