@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from chronicle import __version__
+from chronicle import __version__, db, library, locks
 from tests.support.sessions import call, image, png
 from tests.support.shell import Shell, from_source
 
@@ -32,6 +32,15 @@ def doctor(shell, *words, problems=(), **options):
     for one in found["checks"]:
         checks[one["name"]] = f"{checks.get(one['name'], '')}{one['state']}: {one['text']}\n"
     return checks
+
+
+def test_a_session_that_is_being_recorded_is_no_problem(shell, monkeypatch):
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    session_id = next(iter(library.index(db.list_sessions))).id
+    library.index(db.set_aside, session_id, db.Aside(library.UNDERWAY, 1, 0))
+    with locks.work_lock():
+        doctor(shell)
+    assert library.UNDERWAY in doctor(shell, problems=["index"])["index"]
 
 
 def test_nothing_wrong(shell):

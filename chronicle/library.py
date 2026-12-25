@@ -34,6 +34,7 @@ from .wording import short
 QUIET_SECONDS = 5 * 60    # a waiting scan captures a session when nothing was written for so long,
 LONGEST_WAIT = 30 * 60    # or so long after its last capture
 ACTIVE_SECONDS = 60 * 60  # an agent can work for so long while nothing else in its session changes
+UNDERWAY = "Chronicle was stopped while it captured this"  # which is so if nobody works any more
 RETRY_DELAYS = (0, 10 * 60, 60 * 60, 6 * 60 * 60)  # before a waiting scan captures again what failed
 SEARCHED_LENGTH = 4000  # of a command or an error; detail.html holds the rest
 
@@ -455,7 +456,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
         tries = aside.tries + 1 if aside else 1
         until = time.time() + RETRY_DELAYS[min(tries, len(RETRY_DELAYS)) - 1]
         # Written first, so that a session that ends the process every time does not hold up the others.
-        index(db.set_aside, session.id, db.Aside("Chronicle was stopped while it captured this", tries, until))
+        index(db.set_aside, session.id, db.Aside(UNDERWAY, tries, until))
         try:
             captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config, force)
             if captured.status == "busy":

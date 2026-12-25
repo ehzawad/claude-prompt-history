@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 
 from . import (
-    __version__, claude_cli, db, gate, install_hooks, library, naming, page, paths, pipeline, process, projects, record, service,
+    __version__, claude_cli, db, gate, install_hooks, library, locks, naming, page, paths, pipeline, process, projects, record, service,
     settings, sources,
 )
 from .bodies import seconds
@@ -128,7 +128,9 @@ def _index() -> Iterator[Check]:
     summarized = sum(one.summary.state == "ok" for one in stored)
     yield Check("index", NOTE if lost else OK, ("was lost and is built again; " if lost else "")
                 + f"{many(len(stored), 'session')} recorded, {summarized:,} with an up-to-date summary")
-    failed = [(session_id, aside.why) for session_id, aside in library.index(db.asides).items() if aside.tries]
+    with locks.work_lock(wait=False) as free:  # else a session is being captured, and has that note until it is done
+        failed = [(session_id, aside.why) for session_id, aside in library.index(db.asides).items()
+                  if aside.tries and (free or aside.why != library.UNDERWAY)]
     for session_id, why in failed[:_SHOWN]:
         yield Check("index", PROBLEM, f"session {session_id} is not recorded completely: {why}")
     if len(failed) > _SHOWN:
