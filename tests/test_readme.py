@@ -16,7 +16,7 @@ IMAGES = sorted((ROOT / "images").glob("*.svg"))
 def test_commands():
     in_text, in_blocks = re.findall(r"`(chronicle [^`]+)`", README), re.findall("^chronicle .+", README, re.M)
     assert len(in_text) > 10 and len(in_blocks) > 5
-    named = [shlex.split(words, comments=True)[1:] for words in in_text + in_blocks]
+    named = [shlex.split(words)[1:] for words in in_text + in_blocks]  # zsh takes a comment that is typed for more words, too
     for name, *rest in named:
         if name.startswith("-"):
             continue

@@ -75,22 +75,23 @@ There are two switches, and both are off at first: the background service, which
 
 A session is named by its number in the last list, the first 4 or more characters of its id, or words of its title in quotes. One that is not recorded yet has only its id, which `chronicle process --dry-run` shows. A project is named by its folder or the last part of that. Add `-h` to any command to see all its options.
 
-For example, to look at one project:
+For example, to record one project and nothing else, list and number its sessions, and open the page of the newest one:
 
 ```bash
 cd ~/deepseek-harness
-chronicle process --project --no-summaries   # record all its sessions, and nothing else
-chronicle list --project                     # list and number them
-chronicle open 1                             # open the page of the newest one
-chronicle process --session 1                # write its summary: one call to Claude, more for a long session
+chronicle process --project --no-summaries
+chronicle list --project
+chronicle open 1
 ```
 
-Or to record just one session, without Claude:
+None of this uses Claude. `chronicle process --session 1` then writes the summary of that session: one call to Claude, more if it is long.
+
+Or to record one session and nothing else, also without Claude. The first command shows what is new, with the id of each session:
 
 ```bash
-chronicle process --dry-run --no-summaries            # show what is new, with the id of each session
-chronicle process --session 5e81c0d4 --no-summaries   # record only this one
-chronicle open 5e81c0d4                               # open its page
+chronicle process --dry-run --no-summaries
+chronicle process --session 5e81c0d4 --no-summaries
+chronicle open 5e81c0d4
 ```
 
 ## Everything: `detail.html`
