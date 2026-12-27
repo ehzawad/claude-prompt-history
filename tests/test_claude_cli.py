@@ -358,20 +358,56 @@ print(result.outcome, claude_cli.stopping(), flush=True)
 """
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
-def test_signals_to_chronicle_reach_the_child(fake, number):
+@pytest.mark.parametrize("numbers", [[signal.SIGINT], [signal.SIGTERM], [signal.SIGHUP], [signal.SIGHUP, signal.SIGHUP]],
+                         ids=["ctrl-c", "kill", "terminal closed", "terminal with zsh closed"])
+def test_signals_to_chronicle_reach_the_child(fake, numbers):
     fake.plan("stubborn")
     process = subprocess.Popen([sys.executable, "-c", SCRIPT], cwd=Path(__file__).parents[1], stdout=subprocess.PIPE, text=True)
     child = fake.state / "child"
     while not (child.exists() and child.read_text()):
         assert process.poll() is None
         time.sleep(0.02)
-    process.send_signal(number)
+    for number in numbers:
+        process.send_signal(number)
+        time.sleep(0.05)
     assert process.communicate(timeout=20)[0].split() == ["cancelled", "True"]
     assert gone(fake.calls[0]["pid"]) and gone(int(child.read_text()))
 
 
-def test_second_signal_interrupts_and_foreign_handlers_stay(monkeypatch):
+WAITS_FOR_EVER = """
+import threading
+from chronicle import claude_cli
+taken = threading.Lock()
+taken.acquire()
+threading.Thread(target=taken.acquire).start()
+claude_cli.STOP_GRACE = 60
+"""
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_a_second_signal_ends_chronicle_and_the_child_at_once(fake, tmp_path, number):
+    """Whatever its threads wait for, and nothing of the call is left."""
+    fake.plan("stubborn")
+    (temporary := tmp_path / "temporary").mkdir()
+    process = subprocess.Popen([sys.executable, "-c", WAITS_FOR_EVER + SCRIPT], cwd=Path(__file__).parents[1],
+                               env=os.environ | {"TMPDIR": str(temporary)}, stdout=subprocess.PIPE, text=True)
+    child = fake.state / "child"
+    while not (child.exists() and child.read_text()):
+        assert process.poll() is None
+        time.sleep(0.02)
+    assert len(list(temporary.iterdir())) == 1
+    until = time.monotonic() + 20
+    while process.poll() is None:  # two that come at once are one for a process that is held up
+        assert time.monotonic() < until
+        process.send_signal(number)
+        time.sleep(0.1)
+    assert (process.communicate()[0], process.returncode) == ("", 130)
+    assert gone(fake.calls[0]["pid"]) and gone(int(child.read_text())) and not list(temporary.iterdir())
+
+
+def test_a_second_signal_ends_the_program_and_foreign_handlers_stay(monkeypatch):
+    ended = []
+    monkeypatch.setattr(claude_cli.os, "_exit", ended.append)
     monkeypatch.setattr(claude_cli, "_stopping", False)
     before = signal.getsignal(signal.SIGINT)
     mine = lambda number, frame: None
@@ -380,9 +416,9 @@ def test_second_signal_interrupts_and_foreign_handlers_stay(monkeypatch):
         with claude_cli.stop_on_signals():
             assert signal.getsignal(signal.SIGTERM) is mine
             signal.raise_signal(signal.SIGINT)
-            assert claude_cli.stopping()
-            with pytest.raises(KeyboardInterrupt):
-                signal.raise_signal(signal.SIGINT)
+            assert claude_cli.stopping() and not ended
+            signal.raise_signal(signal.SIGINT)
+            assert ended == [130]
         assert signal.getsignal(signal.SIGINT) is before
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)

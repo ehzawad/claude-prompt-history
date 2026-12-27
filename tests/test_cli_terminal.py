@@ -160,6 +160,22 @@ def test_ctrl_c_during_summaries(shell):
     assert "Wrote 1 summary" in shell("process").out
 
 
+def test_a_second_ctrl_c_waits_for_nothing(shell):
+    """Not even for another process, such as the service, that is recording a big session when the first one stops a summary."""
+    shell("process", "--no-summaries")
+    shell.claude.plan("hangs")
+    with open(shell.chronicle / "chronicle.lock") as lock:
+        done = shell.terminal("process", interrupt=lambda out: len(shell.claude.calls) == 2 and not fcntl.flock(lock, fcntl.LOCK_EX),
+                              again=lambda out: "Ctrl-C again does not wait" in out, patience=20)
+    assert interrupted(done) and done.lines[-1] == "", done
+    until = time.monotonic() + 5
+    while any(alive(call["pid"]) for call in shell.claude.calls):
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    shell.claude.plan("ok")
+    assert "Wrote 3 summaries with 3 Claude calls." in shell("process").out
+
+
 @pytest.mark.parametrize("times", [1, 2, 5])
 def test_ctrl_c_right_after_the_daemon_began(shell, times):
     """The terminal sends it to the daemon and to the process that scans, which the daemon stops as well."""

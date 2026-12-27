@@ -143,8 +143,8 @@ class Shell:
         return Measured(code, output.decode(), "", seconds, megabytes)
 
     def terminal(self, *words: object, columns: int = 80, typed: str = "", interrupt: Callable[[str], bool] | None = None,
-                 patience: float = 60, **options) -> Done:
-        """Run in a terminal of so many columns. Ctrl-C is typed once `interrupt` says so about the output so far."""
+                 again: Callable[[str], bool] | None = None, patience: float = 60, **options) -> Done:
+        """Run in a terminal of so many columns. Ctrl-C is typed once `interrupt` says so about the output so far, and then `again`."""
         ours, theirs = pty.openpty()
         fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         process = self.start(*words, stdin=theirs, stdout=theirs, stderr=theirs, preexec_fn=_take_terminal, **options)
@@ -167,7 +167,7 @@ class Shell:
                 if b"Type yes" in out.rpartition(b"\n")[2]:
                     time.sleep(0.3)  # nobody types faster, and Python's input() loses a Ctrl-C between its question and its wait for the answer
                 os.write(ours, b"\x03")
-                interrupt = None
+                interrupt, again = again, None
         os.close(ours)
         if process.poll() is None and time.monotonic() >= deadline:
             os.killpg(process.pid, signal.SIGKILL)

@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -21,6 +22,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import NoReturn
 
 from . import paths, rows
 from .wording import many
@@ -67,6 +69,7 @@ class Result:
 # --- Stopping ---
 
 _stopping = False
+_running: dict[subprocess.Popen, str] = {}  # the calls at work, each with its directory
 
 
 def stop() -> None:
@@ -81,13 +84,13 @@ def stopping() -> bool:
 
 @contextlib.contextmanager
 def stop_on_signals(patient: bool = False) -> Iterator[None]:
-    """Turn Ctrl-C, SIGTERM and SIGHUP into stop(). A second one raises KeyboardInterrupt, unless `patient`.
+    """Turn Ctrl-C, SIGTERM and SIGHUP into stop(). A second one ends the program at once, unless `patient`.
 
     Handlers somebody else installed stay, and only the main thread can do this.
     """
     def handle(number, frame):
-        if _stopping and not patient:
-            raise KeyboardInterrupt
+        if _stopping and not patient and number != signal.SIGHUP:  # which comes twice when a terminal with zsh is closed
+            _end_at_once()
         stop()
 
     previous = {}
@@ -100,6 +103,22 @@ def stop_on_signals(patient: bool = False) -> Iterator[None]:
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+
+
+def _end_at_once() -> NoReturn:
+    """End the program and its calls as a crash would, which what is stored survives at any moment.
+
+    An exception could come while this thread has a lock that another one waits for, and it would not end a thread that
+    waits for another process.
+    """
+    try:
+        for process, directory in list(_running.items()):
+            _signal_group(process, signal.SIGKILL)
+            shutil.rmtree(directory, ignore_errors=True)
+        if sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb":
+            os.write(sys.stdout.fileno(), b"\r\x1b[K")  # the line of terminal.Progress
+    finally:
+        os._exit(130)
 
 
 # --- What goes in ---
@@ -245,8 +264,12 @@ def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: f
         stdin.seek(0)
         process = subprocess.Popen(command, stdin=stdin, stdout=stdout, stderr=stderr, cwd=directory,
                                    env=env, start_new_session=True)
+        _running[process] = directory
         events = _Events(stdout.fileno())
-        cut_short = _follow(process, events, time_limit, api_key_billing)
+        try:
+            cut_short = _follow(process, events, time_limit, api_key_billing)
+        finally:
+            del _running[process]
         if cut_short and (events.result is None or cut_short.outcome is Outcome.AUTH):
             return cut_short
         return classify(events, process.returncode, _tail(stderr.fileno()), schema)
