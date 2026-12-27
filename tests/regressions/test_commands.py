@@ -216,7 +216,7 @@ def test_a_session_that_is_not_recorded_yet_can_be_named(shell):
     foreseen = shell("process", "--session", new[0].id[:8], "--dry-run")
     assert foreseen.code == 0 and "Then up to 1 summary would be written" in said(foreseen)
     done = shell("process", "--session", new[0].id[:8].upper())
-    assert done.code == 0 and "Recorded 2 sessions: 2 new." in done.out and f"summary ok: -work-gate/{new[0].id}" in done.out
+    assert done.code == 0 and "Recorded 1 session: 1 new." in done.out and f"summary ok: -work-gate/{new[0].id}" in done.out
     assert "Wrote 1 summary with 1 Claude call." in done.out
     last = shell.session("/work/well", "Work on the well")
     assert f"summary ok: -work-well/{last.id}" in shell("process", "--session", last.id).out
@@ -240,7 +240,7 @@ def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
     for path in alike:
         path.write_bytes(broken.main.path.read_bytes())
     several = shell("process", "--session", "cafe")
-    assert several.code == 2 and "is not recorded yet. `chronicle process --no-summaries` records what is new" in said(several)
+    assert several.code == 2 and "session cafe0001 is not recorded yet. `chronicle process --session cafe0001 --no-summaries`" in said(several)
 
 
 def test_a_dry_run_foresees_what_force_does(shell):

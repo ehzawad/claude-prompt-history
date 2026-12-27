@@ -249,12 +249,12 @@ class Scan:
     stopped: bool = False  # by a signal, before it was done
 
 
-def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = False,
+def scan(only: str | None = None, within: str | None = None, force: bool = False, wait_for_quiet: bool = False,
          on_result: Callable[[Result], None] | None = None) -> Scan:
     """Capture every session that changed, the newest first, and index it.
 
-    `only` is a session id. `force` also looks into the files of sessions that seem unchanged, and
-    for damage to what is stored of them.
+    `only` is a session id and `within` a project: the others are left as they are. `force` also looks into the
+    files of sessions that seem unchanged, and for damage to what is stored of them.
     `wait_for_quiet` leaves sessions that are being written for later, and what failed for longer;
     just the output of their background commands is saved, because it vanishes soon. Trouble with
     one session is in its Result; unusable settings and an unusable database are raised.
@@ -267,21 +267,25 @@ def scan(only: str | None = None, force: bool = False, wait_for_quiet: bool = Fa
             if on_result:
                 on_result(result)
 
+    def is_meant(session_id: str, project: str) -> bool:
+        return only in (None, session_id) and within in (None, project)
+
     try:
         (known, checked), asides = index(_what_is_known), asides_now(config)
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
             _remove_stale_temps()
         _finish_removals(known, thorough, only)
-        found = sources.discover(only=only)
+        found = [session for session in sources.discover(only=only) if is_meant(session.id, project_of(session, known))]
         now = time.time()
-        whole = thorough and only is None
+        whole = thorough and only is None and within is None
         in_reach = not sources.out_of_reach()
-        if whole:
-            found += _left_behind({session.id for session in found}, known, force, in_reach)
+        if thorough:
+            stored = [directory for directory in paths.sessions_dir().glob("*/*") if is_meant(directory.name, directory.parent.name)]
+            found += _left_behind(stored, {session.id for session in found}, known, force, in_reach)
         here = {session.id for session in found}
         found += [_without_files(session_id, state.project) for session_id, state in known.items()
-                  if 0 < state.look_at <= now and session_id not in here and only in (None, session_id)]
+                  if 0 < state.look_at <= now and session_id not in here and is_meant(session_id, state.project)]
         found = [session for session in found if not paths.deleted_marker(session.id).exists()]
         done.found = sum(bool(session.files) for session in found)
         if whole and in_reach:
@@ -362,6 +366,11 @@ def _today() -> str:
     return f"{__version__} {datetime.date.today()}"
 
 
+def project_of(session: sources.Session, known: dict[str, db.State]) -> str:
+    """The project that a session is stored in, where it stays when Claude Code moves it, or the one that it will be stored in."""
+    return known[session.id].project if session.id in known else session.project
+
+
 def is_changed(session: sources.Session, state: db.State | None) -> bool:
     return state is None or state.open or state.fingerprint != sources.fingerprint(session)
 
@@ -396,13 +405,13 @@ def _believed(at: float, now: float) -> float:
     return at if at <= now + QUIET_SECONDS else 0
 
 
-def _left_behind(found: set[str], known: dict[str, db.State], force: bool, in_reach: bool) -> list[sources.Session]:
-    """Stored sessions that Claude Code no longer has and whose record, page or row still needs work.
+def _left_behind(stored: list[Path], found: set[str], known: dict[str, db.State], force: bool, in_reach: bool) -> list[sources.Session]:
+    """Those of the stored sessions that Claude Code no longer has and whose record, page or row still needs work.
 
     What was saved of their background output is recorded only if Claude Code's other files are `in_reach`.
     """
     left = []
-    for directory in paths.sessions_dir().glob("*/*"):
+    for directory in stored:
         if directory.name in found or not paths.is_session_id(directory.name):
             continue
         session = _without_files(directory.name, directory.parent.name)

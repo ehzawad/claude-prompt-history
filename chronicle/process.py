@@ -1,4 +1,5 @@
-"""`chronicle process`: records every session that is new or changed, then summarizes the newest.
+"""`chronicle process`: records the sessions that are new or changed, then summarizes the newest. All of them, or only
+those of one project, or one session.
 
 A signal ends it between two sessions, or in the middle of a call to Claude, with everything
 stored so far intact.
@@ -34,11 +35,11 @@ NO_END = "It is not known when it ends."
 @dataclass(frozen=True)
 class Wanted:
     """What the user asked for."""
-    project: str | None = None
+    project: str | None = None  # only its sessions are recorded and summarized
     limit: int | None = NEWEST  # of summaries; None is all, 0 is none
     force: bool = False
     failed: bool = False  # only summaries that failed before
-    session: str | None = None  # only this one, whatever speaks for waiting
+    session: str | None = None  # only this one is recorded and summarized, whatever speaks for waiting
 
 
 @dataclass
@@ -64,17 +65,19 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
             raise library.NotFound(f"session {session.id[:8]} belongs to {session.project}, not to {project}. Leave out --project")
         project, wanted = session.project, replace(wanted, project=None, session=session.id)
     for_claude = with_named(project, config) if wanted.limit != 0 else config
+    found, others = _divided(found, wanted)
     due, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(found, due, wanted, for_claude)
     if dry_run:
-        _preview(found, due, most, config, wanted.force)
+        _preview(found, due, most, config, wanted)
         _say_not_recorded(left_out)
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         if wanted.limit != 0 and not most and gate.failed():
             say(wrap(_TRYING))
         return OK
     if not found:
-        say(wrap(f"Claude Code has no sessions in {paths.claude_root() / 'projects'}."))
+        say(wrap(f"Claude Code no longer has session {wanted.session[:8]}." if wanted.session else
+                 f"Claude Code has no sessions{_of(wanted)} in {paths.claude_root() / 'projects'}."))
         if not library.index(db.list_sessions):
             return OK
     if due:
@@ -86,8 +89,9 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
         try:
             scan = _capture(len(due), wanted)
             if scan.stopped:
-                say(wrap("Stopped before everything was recorded. `chronicle process` goes on where it stopped."))
+                say(wrap("Stopped before everything was recorded. The same command goes on where it stopped."))
                 return INTERRUPTED
+            _say_waiting(others, config)
             code = SOME_FAILED if any(result.error for result in scan.results) else OK
             if not (scan.results or scan.left_out or library.index(db.list_sessions)):
                 say(nothing_waits(found))
@@ -105,6 +109,26 @@ def discover() -> list[sources.Session]:
 
 
 # --- Recording ---
+
+def _divided(found: list[sources.Session], wanted: Wanted) -> tuple[list[sources.Session], list[sources.Session]]:
+    """The sessions that the user asked for, and the others."""
+    known, asked, others = library.index(db.states), [], []
+    for session in found:
+        is_asked = wanted.session in (None, session.id) and wanted.project in (None, library.project_of(session, known))
+        (asked if is_asked else others).append(session)
+    return asked, others
+
+
+def _of(wanted: Wanted) -> str:
+    return f" of {project_called(wanted.project, '')}" if wanted.project else ""
+
+
+def _say_waiting(others: list[sources.Session], config: dict) -> None:
+    """Tell of the sessions that were not asked for and that nobody records, because Claude Code deletes them in time."""
+    if others and locks.running_daemon() is None and (count := len(look(others, config)[0])):
+        say(wrap(f"Not recorded: {many(count, 'other session')} that {'is' if count == 1 else 'are'} new or changed. "
+                 f"`chronicle process --no-summaries` records {'it' if count == 1 else 'them'}."))
+
 
 def look(found: list[sources.Session], config: dict, force: bool = False) -> tuple[list[sources.Session], int]:
     """The sessions that a scan will look into, newest first, and how many it will not record because of skip_projects."""
@@ -173,14 +197,15 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
                 say(one_line(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else "")))
 
         progress.show(so_far())
-        scan = library.scan(force=wanted.force, on_result=tell)
+        scan = library.scan(only=wanted.session, within=wanted.project, force=wanted.force, on_result=tell)
     states = Counter(result.status for result in scan.results)
     if recorded := states.total() - states["failed"]:
         say(wrap(f"Recorded {many(recorded, 'session')}: " + ", ".join(
             f"{states[state]:,} {word}" for state, word in (("new", "new"), ("updated", "changed"), ("incomplete", "with gaps"))
             if states[state]) + "."))
     elif not states and not scan.stopped and (recorded := scan.found - scan.left_out):
-        say(wrap(f"Nothing new: every session is recorded already ({recorded:,})."))
+        say(wrap("Nothing new: the session is recorded already." if wanted.session else
+                 f"Nothing new: every session{_of(wanted)} is recorded already ({recorded:,})."))
     _say_not_recorded(scan.left_out)
     if is_terminal():
         for result in scan.results:
@@ -222,7 +247,8 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
     if not choice.now:
         skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.failed
         written = any(wanted.session in (None, one.id) for one in library.index(db.list_sessions, wanted.project, ("ok",)))
-        say(f"{'The' if wanted.session else 'Every'} session has its summary." if written and not skipped else "No summary to write.")
+        say(wrap(f"{'The' if wanted.session else 'Every'} session{_of(wanted)} has its summary.") if written and not skipped else
+            "No summary to write.")
         _say_skipped(choice, wanted)
         return OK
     if claude_cli.stopping():
@@ -414,8 +440,7 @@ def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: 
     if wanted.limit == 0:
         return 0, Choice([])
     known, busy = library.index(db.states), {session.id for session in found if library.is_busy(session)}
-    changed = {session.id for session in due if library.is_changed(session, known.get(session.id))
-               and wanted.project in (None, session.project) and wanted.session in (None, session.id)}
+    changed = {session.id for session in due if library.is_changed(session, known.get(session.id))}
     choice = _choose(replace(wanted, limit=None), config, busy, changed)
     if wanted.failed:
         changed = set()  # what failed before says nothing of a session that went on
@@ -425,10 +450,11 @@ def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: 
     return min(len(changed) + len(choice.now), wanted.limit or math.inf), choice
 
 
-def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict, force: bool) -> None:
+def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict, wanted: Wanted) -> None:
     known = {session.id: session for session in library.index(db.list_sessions)}
-    say(wrap(f"Claude Code has {many(len(found), 'session')} here. {many(len(due), 'session')} would be "
-             + ("looked into, changed or not" if force else "recorded") + (":" if due else ".")))
+    there = "" if wanted.session else f"Claude Code has {many(len(found), 'session')}{_of(wanted) or ' here'}. "
+    say(wrap(f"{there}{many(len(due), 'session')} would be "
+             + ("looked into, changed or not" if wanted.force else "recorded") + (":" if due else ".")))
     for session in due:
         stored = known.get(session.id)
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9):12}  "

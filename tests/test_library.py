@@ -98,6 +98,46 @@ def test_only_one_session(home):
     assert [result.id for result in library.scan().results] == [two.id]
 
 
+def test_only_one_project(home):
+    bed, shed = sessions.small(home), sessions.small(home, project="-work-shed")
+    assert [result.id for result in library.scan(within="-work-shed").results] == [shed.id]
+    assert [result.id for result in library.scan().results] == [bed.id]
+
+
+def test_a_session_belongs_to_the_project_that_it_is_stored_in(home):
+    """Also when Claude Code has it in another one by now."""
+    session = sessions.small(home)
+    library.scan()
+    elsewhere = home.projects / "-work-shed"
+    elsewhere.mkdir()
+    for path in list(home.projects.glob(f"-work-garden/{session.id}*")):
+        path.rename(elsewhere / path.name)
+    assert library.scan(within="-work-shed").results == [] and library.scan(within="-work-garden").found == 1
+    with open(elsewhere / f"{session.id}.jsonl", "a") as transcript:
+        transcript.write('{"type":"mode","mode":"plan"}\n')
+    assert library.scan(within="-work-shed").results == []
+    assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
+
+
+@pytest.mark.parametrize("part", ["only", "within"])
+def test_a_scan_of_a_part_also_finishes_what_claude_code_no_longer_has(home, part):
+    """And leaves all that it did not look at to the next whole one."""
+    bed, shed = sessions.small(home), sessions.small(home, project="-work-shed")
+    library.scan()
+    looked = library.index(db.get_meta, library._CHECKED)
+    library.index(db.set_meta, library._CHECKED, "long ago")
+    pages = {session: stored(session.id) / paths.DETAIL_NAME for session in (bed, shed)}
+    shutil.rmtree(home.projects)
+    home.projects.mkdir()
+    for page_of in pages.values():
+        page_of.unlink()
+    scan = library.scan(**{part: {"only": shed.id, "within": "-work-shed"}[part]})
+    assert [result.id for result in scan.results] == [shed.id] and pages[shed].exists() and not pages[bed].exists()
+    assert library.index(db.get_meta, library._CHECKED) == "long ago"
+    assert [result.id for result in library.scan(wait_for_quiet=True).results] == [bed.id] and pages[bed].exists()
+    assert library.index(db.get_meta, library._CHECKED) == looked
+
+
 def test_the_newest_session_comes_first(home):
     ids = []
     for hours in (3, 1, 2):

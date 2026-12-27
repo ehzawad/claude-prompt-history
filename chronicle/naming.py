@@ -61,7 +61,7 @@ def _why_not_recorded(start: str) -> str:
         return ""
     if pipeline.is_left_out(session, settings.load()):
         return f"session {session.id[:8]} is not recorded, because the setting skip_projects leaves it out"
-    return f"session {session.id[:8]} is not recorded yet. `chronicle process --no-summaries` records what is new"
+    return f"session {session.id[:8]} is not recorded yet. `chronicle process --session {session.id[:8]} --no-summaries` records it"
 
 
 def listed(number: str) -> db.Stored:
@@ -192,8 +192,9 @@ def _why_not(found: list[Project]) -> str:
     waiting = [session for one in found for session in one.waiting]
     if all(pipeline.is_left_out(session, config) for session in waiting):
         return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
-    count = many(len(waiting), "session")
-    return f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process --no-summaries` records what is new"
+    count, this = many(len(waiting), "session"), f" --project={found[0].name}" if len(found) == 1 else ""
+    return (f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process{this} --no-summaries` records "
+            f"{'it' if len(waiting) == 1 else 'them'}")
 
 
 def _names(recorded: list[Project], most: int = 12) -> str:

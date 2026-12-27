@@ -1,12 +1,13 @@
 """`chronicle process`: what it announces, what it does, what it says at the end, and its exit codes."""
 import fcntl
 import re
+import shutil
 import subprocess
 
 import pytest
 
 from tests.support.library import age
-from tests.support.shell import Shell
+from tests.support.shell import Shell, from_source
 
 
 @pytest.fixture
@@ -234,11 +235,60 @@ def test_a_summary_that_needs_no_change_is_not_announced_as_a_call(shell):
     assert "with Claude (" not in said(done) and "Wrote no summary; 1 needed no change." in done.out and len(shell.claude.calls) == paid
 
 
-def test_project_limits_the_summaries_only(shell):
-    done = shell("process", "--project", "api")
-    assert "Recorded 4 sessions" in done.out and "Wrote 1 summary" in done.out and "summary ok: -work-api/" in done.out
+def pages(shell) -> set[str]:
+    """The projects of which a page is there."""
+    return {page.parent.parent.name for page in shell.chronicle.glob("sessions/*/*/detail.html")}
+
+
+def test_only_the_project_that_is_named_is_recorded_and_summarized(shell):
+    second = shell.session("/work/api", "Name the endpoints")
+    foreseen = said(shell("process", "--project", "api", "--dry-run"))
+    assert foreseen.startswith("Claude Code has 2 sessions of api. 2 sessions would be recorded: ") and "up to 2 summaries" in foreseen
+    done = shell("process", "--project", "api", "--limit", 1)
+    assert done.code == 0 and "Recorded 2 sessions: 2 new." in done.out and pages(shell) == {"-work-api"}
+    assert f"summary ok: -work-api/{second.id}" in done.out and len(shell.claude.calls) == 1
+    others = "Not recorded: 3 other sessions that are new or changed. `chronicle process --no-summaries` records them."
+    assert others in said(done)
+    assert said(shell("process", "--project", "api")).startswith(f"Nothing new: every session of api is recorded already (2). {others} ")
+    assert "Recorded 3 sessions: 3 new." in shell("process", "--no-summaries").out and len(pages(shell)) == 4
+    assert said(shell("process", "--project", "api")) == (
+        "Nothing new: every session of api is recorded already (2). Every session of api has its summary.")
     unknown = shell("process", "--project", "cellar")
     assert unknown.code == 2 and "no project fits 'cellar'" in unknown.err
+
+
+def test_only_the_session_that_is_named_is_recorded(shell):
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    short, words = transcript.stem[:8], ("process", "--session", transcript.stem[:8], "--no-summaries")
+    assert said(shell(*words, "--dry-run")).startswith(f"1 session would be recorded: {short} ")
+    done = shell(*words)
+    assert done.code == 0 and "Recorded 1 session: 1 new." in done.out and pages(shell) == {"-work-api"} and not shell.claude.calls
+    assert "Not recorded: 3 other sessions" in said(done)
+    shell("process", "--no-summaries")
+    page, = shell.chronicle.glob("sessions/-work-api/*/detail.html")
+    whole = page.read_bytes()
+    page.write_bytes(whole.replace(b"Beans and peas.", b"Beans and pears", 1))  # which only --force looks for
+    assert "Recorded 1 session: 1 changed." in shell(*words, "--force").out and page.read_bytes() == whole
+    assert said(shell(*words)) == "Nothing new: the session is recorded already."
+
+
+def test_a_session_that_claude_code_deleted_can_still_be_named(shell):
+    shell("process", "--no-summaries")
+    for path in list(shell.home.projects.glob("-work-api/*")):
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    done = shell("process", "--session", "on the api")
+    assert done.code == 0 and re.match(r"Claude Code no longer has session \w{8}\. Writing 1 summary ", said(done))
+    of_project = shell("process", "--project", "api")
+    assert said(of_project) == f"Claude Code has no sessions of api in {shell.home.projects}. Every session of api has its summary."
+
+
+@from_source
+def test_the_others_are_not_told_of_where_the_service_records_them(shell):
+    shell("service", "on")
+    try:
+        assert "other session" not in said(shell("process", "--project", "api", "--no-summaries"))
+    finally:
+        shell("service", "off")
 
 
 def test_a_session_that_cannot_be_recorded(shell):

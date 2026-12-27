@@ -23,7 +23,7 @@ def test_ctrl_c_during_capture_then_again(person):
     sessions = [person.works(f"Plant row {number}", hours=100 + number) for number in range(MANY)]
     done = person.terminal("process", interrupt=lambda out: re.search(r"Recording: [1-9]", out))
     assert done.code == 130 and "Traceback" not in done.out
-    assert "Stopped before everything was recorded. `chronicle process` goes on where it stopped." in said(done)
+    assert "Stopped before everything was recorded. The same command goes on where it stopped." in said(done)
     stored = [session for session in sessions if person.is_stored(session)]
     assert 0 < len(stored) < MANY and person.claude.calls == []
     for session in stored:

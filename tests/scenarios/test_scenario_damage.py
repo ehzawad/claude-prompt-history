@@ -125,8 +125,9 @@ def test_a_page_that_was_deleted(garden):
     whole = garden.page(garden.beans)
     (garden.stored(garden.beans) / "detail.html").unlink()
     missing = garden("open", "beans")
-    assert missing.code == 1 and "`chronicle process --no-summaries` makes it again." in said(missing)
-    assert garden("process", "--no-summaries").code == 0 and garden.page(garden.beans) == whole
+    again = "process", "--session", garden.beans.id[:8], "--no-summaries"
+    assert missing.code == 1 and f"`chronicle {' '.join(again)}` makes it again." in said(missing)
+    assert garden(*again).code == 0 and garden.page(garden.beans) == whole
 
 
 @HARM

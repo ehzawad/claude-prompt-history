@@ -78,7 +78,7 @@ def open_page(given: Namespace) -> int:
     session = naming.session(given.id)
     page = paths.sessions_dir() / session.project / session.id / paths.DETAIL_NAME
     if not page.exists():
-        raise library.LibraryError(f"{page} is missing. `chronicle process --no-summaries` makes it again.")
+        raise library.LibraryError(f"{page} is missing. `chronicle process --session {session.id[:8]} --no-summaries` makes it again.")
     return _browse(page)
 
 

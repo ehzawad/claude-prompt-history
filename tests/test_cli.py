@@ -234,8 +234,9 @@ def test_open_starts_the_browser(garden):
     assert (done.code, done.out) == (0, f"Opened {page}\n")
     page.unlink()
     done = garden("open", 2)
-    assert done.code == 1 and f"{page} is missing. `chronicle process --no-summaries` makes it again." in done.err
-    assert garden("process", "--no-summaries").code == 0 and page.exists()
+    again = "process", "--session", garden.uploader.id[:8], "--no-summaries"
+    assert done.code == 1 and f"{page} is missing. `chronicle {' '.join(again)}` makes it again." in done.err
+    assert garden(*again).code == 0 and page.exists()
 
 
 def test_without_a_browser_the_page_is_named(tmp_path, monkeypatch, capsys):
@@ -685,12 +686,12 @@ def test_update_and_uninstall_from_source(garden):
 
 def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):
     first = shell.session("/work/garden")
-    assert "is not recorded yet. `chronicle process --no-summaries`" in shell("show", first.id[:8]).err, "where nothing is"
+    assert "is not recorded yet. `chronicle process --session " in shell("show", first.id[:8]).err, "where nothing is"
     shell("process", "--no-summaries")
     new, secret = shell.session("/work/kitchen", "Oil the pans"), shell.session("/work/diary", "Dear diary")
     shell("config", "skip_projects", "diary")
     shell("delete", first.id, "--yes")
-    for one, says in ((new, "is not recorded yet. `chronicle process --no-summaries` records what is new"),
+    for one, says in ((new, f"is not recorded yet. `chronicle process --session {new.id[:8]} --no-summaries` records it"),
                       (secret, "is not recorded, because the setting skip_projects leaves it out"),
                       (first, f"was deleted. `chronicle restore {first.id[:8]}` records it again")):
         for words in (["show"], ["open"], ["delete", "--yes"], *([] if one is new else [["process", "--session"]])):  # which records it
