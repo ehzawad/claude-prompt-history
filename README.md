@@ -22,7 +22,7 @@ At the end the installer says whether anything runs in the background. After the
 
 ## You decide what runs
 
-There are two switches, and both are off at first: the background service, which records, and automatic summaries, which use your Claude plan.
+There are two switches, and both are off at first: the background service, which records, and automatic summaries, which use your Claude plan. Recording uses none of it. So you can leave the service on and still get a summary only when you ask for one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/switches-dark.svg">
@@ -48,7 +48,8 @@ There are two switches, and both are off at first: the background service, which
 |---|---|
 | `chronicle process` | record what is new, then summarize up to 10 of the newest sessions |
 | `chronicle process --no-summaries` | only record; Claude is not used |
-| `chronicle process --session ID` | record what is new, then summarize only this session |
+| `chronicle process --session ID` | record and summarize only this session |
+| `chronicle process --project NAME` | record and summarize only the sessions of this project; without a name, of the one in this folder |
 | `chronicle process --dry-run` | only say what would be done |
 
 | Look | |
@@ -73,9 +74,19 @@ There are two switches, and both are off at first: the background service, which
 
 A session is named by its number in the last list, the first 4 or more characters of its id, or words of its title in quotes. Add `-h` to any command to see all its options.
 
+For example, to look at one project:
+
+```bash
+cd ~/deepseek-harness
+chronicle process --project --no-summaries   # record all its sessions, and nothing else
+chronicle list --project                     # list and number them
+chronicle open 1                             # open the page of the newest one
+chronicle process --session 1                # write its summary: one call to Claude, more for a long session
+```
+
 ## Everything: `detail.html`
 
-Every prompt, reply, tool call and result in order, with the work of agents inside the step that started them. It is one page that opens offline, with search and links to every step.
+Every prompt, reply, tool call and result in order, with the work of agents inside the step that started them. It is one page that opens offline, with search and links to every step. Recording makes it, without Claude. `chronicle open 3` opens it, and [Files](#files) says where it is.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/page-dark.svg">
@@ -118,7 +129,7 @@ Everything you typed, the oldest session first. Without a name it takes the proj
   <img src="images/flow-light.svg" alt="The way of one session: Chronicle notices it, reads it, hides secrets, stores the record, makes the page and the index, all without Claude. Only when you ask, it shortens the session, asks Claude, checks the answer and writes the summary.">
 </picture>
 
-**When it records.** `chronicle process` records at once. The background service normally looks for changes every 20 seconds. It records a new session right away, and then again when nothing was written to it for 5 minutes, or at the latest 30 minutes after it was last recorded. So the newest prompts of a running session can be missing for a while.
+**When it records.** `chronicle process` records at once, with `--session` or `--project` only what you name. The background service normally looks for changes every 20 seconds. It records a new session right away, and then again when nothing was written to it for 5 minutes, or at the latest 30 minutes after it was last recorded. So the newest prompts of a running session can be missing for a while.
 
 **When it summarizes.** `chronicle process` summarizes the newest sessions that need it, except those written to in the last 5 minutes. `--session ID` does so anyway. If a call fails, the last good summary stays.
 
@@ -141,6 +152,8 @@ Chronicle hides the passwords and keys it recognizes in the text that it records
 ~/.chronicle/chronicle.db  the index and the log of Claude calls
 ~/.chronicle/config.json   your settings
 ```
+
+`PROJECT` is the folder you worked in, written the way Claude Code writes it: `/home/sam/deepseek-harness` becomes `-home-sam-deepseek-harness`. `SESSION` is the id of the session.
 
 ## Update and remove
 

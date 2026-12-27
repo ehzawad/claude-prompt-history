@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1602" width="920" height="1602" role="img" aria-label="A session page" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
-<title>A session page</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1634" width="920" height="1634" role="img" aria-label="The page of an invented session: its facts, the prompts, and Claude's steps with their tool calls" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif">
+<title>The page of an invented session: its facts, the prompts, and Claude's steps with their tool calls</title>
 <style>text{white-space:pre}.m{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}</style>
-<clipPath id="c"><rect width="920" height="1602" rx="10"/></clipPath>
-<g clip-path="url(#c)"><rect width="920" height="1602" fill="rgb(21, 24, 27)"/>
+<clipPath id="c"><rect width="920" height="1634" rx="10"/></clipPath>
+<g clip-path="url(#c)"><rect width="920" height="1634" fill="rgb(21, 24, 27)"/>
 <rect x="0" y="0" width="920" height="54.4" fill="rgb(21, 24, 27)"/>
 <path d="M0 53.9L920 53.9" stroke="rgb(48, 55, 60)" stroke-width="1"/>
 <rect x="16.5" y="9.2" width="200" height="35" rx="6" fill="rgb(30, 35, 38)" stroke="rgb(48, 55, 60)" stroke-width="1"/>
@@ -20,10 +20,10 @@
 <path d="M49.2 76.3l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="65.6" y="85.4" textLength="57.2" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(226, 230, 233)">Prompts</text>
 <text x="126.4" y="85.4" font-size="11.9" font-weight="600" fill="rgb(157, 167, 175)">3</text>
-<text x="44" y="144.7" textLength="471.5" lengthAdjust="spacingAndGlyphs" font-size="26" font-weight="650" fill="rgb(226, 230, 233)">Fix lost amounts when importing recipes</text>
-<text x="44" y="175.2" textLength="220.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">November 12, 2026 at 9:14:02 AM</text>
-<text x="264.8" y="175.2" textLength="75.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">, over 4 min</text>
-<text x="44" y="197.6" textLength="147.5" lengthAdjust="spacingAndGlyphs" font-size="12.3" class="m" fill="rgb(157, 167, 175)">/home/sam/recipe-box</text>
+<text x="44" y="144.7" textLength="522.5" lengthAdjust="spacingAndGlyphs" font-size="26" font-weight="650" fill="rgb(226, 230, 233)">Add a /todo command that prints the task list</text>
+<text x="44" y="175.2" textLength="219.1" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">November 17, 2026 at 9:14:02 AM</text>
+<text x="263.1" y="175.2" textLength="75.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">, over 4 min</text>
+<text x="44" y="197.6" textLength="191.8" lengthAdjust="spacingAndGlyphs" font-size="12.3" class="m" fill="rgb(157, 167, 175)">/home/sam/deepseek-harness</text>
 <text x="44" y="220.2" textLength="65.1" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">Summary:</text>
 <text x="112.9" y="220.2" textLength="83" lengthAdjust="spacingAndGlyphs" font-size="14" text-decoration="underline" fill="rgb(131, 195, 230)">summary.md</text>
 <text x="195.9" y="220.2" textLength="148.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">, a file beside this page</text>
@@ -32,13 +32,13 @@
 <text x="126.8" y="261.6" textLength="34.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Steps</text>
 <text x="126.8" y="286.4" font-size="17" font-weight="600" fill="rgb(226, 230, 233)">9</text>
 <text x="193.5" y="261.6" textLength="56.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Tool calls</text>
-<text x="193.5" y="286.4" textLength="21.5" lengthAdjust="spacingAndGlyphs" font-size="17" font-weight="600" fill="rgb(226, 230, 233)">10</text>
+<text x="193.5" y="286.4" textLength="21.5" lengthAdjust="spacingAndGlyphs" font-size="17" font-weight="600" fill="rgb(226, 230, 233)">11</text>
 <text x="219.1" y="286.4" textLength="44.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(255, 157, 147)">1 failed</text>
 <text x="296" y="261.6" textLength="42.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Agents</text>
 <text x="296" y="286.4" font-size="17" font-weight="600" fill="rgb(226, 230, 233)">1</text>
 <text x="370.2" y="261.6" textLength="83.9" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Files changed</text>
 <text x="370.2" y="286.4" font-size="17" font-weight="600" fill="rgb(226, 230, 233)">2</text>
-<text x="385.1" y="286.4" textLength="36" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">+6 −1</text>
+<text x="385.1" y="286.4" textLength="44.2" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">+25 −2</text>
 <text x="486.1" y="261.6" textLength="53.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Commits</text>
 <text x="486.1" y="286.4" font-size="17" font-weight="600" fill="rgb(226, 230, 233)">1</text>
 <text x="44" y="329.5" textLength="74.9" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Input tokens</text>
@@ -51,10 +51,10 @@
 <path d="M49.2 400.8l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="65.6" y="409.9" textLength="321.3" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Files changed, commits, tools, models and tokens</text>
 <text x="44" y="491.7" textLength="25.1" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(226, 230, 233)">You</text>
-<text x="79" y="491.7" textLength="98.2" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Nov 12, 9:14 AM</text>
+<text x="79" y="491.7" textLength="96.5" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Nov 17, 9:14 AM</text>
 <rect x="44" y="504.5" width="832" height="78.4" rx="10" fill="rgb(29, 42, 50)"/>
-<text x="61.6" y="536.1" textLength="775.3" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Importing a recipe from a link drops the amounts for some sites: “½ cup butter” arrives as “butter”. Find out</text>
-<text x="61.6" y="561.7" textLength="426.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">why and fix it. Don’t change recipes that are already saved.</text>
+<text x="61.6" y="536.1" textLength="749.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Add a /todo command that prints the task list of this session, the way /goal does it for goals. Start with a</text>
+<text x="61.6" y="561.7" textLength="311.3" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">failing test, and don’t change the todo tool.</text>
 <path d="M47.2 610.5l4 4l4-4" fill="none" stroke="rgb(157, 167, 175)" stroke-width="1.4" opacity=".7"/>
 <text x="65.6" y="615.7" textLength="47.5" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">2 steps</text>
 <text x="119.3" y="615.7" font-size="14" fill="rgb(157, 167, 175)">·</text>
@@ -68,86 +68,107 @@
 <path d="M44.5 630.8L44.5 946.3" stroke="rgb(48, 55, 60)" stroke-width="1"/>
 <text x="59.4" y="650.8" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:14:09 AM</text>
 <text x="59.4" y="667.6" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
-<text x="155.4" y="655.2" textLength="586.6" lengthAdjust="spacingAndGlyphs" font-size="15" font-style="italic" fill="rgb(157, 167, 175)">The amounts vanish on import, so I should look at the parser before the storage code.</text>
-<text x="155.4" y="685.6" textLength="500.7" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">I’ll look at how amounts are parsed, and reproduce it with a failing import.</text>
+<text x="155.4" y="655.2" textLength="603.1" lengthAdjust="spacingAndGlyphs" font-size="15" font-style="italic" fill="rgb(157, 167, 175)">There is a command for goals already, so I should follow its shape before I write my own.</text>
+<text x="155.4" y="685.6" textLength="82" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">I’ll read how</text>
+<rect x="241.4" y="672.3" width="47.4" height="17.6" rx="4" fill="rgb(30, 35, 38)"/>
+<text x="245.3" y="685.6" textLength="39.5" lengthAdjust="spacingAndGlyphs" font-size="13.1" class="m" fill="rgb(226, 230, 233)">/goal</text>
+<text x="292.8" y="685.6" textLength="293.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">is built, and look where the task list is kept.</text>
 <path d="M160.6 708.4l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="177" y="715.6" textLength="32.5" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Grep</text>
-<text x="219" y="715.6" textLength="93.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">parse_amount</text>
-<text x="837.7" y="715.6" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
+<text x="219" y="715.6" textLength="78.3" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">todo/write</text>
+<text x="837.7" y="715.6" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">3.0 s</text>
 <path d="M160.6 740.8l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="177" y="748" textLength="33.7" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Read</text>
-<text x="220.2" y="748" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">recipes/amounts.py</text>
-<text x="837.7" y="748" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
+<text x="220.2" y="748" textLength="305.3" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">packages/goal/command-goal/src/index.ts</text>
+<text x="837.7" y="748" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">3.0 s</text>
 <text x="59.4" y="782.7" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:14:35 AM</text>
 <text x="59.4" y="799.5" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
-<text x="155.4" y="787.1" textLength="702.3" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">The number pattern only knows ASCII digits, so “½” never matches. I’ll check that with a test, and have</text>
-<text x="155.4" y="811.1" textLength="363.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">an agent see which characters real recipe pages use.</text>
+<text x="155.4" y="787.1" textLength="697.3" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">The list is in the events of the session. I’ll write the test first, and have an agent trace who writes those</text>
+<text x="155.4" y="811.1" textLength="49.6" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">events.</text>
 <path d="M160.6 833.9l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
-<text x="177" y="841.1" textLength="26" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Edit</text>
-<text x="212.5" y="841.1" textLength="164.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">tests/test_amounts.py</text>
-<text x="837.7" y="841.1" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
+<text x="177" y="841.1" textLength="35.7" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Write</text>
+<text x="222.2" y="841.1" textLength="414.8" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">packages/todo/command-todo/tests/command-todo.spec.ts</text>
+<text x="837.7" y="841.1" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">3.0 s</text>
 <path d="M160.6 866.3l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="177" y="873.5" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Bash</text>
 <text x="219.6" y="873.5" textLength="108.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Run the new test</text>
-<text x="332" y="873.5" textLength="399.2" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">python -m pytest tests/test_amounts.py -k &quot;half&quot; -q</text>
+<text x="332" y="873.5" textLength="328.7" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">pnpm vitest run packages/todo/command-todo</text>
 <rect x="780.2" y="858.5" width="47.9" height="20.8" rx="4" fill="rgb(51, 32, 31)"/>
 <text x="786.5" y="873.5" textLength="35.1" lengthAdjust="spacingAndGlyphs" font-size="13" font-weight="600" fill="rgb(255, 157, 147)">failed</text>
 <text x="837.7" y="873.5" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">5.0 s</text>
 <path d="M177.2 885.1L177.2 905.9" stroke="rgb(255, 157, 147)" stroke-width="2"/>
-<text x="187.8" y="900.1" textLength="528" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(255, 157, 147)">FAILED tests/test_amounts.py::test_half - assert None == Fraction(1, 2) 1 failed in 0.21s</text>
+<text x="187.8" y="900.1" textLength="455.5" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(255, 157, 147)">FAIL tests/command-todo.spec.ts Error: Cannot find module '../src/index.ts'</text>
 <path d="M160.6 924.3l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="177" y="931.5" textLength="39.6" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Agent</text>
-<text x="226.2" y="931.5" textLength="103.9" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Survey amounts</text>
-<text x="333.9" y="931.5" font-size="13" class="m" fill="rgb(157, 167, 175)">List every way the 40 saved sample pages in tests/pa…</text>
+<text x="226.2" y="931.5" textLength="114.1" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Trace the task list</text>
+<text x="344.1" y="931.5" font-size="13" class="m" fill="rgb(157, 167, 175)">Find everything in packages/ that writes or reads a…</text>
 <text x="763.8" y="931.5" textLength="64.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(134, 207, 165)">completed</text>
 <text x="837.7" y="931.5" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
 <text x="44" y="1010.3" textLength="207.1" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(226, 230, 233)">You, while Claude was working</text>
-<text x="261" y="1010.3" textLength="97.8" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Nov 12, 9:15 AM</text>
+<text x="261" y="1010.3" textLength="96.2" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Nov 17, 9:15 AM</text>
 <rect x="44" y="1023" width="832" height="83.2" rx="10" fill="rgb(29, 42, 50)"/>
-<text x="61.6" y="1054.6" textLength="605.8" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Keep the text as the site wrote it. Only the number we calculate with should change.</text>
+<text x="61.6" y="1054.6" textLength="371.7" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Print the finished tasks too, not only the open ones.</text>
 <path d="M66.8 1077.7l4 4l-4 4" fill="none" stroke="rgb(157, 167, 175)" stroke-width="1.4" opacity=".7"/>
 <text x="83.2" y="1086.8" textLength="106.7" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">As sent to Claude</text>
 <path d="M47.2 1133.8l4 4l4-4" fill="none" stroke="rgb(157, 167, 175)" stroke-width="1.4" opacity=".7"/>
 <text x="65.6" y="1139" textLength="47.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">3 steps</text>
 <text x="119.7" y="1139" font-size="14" fill="rgb(157, 167, 175)">·</text>
-<text x="130" y="1139" textLength="69.9" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">3 tool calls</text>
-<text x="206.2" y="1139" font-size="14" fill="rgb(157, 167, 175)">·</text>
-<text x="216.5" y="1139" textLength="25.8" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">51 s</text>
-<path d="M44.5 1154.2L44.5 1352.8" stroke="rgb(48, 55, 60)" stroke-width="1"/>
-<text x="59.4" y="1174.2" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:15:42 AM</text>
+<text x="130" y="1139" textLength="70.1" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">4 tool calls</text>
+<text x="206.4" y="1139" font-size="14" fill="rgb(157, 167, 175)">·</text>
+<text x="216.7" y="1139" textLength="28.2" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(157, 167, 175)">59 s</text>
+<path d="M44.5 1154.2L44.5 1385.2" stroke="rgb(48, 55, 60)" stroke-width="1"/>
+<text x="59.4" y="1174.2" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:15:39 AM</text>
 <text x="59.4" y="1191" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
-<text x="155.4" y="1178.6" textLength="690.3" lengthAdjust="spacingAndGlyphs" font-size="15" font-style="italic" fill="rgb(157, 167, 175)">They want the original text kept. So parsing returns the number, and the shown text stays untouched.</text>
-<text x="155.4" y="1209" textLength="567.3" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">Understood: the shown text stays as written, and only the parsed number changes.</text>
+<text x="155.4" y="1178.6" textLength="626.7" lengthAdjust="spacingAndGlyphs" font-size="15" font-style="italic" fill="rgb(157, 167, 175)">They want the whole list. So nothing is filtered out, and each task needs a mark for its state.</text>
+<text x="155.4" y="1209" textLength="85.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">Understood:</text>
+<rect x="244.5" y="1195.6" width="47.4" height="17.6" rx="4" fill="rgb(30, 35, 38)"/>
+<text x="248.4" y="1209" textLength="39.5" lengthAdjust="spacingAndGlyphs" font-size="13.1" class="m" fill="rgb(226, 230, 233)">/todo</text>
+<text x="295.8" y="1209" textLength="286.1" lengthAdjust="spacingAndGlyphs" font-size="15" fill="rgb(226, 230, 233)">prints every task, with a mark for its state.</text>
 <path d="M160.6 1231.7l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
 <text x="177" y="1238.9" textLength="26" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Edit</text>
-<text x="212.5" y="1238.9" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">recipes/amounts.py</text>
-<text x="837.7" y="1238.9" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
-<text x="59.4" y="1273.7" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:15:59 AM</text>
-<text x="59.4" y="1290.5" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
-<path d="M160.6 1270.5l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
-<text x="177" y="1277.7" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Bash</text>
-<text x="219.6" y="1277.7" textLength="126.6" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Run the whole suite</text>
-<text x="350" y="1277.7" textLength="148.7" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">python -m pytest -q</text>
-<text x="837.7" y="1277.7" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">7.0 s</text>
-<text x="59.4" y="1323.3" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:16:12 AM</text>
-<text x="59.4" y="1340.1" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
-<path d="M160.6 1320.1l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
-<text x="177" y="1327.3" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Bash</text>
-<text x="219.6" y="1327.3" textLength="50.3" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Commit</text>
-<text x="273.7" y="1327.3" textLength="477.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">git commit -am &quot;Read vulgar fractions when importing amounts&quot;</text>
-<text x="837.7" y="1327.3" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
-<text x="44" y="1388.8" textLength="47.2" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(226, 230, 233)">Claude</text>
-<text x="101.1" y="1388.8" textLength="98.1" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Nov 12, 9:16 AM</text>
-<text x="44" y="1418.8" textLength="706" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Fixed. The importer only recognised the digits 0–9, so “½” was thrown away together with its unit.</text>
-<text x="44" y="1455.6" font-size="16" fill="rgb(157, 167, 175)">-</text>
-<text x="64" y="1455.6" textLength="669.9" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Amounts such as ½, 1½ and 1 ½ now give the right number; the text stays as the site wrote it.</text>
-<text x="44" y="1481.2" font-size="16" fill="rgb(157, 167, 175)">-</text>
-<text x="64" y="1481.2" textLength="215" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Saved recipes are untouched.</text>
-<text x="44" y="1506.8" font-size="16" fill="rgb(157, 167, 175)">-</text>
-<text x="64" y="1506.8" textLength="373.6" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">All 214 tests pass, and the fix is in commit 4e1c09a.</text>
-<text x="44" y="1543.6" textLength="663.1" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Ranges like “2–3 eggs” still use only the first number. 11 of the 40 sample pages have them.</text>
-<path d="M49.2 1567.8l4 4l-4 4" fill="none" stroke="rgb(157, 167, 175)" stroke-width="1.4" opacity=".7"/>
-<text x="65.6" y="1575" textLength="114" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">prompt and tokens</text>
+<text x="212.5" y="1238.9" textLength="414.8" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">packages/todo/command-todo/tests/command-todo.spec.ts</text>
+<text x="837.7" y="1238.9" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">3.0 s</text>
+<path d="M160.6 1264.1l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="1271.3" textLength="35.7" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Write</text>
+<text x="222.2" y="1271.3" textLength="305.3" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">packages/todo/command-todo/src/index.ts</text>
+<text x="837.7" y="1271.3" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">3.0 s</text>
+<text x="59.4" y="1306.1" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:16:02 AM</text>
+<text x="59.4" y="1322.9" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
+<path d="M160.6 1302.9l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="1310.1" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Bash</text>
+<text x="219.6" y="1310.1" textLength="234.4" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Run the tests of both todo packages</text>
+<text x="457.8" y="1310.1" textLength="227" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">pnpm vitest run packages/todo</text>
+<text x="837.7" y="1310.1" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">7.0 s</text>
+<text x="59.4" y="1355.7" textLength="66.9" lengthAdjust="spacingAndGlyphs" font-size="12" fill="rgb(157, 167, 175)">9:16:17 AM</text>
+<text x="59.4" y="1372.5" textLength="40.9" lengthAdjust="spacingAndGlyphs" font-size="12" text-decoration="underline" fill="rgb(157, 167, 175)">prompt</text>
+<path d="M160.6 1352.5l4 4l-4 4" fill="none" stroke="rgb(226, 230, 233)" stroke-width="1.4" opacity=".7"/>
+<text x="177" y="1359.7" textLength="33" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="550" fill="rgb(226, 230, 233)">Bash</text>
+<text x="219.6" y="1359.7" textLength="50.3" lengthAdjust="spacingAndGlyphs" font-size="14" fill="rgb(226, 230, 233)">Commit</text>
+<text x="273.7" y="1359.7" textLength="477.4" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="rgb(157, 167, 175)">git commit -m &quot;Add a /todo command that prints the task list&quot;</text>
+<text x="837.7" y="1359.7" textLength="30.3" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">4.0 s</text>
+<text x="44" y="1421.2" textLength="47.2" lengthAdjust="spacingAndGlyphs" font-size="14" font-weight="600" fill="rgb(226, 230, 233)">Claude</text>
+<text x="101.1" y="1421.2" textLength="96.4" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">Nov 17, 9:16 AM</text>
+<rect x="44" y="1436.8" width="50.5" height="18.8" rx="4" fill="rgb(30, 35, 38)"/>
+<text x="48.2" y="1451.2" textLength="42.2" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">/todo</text>
+<text x="98.7" y="1451.2" textLength="272.4" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">now prints the task list of the session.</text>
+<text x="44" y="1488" font-size="16" fill="rgb(157, 167, 175)">-</text>
+<text x="64" y="1488" textLength="162.5" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">Every task has a mark:</text>
+<rect x="230.6" y="1473.6" width="33.7" height="18.8" rx="4" fill="rgb(30, 35, 38)"/>
+<text x="234.8" y="1488" textLength="25.3" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">[ ]</text>
+<text x="268.5" y="1488" textLength="65.1" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">for open,</text>
+<rect x="337.8" y="1473.6" width="33.7" height="18.8" rx="4" fill="rgb(30, 35, 38)"/>
+<text x="342" y="1488" textLength="25.3" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">[&gt;]</text>
+<text x="375.7" y="1488" textLength="136.3" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">for in progress and</text>
+<rect x="516.1" y="1473.6" width="33.7" height="18.8" rx="4" fill="rgb(30, 35, 38)"/>
+<text x="520.3" y="1488" textLength="25.3" lengthAdjust="spacingAndGlyphs" font-size="14" class="m" fill="rgb(226, 230, 233)">[x]</text>
+<text x="554" y="1488" textLength="86" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">for finished.</text>
+<text x="44" y="1513.6" font-size="16" fill="rgb(157, 167, 175)">-</text>
+<text x="64" y="1513.6" textLength="202.3" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">The todo tool is unchanged.</text>
+<text x="44" y="1539.2" font-size="16" fill="rgb(157, 167, 175)">-</text>
+<text x="64" y="1539.2" textLength="607" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">All 31 tests of the two todo packages pass, and the command is in commit 4e1c09a.</text>
+<text x="44" y="1576" textLength="624.8" lengthAdjust="spacingAndGlyphs" font-size="16" fill="rgb(226, 230, 233)">The tasks of subagents are not printed, because each subagent keeps a list of its own.</text>
+<path d="M49.2 1600.2l4 4l-4 4" fill="none" stroke="rgb(157, 167, 175)" stroke-width="1.4" opacity=".7"/>
+<text x="65.6" y="1607.4" textLength="114" lengthAdjust="spacingAndGlyphs" font-size="13" fill="rgb(157, 167, 175)">prompt and tokens</text>
 </g>
-<rect x=".5" y=".5" width="919" height="1601" rx="9.5" fill="none" stroke="#30373c"/>
+<rect x=".5" y=".5" width="919" height="1633" rx="9.5" fill="none" stroke="#30373c"/>
 </svg>
