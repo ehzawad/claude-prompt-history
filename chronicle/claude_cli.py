@@ -22,7 +22,6 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import NoReturn
 
 from . import paths, rows
 from .wording import many
@@ -69,7 +68,8 @@ class Result:
 # --- Stopping ---
 
 _stopping = False
-_running: dict[subprocess.Popen, str] = {}  # the calls at work, each with its directory
+_ending = False  # at once
+_running: dict[str, subprocess.Popen | None] = {}  # the directories of the calls at work, with None until a process is known
 
 
 def stop() -> None:
@@ -105,14 +105,19 @@ def stop_on_signals(patient: bool = False) -> Iterator[None]:
             signal.signal(number, handler)
 
 
-def _end_at_once() -> NoReturn:
+def _end_at_once() -> None:
     """End the program and its calls as a crash would, which what is stored survives at any moment.
 
     An exception could come while this thread has a lock that another one waits for, and it would not end a thread that
-    waits for another process.
+    waits for another process. While a call only starts nothing could end it, so _run() comes back here once it has.
     """
+    global _ending
+    _ending = True
+    calls = dict(_running)
+    if None in calls.values():
+        return
     try:
-        for process, directory in list(_running.items()):
+        for directory, process in calls.items():
             _signal_group(process, signal.SIGKILL)
             shutil.rmtree(directory, ignore_errors=True)
         if sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb":
@@ -256,23 +261,25 @@ def call_claude(prompt: str, schema: dict, *, model: str, effort: str,
 
 
 def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: float, api_key_billing: bool) -> Result:
-    # Files rather than pipes: nothing can block, whatever the child leaves running.
-    with tempfile.TemporaryDirectory(prefix=paths.CALL_DIR_PREFIX, suffix=paths.CALL_DIR_SUFFIX,
-                                     ignore_cleanup_errors=True) as directory, \
-         tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        stdin.write(prompt.encode("utf-8", "replace"))
-        stdin.seek(0)
-        process = subprocess.Popen(command, stdin=stdin, stdout=stdout, stderr=stderr, cwd=directory,
-                                   env=env, start_new_session=True)
-        _running[process] = directory
-        events = _Events(stdout.fileno())
-        try:
+    directory = tempfile.mkdtemp(prefix=paths.CALL_DIR_PREFIX, suffix=paths.CALL_DIR_SUFFIX)
+    _running[directory] = None
+    try:
+        # Files rather than pipes: nothing can block, whatever the child leaves running.
+        with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            stdin.write(prompt.encode("utf-8", "replace"))
+            stdin.seek(0)
+            process = _running[directory] = subprocess.Popen(
+                command, stdin=stdin, stdout=stdout, stderr=stderr, cwd=directory, env=env, start_new_session=True)
+            if _ending:
+                _end_at_once()
+            events = _Events(stdout.fileno())
             cut_short = _follow(process, events, time_limit, api_key_billing)
-        finally:
-            del _running[process]
-        if cut_short and (events.result is None or cut_short.outcome is Outcome.AUTH):
-            return cut_short
-        return classify(events, process.returncode, _tail(stderr.fileno()), schema)
+            if cut_short and (events.result is None or cut_short.outcome is Outcome.AUTH):
+                return cut_short
+            return classify(events, process.returncode, _tail(stderr.fileno()), schema)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+        del _running[directory]
 
 
 def _follow(process: subprocess.Popen, events: _Events, time_limit: float, api_key_billing: bool) -> Result | None:

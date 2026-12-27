@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -382,33 +383,49 @@ taken.acquire()
 threading.Thread(target=taken.acquire).start()
 claude_cli.STOP_GRACE = 60
 """
+SLOW_START = """
+import subprocess, time
+class Slow(subprocess.Popen):
+    def __init__(self, command, **options):
+        super().__init__(command, **options)
+        time.sleep(2)
+subprocess.Popen = Slow
+"""
+SLOW_END = """
+import shutil, time
+rmtree, seconds = shutil.rmtree, [5]
+shutil.rmtree = lambda *names, **options: (time.sleep(seconds.pop() if seconds else 0), rmtree(*names, **options))
+"""
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
-def test_a_second_signal_ends_chronicle_and_the_child_at_once(fake, tmp_path, number):
+@pytest.mark.parametrize("number, plan, slowly", [
+    (signal.SIGINT, "stubborn", ""), (signal.SIGTERM, "stubborn", ""), (signal.SIGINT, "stubborn", SLOW_START), (signal.SIGINT, "hangs", SLOW_END)],
+    ids=["ctrl-c", "kill", "while the child is started", "while its directory is removed"])
+def test_a_second_signal_ends_chronicle_and_the_child_at_once(fake, tmp_path, number, plan, slowly):
     """Whatever its threads wait for, and nothing of the call is left."""
-    fake.plan("stubborn")
+    fake.plan(plan)
     (temporary := tmp_path / "temporary").mkdir()
-    process = subprocess.Popen([sys.executable, "-c", WAITS_FOR_EVER + SCRIPT], cwd=Path(__file__).parents[1],
+    process = subprocess.Popen([sys.executable, "-c", WAITS_FOR_EVER + slowly + SCRIPT], cwd=Path(__file__).parents[1],
                                env=os.environ | {"TMPDIR": str(temporary)}, stdout=subprocess.PIPE, text=True)
     child = fake.state / "child"
-    while not (child.exists() and child.read_text()):
+    while not (fake.calls and (plan == "hangs" or child.exists() and child.read_text())):
         assert process.poll() is None
         time.sleep(0.02)
     assert len(list(temporary.iterdir())) == 1
-    until = time.monotonic() + 20
-    while process.poll() is None:  # two that come at once are one for a process that is held up
-        assert time.monotonic() < until
+    for wait in (0.3, 10, 10):  # the third in case the first two came as one, because the process was held up
         process.send_signal(number)
-        time.sleep(0.1)
-    assert (process.communicate()[0], process.returncode) == ("", 130)
-    assert gone(fake.calls[0]["pid"]) and gone(int(child.read_text())) and not list(temporary.iterdir())
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(wait)
+            break
+    assert (process.communicate(timeout=1)[0], process.returncode) == ("", 130)
+    assert gone(fake.calls[0]["pid"]) and (plan == "hangs" or gone(int(child.read_text()))) and not list(temporary.iterdir())
 
 
 def test_a_second_signal_ends_the_program_and_foreign_handlers_stay(monkeypatch):
     ended = []
     monkeypatch.setattr(claude_cli.os, "_exit", ended.append)
     monkeypatch.setattr(claude_cli, "_stopping", False)
+    monkeypatch.setattr(claude_cli, "_ending", False)
     before = signal.getsignal(signal.SIGINT)
     mine = lambda number, frame: None
     signal.signal(signal.SIGTERM, mine)

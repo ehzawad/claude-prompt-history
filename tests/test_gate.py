@@ -832,9 +832,9 @@ gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summ
 """
 
 
-def _asks(fake):
+def _asks(fake, script=ASK):
     """Another process in the middle of its call."""
-    process = subprocess.Popen([sys.executable, "-c", ASK], cwd=Path(__file__).parents[1])
+    process = subprocess.Popen([sys.executable, "-c", script], cwd=Path(__file__).parents[1])
     while not fake.calls:
         assert process.poll() is None
         time.sleep(0.02)
@@ -866,6 +866,15 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
     assert auto("Another.").called and not auto("A third.").called
     fake.answer = {"title": "Renamed"}
     assert gate.ask("Summarize: a function was renamed.", **question).outcome is Outcome.OK
+
+
+def test_what_the_user_broke_off_may_be_asked_automatically_later(fake):
+    """Ctrl-C twice ends Chronicle in the middle of a call that is not automatic."""
+    fake.plan("hangs", "ok")
+    fake.answer = {"title": "Renamed"}
+    _kill(fake, _asks(fake, ASK.replace(", automatic=True", "")))
+    assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary", automatic=True).called
+    assert [row["outcome"] for row in rows()] == ["lost", "ok"]
 
 
 def test_a_reused_process_id_does_not_hold_a_call_for_ever(fake):
