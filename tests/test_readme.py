@@ -14,8 +14,9 @@ IMAGES = sorted((ROOT / "images").glob("*.svg"))
 
 
 def test_commands():
-    named = [shlex.split(words)[1:] for words in re.findall(r"`(chronicle [^`]+)`", README)]
-    assert len(named) > 10
+    in_text, in_blocks = re.findall(r"`(chronicle [^`]+)`", README), re.findall("^chronicle .+", README, re.M)
+    assert len(in_text) > 10 and len(in_blocks) > 5
+    named = [shlex.split(words, comments=True)[1:] for words in in_text + in_blocks]
     for name, *rest in named:
         if name.startswith("-"):
             continue

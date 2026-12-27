@@ -22,7 +22,7 @@ At the end the installer says whether anything runs in the background. After the
 
 ## You decide what runs
 
-There are two switches, and both are off at first: the background service, which records, and automatic summaries, which use your Claude plan. Recording uses none of it. So you can leave the service on and still get a summary only when you ask for one.
+There are two switches, and both are off at first: the background service, which records, and automatic summaries, which use your Claude plan. Recording does not use your plan, so you can leave the service on and still get a summary only when you ask for one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/switches-dark.svg">
@@ -37,7 +37,8 @@ There are two switches, and both are off at first: the background service, which
 | see whether it is running | `chronicle service` |
 | have summaries written automatically | `chronicle config summaries on` |
 
-- **Turned on again after a break,** the service first catches up: it records every session that is new or has changed, as long as Claude Code still has it.
+- **The service makes way for other programs:** it runs at low priority.
+- **Turned on again after a break,** it first catches up: it records every session that is new or has changed, as long as Claude Code still has it.
 - **An update** leaves both switches as you set them, and the service goes on recording the same Claude Code folder.
 - **While the service is off,** record at least every few weeks. What Claude Code deletes before Chronicle has recorded it is lost.
 - **To choose while installing,** use `bash install.sh --service` or `bash install.sh --no-service`.
@@ -49,8 +50,8 @@ There are two switches, and both are off at first: the background service, which
 | `chronicle process` | record what is new, then summarize up to 10 of the newest sessions |
 | `chronicle process --no-summaries` | only record; Claude is not used |
 | `chronicle process --session ID` | record and summarize only this session |
-| `chronicle process --project NAME` | record and summarize only the sessions of this project; without a name, of the one in this folder |
-| `chronicle process --dry-run` | only say what would be done |
+| `chronicle process --project NAME` | record and summarize only the sessions of this project, such as `deepseek-harness`; without a name, of the one in this folder |
+| `chronicle process --dry-run` | only say what would be done, with the ids of the sessions that would be recorded |
 
 | Look | |
 |---|---|
@@ -72,7 +73,7 @@ There are two switches, and both are off at first: the background service, which
 | `chronicle update` | install the latest version |
 | `chronicle uninstall` | remove Chronicle; what it recorded stays |
 
-A session is named by its number in the last list, the first 4 or more characters of its id, or words of its title in quotes. Add `-h` to any command to see all its options.
+A session is named by its number in the last list, the first 4 or more characters of its id, or words of its title in quotes. One that is not recorded yet has only its id, which `chronicle process --dry-run` shows. A project is named by its folder or the last part of that. Add `-h` to any command to see all its options.
 
 For example, to look at one project:
 
@@ -84,9 +85,17 @@ chronicle open 1                             # open the page of the newest one
 chronicle process --session 1                # write its summary: one call to Claude, more for a long session
 ```
 
+Or to record just one session, without Claude:
+
+```bash
+chronicle process --dry-run --no-summaries            # show what is new, with the id of each session
+chronicle process --session 5e81c0d4 --no-summaries   # record only this one
+chronicle open 5e81c0d4                               # open its page
+```
+
 ## Everything: `detail.html`
 
-Every prompt, reply, tool call and result in order, with the work of agents inside the step that started them. It is one page that opens offline, with search and links to every step. Recording makes it, without Claude. `chronicle open 3` opens it, and [Files](#files) says where it is.
+Every prompt, reply, tool call and result in order, with the work of agents inside the step that started them. It is one page that opens offline, with search and links to every step. Recording makes it, without Claude. `chronicle open 3` opens it, `chronicle show 3` prints where it is, and [Files](#files) tells the folder.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/page-dark.svg">
