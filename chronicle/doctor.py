@@ -297,7 +297,7 @@ def _what_helps(directory: Path, session: sources.Session | None, harm: record.D
     """Whether the damage to a stored session can be repaired, and how. `whole` says that of its page."""
     is_gone = session is None  # its page can still be made from its record
     session = session or sources.Session(directory.name, directory.parent.name, (), paths.claude_root(), paths.task_output_root())
-    if (harm.said or not is_gone) and pipeline.is_left_out(session, settings.load()):
+    if harm.said and pipeline.is_left_out(session, settings.load()):
         return "The setting skip_projects leaves this session out, so it is not repaired."
     loss = record.beyond_repair(session, directory, harm, partial(page.sources, directory / paths.DETAIL_NAME)) \
         if harm.said else record.Loss([])

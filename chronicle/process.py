@@ -145,7 +145,7 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
         state, aside = known.get(session.id), asides.get(session.id)
         if session.id in removed:
             continue
-        lacking, is_there = library.lacking(session.id, state), bool(session.files)
+        lacking, is_there = library.lacking(session, state), bool(session.files)
         # One that Claude Code no longer has did not go on, and skip_projects keeps nothing of it out of its record.
         changed = library.is_changed(session, state) and (is_there or lacking != "page")
         records = force or changed or lacking == "record" or library.is_overdue(state)

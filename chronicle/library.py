@@ -297,7 +297,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             state, aside = known.get(session.id), asides.get(session.id)
-            if is_unwanted(aside, config) and not force and not (thorough and lacking(session.id, state) == "page"):
+            if is_unwanted(aside, config) and not force and not (thorough and lacking(session, state) == "page"):
                 continue
             at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
             if at <= now:
@@ -399,7 +399,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
         if state is None or not waiting:
             return 0
         return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
-    if thorough and lacking(session.id, state):
+    if thorough and lacking(session, state):
         return 0
     return state.look_at or math.inf
 
@@ -433,7 +433,7 @@ def left_behind(stored: dict[str, Path], found: list[sources.Session], known: di
             continue
         session = _without_files(session_id, directory.parent.name)
         if in_reach and sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and (
-                is_overdue(state := known.get(session.id)) or not _is_finished(directory, state, every_byte=force)):
+                is_overdue(state := known.get(session.id)) or lacking(session, state, every_byte=force)):
             left.append(session)
     return left
 
@@ -442,28 +442,24 @@ def _without_files(session_id: str, project: str) -> sources.Session:
     return sources.Session(session_id, project, (), paths.claude_root(), paths.task_output_root())
 
 
-def lacking(session_id: str, state: db.State | None) -> str:
-    """What a recorded session needs even if nobody went on with it: "page" if that is missing, damaged or older than the record or
-    this version, "record" if there is none to make a page from, or "" for nothing."""
-    if state is None or _is_finished(directory := paths.sessions_dir() / state.project / session_id, state):
-        return ""
-    return "page" if (directory / paths.RECORD_NAME).exists() else "record"
-
-
-def _is_finished(directory: Path, state: db.State | None, every_byte: bool = False) -> bool:
-    """Whether the page and the index know everything that the record holds.
+def lacking(session: sources.Session, state: db.State | None, every_byte: bool = False) -> str:
+    """What a session needs even if nobody went on with it: "page" if only that is missing, damaged or of another version, "record"
+    if that is missing, in another directory or another one than the page and the index know, or "" for nothing.
 
     Only a record that is younger than its page, as after a capture that was cut off, is read for this, or with
     `every_byte` each one.
     """
+    directory = paths.sessions_dir() / session.project / session.id
     kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
+    if state is None or state.project != session.project:
+        return "record"
     try:
-        if not state or not page.is_current(detail, state.record_sha256, every_byte):
-            return False
+        if not page.is_current(detail, state.record_sha256, every_byte):
+            return "page" if kept.exists() else "record"
         is_older = not kept.exists() or kept.stat().st_mtime_ns <= detail.stat().st_mtime_ns
-        return is_older and not every_byte or record.sha256(directory) == state.record_sha256
+        return "" if is_older and not every_byte or record.sha256(directory) == state.record_sha256 else "record"
     except OSError:
-        return False  # the capture of this session tells what is wrong, and the others go on
+        return "page"  # the capture of this session tells what is wrong, and the others go on
 
 
 def _save_output(session: sources.Session, config: dict) -> Result | None:

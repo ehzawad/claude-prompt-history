@@ -1,13 +1,14 @@
 """Damage to what is stored: it is made good from Claude Code's files, and never at the cost of what only Chronicle still has."""
 import gzip
 import json
+import os
 import re
 import shutil
 import zlib
 
 import pytest
 
-from chronicle import db, doctor, library, page, paths, record, remains, settings
+from chronicle import db, doctor, library, page, paths, process, record, remains, settings
 from tests.support.library import home, rows, stored  # noqa: F401
 from tests.support.sessions import call, image, png
 
@@ -309,6 +310,48 @@ def test_no_repair_is_promised_for_a_session_that_is_left_out_and_gone(garden, h
     assert told.endswith("The setting skip_projects leaves this session out, so it is not repaired.")
     library.scan(force=True)
     assert files(directory) == before
+
+
+@pytest.mark.parametrize("harm", HARM)
+def test_a_damaged_record_of_a_session_that_is_left_out_fails_no_run_while_its_page_is_whole(garden, harm):
+    settings.save("skip_projects", [garden.project])
+    directory = stored(garden.id)
+    damage(directory / paths.RECORD_NAME, harm)
+    before = files(directory)
+    for force in (False, True, False):
+        assert process.look(process.discover(), settings.load(), force) == ([], 0, 0)
+        assert library.scan(force=force).results == [] and files(directory) == before
+    told, = problems()
+    assert told.endswith("The setting skip_projects leaves this session out, so it is not repaired.")
+    (directory / paths.DETAIL_NAME).unlink()
+    assert [result.status for result in library.scan().results] == (["failed"] if harm != "missing" else [])
+
+
+@pytest.mark.parametrize("gone", [False, True])
+@pytest.mark.parametrize("harm", ["cut", "one byte", "missing", "older"])
+def test_the_page_of_a_session_that_is_left_out_is_repaired_as_doctor_says(garden, harm, gone):
+    """`older` is what a capture leaves that was cut off when it had written only the record."""
+    directory = stored(garden.id)
+    kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
+    older, known = detail.read_bytes(), record.sha256(directory)
+    garden.main.prompt("Water them")
+    library.scan()
+    whole, recorded = detail.read_bytes(), kept.read_bytes()
+    if harm != "older":
+        damage(detail, harm)
+    else:
+        detail.write_bytes(older)
+        os.utime(detail, (kept.stat().st_mtime - 1,) * 2)
+        with db.connect() as conn, db.writing(conn):
+            conn.execute("UPDATE sessions SET record_sha256 = ?", (known,))
+    settings.save("skip_projects", [garden.project])
+    if gone:
+        garden.main.path.unlink()
+        shutil.rmtree(garden.dir)
+    told, = problems()
+    assert told.endswith("`chronicle process --force --no-summaries` repairs it.")
+    library.scan(force=True)
+    assert problems() == [] and (detail.read_bytes(), kept.read_bytes()) == (whole, recorded)
 
 
 @pytest.mark.parametrize("harm", ["zeros", "empty", "missing"])

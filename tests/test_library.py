@@ -145,17 +145,20 @@ def test_a_session_that_moves_while_the_scan_begins_is_still_the_one_that_was_as
     assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
 
 
-@pytest.mark.parametrize("left_out", [False, True])
+@pytest.mark.parametrize("meanwhile", ["nothing", "left out", "deleted by Claude Code"])
 @pytest.mark.parametrize("to", ["-aaa", "-zzz"])
-def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, left_out):
+def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, meanwhile):
     """As when the folder of a project was renamed below `sessions/` too."""
     session = sessions.small(home)
     library.scan()
     (paths.sessions_dir() / to).mkdir()
     stored(session.id).rename(paths.sessions_dir() / to / session.id)
-    settings.save("skip_projects", ["garden"] if left_out else [])
+    if meanwhile == "left out":
+        settings.save("skip_projects", ["garden"])
+    elif meanwhile != "nothing":
+        session.main.path.unlink()
     assert statuses(library.scan()) == ["updated"] and library.scan().results == []
-    assert library.resolve(session.id).project == to and library.lacking(session.id, library.index(db.states)[session.id]) == ""
+    assert library.resolve(session.id).project == to and process.look(process.discover(), settings.load())[:2] == ([], 0)
 
 
 @pytest.mark.parametrize("part", ["only", "within"])
