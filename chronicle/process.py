@@ -144,12 +144,12 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
         state, aside = known.get(session.id), asides.get(session.id)
         if session.id in removed:
             continue
-        unwanted = aside and not aside.tries
-        changed, lacks_page = library.is_changed(session, state), library.lacks_page(session.id, state)
-        skipped = library.is_unwanted(aside, config)
-        if force or lacks_page or not unwanted and changed:
+        changed, skipped = library.is_changed(session, state), library.is_unwanted(aside, config)
+        if not skipped and (force or changed or library.lacks_page(session.id, state)):
             skipped = pipeline.is_left_out(session, config)
-            due += [session] if lacks_page or not skipped else []
+            due += [] if skipped else [session]
+        if skipped and library.lacks_page(session.id, state, from_record=True):
+            due.append(session)
         left_out += bool(skipped and changed)
     return due, left_out
 

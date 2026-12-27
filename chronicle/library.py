@@ -294,7 +294,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             state, aside = known.get(session.id), asides.get(session.id)
-            if aside and not aside.tries and not force and not (thorough and lacks_page(session.id, state)):
+            if is_unwanted(aside, config) and not force and not (thorough and lacks_page(session.id, state, from_record=True)):
                 continue
             at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
             if at <= now:
@@ -434,9 +434,13 @@ def _without_files(session_id: str, project: str) -> sources.Session:
     return sources.Session(session_id, project, (), paths.claude_root(), paths.task_output_root())
 
 
-def lacks_page(session_id: str, state: db.State | None) -> bool:
-    """Whether the page of a recorded session is missing, damaged or older than its record."""
-    return state is not None and not _is_finished(paths.sessions_dir() / state.project / session_id, state)
+def lacks_page(session_id: str, state: db.State | None, from_record: bool = False) -> bool:
+    """Whether the page of a recorded session is missing, damaged or older than its record. With `from_record` only if that is
+    there to make the page from, because nothing new may be recorded."""
+    if state is None:
+        return False
+    directory = paths.sessions_dir() / state.project / session_id
+    return not _is_finished(directory, state) and (not from_record or (directory / paths.RECORD_NAME).exists())
 
 
 def _is_finished(directory: Path, state: db.State | None, every_byte: bool = False) -> bool:
@@ -485,8 +489,11 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             if captured.status == "busy":
                 raise LibraryError("its files were rewritten while they were read")
             if captured.status == "skipped":
+                news = captured.session is not None
+                if now_known and captured.record_sha256 not in ("", now_known.record_sha256):  # its capture was cut off
+                    news = _index_capture(session, now_known, captured, incomplete=True)
                 index(db.set_aside, session.id, db.Aside(_left_out(config), 0, math.inf))
-                return Result(session.id, captured.directory.parent.name, "updated") if captured.session else None
+                return Result(session.id, captured.directory.parent.name, "updated") if news else None
             problems = "; ".join(captured.result.problems) if captured.result else ""
             if captured.status == "damaged":
                 detail = captured.directory / paths.DETAIL_NAME

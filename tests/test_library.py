@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from chronicle import db, deletions, library, model, page, paths, record, redact, settings, sources
+from chronicle import db, deletions, library, model, page, paths, process, record, redact, settings, sources
 from tests.support import sessions
 from tests.support.library import age, home, rows, set_clock, stored  # noqa: F401
 from tests.support.sessions import call
@@ -486,6 +486,26 @@ def test_a_failure_is_forgotten_when_nothing_can_be_tried_again(home, ends, aske
     assert set(library.index(db.asides)) == {session.id}
     library.scan(**asked(session))
     assert not any(aside.tries for aside in library.index(db.asides).values())
+
+
+@pytest.mark.parametrize("lost, looks", [("directory", 0), ("page", 1), ("row", 1)])
+def test_what_is_left_out_is_looked_into_only_while_something_can_be_done(home, lost, looks):
+    """The directory was deleted by hand, or the page was, or a capture was cut off before the index knew of it."""
+    session = sessions.small(home)
+    library.scan()
+    settings.save("skip_projects", ["garden"])
+    library.scan()
+    if lost == "row":
+        with db.connect() as conn, db.writing(conn):
+            conn.execute("UPDATE sessions SET record_sha256 = 'older'")
+    elif lost == "page":
+        (stored(session.id) / paths.DETAIL_NAME).unlink()
+    else:
+        shutil.rmtree(stored(session.id))
+    for due in (looks, 0, 0):
+        assert len(process.look(process.discover(), settings.load())[0]) == due
+        assert statuses(library.scan()) == ["updated"] * due
+    assert library.index(db.states)[session.id].record_sha256 != "older"
 
 
 def test_a_failure_is_remembered_while_it_may_come_back_or_the_record_is_damaged(home):
