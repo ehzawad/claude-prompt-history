@@ -155,7 +155,12 @@ def find_session_dir(session_id: str) -> Path | None:
         projects = sorted(p for p in sessions_dir().iterdir() if p.is_dir())
     except FileNotFoundError:
         return None
-    return next((p / session_id for p in projects if (p / session_id).is_dir()), None)
+    return min((p / session_id for p in projects if (p / session_id).is_dir()), key=in_use_first, default=None)
+
+
+def in_use_first(directory: Path) -> tuple[bool, Path]:
+    """Sorts the directories of one session, if the user left several: the first that holds a record is used."""
+    return not (directory / RECORD_NAME).exists(), directory
 
 
 def session_dir(session_id: str, project: str) -> Path:

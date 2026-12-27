@@ -166,6 +166,20 @@ def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, befor
         assert (scan.results, scan.left_out) == ([], "went on" in before) and library.resolve(session.id).project == to
 
 
+@pytest.mark.parametrize("gone", [False, True])
+def test_an_empty_directory_does_not_hide_a_session(home, gone):
+    """As one that was left when directories were moved by hand. The session is used where its record is, also to make its page again."""
+    session = sessions.small(home)
+    library.scan()
+    directory = stored(session.id)
+    (paths.sessions_dir() / "-aaa" / session.id).mkdir(parents=True)
+    if gone:
+        session.main.path.unlink()
+    assert library.scan().results == [] and library.resolve(session.id).project == directory.parent.name
+    (directory / paths.DETAIL_NAME).unlink()
+    assert statuses(library.scan()) == ["page made"] and (directory / paths.DETAIL_NAME).exists() and library.scan().results == []
+
+
 @pytest.mark.parametrize("part", ["only", "within"])
 def test_a_scan_of_a_part_leaves_the_others_running_work_to_the_next_one(home, part):
     """An agent that ran when Claude Code deleted its session is shown as interrupted after a while."""
@@ -493,7 +507,7 @@ def test_nothing_is_announced_of_a_session_that_is_left_out_and_gone(home, monke
     assert "Made 1 detail page again." in capsys.readouterr().out and library.scan().results == []
 
 
-@pytest.mark.parametrize("left", ["an agent at work", "the output of a command"])
+@pytest.mark.parametrize("left", ["an agent at work", "the output of a command", "everything"])
 def test_a_summary_is_foreseen_where_something_is_still_recorded(home, monkeypatch, capsys, left):
     """What Claude could not summarize is another record then. Also if the page is to be made again, as after an update."""
     session = working(home) if left == "an agent at work" else sessions.small(home)
@@ -506,6 +520,8 @@ def test_a_summary_is_foreseen_where_something_is_still_recorded(home, monkeypat
     library.index(db.save_summary, session.id, db.Summary(note="Too long.", retry_at=math.inf))
     detail = stored(session.id) / paths.DETAIL_NAME
     detail.write_bytes(detail.read_bytes().replace(f"Chronicle {__version__}".encode(), b"Chronicle 0.0.1", 1))
+    if left == "everything":
+        shutil.rmtree(detail.parent)
     monkeypatch.setattr(process.claude_cli, "find_claude", lambda: "claude")
     set_clock(monkeypatch, sessions.datetime.now(sessions.UTC) + HALF_AN_HOUR)
     process.run(process.Wanted(), dry_run=True)

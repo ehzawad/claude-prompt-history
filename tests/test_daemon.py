@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import belongings, daemon, db, gate, library, locks, page, paths, record, settings
+from chronicle import belongings, daemon, db, gate, library, locks, page, paths, record, settings, summary
 from tests.support import sessions
 from tests.support.fake_claude import FakeClaude
 from tests.support.library import age, home, rows, stored  # noqa: F401
@@ -431,6 +431,17 @@ def test_summaries_are_written_one_at_a_time_the_newest_first(home, start, fake)
     assert all(call["automatic"] for call in calls)
     assert all(a["ended_at"] <= b["reserved_at"] for a, b in zip(calls, calls[1:]))
     assert (stored(made[0].id) / paths.SUMMARY_DATA_NAME).exists()
+
+
+def test_a_summary_is_written_where_the_session_is_now(home, monkeypatch):
+    """The folder of its project was renamed below `sessions/` after the last scan."""
+    session = sessions.small(home)
+    library.scan()
+    (paths.sessions_dir() / "-work-garden").rename(paths.sessions_dir() / "-work-plot")
+    asked = []
+    monkeypatch.setattr(library, "summarize", lambda directory, automatic: asked.append(directory) or summary.Outcome("ok", calls=1))
+    daemon._summarize_one([])
+    assert asked == [stored(session.id)]
 
 
 def test_what_was_recorded_of_a_project_that_is_left_out_later_gets_no_summary(home, start, fake):

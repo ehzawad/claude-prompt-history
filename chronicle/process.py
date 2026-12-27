@@ -462,7 +462,8 @@ def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: 
     known, busy = library.index(db.states), {session.id for session in found if library.is_busy(session)}
     # What failed before fails no more once its session is another one, but only its recording finds out whether it is.
     changed = set() if wanted.failed else {
-        session.id for session in due if library.is_changed(session, state := known.get(session.id)) or library.is_overdue(state)}
+        session.id for session in due if library.is_changed(session, state := known.get(session.id)) or library.is_overdue(state)
+        or library.lacking(session, state) == "record"}
     choice = _choose(replace(wanted, limit=None), config, busy, changed)
     if not (wanted.force or wanted.session):
         choice.busy += changed & busy

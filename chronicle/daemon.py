@@ -212,6 +212,7 @@ def _scan() -> dict:
 def _summarize_one(busy: list[str]) -> dict:
     """Write the summary of the newest quiet session that lacks one. `next` is when to come again."""
     config = settings.load()
+    library.find_moved()  # since the last scan
     lacking = [session for session in library.index(db.list_sessions, states=("none", "stale"))
                if (session.prompts or session.replies) and session.id not in busy and not library.is_left_out(session, config)]
     now = time.time()

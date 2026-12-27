@@ -382,7 +382,7 @@ def discover(only: str | None = None) -> list[sources.Session]:
 
 def directories() -> dict[str, Path]:
     """The directory of each stored session, by its id."""
-    return {directory.name: directory for directory in sorted(paths.sessions_dir().glob("*/*"), reverse=True)}
+    return {directory.name: directory for directory in sorted(paths.sessions_dir().glob("*/*"), key=paths.in_use_first, reverse=True)}
 
 
 def is_changed(session: sources.Session, state: db.State | None) -> bool:

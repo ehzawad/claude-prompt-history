@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 
@@ -277,6 +278,15 @@ def test_verify_reads_every_record(shell):
     assert told.code == 0 and f"updated: -work-api/{record.parent.name}\n" in told.out  # the transcript has all that was damaged
     assert shell("process", "--no-summaries").code == 0
     assert "2 of 2 records" in doctor(shell, "--verify")["records"]
+
+
+def test_verify_takes_a_second_folder_of_a_session_for_no_damage(shell):
+    """As a copy that the user made. Nothing repairs it, and deleting the session would delete both."""
+    folder = shell.chronicle / "sessions/-work-api"
+    shutil.copytree(folder, folder.with_name("-work-api copy"))
+    (session,), said = [one.name for one in folder.iterdir()], doctor(shell, "--verify")["records"]
+    assert said.startswith(f"note: -work-api copy/{session} is a second folder of a session that is kept in -work-api. ")
+    assert "ok: 2 of 2 records complete and undamaged" in said
 
 
 def test_verify_finds_a_page_that_lacks_what_the_record_has(shell):

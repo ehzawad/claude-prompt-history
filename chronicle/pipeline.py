@@ -37,8 +37,8 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     what was lost. `result.problems` says what is left of it.
     """
     # A session stays in the directory and the project it was first stored in, also when its transcript moves.
-    stored = sorted((home / "sessions").glob(f"*/{session.id}"))
-    directory = stored[0] if stored else home / "sessions" / session.project / session.id
+    directory = min((home / "sessions").glob(f"*/{session.id}"), key=paths.in_use_first,
+                    default=home / "sessions" / session.project / session.id)
     if (home / "deleted" / session.id).exists():
         return Captured("deleted", directory)
     detail = directory / paths.DETAIL_NAME

@@ -274,10 +274,13 @@ def _records() -> Iterator[Check]:
              for session_id, state in library.index(db.states).items()}
     stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
               if paths.is_session_id(directory.name)}
+    for name in sorted(copies := stored - {f"{project}/{session_id}" for session_id, project in here.items()}):
+        yield Check("records", NOTE, f"{name} is a second folder of a session that is kept in {here[name.partition('/')[2]]}. It is not "
+                                     "used. `chronicle delete` would remove both.")
     in_claude_code = {session.id: session for session in sources.discover()}
     damaged = 0
     with Progress() as progress:
-        for number, name in enumerate(names := sorted(known.keys() | stored), 1):
+        for number, name in enumerate(names := sorted(known.keys() | stored - copies), 1):
             progress.show(f"Checking record {number} of {len(names)}")
             directory = paths.sessions_dir() / name
             harm, whole = record.damage(directory), page.is_whole(directory / paths.DETAIL_NAME)
