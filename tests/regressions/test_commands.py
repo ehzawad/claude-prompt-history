@@ -245,6 +245,9 @@ def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
     assert f"new: -work-shed/{first}\n" in shell("process", "--session", first, "--no-summaries").out
     unclear = shell("process", "--session", "cafe")  # one that is recorded, and one that is not
     assert unclear.code == 2 and f"'cafe' fits 2 sessions. Give the whole id of one: {second} {first}" in said(unclear)
+    shell("config", "skip_projects", "shed")
+    assert shell("process", "--session", "cafe").err == unclear.err  # although one of them is left out
+    assert "is not recorded, because the setting skip_projects leaves it out" in said(shell("process", "--session", second))
 
 
 def test_an_id_goes_before_words_of_a_title(shell):
@@ -260,6 +263,16 @@ def test_an_id_goes_before_words_of_a_title(shell):
     assert shell("show", "go on with session").code == 0
 
 
+def test_a_whole_id_is_never_taken_for_words_of_a_title(shell):
+    gone = "5e81c0d4-0000-4000-8000-000000000000"
+    about = shell.session("/work/shed", f"Go on with session {gone}")
+    shell("process", "--no-summaries")
+    for words in (("show", gone), ("open", gone.upper()), ("delete", gone, "--yes"), ("process", "--session", gone)):
+        done = shell(*words)
+        assert done.code == 2 and "no recorded session fits" in done.err, words
+    assert about.id[:8] in shell("show", gone[:8]).out  # which can be words
+
+
 def test_what_can_be_named_is_told_when_it_is_to_be_recorded(shell):
     nothing = shell("process", "--project", "well")
     assert nothing.code == 2 and f"no project fits 'well', because Claude Code has none in {shell.home.projects}" in said(nothing)
@@ -269,11 +282,21 @@ def test_what_can_be_named_is_told_when_it_is_to_be_recorded(shell):
     shell("process", "--project", "shed", "--no-summaries")
     assert f"no recorded session fits 'on the beds'. `chronicle list` shows them, `chronicle search` finds words in them. {only_id}" in said(
         shell("process", "--session", "on the beds"))
-    for words, problem in ((["--project", "well"], "no project fits 'well'"), (["--project"], f"there is no session of {shell.root}"),
+    for words, problem in ((["--project", "well"], "no project fits 'well'"), (["--project"], f"there is no session of {shell.root} to record"),
                            (["--project", ""], "no project has an empty name")):
         done = shell("process", *words)
         assert done.code == 2 and said(done).startswith(f"chronicle: {problem}. Projects: ") and "beds" in done.err and "roof" in done.err, words
     assert "no project fits 'well'. Recorded projects: shed" in said(shell("list", "--project", "well"))
+
+
+def test_a_project_of_which_every_session_was_deleted(shell):
+    """Claude Code still has them, so that nothing may say that there are none."""
+    session = shell.session("/work/shed")
+    shell("process", "--no-summaries")
+    shell("delete", session.id, "--yes")
+    for words, problem in ((["--project", "shed"], "no project fits 'shed'"), (["--project"], f"there is no session of {shell.root} to record")):
+        done = shell("process", *words)
+        assert done.code == 2 and said(done) == f"chronicle: {problem}. `chronicle restore` lists the deleted sessions", words
 
 
 def test_an_option_that_names_one_thing_is_not_taken_twice(shell):

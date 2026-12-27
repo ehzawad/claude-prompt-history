@@ -240,7 +240,7 @@ def _workflow(run_id: str, threads: dict[str, list[Transcript]], files: Files, c
              for one in threads.get(f"a-{agent}", ()) for at in one.times]
     flow.copied = bool(launches) and _is_copy(launches[0][1].step) and not times and all(_is_copy(one.node) for one in known)
     flow.started = iso(seconds(run.get("startTime")) or begun)
-    if run:
+    if run and run.get("status") != "running":
         flow.status = string(run.get("status")) or "unknown"
     elif known:
         flow.status, flow.ended = known[-1].status, known[-1].node["at"]

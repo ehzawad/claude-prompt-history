@@ -382,11 +382,14 @@ def test_a_workflow_that_was_killed(home, out):
 
 
 @pytest.mark.parametrize("minutes, status", [(5, "running"), (40, "interrupted")])
-def test_a_workflow_without_a_run_file(home, out, minutes, status):
+@pytest.mark.parametrize("run_file", [False, True], ids=["no run file", "a run file that says running"])
+def test_a_workflow_of_which_no_end_is_known(home, out, minutes, status, run_file):
     session = home.session()
     session.clock = sessions.datetime.now(sessions.UTC) - sessions.timedelta(minutes=minutes)
     session.main.prompt("Go")
-    session.workflow("sow", ["carrot", "leek"], status=None)
+    run = session.workflow("sow", ["carrot", "leek"], status=None)
+    if run_file:
+        session.write(f"workflows/{run.run_id}.json", {"runId": run.run_id, "status": "running"})
     model = derive(home, out)
     assert [flow.status for flow in model.workflows] == [status]
     assert [agent.outcome for agent in model.agents] == ["completed", status]

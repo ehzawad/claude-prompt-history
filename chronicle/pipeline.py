@@ -44,7 +44,7 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     detail = directory / paths.DETAIL_NAME
     if is_left_out(session, settings):  # nothing new is recorded, but what was recorded before keeps its page
         digest = record.sha256(directory) if (directory / paths.RECORD_NAME).exists() else ""
-        lacks_page = digest and not page.is_current(detail, digest)
+        lacks_page = digest and not page.is_current(detail, digest, every_byte=check)
         return Captured("skipped", directory, digest, None, *(_make_page(directory, digest) if lacks_page else ()))
     session = replace(session, project=directory.parent.name)
 

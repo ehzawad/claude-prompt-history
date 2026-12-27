@@ -41,15 +41,14 @@ def session(text: str) -> db.Stored:
 
 def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
     """Like `session`, but an id can also be that of one of those `found` that is not recorded yet and will be now."""
-    start, config = text.strip().lower(), settings.load()
-    settled = library.index(db.states).keys() | set(library.removed())
-    waiting = [one for one in found if _ID.fullmatch(start) and one.id.startswith(start) and one.id not in settled
-               and not pipeline.is_left_out(one, config)]
+    start, settled = text.strip().lower(), library.index(db.states).keys() | set(library.removed())
+    waiting = [one for one in found if _ID.fullmatch(start) and one.id.startswith(start) and one.id not in settled]
     if waiting and not numbered(text):
         fitting = [one.id for one in (*waiting, *library.index(db.sessions_by_id, start))]
         if len(fitting) > 1:
             raise library.NotFound(f"{text!r} fits {len(fitting)} sessions. Give the whole id of one:" + "".join(f"\n  {one}" for one in fitting))
-        return waiting[0]
+        if not pipeline.is_left_out(waiting[0], settings.load()):
+            return waiting[0]
     try:
         return session(text)
     except library.NotFound as error:
@@ -167,7 +166,7 @@ def project(text: str, found: Iterable[sources.Session] | None = None) -> str:
     if re.match("-.", text):
         raise library.NotFound(f"unrecognized arguments: {text}. No option and no project has this name" + names)
     if folder:
-        raise library.NotFound((f"there is no session of {folder}" if to_record else f"no session of {folder} is recorded") + names)
+        raise library.NotFound((f"there is no session of {folder} to record" if to_record else f"no session of {folder} is recorded") + names)
     raise library.NotFound(f"no project fits {text!r}" + names)
 
 
@@ -210,6 +209,8 @@ def _why_not(one: Project) -> str:
 def _names(known: list[Project], to_record: bool, most: int = 12) -> str:
     """The end of an error: the projects that the user can name."""
     if not known:
+        if to_record and library.removed():
+            return ". `chronicle restore` lists the deleted sessions"
         return (f", because Claude Code has none in {paths.claude_root() / 'projects'}" if to_record else
                 ", because nothing is recorded yet. See `chronicle list`")
     names = list(dict.fromkeys(one.called for one in known))

@@ -41,6 +41,9 @@ class Wanted:
     failed: bool = False  # only summaries that failed before
     session: str | None = None  # only this one is recorded and summarized, whatever speaks for waiting
 
+    def means(self, session_id: str, project: str) -> bool:
+        return self.session in (None, session_id) and self.project in (None, project)
+
 
 @dataclass
 class Choice:
@@ -55,8 +58,8 @@ class Choice:
 
 def run(wanted: Wanted, dry_run: bool = False) -> int:
     """Do it and say how it went. Returns the exit code."""
-    config, found = settings.load(), discover()
-    found += library.left_behind(library.directories(), found, library.index(db.states))  # a scan finishes these too
+    config, found, stored, known = settings.load(), discover(), library.directories(), library.index(db.states)
+    found += library.left_behind(stored, found, known)  # a scan finishes these too
     project = None if wanted.project is None else naming.project(wanted.project, found)
     if wanted.session is None:
         wanted = replace(wanted, project=project)
@@ -66,11 +69,15 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
             raise library.NotFound(f"session {session.id[:8]} belongs to {session.project}, not to {project}. Leave out --project")
         project, wanted = session.project, replace(wanted, project=None, session=session.id)
     for_claude = with_named(project, config) if wanted.limit != 0 else config
-    found, others = _divided(found, wanted)
-    due, left_out = look(found, config, wanted.force)
+    others = [session for session in found if not wanted.means(session.id, session.project)]
+    found = [session for session in found if wanted.means(session.id, session.project)]
+    if wanted.force:  # every byte of these is read
+        meant = {one: directory for one, directory in stored.items() if wanted.means(one, directory.parent.name)}
+        found += library.left_behind(meant, found, known, force=True)
+    due, pages, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(found, due, wanted, for_claude)
     if dry_run:
-        _preview(found, due, most, config, wanted)
+        _preview(found, due, pages, most, config, wanted)
         _say_not_recorded(left_out)
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         if wanted.limit != 0 and not most and gate.failed():
@@ -86,9 +93,11 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
         count = many(len(due), "session")
         say(wrap((f"Looking into {count}, changed or not" if wanted.force else
                   f"Recording {count} that {'is' if len(due) == 1 else 'are'} new or changed") + f"{then}."))
+    if pages:
+        say(wrap(f"Making {many(pages, 'detail page')} again, {_why_again(pages)}."))
     with claude_cli.stop_on_signals():
         try:
-            scan = _capture(len(due), wanted)
+            scan = _capture(len(due) + pages, wanted)
             if scan.stopped:
                 say(wrap("Stopped before everything was recorded." + ("" if wanted.force else " The same command goes on where it stopped.")))
                 return INTERRUPTED
@@ -111,15 +120,6 @@ def discover() -> list[sources.Session]:
 
 # --- Recording ---
 
-def _divided(found: list[sources.Session], wanted: Wanted) -> tuple[list[sources.Session], list[sources.Session]]:
-    """The sessions that the user asked for, and the others."""
-    asked, others = [], []
-    for session in found:
-        is_asked = wanted.session in (None, session.id) and wanted.project in (None, session.project)
-        (asked if is_asked else others).append(session)
-    return asked, others
-
-
 def _in_claude_code(found: list[sources.Session]) -> int:
     """How many of these Claude Code still has."""
     return sum(bool(session.files) for session in found)
@@ -136,22 +136,28 @@ def _say_waiting(others: list[sources.Session], config: dict) -> None:
                  f"`chronicle process --no-summaries` records {'it' if count == 1 else 'them'} too."))
 
 
-def look(found: list[sources.Session], config: dict, force: bool = False) -> tuple[list[sources.Session], int]:
-    """The sessions that a scan will look into, newest first, and how many it will not record because of skip_projects."""
+def look(found: list[sources.Session], config: dict, force: bool = False) -> tuple[list[sources.Session], int, int]:
+    """What a scan will do: the sessions that it will record, newest first; of how many it will only make the page again; and how
+    many it will not record because of skip_projects."""
     known, asides, removed = library.index(db.states), library.asides_now(config), set(library.removed())
-    due, left_out = [], 0
+    due, pages, left_out = [], 0, 0
     for session in sorted(found, key=lambda session: -session.last_write_ns):
         state, aside = known.get(session.id), asides.get(session.id)
         if session.id in removed:
             continue
-        changed, skipped = library.is_changed(session, state), library.is_unwanted(aside, config)
-        if not skipped and (force or changed or library.lacks_page(session.id, state)):
-            skipped = pipeline.is_left_out(session, config)
-            due += [] if skipped else [session]
-        if skipped and library.lacks_page(session.id, state, from_record=True):
-            due.append(session)
-        left_out += bool(skipped and changed)
-    return due, left_out
+        lacking, is_there = library.lacking(session.id, state), bool(session.files)
+        # One that Claude Code no longer has did not go on, and skip_projects keeps nothing of it out of its record.
+        changed = library.is_changed(session, state) and (is_there or lacking != "page")
+        records = force or changed or lacking == "record"
+        skipped = is_there and (library.is_unwanted(aside, config) or records and pipeline.is_left_out(session, config))
+        due += [session] if records and not skipped else []
+        pages += lacking == "page" and (skipped or not records)
+        left_out += changed and skipped
+    return due, pages, left_out
+
+
+def _why_again(pages: int) -> str:
+    return f"because {'it is' if pages == 1 else 'they are'} missing, damaged or from another version of Chronicle"
 
 
 def nothing_waits(found: list[sources.Session], left_out: int = 0) -> str:
@@ -167,9 +173,10 @@ def nothing_waits(found: list[sources.Session], left_out: int = 0) -> str:
 def with_named(project: str | None, config: dict) -> dict:
     """The settings for a command in which the user named this project, after saying so where they are others."""
     wanted = library.with_named(config, project)
-    if wanted != config and library.index(db.list_sessions, project):
-        say(wrap(f"The setting skip_projects leaves out {project_called(project, '')}. Nothing new of it is recorded, but "
-                 "what is recorded may go to Claude, because you named it."))
+    if wanted == config or not library.index(db.list_sessions, project):
+        return config
+    say(wrap(f"The setting skip_projects leaves out {project_called(project, '')}. Nothing new of it is recorded, but "
+             "what is recorded may go to Claude, because you named it."))
     return wanted
 
 
@@ -205,11 +212,13 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
         progress.show(so_far())
         scan = library.scan(only=wanted.session, within=wanted.project, force=wanted.force, on_result=tell)
     states = Counter(result.status for result in scan.results)
-    if recorded := states.total() - states["failed"]:
+    if recorded := states.total() - states["failed"] - states[library.PAGE_MADE]:
         say(wrap(f"Recorded {many(recorded, 'session')}: " + ", ".join(
             f"{states[state]:,} {word}" for state, word in (("new", "new"), ("updated", "changed"), ("incomplete", "with gaps"))
             if states[state]) + "."))
-    elif not states and not scan.stopped and (recorded := scan.found - scan.left_out):
+    if states[library.PAGE_MADE]:
+        say(f"Made {many(states[library.PAGE_MADE], 'detail page')} again.")
+    if not states and not scan.stopped and (recorded := scan.found - scan.left_out):
         say(wrap("Nothing new: the session is recorded already." if wanted.session else
                  f"Nothing new: every session{_of(wanted)} is recorded already ({recorded:,})."))
     _say_not_recorded(scan.left_out)
@@ -457,7 +466,7 @@ def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: 
     return min(len(changed) + len(choice.now), wanted.limit or math.inf), choice
 
 
-def _preview(found: list[sources.Session], due: list[sources.Session], most: int, config: dict, wanted: Wanted) -> None:
+def _preview(found: list[sources.Session], due: list[sources.Session], pages: int, most: int, config: dict, wanted: Wanted) -> None:
     known = {session.id: session for session in library.index(db.list_sessions)}
     there = "" if wanted.session else f"Claude Code has {many(_in_claude_code(found), 'session')}{_of(wanted) or ' here'}. "
     say(wrap(f"{there}{many(len(due), 'session')} would be "
@@ -467,6 +476,8 @@ def _preview(found: list[sources.Session], due: list[sources.Session], most: int
         begin = f"  {session.id[:8]}  {when(session.last_write_ns / 1e9 or stored and stored.ended_at):12}  "
         name = project_called(session.project, sources.folder(session))
         say(begin + cut(f"{folder(stored)}: {stored.called}" if stored else f"{name} (new)", width() - len(begin)))
+    if pages:
+        say(wrap(f"{many(pages, 'detail page')} would be made again, {_why_again(pages)}."))
     if most and not claude_cli.find_claude():
         _say_no_claude(most)
         return

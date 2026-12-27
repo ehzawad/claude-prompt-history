@@ -51,7 +51,7 @@ def _nothing_yet() -> str:
     found = process.discover()
     if not found:
         return wrap(f"Nothing is recorded yet, and Claude Code has no sessions in {paths.claude_root() / 'projects'}.")
-    waiting, left_out = process.look(found, settings.load())
+    waiting, _, left_out = process.look(found, settings.load())
     there = len(waiting)
     if not there:
         return process.nothing_waits(found, left_out)

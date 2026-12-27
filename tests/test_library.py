@@ -209,6 +209,17 @@ def test_projects_that_are_left_out(home):
     assert statuses(library.scan()) == ["new"]
 
 
+def test_a_project_with_an_accent_is_left_out_without_being_read_again(home, monkeypatch):
+    """Typed as one character or as two, which the index does not keep apart."""
+    moved(home, "/work/cafe\u0301")
+    for name in ("cafe\u0301", "caf\u00e9"):
+        settings.save("skip_projects", [name])
+        assert library.scan().left_out == 1
+        with monkeypatch.context() as patch:
+            no_capture(patch)
+            assert library.scan().left_out == 1, ascii(name)
+
+
 def moved(home, start, now="-work-garden"):
     """A session that began in a folder and went on in the project it is in now."""
     session = home.session(project=now)
@@ -503,8 +514,8 @@ def test_what_is_left_out_is_looked_into_only_while_something_can_be_done(home, 
     else:
         shutil.rmtree(stored(session.id))
     for due in (looks, 0, 0):
-        assert len(process.look(process.discover(), settings.load())[0]) == due
-        assert statuses(library.scan()) == ["updated"] * due
+        assert process.look(process.discover(), settings.load())[:2] == ([], due)
+        assert statuses(library.scan()) == ["updated" if lost == "row" else library.PAGE_MADE] * due
     assert library.index(db.states)[session.id].record_sha256 != "older"
 
 
@@ -757,5 +768,5 @@ def test_sessions_out_of_reach_are_not_taken_for_deleted(home, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home.root / "elsewhere"))
     assert library.scan(force=True).results == []
     detail.unlink()  # which the record is enough for
-    assert statuses(library.scan()) == ["updated"] and detail.exists()
+    assert statuses(library.scan()) == [library.PAGE_MADE] and detail.exists()
     assert kept.read_bytes() == before and record.load(kept).sources[0]["state"] == "present"

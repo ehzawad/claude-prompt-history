@@ -127,6 +127,13 @@ def test_by_hand_a_long_session_goes_on(home, claude):
     assert library.summarize(directory(session)).state == "ok" and len(claude.prompts) > 2
 
 
+def test_what_was_restored_while_a_scan_waited_stays(home, monkeypatch):
+    session = told(home)
+    library.scan()
+    monkeypatch.setattr(library, "removed", lambda: [session.id])  # as it was when the scan began
+    assert library.scan().results == [] and library.resolve(session.id)  # it was not erased and recorded anew
+
+
 def tells(session):
     """For a story and for the page of insight."""
     return {"observations": [{"title": "Lavender", "text": "Lavender again.", "figures": ["f1"]}],

@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from chronicle import deletions, locks
+from chronicle import __version__, deletions, locks
 from tests.support.library import age
 from tests.support.shell import Shell
 
@@ -271,7 +271,7 @@ def test_only_the_session_that_is_named_is_recorded(shell):
     page, = shell.chronicle.glob("sessions/-work-api/*/detail.html")
     whole = page.read_bytes()
     page.write_bytes(whole.replace(b"Beans and peas.", b"Beans and pears", 1))  # which only --force looks for
-    assert "Recorded 1 session: 1 changed." in shell(*words, "--force").out and page.read_bytes() == whole
+    assert "Made 1 detail page again." in shell(*words, "--force").out and page.read_bytes() == whole
     assert said(shell(*words)) == "Nothing new: the session is recorded already."
 
 
@@ -295,9 +295,11 @@ def test_a_page_that_is_missing_is_foreseen_and_made_again(shell):
     def made_again() -> str:
         page.unlink()
         assert f"`{' '.join(('chronicle', *words))}` makes it again" in " ".join(shell("open", transcript.stem).err.split())
-        assert said(shell(*words, "--dry-run")).startswith(f"1 session would be recorded: {transcript.stem[:8]} ")
+        why = "again, because it is missing, damaged or from another version of Chronicle."
+        assert said(shell(*words, "--dry-run")).startswith(f"0 sessions would be recorded. 1 detail page would be made {why} ")
         done = shell(*words)
-        assert done.code == 0 and "Recorded 1 session: 1 changed." in done.out and page.read_bytes() == whole
+        assert done.code == 0 and f"Making 1 detail page {why} page made: " in said(done) and "Made 1 detail page again." in done.out
+        assert "Record" not in done.out and page.read_bytes() == whole
         return said(done)
 
     assert "Not recorded" not in made_again()
@@ -310,6 +312,74 @@ def test_a_page_that_is_missing_is_foreseen_and_made_again(shell):
     transcript.unlink()
     assert made_again().startswith("Claude Code no longer has session ")
     assert said(shell("process", "--no-summaries")) == "Nothing new: every session is recorded already (3)."
+
+
+def test_after_an_update_only_the_pages_are_made_again(shell):
+    """No session is new or changed because of that, also none that Claude Code no longer has or that is left out, and what Claude
+    could not summarize is not sent to it again."""
+    shell.claude.plan("too_long")
+    shell("process", "--project", "api")
+    shell.claude.plan("ok")
+    shell("process")
+    paid = len(shell.claude.calls)
+    next(shell.home.projects.glob("-work-garden/*.jsonl")).unlink()
+    shell("config", "skip_projects", "shed")
+
+    def update() -> None:
+        for page in shell.chronicle.glob("sessions/*/*/detail.html"):
+            page.write_bytes(page.read_bytes().replace(f"Chronicle {__version__}".encode(), b"Chronicle 0.0.1", 1))
+
+    update()
+    why = "again, because they are missing, damaged or from another version of Chronicle."
+    failed = "Skipped 1 session that Claude could not summarize before."
+    foreseen = said(shell("process", "--dry-run"))
+    assert foreseen.startswith("Claude Code has 3 sessions here. 0 sessions would be recorded. 4 detail pages would be made "
+                               f"{why} No summary would be written. {failed}")
+    one = said(shell("process", "--project", "empty", "--no-summaries"))
+    assert "Made 1 detail page again." in one and "other session" not in one
+    done = said(shell("process"))
+    assert done.startswith(f"Making 3 detail pages {why} page made: ") and "Made 3 detail pages again." in done and failed in done
+    assert "Record" not in done and "ecorded:" not in done and len(shell.claude.calls) == paid
+    assert said(shell("process", "--no-summaries")) == "Nothing new: every session is recorded already (3)."
+    update()
+    assert "Wrote 1 summary with 1 Claude call." in shell("process", "--failed").out
+
+
+def test_damage_that_only_force_looks_for(shell):
+    """In the middle of a page, of a session that is left out and of one that Claude Code no longer has."""
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    page, = shell.chronicle.glob("sessions/-work-api/*/detail.html")
+    whole, words = page.read_bytes(), ("process", "--session", transcript.stem[:8], "--no-summaries", "--force")
+
+    def damage() -> None:
+        page.write_bytes(whole.replace(b"Beans and peas.", b"Beans and pears", 1))
+
+    damage()
+    shell("config", "skip_projects", "api")
+    assert "Made 1 detail page again." in shell(*words).out and page.read_bytes() == whole
+    transcript.unlink()
+    damage()
+    assert "1 session would be looked into, changed or not" in said(shell(*words, "--dry-run"))
+    assert "1 session would be looked into, changed or not" in said(shell("process", "--project", "shed", "--force", "--dry-run"))
+    assert "Made 1 detail page again." in shell(*words).out and page.read_bytes() == whole
+
+
+def test_a_project_that_is_left_out_is_sent_to_claude_only_after_a_warning(shell):
+    """Also when a recording was cut off, so that its record was not known before."""
+    shell("process", "--no-summaries")
+    shell("config", "skip_projects", "api")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    for is_there in (True, False):
+        if not is_there:
+            transcript.unlink()
+        with contextlib.closing(sqlite3.connect(shell.chronicle / "chronicle.db")) as index, index:
+            index.executescript("DELETE FROM sessions; DELETE FROM aside")
+        done = shell("process", "--project", "api")
+        assert done.code == 0 and f"new: -work-api/{transcript.stem}\n" in done.out and "because you named it" not in done.out
+        assert not shell.claude.calls and "Work on the api" in shell("list").out
+    done = shell("process", "--project", "api")
+    assert "because you named it" in said(done) and len(shell.claude.calls) == 1
 
 
 def test_what_a_cut_off_recording_left_can_be_named(shell):

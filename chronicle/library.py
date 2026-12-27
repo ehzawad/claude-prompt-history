@@ -225,11 +225,14 @@ def _text(parts: list[dict]) -> str:
 
 # --- Scanning ---
 
+PAGE_MADE = "page made"  # again, of what was recorded before
+
+
 @dataclass(frozen=True)
 class Result:
     """What came of capturing one session.
 
-    `status` is "new", "updated", "incomplete" (stored, but without what `error` names) or
+    `status` is "new", "updated", PAGE_MADE, "incomplete" (stored, but without what `error` names) or
     "failed" (what was stored before still stands, `error` says why).
     """
     id: str
@@ -294,7 +297,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         due = []
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             state, aside = known.get(session.id), asides.get(session.id)
-            if is_unwanted(aside, config) and not force and not (thorough and lacks_page(session.id, state, from_record=True)):
+            if is_unwanted(aside, config) and not force and not (thorough and lacking(session.id, state) == "page"):
                 continue
             at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
             if at <= now:
@@ -330,7 +333,7 @@ def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], str |
 
 
 def _left_out(config: dict) -> str:
-    return f"left out by skip_projects: {', '.join(config['skip_projects'])}"
+    return f"left out by skip_projects: {json.dumps(config['skip_projects'])}"  # in ASCII, as db changes how accents are written
 
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
@@ -391,7 +394,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
         if state is None or not waiting:
             return 0
         return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
-    if thorough and lacks_page(session.id, state):
+    if thorough and lacking(session.id, state):
         return 0
     return state.look_at or math.inf
 
@@ -434,13 +437,12 @@ def _without_files(session_id: str, project: str) -> sources.Session:
     return sources.Session(session_id, project, (), paths.claude_root(), paths.task_output_root())
 
 
-def lacks_page(session_id: str, state: db.State | None, from_record: bool = False) -> bool:
-    """Whether the page of a recorded session is missing, damaged or older than its record. With `from_record` only if that is
-    there to make the page from, because nothing new may be recorded."""
-    if state is None:
-        return False
-    directory = paths.sessions_dir() / state.project / session_id
-    return not _is_finished(directory, state) and (not from_record or (directory / paths.RECORD_NAME).exists())
+def lacking(session_id: str, state: db.State | None) -> str:
+    """What a recorded session needs even if nobody went on with it: "page" if that is missing, damaged or older than the record or
+    this version, "record" if there is none to make a page from, or "" for nothing."""
+    if state is None or _is_finished(directory := paths.sessions_dir() / state.project / session_id, state):
+        return ""
+    return "page" if (directory / paths.RECORD_NAME).exists() else "record"
 
 
 def _is_finished(directory: Path, state: db.State | None, every_byte: bool = False) -> bool:
@@ -490,10 +492,10 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
                 raise LibraryError("its files were rewritten while they were read")
             if captured.status == "skipped":
                 news = captured.session is not None
-                if now_known and captured.record_sha256 not in ("", now_known.record_sha256):  # its capture was cut off
+                if captured.record_sha256 not in ("", now_known and now_known.record_sha256):  # its capture was cut off
                     news = _index_capture(session, now_known, captured, incomplete=True)
                 index(db.set_aside, session.id, db.Aside(_left_out(config), 0, math.inf))
-                return Result(session.id, captured.directory.parent.name, "updated") if news else None
+                return Result(session.id, captured.directory.parent.name, _what_came(captured, now_known)) if news else None
             problems = "; ".join(captured.result.problems) if captured.result else ""
             if captured.status == "damaged":
                 detail = captured.directory / paths.DETAIL_NAME
@@ -512,8 +514,13 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             return Result(session.id, session.project, "failed", said(error))
         if not news and not problems:
             return None
-        return Result(session.id, captured.directory.parent.name,
-                      "incomplete" if problems else "updated" if now_known else "new", problems)
+        return Result(session.id, captured.directory.parent.name, "incomplete" if problems else _what_came(captured, now_known), problems)
+
+
+def _what_came(captured: pipeline.Captured, before: db.State | None) -> str:
+    if not before:
+        return "new"
+    return "updated" if captured.status == "written" or captured.record_sha256 != before.record_sha256 else PAGE_MADE
 
 
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
@@ -551,6 +558,9 @@ def _index_capture(session: sources.Session, state: db.State | None, captured: p
     summary.refresh(captured.directory, facts)
     row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256)
     row.fingerprint, row.look_at = fingerprint, look_at
+    if state and state.record_sha256 == captured.record_sha256:  # what Claude could not summarize is still the same
+        before = index(db.get_session, session.id).summary
+        told = replace(told, note=before.note, retry_at=before.retry_at)
     index(db.save_session, row, entries, told)
     return True
 
@@ -654,7 +664,7 @@ def resolve(text: str) -> db.Stored:
         if not found:
             raise NotFound(f"number {text} of the last list is not stored any more")
         return found
-    words = text.split()
+    words = [] if paths.is_session_id(text.lower()) else text.split()
     candidates = index(db.sessions_by_id, text) or [one for one in index(db.list_sessions) if words and any(
         db.holds(title, words) for title in _titles(one))]
     if not candidates:
@@ -730,7 +740,8 @@ def _finish_removals(known: dict[str, db.State], thorough: bool) -> None:
     left = known.keys() | (directories() if thorough else {})
     for session_id in left.intersection(removed()):
         with _working(), contextlib.suppress(OSError):
-            _erase(session_id)
+            if paths.deleted_marker(session_id).exists():  # it was not restored while this waited
+                _erase(session_id)
 
 
 def _remove_stale_temps() -> None:
