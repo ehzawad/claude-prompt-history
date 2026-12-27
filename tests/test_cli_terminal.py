@@ -150,7 +150,7 @@ def test_ctrl_c_while_recording(shell):
 def test_ctrl_c_during_summaries(shell):
     shell.claude.plan("ok", "ok", "hangs")
     began = time.monotonic()
-    done = shell.terminal("process", interrupt=lambda out: "Summaries: 2 of 3 done" in out and len(shell.claude.calls) == 3)
+    done = shell.terminal("process", interrupt=lambda out: "Summaries: 2 of 3 done" in out and len(shell.claude.calls) > 2)
     assert interrupted(done) and time.monotonic() - began < 15
     assert "Wrote 2 summaries with 3 Claude calls." in done.out
     assert "Not begun or not finished: 1 summary. The same command goes on from there." in done.out
