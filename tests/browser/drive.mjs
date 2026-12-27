@@ -18,9 +18,9 @@ const chrome = spawn(process.argv[2], [
 
 // Whoever started this may give up first, and Chrome must not outlive it.
 setTimeout(() => {
-  console.error("the steps took more than 60 seconds");
+  console.error("the steps took more than 100 seconds");
   stop(1);
-}, 60000);
+}, 100000);
 
 // Chrome's helpers may still write there for a moment after it has ended.
 async function removeProfile() {

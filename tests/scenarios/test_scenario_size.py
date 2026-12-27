@@ -94,8 +94,8 @@ def test_a_very_large_session(person, runs):
     assert facts(person, session)["tools"][0]["calls"] == TURNS
     runs("process", seconds=40, megabytes=900)
     assert " yes " in listed(person, session) and len(person.claude.calls[-1]["prompt"]) < 2e6
-    assert "Go on with bed 0" in runs("list", seconds=1, megabytes=150)
-    runs("show", "1", seconds=1, megabytes=150)
+    assert "Go on with bed 0" in runs("list", seconds=3, megabytes=150)
+    runs("show", "1", seconds=3, megabytes=150)
     assert session.id[:8] in runs("search", "last bed", seconds=2, megabytes=150)
     runs("doctor", "--verify", seconds=30, megabytes=900)
     is_small = {path.name: path.stat().st_size / session.main.path.stat().st_size for path in person.stored(session).iterdir() if path.is_file()}

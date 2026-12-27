@@ -30,17 +30,21 @@ def small_disk(tmp_path):
         yield place
         subprocess.run(["sudo", "-n", "umount", "--lazy", place], check=True)
         return
-    subprocess.run(["hdiutil", "create", "-quiet", "-size", "200m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image],
-                   check=True)
-    attached = subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", place, image], check=True, capture_output=True, text=True)
-    device = attached.stdout.split()[0]  # the folder no longer leads to it once it is unmounted, which may be before it is let go
+    hdiutil("create", "-ov", "-size", "200m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "chronicle-test", image)
+    attached = hdiutil("attach", "-nobrowse", "-mountpoint", place, image)
+    device = attached.split()[0]  # the folder no longer leads to it once it is unmounted, which may be before it is let go
     yield place
-    for _ in range(60):  # macOS may still be busy with it
-        done = subprocess.run(["hdiutil", "detach", "-force", device], capture_output=True, text=True)
+    hdiutil("detach", "-force", device)
+
+
+def hdiutil(*words) -> str:
+    """What it printed. macOS refuses now and then while it is busy with a disk, this one or another."""
+    for _ in range(60):
+        done = subprocess.run(["hdiutil", *words], capture_output=True, text=True)
         if done.returncode == 0:
-            return
+            return done.stdout
         time.sleep(0.5)
-    raise AssertionError(f"cannot let go of {device}: {done.stderr}")
+    raise AssertionError(f"hdiutil {words[0]}: {done.stderr}")
 
 
 @pytest.fixture

@@ -19,7 +19,8 @@ COMMANDS = [("process", "--all"), ("process",), ("list", "--all"), ("show", "1")
             ("config",), ("config", "nonsense", "1"), ("show", "no such thing"), ("delete", "3", "--yes"), ("restore",), ("process", "--dry-run"),
             ("doctor", "--verify"), ("-h",), ("process", "-h"), ("nonsense",), ("story", "one"), ("insight",)]
 _CHANGING = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z|\b[0-9a-f]{64}\b|[\d.]+ [GM]B free"
-                       r"|(?<=, on )\d{4}-\d\d-\d\d \d\d:\d\d UTC")  # when a summary was written
+                       r"|(?<=, on )\d{4}-\d\d-\d\d \d\d:\d\d UTC"  # when a summary was written
+                       r"|(?<= data-full>)[^<]+")  # and when a session was captured
 
 
 @pytest.fixture
