@@ -1,5 +1,6 @@
 import contextlib
 import dataclasses
+import fcntl
 import math
 import multiprocessing
 import os
@@ -396,6 +397,18 @@ def test_one_daemon():
     paths.daemon_pid().unlink()
     assert not mine.still_valid()
     mine.release()
+
+
+def test_a_daemon_that_begins_is_not_taken_for_the_one_before(monkeypatch):
+    """It has the lock an instant before its number is in the file, where that of the one before still stands."""
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    paths.make_dir(paths.home())
+    paths.daemon_pid().write_text(f"{gone.pid}\n{locks.WORKING}\n")
+    monkeypatch.setattr(time, "sleep", lambda _: paths.daemon_pid().write_text(f"{os.getpid()}\n{locks.LOOKING}\n"))
+    with open(paths.daemon_pid()) as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        assert (locks.running_daemon(), locks.daemon_state()) == (os.getpid(), locks.LOOKING)
 
 
 def test_work_lock():

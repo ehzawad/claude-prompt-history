@@ -155,7 +155,8 @@ def _told_by_daemon() -> tuple[int | None, str]:
     except BlockingIOError:
         for _ in range(10):
             pid, _, state = (said := os.pread(fd, 10_000, 0).decode("utf-8", "replace")).partition("\n")
-            if pid.isdigit() and said != f"{pid}\n":  # another program writes that, and it is not to be stopped
+            # A number alone is of another program, which is not to be stopped, and a dead one of the daemon before this one.
+            if pid.isdigit() and said != f"{pid}\n" and is_alive(int(pid)):
                 return int(pid), state.partition("\n")[0]
             time.sleep(0.05)  # locked, but the number is not written yet
     finally:
