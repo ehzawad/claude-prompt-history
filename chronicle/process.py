@@ -225,10 +225,11 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
 
 def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: Collection[str] = ()) -> Choice:
     """`changed` holds the ids of sessions to pass over, because they are recorded again first."""
-    choice = Choice([])
+    choice, removed = Choice([]), library.removed()  # a deletion that was cut short left its row
     states = None if wanted.force else ("none", "stale", "empty")
     for session in library.index(db.list_sessions, wanted.project, states):
-        if session.id in changed or wanted.session not in (None, session.id) or wanted.failed and not session.summary.failed:
+        if (session.id in changed or session.id in removed or wanted.session not in (None, session.id)
+                or wanted.failed and not session.summary.failed):
             continue
         if not has_content(session):
             choice.empty += 1

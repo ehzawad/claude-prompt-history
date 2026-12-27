@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from chronicle import locks
+from chronicle import deletions, locks
 from tests.support.library import age
 from tests.support.shell import Shell
 
@@ -323,6 +323,15 @@ def test_what_a_cut_off_recording_left_can_be_named(shell):
         done = shell("process", "--no-summaries", *words)
         assert done.code == 0 and f"new: -work-api/{transcript.stem}\n" in done.out, words
         assert "Recorded 1 session: 1 new." in done.out and "Work on the api" in shell("list").out, words
+
+
+def test_no_summary_is_foreseen_of_a_session_whose_deletion_was_cut_short(shell, monkeypatch):
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    deletions.mark(transcript.stem)
+    assert said(shell("process", "--project", "api", "--dry-run")).endswith("0 sessions would be recorded. No summary would be written.")
+    assert "No summary to write." in shell("process", "--project", "api").out and not shell.claude.calls
 
 
 def test_claude_codes_folder_out_of_reach_is_not_a_deleted_session(shell):
