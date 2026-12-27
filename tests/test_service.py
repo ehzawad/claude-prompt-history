@@ -282,6 +282,12 @@ def test_unit_as_another_parser_reads_it(tmp_path, monkeypatch):
     assert values["StandardOutput"] == f"append:{tmp_path}/a b%%c/.chronicle/daemon.log"
 
 
+def test_other_programs_come_before_the_service(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert plistlib.loads(service._Launchd.render(["/x"], {}))["ProcessType"] == "Background"
+    assert b"\nNice=19\n" in service._Systemd.render(["/x"], {})
+
+
 def test_line_breaks_cannot_add_settings_to_a_unit(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     with pytest.raises(service.ServiceError, match="cannot hold"):

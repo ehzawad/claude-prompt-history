@@ -456,6 +456,7 @@ class _Launchd:
             "WorkingDirectory": str(Path.home()),
             "RunAtLoad": True,
             "KeepAlive": {"SuccessfulExit": False},
+            "ProcessType": "Background",  # other programs come first, and the efficient cores do the work
             "ExitTimeOut": EXIT_SECONDS,
             "Umask": 0o077,
             "StandardOutPath": log,
@@ -539,6 +540,7 @@ class _Systemd:
             "UMask=0077",
             "Restart=on-failure",
             "RestartSec=10",
+            "Nice=19",  # other programs come first
             f"TimeoutStopSec={EXIT_SECONDS}",
             "",
             "[Install]",
