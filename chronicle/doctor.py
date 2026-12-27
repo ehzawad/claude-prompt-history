@@ -269,7 +269,9 @@ def waiting(pause: gate.Pause) -> str:
 # --- --verify ---
 
 def _records() -> Iterator[Check]:
-    known = {f"{state.project}/{session_id}": state.record_sha256 for session_id, state in library.index(db.states).items()}
+    here = {session_id: directory.parent.name for session_id, directory in library.directories().items()}  # the user may have moved it
+    known = {f"{here.get(session_id, state.project)}/{session_id}": state.record_sha256
+             for session_id, state in library.index(db.states).items()}
     stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
               if paths.is_session_id(directory.name)}
     in_claude_code = {session.id: session for session in sources.discover()}

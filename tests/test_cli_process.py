@@ -1,10 +1,12 @@
 """`chronicle process`: what it announces, what it does, what it says at the end, and its exit codes."""
 import contextlib
 import fcntl
+import os
 import re
 import shutil
 import sqlite3
 import subprocess
+import time
 
 import pytest
 
@@ -314,11 +316,33 @@ def test_a_page_that_is_missing_is_foreseen_and_made_again(shell):
     assert said(shell("process", "--no-summaries")) == "Nothing new: every session is recorded already (3)."
 
 
+@pytest.mark.parametrize("gone", [False, True])
+def test_the_folder_of_a_project_was_renamed_below_sessions(shell, gone):
+    """What `open` advises then helps, the project can be named at once, and `doctor` does not take the session for lost."""
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    if gone:
+        transcript.unlink()
+    folder = (shell.chronicle / "sessions/-work-api").rename(shell.chronicle / "sessions/-work-plot")
+    assert "4 of 4 records complete and undamaged" in said(shell("doctor", "--verify"))
+    advice = re.search("`chronicle ([^`]*)` makes it again", " ".join(shell("open", transcript.stem).err.split()))[1]
+    done = said(shell(*advice.split()))
+    assert "Nothing new: the session is recorded already." in done or gone and done.startswith("Claude Code no longer has session ")
+    assert shell("open", transcript.stem).code == 0
+    folder = folder.rename(folder.with_name("-work-bed"))
+    assert shell("process", "--project=-work-bed", "--dry-run").code == 0
+    folder.rename(folder.with_name("-work-row"))
+    assert shell("process", "--project=-work-row", "--no-summaries").code == 0 and shell("open", transcript.stem).code == 0
+
+
 def test_after_an_update_only_the_pages_are_made_again(shell):
     """No session is new or changed because of that, also none that Claude Code no longer has or that is left out, and what Claude
     could not summarize is not sent to it again."""
     shell.claude.plan("too_long")
     shell("process", "--project", "api")
+    summary, = shell.chronicle.glob("sessions/-work-api/*/summary.md")
+    told = summary.read_bytes()
+    assert b"There is no summary yet. " in told and b"Write one with" not in told
     shell.claude.plan("ok")
     shell("process")
     paid = len(shell.claude.calls)
@@ -339,7 +363,7 @@ def test_after_an_update_only_the_pages_are_made_again(shell):
     assert "Made 1 detail page again." in one and "other session" not in one
     done = said(shell("process"))
     assert done.startswith(f"Making 3 detail pages {why} page made: ") and "Made 3 detail pages again." in done and failed in done
-    assert "Record" not in done and "ecorded:" not in done and len(shell.claude.calls) == paid
+    assert "Record" not in done and "ecorded:" not in done and len(shell.claude.calls) == paid and summary.read_bytes() == told
     assert said(shell("process", "--no-summaries")) == "Nothing new: every session is recorded already (3)."
     update()
     assert "Wrote 1 summary with 1 Claude call." in shell("process", "--failed").out
@@ -357,7 +381,8 @@ def test_damage_that_only_force_looks_for(shell):
 
     damage()
     shell("config", "skip_projects", "api")
-    assert "Made 1 detail page again." in shell(*words).out and page.read_bytes() == whole
+    assert said(shell(*words, "--dry-run")).startswith("0 sessions would be looked into, changed or not. 1 detail page would be made again")
+    assert said(shell(*words)).startswith("Making 1 detail page again") and page.read_bytes() == whole
     transcript.unlink()
     damage()
     assert "1 session would be looked into, changed or not" in said(shell(*words, "--dry-run"))
@@ -393,6 +418,17 @@ def test_what_a_cut_off_recording_left_can_be_named(shell):
         done = shell("process", "--no-summaries", *words)
         assert done.code == 0 and f"new: -work-api/{transcript.stem}\n" in done.out, words
         assert "Recorded 1 session: 1 new." in done.out and "Work on the api" in shell("list").out, words
+
+
+def test_a_summary_that_failed_is_foreseen_also_if_the_files_only_have_other_times(shell):
+    """As after they were copied to another computer."""
+    shell.claude.plan("refusal", "ok")
+    shell("process", "--project", "api")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    os.utime(transcript, (time.time() - 7200,) * 2)
+    words = ("process", "--project", "api", "--failed")
+    assert "1 session would be recorded: " in (foreseen := said(shell(*words, "--dry-run"))) and "Then up to 1 summary would be " in foreseen
+    assert "Wrote 1 summary with 1 Claude call." in shell(*words).out
 
 
 def test_no_summary_is_foreseen_of_a_session_whose_deletion_was_cut_short(shell, monkeypatch):

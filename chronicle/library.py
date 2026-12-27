@@ -274,6 +274,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         return only in (None, session_id) and within in (None, project)
 
     try:
+        find_moved()
         (known, checked), asides = index(_what_is_known), asides_now(config)
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
@@ -330,6 +331,9 @@ def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], str |
     return db.states(conn), db.get_meta(conn, _CHECKED)
 
 
+def find_moved() -> None:
+    """Tell the index where the sessions are whose directories the user moved or renamed below `sessions/`."""
+    index(db.set_projects, {session_id: directory.parent.name for session_id, directory in directories().items()})
 
 
 def _left_out(config: dict) -> str:
@@ -442,22 +446,29 @@ def _without_files(session_id: str, project: str) -> sources.Session:
     return sources.Session(session_id, project, (), paths.claude_root(), paths.task_output_root())
 
 
+def has_sources(session: sources.Session) -> bool:
+    """Whether Claude Code still has files of the session, or the output of a background command was saved and is not recorded yet."""
+    return bool(session.files or sources.with_stash(session, paths.session_dir(session.id, session.project)).files)
+
+
 def lacking(session: sources.Session, state: db.State | None, every_byte: bool = False) -> str:
     """What a session needs even if nobody went on with it: "page" if only that is missing, damaged or of another version, "record"
-    if that is missing, in another directory or another one than the page and the index know, or "" for nothing.
+    if that is missing or another one than the page and the index know, or "" for nothing.
 
     Only a record that is younger than its page, as after a capture that was cut off, is read for this, or with
     `every_byte` each one.
     """
     directory = paths.sessions_dir() / session.project / session.id
     kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
-    if state is None or state.project != session.project:
+    if state is None:
         return "record"
     try:
         if not page.is_current(detail, state.record_sha256, every_byte):
             return "page" if kept.exists() else "record"
         is_older = not kept.exists() or kept.stat().st_mtime_ns <= detail.stat().st_mtime_ns
         return "" if is_older and not every_byte or record.sha256(directory) == state.record_sha256 else "record"
+    except FileNotFoundError:
+        return "record"
     except OSError:
         return "page"  # the capture of this session tells what is wrong, and the others go on
 
@@ -488,7 +499,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
         # Written first, so that a session that ends the process every time does not hold up the others.
         index(db.set_aside, session.id, db.Aside(UNDERWAY, tries, until))
         try:
-            captured = _page_again(session) or pipeline.capture_session(session, paths.home(), config, force)
+            captured = _page_again(session, config) or pipeline.capture_session(session, paths.home(), config, force)
             if captured.status == "busy":
                 raise LibraryError("its files were rewritten while they were read")
             if captured.status == "skipped":
@@ -525,18 +536,19 @@ def _what_came(captured: pipeline.Captured, before: db.State | None) -> str:
 
 
 def _is_known(captured: pipeline.Captured, state: db.State | None) -> bool:
-    """Whether the index has this record, and in the directory where it is now, which the user may have moved."""
-    return state is not None and (state.project, state.record_sha256) == (captured.directory.parent.name, captured.record_sha256)
+    """Whether the index has this record."""
+    return state is not None and state.record_sha256 == captured.record_sha256
 
 
-def _page_again(session: sources.Session) -> pipeline.Captured | None:
+def _page_again(session: sources.Session, config: dict) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
     A capture would only note that every source is gone. None when there is something to capture, to repair or, by
-    the rules of a newer version, to mask, and when something must now be shown as interrupted.
+    the rules of a newer version, to mask, and when something must now be shown as interrupted. Nothing of that is
+    done for a session that is left out, which pipeline.capture_session gives its page.
     """
     directory = paths.session_dir(session.id, session.project)
-    if sources.with_stash(session, directory).files or not (directory / paths.RECORD_NAME).exists():
+    if has_sources(session) or not (directory / paths.RECORD_NAME).exists() or pipeline.is_left_out(session, config):
         return None
     digest = record.sha256(directory)
     try:
@@ -561,13 +573,12 @@ def _index_capture(session: sources.Session, state: db.State | None, captured: p
         return False
     derived = captured.session or model.derive(record.load(captured.directory / paths.RECORD_NAME))
     facts = captured.facts or counted.compute(derived)
-    summary.refresh(captured.directory, facts)
+    # What Claude could not summarize is still the same, if only the page is another one.
+    before = index(db.get_session, session.id).summary if _is_known(captured, state) else db.Summary()
+    summary.refresh(captured.directory, facts, before.note)
     row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256)
     row.fingerprint, row.look_at = fingerprint, look_at
-    if state and state.record_sha256 == captured.record_sha256:  # what Claude could not summarize is still the same
-        before = index(db.get_session, session.id).summary
-        told = replace(told, note=before.note, retry_at=before.retry_at)
-    index(db.save_session, row, entries, told)
+    index(db.save_session, row, entries, replace(told, note=before.note, retry_at=before.retry_at))
     return True
 
 

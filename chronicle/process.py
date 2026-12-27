@@ -58,7 +58,9 @@ class Choice:
 
 def run(wanted: Wanted, dry_run: bool = False) -> int:
     """Do it and say how it went. Returns the exit code."""
-    config, found, stored, known = settings.load(), discover(), library.directories(), library.index(db.states)
+    config = settings.load()
+    library.find_moved()  # a scan does this too, but the project is looked up before
+    found, stored, known = discover(), library.directories(), library.index(db.states)
     found += library.left_behind(stored, found, known)  # a scan finishes these too
     project = None if wanted.project is None else naming.project(wanted.project, found)
     if wanted.session is None:
@@ -146,13 +148,15 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
         if session.id in removed:
             continue
         lacking, is_there = library.lacking(session, state), bool(session.files)
-        # One that Claude Code no longer has did not go on, and skip_projects keeps nothing of it out of its record.
-        changed = library.is_changed(session, state) and (is_there or lacking != "page")
+        changed = library.is_changed(session, state) and library.has_sources(session)
         records = force or changed or lacking == "record" or library.is_overdue(state)
-        skipped = is_there and (library.is_unwanted(aside, config) or records and pipeline.is_left_out(session, config))
-        due += [session] if records and not skipped else []
-        pages += lacking == "page" and (skipped or not records)
-        left_out += changed and skipped
+        if records and (library.is_unwanted(aside, config) or pipeline.is_left_out(session, config)):
+            left_out += changed and is_there
+            records = not is_there and (force or lacking == "record")  # what is in its record already is not left out
+            if force and not lacking:
+                lacking = library.lacking(session, state, every_byte=True)
+        due += [session] if records else []
+        pages += lacking == "page" and not records
     return due, pages, left_out
 
 
@@ -456,11 +460,11 @@ def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: 
     if wanted.limit == 0:
         return 0, Choice([])
     known, busy = library.index(db.states), {session.id for session in found if library.is_busy(session)}
-    changed = {session.id for session in due if library.is_changed(session, known.get(session.id))}
+    # What failed before fails no more once its session is another one, but only its recording finds out whether it is.
+    changed = set() if wanted.failed else {
+        session.id for session in due if library.is_changed(session, state := known.get(session.id)) or library.is_overdue(state)}
     choice = _choose(replace(wanted, limit=None), config, busy, changed)
-    if wanted.failed:
-        changed = set()  # what failed before says nothing of a session that went on
-    elif not (wanted.force or wanted.session):
+    if not (wanted.force or wanted.session):
         choice.busy += changed & busy
         changed -= busy
     return min(len(changed) + len(choice.now), wanted.limit or math.inf), choice

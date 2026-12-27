@@ -493,6 +493,15 @@ def states(conn: sqlite3.Connection, session_id: str | None = None) -> dict[str,
     return {row["id"]: State(**{name: row[name] for name in names} | {"open": bool(row["open"])}) for row in rows}
 
 
+def set_projects(conn: sqlite3.Connection, projects: dict[str, str]) -> None:
+    """The project below whose directory each session is stored now, by its id."""
+    moved = [(project, session_id) for session_id, state in states(conn).items()
+             if (project := _clean(projects.get(session_id, state.project))) != state.project]
+    if moved:
+        with writing(conn):
+            conn.executemany("UPDATE sessions SET project = ? WHERE id = ?", moved)
+
+
 def seen_unchanged(conn: sqlite3.Connection, session_id: str, fingerprint: str, look_at: float) -> None:
     """Like save_session, for files that have other times but the content that was captured."""
     with writing(conn):

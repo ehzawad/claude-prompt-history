@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from chronicle import db, deletions, library, model, page, paths, process, record, redact, settings, sources
+from chronicle import __version__, db, deletions, library, model, page, paths, process, record, redact, settings, sources
 from tests.support import sessions
 from tests.support.library import age, home, rows, set_clock, stored  # noqa: F401
 from tests.support.sessions import call
@@ -145,20 +145,25 @@ def test_a_session_that_moves_while_the_scan_begins_is_still_the_one_that_was_as
     assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
 
 
-@pytest.mark.parametrize("meanwhile", ["nothing", "left out", "deleted by Claude Code"])
+@pytest.mark.parametrize("before", ["nothing", "left out", "went on and left out", "deleted by Claude Code"])
 @pytest.mark.parametrize("to", ["-aaa", "-zzz"])
-def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, meanwhile):
-    """As when the folder of a project was renamed below `sessions/` too."""
+def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, before):
+    """As when the folder of a project was renamed below `sessions/` too. Of the session itself nothing has changed."""
     session = sessions.small(home)
     library.scan()
+    if "left out" in before:
+        settings.save("skip_projects", ["garden"])
+    if "went on" in before:
+        session.main.prompt("And the leeks?")
+        library.scan()
+    if "deleted" in before:
+        session.main.path.unlink()
     (paths.sessions_dir() / to).mkdir()
     stored(session.id).rename(paths.sessions_dir() / to / session.id)
-    if meanwhile == "left out":
-        settings.save("skip_projects", ["garden"])
-    elif meanwhile != "nothing":
-        session.main.path.unlink()
-    assert statuses(library.scan()) == ["updated"] and library.scan().results == []
-    assert library.resolve(session.id).project == to and process.look(process.discover(), settings.load())[:2] == ([], 0)
+    for _ in range(2):
+        assert process.look(process.discover(), settings.load()) == ([], 0, "went on" in before)
+        scan = library.scan()
+        assert (scan.results, scan.left_out) == ([], "went on" in before) and library.resolve(session.id).project == to
 
 
 @pytest.mark.parametrize("part", ["only", "within"])
@@ -464,6 +469,49 @@ def test_what_ran_in_a_session_that_was_deleted_is_interrupted_in_time(home, mon
     assert statuses(library.scan(wait_for_quiet=waiting)) == ["updated"] and states(session) == INTERRUPTED
     assert not page.running_until(stored(session.id) / paths.DETAIL_NAME)
     assert library.scan(wait_for_quiet=waiting).results == library.scan().results == []
+
+
+@pytest.mark.parametrize("left", ["an agent at work", "the output of a command"])
+def test_nothing_is_announced_of_a_session_that_is_left_out_and_gone(home, monkeypatch, capsys, left):
+    """What was still to be recorded of it when it was left out is recorded no more."""
+    session = working(home) if left == "an agent at work" else sessions.small(home)
+    sessions.small(home, project="-work-shed")
+    library.scan()
+    if left == "the output of a command":
+        session.task_output("b1", "drip drip")
+        sources.stash(next(one for one in library.discover() if one.id == session.id), stored(session.id))
+    settings.save("skip_projects", ["garden"])
+    shutil.rmtree(session.main.path.parent)
+    set_clock(monkeypatch, sessions.datetime.now(sessions.UTC) + HALF_AN_HOUR)
+    for _ in range(2):
+        process.run(process.Wanted(limit=0), dry_run=True)
+        assert " 0 sessions would be recorded." in capsys.readouterr().out
+        process.run(process.Wanted(limit=0))
+        assert capsys.readouterr().out == "Nothing new: every session is recorded already (1).\n"
+    (stored(session.id) / paths.DETAIL_NAME).unlink()
+    process.run(process.Wanted(limit=0))
+    assert "Made 1 detail page again." in capsys.readouterr().out and library.scan().results == []
+
+
+@pytest.mark.parametrize("left", ["an agent at work", "the output of a command"])
+def test_a_summary_is_foreseen_where_something_is_still_recorded(home, monkeypatch, capsys, left):
+    """What Claude could not summarize is another record then. Also if the page is to be made again, as after an update."""
+    session = working(home) if left == "an agent at work" else sessions.small(home)
+    library.scan()
+    if left == "the output of a command":
+        session.task_output("b1", "drip drip")
+        sources.stash(library.discover()[0], stored(session.id))
+        shutil.rmtree(session.main.path.parent)
+        shutil.rmtree(home.tasks)
+    library.index(db.save_summary, session.id, db.Summary(note="Too long.", retry_at=math.inf))
+    detail = stored(session.id) / paths.DETAIL_NAME
+    detail.write_bytes(detail.read_bytes().replace(f"Chronicle {__version__}".encode(), b"Chronicle 0.0.1", 1))
+    monkeypatch.setattr(process.claude_cli, "find_claude", lambda: "claude")
+    set_clock(monkeypatch, sessions.datetime.now(sessions.UTC) + HALF_AN_HOUR)
+    process.run(process.Wanted(), dry_run=True)
+    foreseen = " ".join(capsys.readouterr().out.split())
+    assert " 1 session would be recorded: " in foreseen and " Then up to 1 summary would be written " in foreseen and "made again" not in foreseen
+    assert statuses(library.scan()) == ["updated"] and not library.resolve(session.id).summary.failed
 
 
 def test_a_lost_page_does_not_bring_back_what_ran(home, monkeypatch):
