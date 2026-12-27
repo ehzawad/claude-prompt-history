@@ -148,7 +148,7 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
         lacking, is_there = library.lacking(session.id, state), bool(session.files)
         # One that Claude Code no longer has did not go on, and skip_projects keeps nothing of it out of its record.
         changed = library.is_changed(session, state) and (is_there or lacking != "page")
-        records = force or changed or lacking == "record"
+        records = force or changed or lacking == "record" or library.is_overdue(state)
         skipped = is_there and (library.is_unwanted(aside, config) or records and pipeline.is_left_out(session, config))
         due += [session] if records and not skipped else []
         pages += lacking == "page" and (skipped or not records)

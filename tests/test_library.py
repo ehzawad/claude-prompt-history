@@ -145,6 +145,19 @@ def test_a_session_that_moves_while_the_scan_begins_is_still_the_one_that_was_as
     assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
 
 
+@pytest.mark.parametrize("left_out", [False, True])
+@pytest.mark.parametrize("to", ["-aaa", "-zzz"])
+def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, left_out):
+    """As when the folder of a project was renamed below `sessions/` too."""
+    session = sessions.small(home)
+    library.scan()
+    (paths.sessions_dir() / to).mkdir()
+    stored(session.id).rename(paths.sessions_dir() / to / session.id)
+    settings.save("skip_projects", ["garden"] if left_out else [])
+    assert statuses(library.scan()) == ["updated"] and library.scan().results == []
+    assert library.resolve(session.id).project == to and library.lacking(session.id, library.index(db.states)[session.id]) == ""
+
+
 @pytest.mark.parametrize("part", ["only", "within"])
 def test_a_scan_of_a_part_leaves_the_others_running_work_to_the_next_one(home, part):
     """An agent that ran when Claude Code deleted its session is shown as interrupted after a while."""
@@ -425,7 +438,7 @@ def states(session):
 
 @pytest.mark.parametrize("waiting", [False, True])
 @pytest.mark.parametrize("lost", ["the project", "its folder", "all projects", "the project and the index", "one after the other"])
-def test_what_ran_in_a_session_that_was_deleted_is_interrupted_in_time(home, monkeypatch, waiting, lost):
+def test_what_ran_in_a_session_that_was_deleted_is_interrupted_in_time(home, monkeypatch, capsys, waiting, lost):
     session = working(home)
     library.scan()
     assert states(session) == RUNNING
@@ -443,6 +456,8 @@ def test_what_ran_in_a_session_that_was_deleted_is_interrupted_in_time(home, mon
     library.scan(wait_for_quiet=waiting)
     assert states(session) == RUNNING
     set_clock(monkeypatch, session.clock + HALF_AN_HOUR)
+    process.run(process.Wanted(limit=0), dry_run=True)
+    assert "1 session would be recorded:" in capsys.readouterr().out
     assert statuses(library.scan(wait_for_quiet=waiting)) == ["updated"] and states(session) == INTERRUPTED
     assert not page.running_until(stored(session.id) / paths.DETAIL_NAME)
     assert library.scan(wait_for_quiet=waiting).results == library.scan().results == []

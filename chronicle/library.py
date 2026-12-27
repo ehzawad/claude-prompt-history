@@ -287,7 +287,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             found += left_behind(stored, found, known, force)
         here = {session.id for session in found}
         found += [_without_files(session_id, state.project) for session_id, state in known.items()
-                  if 0 < state.look_at <= now and session_id not in here and is_meant(session_id, state.project)]
+                  if is_overdue(state) and session_id not in here and is_meant(session_id, state.project)]
         found = [session for session in found if not paths.deleted_marker(session.id).exists()]
         done.found = sum(bool(session.files) for session in found)
         if thorough and not sources.out_of_reach():
@@ -385,6 +385,11 @@ def is_changed(session: sources.Session, state: db.State | None) -> bool:
     return state is None or state.open or state.fingerprint != sources.fingerprint(session)
 
 
+def is_overdue(state: db.State | None) -> bool:
+    """Whether the page shows something as running that has written nothing for so long since that it counts as interrupted."""
+    return state is not None and 0 < state.look_at <= time.time()
+
+
 def _when(session: sources.Session, state: db.State | None, aside: db.Aside | None, now: float,
           waiting: bool, thorough: bool) -> float:
     """When to capture a session: 0 for at once, infinite for never as long as it stays as it is."""
@@ -427,8 +432,8 @@ def left_behind(stored: dict[str, Path], found: list[sources.Session], known: di
         if session_id in here or not paths.is_session_id(session_id):
             continue
         session = _without_files(session_id, directory.parent.name)
-        if in_reach and sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and not _is_finished(
-                directory, known.get(session.id), every_byte=force):
+        if in_reach and sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and (
+                is_overdue(state := known.get(session.id)) or not _is_finished(directory, state, every_byte=force)):
             left.append(session)
     return left
 
@@ -492,7 +497,7 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
                 raise LibraryError("its files were rewritten while they were read")
             if captured.status == "skipped":
                 news = captured.session is not None
-                if captured.record_sha256 not in ("", now_known and now_known.record_sha256):  # its capture was cut off
+                if captured.record_sha256 and not _is_known(captured, now_known):  # its capture was cut off
                     news = _index_capture(session, now_known, captured, incomplete=True)
                 index(db.set_aside, session.id, db.Aside(_left_out(config), 0, math.inf))
                 return Result(session.id, captured.directory.parent.name, _what_came(captured, now_known)) if news else None
@@ -520,7 +525,12 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
 def _what_came(captured: pipeline.Captured, before: db.State | None) -> str:
     if not before:
         return "new"
-    return "updated" if captured.status == "written" or captured.record_sha256 != before.record_sha256 else PAGE_MADE
+    return "updated" if captured.status == "written" or not _is_known(captured, before) else PAGE_MADE
+
+
+def _is_known(captured: pipeline.Captured, state: db.State | None) -> bool:
+    """Whether the index has this record, and in the directory where it is now, which the user may have moved."""
+    return state is not None and (state.project, state.record_sha256) == (captured.directory.parent.name, captured.record_sha256)
 
 
 def _page_again(session: sources.Session) -> pipeline.Captured | None:
@@ -550,7 +560,7 @@ def _index_capture(session: sources.Session, state: db.State | None, captured: p
     # The fingerprint is from before the capture: what was written since makes the session changed again.
     fingerprint = "" if incomplete else sources.fingerprint(session)
     look_at = page.running_until(captured.directory / paths.DETAIL_NAME)
-    if state and state.record_sha256 == captured.record_sha256 and not captured.session:
+    if _is_known(captured, state) and not captured.session:
         index(db.seen_unchanged, session.id, fingerprint, look_at)
         return False
     derived = captured.session or model.derive(record.load(captured.directory / paths.RECORD_NAME))
