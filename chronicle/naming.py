@@ -16,6 +16,7 @@ from . import db, library, paths, pipeline, projects, settings, sources
 from .wording import many
 
 HERE = "."  # the project of the current folder
+_ID = re.compile("[0-9a-f-]{4,36}")  # the start of one, or a whole one
 
 
 class AmbiguousProject(library.LibraryError):
@@ -23,14 +24,15 @@ class AmbiguousProject(library.LibraryError):
 
 
 def session(text: str) -> db.Stored:
-    """The session that `text` names. Raises library.NotFound or library.Ambiguous."""
+    """The session that `text` names: a number, the start of an id or words of a title, in this order. Raises library.NotFound or
+    library.Ambiguous."""
     if re.fullmatch("-?[0-9]{1,3}", text) or numbered(text):
         return listed(text)
+    if why := _why_not_recorded(text):
+        raise library.NotFound(why)
     try:
         return library.resolve(text)
     except library.NotFound:
-        if why := _why_not_recorded(text):
-            raise library.NotFound(why) from None
         if not library.index(db.list_sessions):
             raise library.NotFound("nothing is recorded yet. See `chronicle list`") from None
         raise library.NotFound(f"no recorded session fits {text!r}. `chronicle list` shows them, `chronicle search` finds words "
@@ -38,21 +40,27 @@ def session(text: str) -> db.Stored:
 
 
 def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
-    """Like `session`, but where that finds nothing, the one of Claude Code's that will be recorded now."""
+    """Like `session`, but an id can also be that of one of those `found` that is not recorded yet and will be now."""
+    start, config = text.strip().lower(), settings.load()
+    settled = library.index(db.states).keys() | set(library.removed())
+    waiting = [one for one in found if _ID.fullmatch(start) and one.id.startswith(start) and one.id not in settled
+               and not pipeline.is_left_out(one, config)]
+    if waiting and not numbered(text):
+        fitting = [one.id for one in (*waiting, *library.index(db.sessions_by_id, start))]
+        if len(fitting) > 1:
+            raise library.NotFound(f"{text!r} fits {len(fitting)} sessions. Give the whole id of one:" + "".join(f"\n  {one}" for one in fitting))
+        return waiting[0]
     try:
         return session(text)
     except library.NotFound as error:
-        start, unknown = text.strip().lower(), error
-    config, removed = settings.load(), library.removed()
-    waiting = [one for one in found if len(start) >= 4 and one.id.startswith(start) and one.id not in removed]
-    if len(waiting) != 1 or pipeline.is_left_out(waiting[0], config):
-        raise unknown
-    return waiting[0]
+        if _ID.fullmatch(start) or start.isdigit():
+            raise
+        raise library.NotFound(f"{error}. A session that is not recorded yet has only its id: `chronicle process --dry-run` shows it") from None
 
 
 def _why_not_recorded(start: str) -> str:
-    """Why nothing is recorded of the session whose id starts so, and what to do. "" if no such session is known."""
-    if not re.fullmatch("[0-9a-f-]{4,36}", start := start.strip().lower()):
+    """Why nothing is recorded of the session whose id starts so, and what to do. "" if no such session is known, or a recorded one."""
+    if not _ID.fullmatch(start := start.strip().lower()) or library.index(db.sessions_by_id, start):
         return ""
     if deleted := next((one for one in library.removed() if one.startswith(start)), None):
         return f"session {deleted[:8]} was deleted. `chronicle restore {deleted[:8]}` records it again"
@@ -102,8 +110,9 @@ class Project:
                 for own, folders in ran_in.items()}
 
 
-def every_project() -> dict[str, Project]:
-    """All of them by their names, first those with the newest recorded sessions."""
+def every_project(found: Iterable[sources.Session] | None = None) -> dict[str, Project]:
+    """All of them by their names, first those with the newest recorded sessions. `found` are the sessions that can be recorded, if
+    they were looked up before."""
     known: dict[str, Project] = {}
 
     def of(name: str, folders: Iterable[str]) -> Project:
@@ -117,7 +126,7 @@ def every_project() -> dict[str, Project]:
     for stored in library.index(db.list_sessions):
         of(stored.project, stored.facts["directories"]).recorded = True
     settled = library.index(db.states).keys() | set(library.removed())
-    for session in sources.discover():
+    for session in library.discover() if found is None else found:
         if session.id not in settled:
             of(session.project, sources.folders(session)).waiting.append(session)
     for one in known.values():
@@ -126,38 +135,40 @@ def every_project() -> dict[str, Project]:
     return known
 
 
-def project(text: str, to_record: bool = False) -> str:
+def project(text: str, found: Iterable[sources.Session] | None = None) -> str:
     """The project that `text` names, by its folder, the last part of that, or any part of either; see projects.fits.
 
     The answer is Claude Code's name for it, as under `sessions/`. One of which nothing is recorded is an answer only
-    `to_record`; otherwise the error says what to do.
+    to a command that records, which gives the sessions that it `found`; otherwise the error says what to do.
     """
-    known = every_project()
-    recorded = [one for one in known.values() if one.recorded]
+    to_record, known = found is not None, every_project(found)
+    names = _names([one for one in known.values() if to_record or one.recorded], to_record)
     if not text:
-        raise library.NotFound("no project has an empty name" + _names(recorded))
+        raise library.NotFound("no project has an empty name" + names)
     is_folder = text in (HERE, "..") or "/" in text or text.startswith("~")
     folder = Path(os.path.normpath(paths.absolute(os.path.expanduser(text)))) if is_folder else None
     if text in known and not folder:
-        found = [known[text]]
+        fitting = [known[text]]
     elif folder:
-        found = _of_folder(folder, known, text == HERE)
+        fitting = _of_folder(folder, known, text == HERE)
     else:
         how_well = {name: max((projects.fits(text, name, one.homes or one.folders), True), (projects.fits(text, name, chain(*one.ways)), False))
                     for name, one in known.items()}
         best = max(how_well.values(), default=(projects.NO, True))
         least = projects.WHOLE if text.startswith("-") else projects.PART  # `-a` may be a mistyped option
-        found = [known[name] for name in sorted(known) if how_well[name] == best and best[0] >= least]
-    choice = found if to_record else [one for one in found if one.recorded]
-    if len(choice) == 1:
+        fitting = [known[name] for name in sorted(known) if how_well[name] == best and best[0] >= least]
+    choice = not to_record and [one for one in fitting if one.recorded] or fitting
+    if len(choice) > 1:
+        raise _ambiguous(str(folder or text), choice)
+    if choice and (to_record or choice[0].recorded):
         return choice[0].name
     if choice:
-        raise _ambiguous(str(folder or text), choice)
-    if found:
-        raise library.NotFound(_why_not(found) + (_names(recorded) if recorded else ""))
+        raise library.NotFound(_why_not(choice[0]) + (names if any(one.recorded for one in known.values()) else ""))
     if re.match("-.", text):
-        raise library.NotFound(f"unrecognized arguments: {text}. No option and no project has this name" + _names(recorded))
-    raise library.NotFound((f"no session of {folder} is recorded" if folder else f"no project fits {text!r}") + _names(recorded))
+        raise library.NotFound(f"unrecognized arguments: {text}. No option and no project has this name" + names)
+    if folder:
+        raise library.NotFound((f"there is no session of {folder}" if to_record else f"no session of {folder} is recorded") + names)
+    raise library.NotFound(f"no project fits {text!r}" + names)
 
 
 def _of_folder(folder: Path, known: dict[str, Project], here: bool) -> list[Project]:
@@ -186,19 +197,21 @@ def _ambiguous(text: str, found: list[Project]) -> AmbiguousProject:
     return AmbiguousProject(f"{text!r} fits {len(found)} projects. Give {how} of one:{choices}")
 
 
-def _why_not(found: list[Project]) -> str:
-    """Why nothing is recorded of these projects, and what to do."""
-    config, names = settings.load(), " or ".join(one.called for one in found)
-    waiting = [session for one in found for session in one.waiting]
-    if all(pipeline.is_left_out(session, config) for session in waiting):
-        return f"nothing of {names} is recorded, because the setting skip_projects leaves it out"
-    count, this = many(len(waiting), "session"), f" --project={found[0].name}" if len(found) == 1 else ""
-    return (f"no session of {names} is recorded yet. Claude Code has {count} there: `chronicle process{this} --no-summaries` records "
-            f"{'it' if len(waiting) == 1 else 'them'}")
+def _why_not(one: Project) -> str:
+    """Why nothing is recorded of this project, and what to do."""
+    config, there = settings.load(), len(one.waiting)
+    wanted = sum(not pipeline.is_left_out(session, config) for session in one.waiting)
+    if not wanted:
+        return f"nothing of {one.called} is recorded, because the setting skip_projects leaves it out"
+    return (f"no session of {one.called} is recorded yet. Claude Code has {many(there, 'session')} there: `chronicle process "
+            f"--project={one.name} --no-summaries` records {f'{wanted:,} of them' if wanted < there else 'it' if there == 1 else 'them'}")
 
 
-def _names(recorded: list[Project], most: int = 12) -> str:
-    if not recorded:
-        return ", because nothing is recorded yet. See `chronicle list`"
-    names = list(dict.fromkeys(one.called for one in recorded))
-    return f". Recorded projects: {', '.join(names[:most])}" + (f" and {len(names) - most} more" if len(names) > most else "")
+def _names(known: list[Project], to_record: bool, most: int = 12) -> str:
+    """The end of an error: the projects that the user can name."""
+    if not known:
+        return (f", because Claude Code has none in {paths.claude_root() / 'projects'}" if to_record else
+                ", because nothing is recorded yet. See `chronicle list`")
+    names = list(dict.fromkeys(one.called for one in known))
+    return (f". {'Projects' if to_record else 'Recorded projects'}: {', '.join(names[:most])}"
+            + (f" and {len(names) - most} more" if len(names) > most else ""))

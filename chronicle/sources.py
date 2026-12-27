@@ -106,9 +106,9 @@ def discover(root: Path | None = None, tasks: Path | None = None, only: str | No
 
 
 def refresh(session: Session) -> Session:
-    """The same session as it is on disk now."""
+    """The same session with its files as they are on disk now."""
     now = discover(session.root, session.tasks, only=session.id)
-    return now[0] if now else replace(session, files=())
+    return replace(session, files=now[0].files if now else ())
 
 
 def fingerprint(session: Session) -> str:
@@ -148,8 +148,8 @@ def folders(session: Session) -> Iterator[str]:
 
 
 def project_in(rel: str) -> str:
-    """The project that a file belongs to, by its path in a record."""
-    return rel.split("/")[1 if rel.startswith("tmp/") else 0]
+    """The project that a file belongs to, by its path in a record. One can be called `tmp` too."""
+    return rel.split("/")[1 if re.match("tmp/[^/]+/[^/]+/tasks/", rel) else 0]
 
 
 def open_file(file: SourceFile):

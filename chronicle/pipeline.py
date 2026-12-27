@@ -41,11 +41,13 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     directory = stored[0] if stored else home / "sessions" / session.project / session.id
     if (home / "deleted" / session.id).exists():
         return Captured("deleted", directory)
-    if is_left_out(session, settings):
-        return Captured("skipped", directory)
+    detail = directory / paths.DETAIL_NAME
+    if is_left_out(session, settings):  # nothing new is recorded, but what was recorded before keeps its page
+        digest = record.sha256(directory) if (directory / paths.RECORD_NAME).exists() else ""
+        lacks_page = digest and not page.is_current(detail, digest)
+        return Captured("skipped", directory, digest, None, *(_make_page(directory, digest) if lacks_page else ()))
     session = replace(session, project=directory.parent.name)
 
-    detail = directory / paths.DETAIL_NAME
     shown = partial(page.sources, detail)
     result = record.capture(session, directory, shown=shown)
     if result.status == "unchanged" and ran_out(detail):
@@ -58,10 +60,14 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
     digest = record.sha256(directory)
     if page.is_current(detail, digest, every_byte=check):
         return Captured(result.status, directory, digest, result)
+    return Captured(result.status, directory, digest, result, *_make_page(directory, digest))
+
+
+def _make_page(directory: Path, digest: str) -> tuple[model.Session, dict]:
     derived = model.derive(record.load(directory / paths.RECORD_NAME))
     counted = facts.compute(derived)
-    page.write(derived, counted, digest, detail)
-    return Captured(result.status, directory, digest, result, derived, counted)
+    page.write(derived, counted, digest, directory / paths.DETAIL_NAME)
+    return derived, counted
 
 
 def ran_out(detail: Path) -> bool:

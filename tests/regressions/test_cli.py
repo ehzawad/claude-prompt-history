@@ -195,6 +195,10 @@ def test_a_name_means_the_same_project_in_every_command_before_and_after_it_is_r
     assert " api-server " in row
     unclear = shell("process", "--project", "ap")
     assert unclear.code == 2 and "fits 2 projects" in unclear.err and not shell.claude.calls
+    shell.session("/work/shed/api", "Not recorded yet either")
+    neither = shell("list", "--project", "api")
+    assert neither.code == 2 and "'api' fits 2 projects. Give the whole name or the folder of one: -work-api" in said(neither)
+    shutil.rmtree(shell.home.projects / "-work-shed-api")
     assert "summary ok: -work-api/" in shell("process", "--project", "api").out and len(shell.claude.calls) == 1
     row, = rows(shell("list", "--project", "api"))
     assert " api " in row
@@ -482,6 +486,23 @@ def test_before_the_first_recording_every_look_leads_to_it(shell):
     assert "Claude Code has 1 session here: `chronicle process` " in said(shell("list"))
 
 
+def test_a_hint_promises_only_what_will_be_recorded(shell):
+    shell.session("/work/shop")
+    private = shell.session("/work/shop")
+    private.main.path.write_text(private.main.path.read_text().replace('"/work/shop"', '"/work/diary"', 1))
+    shell("config", "skip_projects", "diary")
+    assert ("Claude Code has 2 sessions there: `chronicle process --project=-work-shop --no-summaries` records 1 of them"
+            in said(shell("list", "--project", "shop")))
+    assert "Recorded 1 session: 1 new. Not recorded: 1 session that" in said(shell("process", "--project", "shop", "--no-summaries"))
+
+
+def test_nothing_goes_to_claude_of_a_project_of_which_nothing_is_recorded(shell):
+    shell.session("/work/diary")
+    shell("config", "skip_projects", "diary")
+    done = shell("process", "--project", "diary")
+    assert said(done) == "Not recorded: 1 session that the setting skip_projects leaves out. No summary to write."
+
+
 def test_a_project_that_waits_to_be_recorded_is_not_called_unknown(shell):
     recorded(shell, "/work/web")
     shell.session("/work/shop")
@@ -508,7 +529,7 @@ def test_the_command_suggested_for_an_older_session_pays_for_no_other(shell, new
     recorded(shell, "/work/web")
     shell.session("/work/shop", "Dig the newest bed", hours=newer)
     done = shell(*suggested(shell("show", "second bed"), "process"))
-    assert "Not recorded: 1 other session that is new or changed." in said(done)
+    assert "1 other session is new or changed. `chronicle process --no-summaries` records it too." in said(done)
     assert "Wrote 1 summary with 1 Claude call." in done.out and len(shell.claude.calls) == 1
     assert "There is no summary" not in shell("show", re.search(r"summary ok: \S+/(\S+):", done.out)[1]).out
     assert "Dig the second bed" in shell.claude.calls[0]["prompt"]

@@ -55,6 +55,15 @@ def _argument(*names: str, **options) -> tuple[tuple[str, ...], dict]:
     return names, options
 
 
+class _Once(argparse.Action):
+    """An option that names one thing. Given twice, only the last would count, although the user means both."""
+
+    def __call__(self, parser, given, value, option=None):
+        if getattr(given, self.dest) is not None:
+            parser.error(f"{option} can be given only once")
+        setattr(given, self.dest, value)
+
+
 def _count(text: str) -> int:
     if not text.isdigit() or int(text) == 0:
         raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of 1 or more")
@@ -80,20 +89,21 @@ class Command:
 
 
 _ID = _argument("id", metavar="ID", help="number from the last list, start of an id, or words of a title in quotes")
-_PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, help="only this project; without P the current folder's")
+_PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, action=_Once,
+                     help="only this project, by its folder or the last part of that; without P the current folder's")
 
 COMMANDS = {
     "process": Command("Record", "record new and changed sessions, then summarize the newest", commands.record_and_summarize, (
         _PROJECT,
-        _argument("--session", metavar="ID", help="only this session, even if it may go on or could not be summarized before"),
+        _argument("--session", metavar="ID", action=_Once, help="only this session, even if it may go on or could not be summarized before"),
         _argument("--limit", metavar="N", type=_count, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
         _argument("--failed", action="store_true", help="summarize only the sessions that Claude could not summarize before"),
         _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
         _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
-        "Recording works without Claude. Each summary is one call to Claude, paid by your plan. --project and --session leave all other "
-        "sessions as they are. --dry-run also tells the ids of those that are not recorded yet.",
+        "Recording works without Claude. Each summary is one call to Claude, more for a very long session, paid by your plan. --project "
+        "and --session leave all other sessions as they are. A session that is not recorded yet has only its id: --dry-run shows it.",
         either=("--limit", "--all", "--session")),
     "list": Command("Look", "list the recorded sessions, the newest first, and number them", commands.list_sessions, (
         _PROJECT,
@@ -112,7 +122,7 @@ COMMANDS = {
         "Without --full: prompts, replies, commands, errors, changed files, titles and summaries."),
     "prompts": Command("Look", "print every prompt of a project, the oldest session first", commands.print_prompts, (
         _argument("project", metavar="P", nargs="?", help="project (default: that of the current folder)"),
-        _argument("--session", metavar="ID", help="only the prompts of this session"),
+        _argument("--session", metavar="ID", action=_Once, help="only the prompts of this session"),
         _argument("--all", action="store_true", help="those of every project")),
         "Prompts are what was typed, commands such as /model, and what a program gave to Claude, as with `claude -p`. What was asked in "
         "the last minutes may not be recorded yet: `chronicle process --no-summaries` does that. `chronicle prompts > FILE` saves them.",

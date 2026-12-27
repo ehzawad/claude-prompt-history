@@ -137,9 +137,13 @@ def test_ctrl_c_while_recording(shell):
     for hour in range(150):
         shell.session("/work/many", hours=100 + hour)
     done = shell.terminal("process", interrupt=lambda out: re.search(r"Recording: [1-9]", out))
-    assert interrupted(done) and "Stopped before everything was recorded. `chronicle process` goes on" in done.out
+    assert interrupted(done) and "Stopped before everything was recorded. The same command goes on" in done.out
     recorded = int(re.search(r"Recorded (\d+) sessions?: ", done.out)[1])
     assert 0 < recorded < 153 and "Writing" not in done.out
+    forced = shell.terminal("process", "--force", "--no-summaries", interrupt=lambda out: re.search(r"sessions: [1-9]\d* changed", out))
+    assert interrupted(forced) and "Stopped before everything was recorded." in forced.out
+    assert "The same command" not in forced.out, "which begins with the newest again"
+    recorded += int(re.search(r"Recorded (\d+) sessions?: ", forced.out)[1])
     assert f"Recorded {153 - recorded} sessions: {153 - recorded} new." in shell("process", "--no-summaries").out
 
 

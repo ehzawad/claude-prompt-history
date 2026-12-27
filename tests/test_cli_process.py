@@ -1,13 +1,16 @@
 """`chronicle process`: what it announces, what it does, what it says at the end, and its exit codes."""
+import contextlib
 import fcntl
 import re
 import shutil
+import sqlite3
 import subprocess
 
 import pytest
 
+from chronicle import locks
 from tests.support.library import age
-from tests.support.shell import Shell, from_source
+from tests.support.shell import Shell
 
 
 @pytest.fixture
@@ -247,14 +250,14 @@ def test_only_the_project_that_is_named_is_recorded_and_summarized(shell):
     done = shell("process", "--project", "api", "--limit", 1)
     assert done.code == 0 and "Recorded 2 sessions: 2 new." in done.out and pages(shell) == {"-work-api"}
     assert f"summary ok: -work-api/{second.id}" in done.out and len(shell.claude.calls) == 1
-    others = "Not recorded: 3 other sessions that are new or changed. `chronicle process --no-summaries` records them."
+    others = "3 other sessions are new or changed. `chronicle process --no-summaries` records them too."
     assert others in said(done)
     assert said(shell("process", "--project", "api")).startswith(f"Nothing new: every session of api is recorded already (2). {others} ")
     assert "Recorded 3 sessions: 3 new." in shell("process", "--no-summaries").out and len(pages(shell)) == 4
     assert said(shell("process", "--project", "api")) == (
         "Nothing new: every session of api is recorded already (2). Every session of api has its summary.")
     unknown = shell("process", "--project", "cellar")
-    assert unknown.code == 2 and "no project fits 'cellar'" in unknown.err
+    assert unknown.code == 2 and "no project fits 'cellar'. Projects: " in unknown.err
 
 
 def test_only_the_session_that_is_named_is_recorded(shell):
@@ -263,7 +266,7 @@ def test_only_the_session_that_is_named_is_recorded(shell):
     assert said(shell(*words, "--dry-run")).startswith(f"1 session would be recorded: {short} ")
     done = shell(*words)
     assert done.code == 0 and "Recorded 1 session: 1 new." in done.out and pages(shell) == {"-work-api"} and not shell.claude.calls
-    assert "Not recorded: 3 other sessions" in said(done)
+    assert "3 other sessions are new or changed." in said(done)
     shell("process", "--no-summaries")
     page, = shell.chronicle.glob("sessions/-work-api/*/detail.html")
     whole = page.read_bytes()
@@ -282,13 +285,77 @@ def test_a_session_that_claude_code_deleted_can_still_be_named(shell):
     assert said(of_project) == f"Claude Code has no sessions of api in {shell.home.projects}. Every session of api has its summary."
 
 
-@from_source
-def test_the_others_are_not_told_of_where_the_service_records_them(shell):
-    shell("service", "on")
+def test_a_page_that_is_missing_is_foreseen_and_made_again(shell):
+    """Also when Claude Code no longer has the session, and when nothing new of it may be recorded."""
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    page, = shell.chronicle.glob("sessions/-work-api/*/detail.html")
+    whole, words = page.read_bytes(), ("process", "--session", transcript.stem[:8], "--no-summaries")
+
+    def made_again() -> str:
+        page.unlink()
+        assert f"`{' '.join(('chronicle', *words))}` makes it again" in " ".join(shell("open", transcript.stem).err.split())
+        assert said(shell(*words, "--dry-run")).startswith(f"1 session would be recorded: {transcript.stem[:8]} ")
+        done = shell(*words)
+        assert done.code == 0 and "Recorded 1 session: 1 changed." in done.out and page.read_bytes() == whole
+        return said(done)
+
+    assert "Not recorded" not in made_again()
+    shell("config", "skip_projects", "api")
+    assert "Not recorded" not in made_again()
+    with open(transcript, "a") as file:
+        file.write('{"type":"mode","mode":"plan"}\n')
+    for _ in range(2):  # the first notes that the session is left out
+        assert made_again().endswith("Not recorded: 1 session that the setting skip_projects leaves out.")
+    transcript.unlink()
+    assert made_again().startswith("Claude Code no longer has session ")
+    assert said(shell("process", "--no-summaries")) == "Nothing new: every session is recorded already (3)."
+
+
+def test_what_a_cut_off_recording_left_can_be_named(shell):
+    """Its files are there, but the index does not know them, and Claude Code no longer has the session."""
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    transcript.unlink()
+    for words in (("--session", transcript.stem[:8]), ("--project", "api"), ()):
+        with contextlib.closing(sqlite3.connect(shell.chronicle / "chronicle.db")) as index, index:
+            index.execute("DELETE FROM sessions WHERE id = ?", (transcript.stem,))
+        done = shell("process", "--no-summaries", *words)
+        assert done.code == 0 and f"new: -work-api/{transcript.stem}\n" in done.out, words
+        assert "Recorded 1 session: 1 new." in done.out and "Work on the api" in shell("list").out, words
+
+
+def test_claude_codes_folder_out_of_reach_is_not_a_deleted_session(shell):
+    shell("process", "--no-summaries")
+    away = shell.home.projects.rename(shell.home.projects.with_name("away"))
+    done = said(shell("process", "--session", "on the api", "--no-summaries"))
+    assert done == f"Claude Code has no sessions in {shell.home.projects}."
+    away.rename(shell.home.projects)
+
+
+def test_the_others_are_not_told_of_where_the_service_records_them(shell, monkeypatch):
+    monkeypatch.setenv("CHRONICLE_HOME", str(shell.chronicle))
+    shell("process", "--project", "shed", "--no-summaries")
+    daemon = locks.DaemonLock.acquire()  # one that has not come to the other sessions yet
     try:
-        assert "other session" not in said(shell("process", "--project", "api", "--no-summaries"))
+        daemon.tell(locks.WORKING)
+        assert said(shell("process", "--project", "api", "--no-summaries")).endswith("Recorded 1 session: 1 new.")
     finally:
-        shell("service", "off")
+        daemon.release()
+    assert said(shell("process", "--project", "api", "--no-summaries")).endswith("records them too.")
+
+
+def test_a_session_that_claude_code_moved_is_asked_for_by_its_first_project(shell):
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    with open(transcript.rename(shell.home.projects / "-work-shed" / transcript.name), "a") as file:
+        file.write('{"type":"mode","mode":"plan"}\n')
+    shed, api = (said(shell("process", "--project", name, "--dry-run")) for name in ("shed", "api"))
+    assert shed.startswith("Claude Code has 1 session of shed. 0 sessions would be recorded. ")
+    assert api.startswith(f"Claude Code has 1 session of api. 1 session would be recorded: {transcript.stem[:8]} ")
+    done = shell("process", "--project", "shed")
+    assert "Nothing new: " in done.out and "1 other session is new or changed." in said(done) and "-work-api" not in done.out
+    assert f"updated: -work-api/{transcript.stem}\n" in shell("process", "--project", "api").out
 
 
 def test_a_session_that_cannot_be_recorded(shell):

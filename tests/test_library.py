@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from chronicle import db, library, model, page, paths, record, redact, settings, sources
+from chronicle import db, deletions, library, model, page, paths, record, redact, settings, sources
 from tests.support import sessions
 from tests.support.library import age, home, rows, set_clock, stored  # noqa: F401
 from tests.support.sessions import call
@@ -117,6 +117,59 @@ def test_a_session_belongs_to_the_project_that_it_is_stored_in(home):
         transcript.write('{"type":"mode","mode":"plan"}\n')
     assert library.scan(within="-work-shed").results == []
     assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
+
+
+@pytest.mark.parametrize("lost", ["row", "directory"])
+def test_the_first_project_is_known_from_the_directory_or_from_the_index(home, lost):
+    """A capture was cut off before the index knew of it, or the directory was deleted. Claude Code moved the transcript since."""
+    session = sessions.small(home)
+    library.scan()
+    if lost == "row":
+        library.index(db.forget_session, session.id)
+    else:
+        shutil.rmtree(stored(session.id))
+    (home.projects / "-work-garden").rename(home.projects / "-work-shed")
+    assert library.scan(within="-work-shed").results == []
+    assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
+    assert library.index(db.get_session, session.id).project == stored(session.id).parent.name == "-work-garden"
+
+
+def test_a_session_that_moves_while_the_scan_begins_is_still_the_one_that_was_asked_for(home, monkeypatch):
+    session, refresh = sessions.small(home), sources.refresh
+
+    def moved(found):
+        if not (home.projects / "-work-shed").exists():
+            (home.projects / "-work-garden").rename(home.projects / "-work-shed")
+        return refresh(found)
+    monkeypatch.setattr(sources, "refresh", moved)
+    assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
+
+
+@pytest.mark.parametrize("part", ["only", "within"])
+def test_a_scan_of_a_part_leaves_the_others_running_work_to_the_next_one(home, part):
+    """An agent that ran when Claude Code deleted its session is shown as interrupted after a while."""
+    bed, shed = sessions.small(home), sessions.small(home, project="-work-shed")
+    library.scan()
+    for session in (bed, shed):
+        library.index(db.seen_unchanged, session.id, library.index(db.states)[session.id].fingerprint, 5.0)
+    shutil.rmtree(home.projects)
+    home.projects.mkdir()
+    library.scan(**{part: {"only": shed.id, "within": "-work-shed"}[part]})
+    assert {session: state.look_at for session, state in library.index(db.states).items()} == {bed.id: 5.0, shed.id: 0}
+
+
+@pytest.mark.parametrize("part", ["only", "within"])
+def test_a_deletion_that_was_cut_short_is_finished_whatever_a_scan_is_for(home, part):
+    session, other = sessions.small(home), sessions.small(home, project="-work-shed")
+    library.scan()
+    deletions.mark(session.id)
+    library.scan(**{part: {"only": other.id, "within": "-work-shed"}[part]})
+    assert paths.find_session_dir(session.id) is None and [row.id for row in rows()] == [other.id]
+
+
+def test_a_project_can_be_called_like_the_folder_of_background_output(home):
+    session = sessions.everything(home, project="tmp")
+    assert [(result.id, result.project) for result in library.scan(within="tmp").results] == [(session.id, "tmp")]
 
 
 @pytest.mark.parametrize("part", ["only", "within"])
@@ -415,8 +468,12 @@ def test_a_session_that_cannot_be_read_does_not_stop_the_others(home):
 
 
 @pytest.mark.parametrize("ends", ["deleted", "left out"])
-def test_a_failure_is_forgotten_when_nothing_can_be_tried_again(home, ends):
+@pytest.mark.parametrize("asked", [lambda _: {}, lambda session: {"only": session.id}, lambda _: {"within": "-work-garden"}],
+                         ids=["all", "session", "project"])
+def test_a_failure_is_forgotten_when_nothing_can_be_tried_again(home, ends, asked):
     session, other = sessions.small(home), sessions.small(home)
+    library.scan()
+    session.main.prompt("And the gate")
     session.main.path.chmod(0)
     library.scan()
     assert set(library.index(db.asides)) == {session.id}
@@ -425,8 +482,9 @@ def test_a_failure_is_forgotten_when_nothing_can_be_tried_again(home, ends):
     else:
         settings.save("skip_projects", ["garden"])
     library.scan(only=other.id)
+    library.scan(within="-work-shed")
     assert set(library.index(db.asides)) == {session.id}
-    library.scan()
+    library.scan(**asked(session))
     assert not any(aside.tries for aside in library.index(db.asides).values())
 
 

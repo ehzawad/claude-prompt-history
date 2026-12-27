@@ -239,8 +239,59 @@ def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
     alike = [broken.main.path.with_name(f"cafe000{number}-0000-4000-8000-000000000000.jsonl") for number in (1, 2)]
     for path in alike:
         path.write_bytes(broken.main.path.read_bytes())
+    first, second = (path.stem for path in alike)
     several = shell("process", "--session", "cafe")
-    assert several.code == 2 and "session cafe0001 is not recorded yet. `chronicle process --session cafe0001 --no-summaries`" in said(several)
+    assert several.code == 2 and f"'cafe' fits 2 sessions. Give the whole id of one: {first} {second}" in said(several)
+    assert f"new: -work-shed/{first}\n" in shell("process", "--session", first, "--no-summaries").out
+    unclear = shell("process", "--session", "cafe")  # one that is recorded, and one that is not
+    assert unclear.code == 2 and f"'cafe' fits 2 sessions. Give the whole id of one: {second} {first}" in said(unclear)
+
+
+def test_an_id_goes_before_words_of_a_title(shell):
+    """A session can be called after another one, which is not recorded yet."""
+    new = shell.session("/work/well", "Dig the well")
+    about = shell.session("/work/shed", f"Go on with session {new.id[:8]}", hours=20)
+    shell("process", "--session", about.id, "--no-summaries")
+    for words in (("open", new.id[:8]), ("show", new.id)):
+        done = shell(*words)
+        assert done.code == 2 and f"session {new.id[:8]} is not recorded yet." in done.err, words
+    done = shell("process", "--session", new.id[:8])
+    assert f"new: -work-well/{new.id}\n" in done.out and f"summary ok: -work-well/{new.id}" in done.out and len(shell.claude.calls) == 1
+    assert shell("show", "go on with session").code == 0
+
+
+def test_what_can_be_named_is_told_when_it_is_to_be_recorded(shell):
+    nothing = shell("process", "--project", "well")
+    assert nothing.code == 2 and f"no project fits 'well', because Claude Code has none in {shell.home.projects}" in said(nothing)
+    three(shell)
+    only_id = "A session that is not recorded yet has only its id: `chronicle process --dry-run` shows it"
+    assert f"nothing is recorded yet. See `chronicle list`. {only_id}" in said(shell("process", "--session", "on the beds"))
+    shell("process", "--project", "shed", "--no-summaries")
+    assert f"no recorded session fits 'on the beds'. `chronicle list` shows them, `chronicle search` finds words in them. {only_id}" in said(
+        shell("process", "--session", "on the beds"))
+    for words, problem in ((["--project", "well"], "no project fits 'well'"), (["--project"], f"there is no session of {shell.root}"),
+                           (["--project", ""], "no project has an empty name")):
+        done = shell("process", *words)
+        assert done.code == 2 and said(done).startswith(f"chronicle: {problem}. Projects: ") and "beds" in done.err and "roof" in done.err, words
+    assert "no project fits 'well'. Recorded projects: shed" in said(shell("list", "--project", "well"))
+
+
+def test_an_option_that_names_one_thing_is_not_taken_twice(shell):
+    """The first one would be passed over without a word."""
+    first, second, _ = three(shell)
+    for words in (["process", "--session", first.id, "--session", second.id], ["process", "--project", "beds", "--project=shed"],
+                  ["list", "--project", "--project", "shed"], ["prompts", "--session", first.id, "--session", second.id]):
+        done = shell(*words)
+        assert done.code == 2 and f"{words[1]} can be given only once" in done.err, words
+    assert not list(shell.chronicle.glob("sessions/*"))
+
+
+def test_advice_without_claude_records_no_more_than_was_asked_for(shell):
+    three(shell)
+    shell.without_claude()
+    for words in ((), ("--project", "shed"), ("--project", "shed", "--dry-run")):
+        done = said(shell("process", *words))
+        assert "The same command with `--no-summaries` only records and does not need it." in done, words
 
 
 def test_a_dry_run_foresees_what_force_does(shell):
