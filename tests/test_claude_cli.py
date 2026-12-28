@@ -393,7 +393,7 @@ subprocess.Popen = Slow
 """
 SLOW_END = """
 import shutil, time
-rmtree, seconds = shutil.rmtree, [5]
+rmtree, seconds = shutil.rmtree, [60]
 shutil.rmtree = lambda *names, **options: (time.sleep(seconds.pop() if seconds else 0), rmtree(*names, **options))
 """
 
@@ -401,7 +401,7 @@ shutil.rmtree = lambda *names, **options: (time.sleep(seconds.pop() if seconds e
 @pytest.mark.parametrize("number, plan, slowly", [
     (signal.SIGINT, "stubborn", ""), (signal.SIGTERM, "stubborn", ""), (signal.SIGINT, "stubborn", SLOW_START), (signal.SIGINT, "hangs", SLOW_END)],
     ids=["ctrl-c", "kill", "while the child is started", "while its directory is removed"])
-def test_a_second_signal_ends_chronicle_and_the_child_at_once(fake, tmp_path, number, plan, slowly):
+def test_a_second_signal_ends_chronicle_and_the_child(fake, tmp_path, number, plan, slowly):
     """Whatever its threads wait for, and nothing of the call is left."""
     fake.plan(plan)
     (temporary := tmp_path / "temporary").mkdir()
@@ -421,11 +421,11 @@ def test_a_second_signal_ends_chronicle_and_the_child_at_once(fake, tmp_path, nu
     assert gone(fake.calls[0]["pid"]) and (plan == "hangs" or gone(int(child.read_text()))) and not list(temporary.iterdir())
 
 
-def test_a_second_signal_ends_the_program_and_foreign_handlers_stay(monkeypatch):
+def test_a_second_signal_leaves_the_work_a_moment_and_foreign_handlers_stay(monkeypatch):
     ended = []
     monkeypatch.setattr(claude_cli.os, "_exit", ended.append)
     monkeypatch.setattr(claude_cli, "_stopping", False)
-    monkeypatch.setattr(claude_cli, "_ending", False)
+    monkeypatch.setattr(claude_cli, "END_GRACE", 0.2)
     before = signal.getsignal(signal.SIGINT)
     mine = lambda number, frame: None
     signal.signal(signal.SIGTERM, mine)
@@ -433,10 +433,14 @@ def test_a_second_signal_ends_the_program_and_foreign_handlers_stay(monkeypatch)
         with claude_cli.stop_on_signals():
             assert signal.getsignal(signal.SIGTERM) is mine
             signal.raise_signal(signal.SIGINT)
-            assert claude_cli.stopping() and not ended
+            assert claude_cli.stopping()
             signal.raise_signal(signal.SIGINT)
-            assert ended == [130]
-        assert signal.getsignal(signal.SIGINT) is before
+        time.sleep(0.3)
+        assert not ended  # it was done in time
+        with claude_cli.stop_on_signals():
+            signal.raise_signal(signal.SIGINT)
+            time.sleep(0.3)
+        assert ended == [130] and signal.getsignal(signal.SIGINT) is before
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
 

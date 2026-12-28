@@ -848,9 +848,9 @@ def _kill(fake, process):
     os.kill(fake.calls[0]["pid"], signal.SIGKILL)
 
 
-def _killed_during_a_call(fake):
+def _killed_during_a_call(fake, script=ASK):
     fake.plan("hangs")
-    _kill(fake, _asks(fake))
+    _kill(fake, _asks(fake, script))
     fake.plan("ok")
 
 
@@ -870,9 +870,8 @@ def test_a_call_cut_off_by_a_crash_counts_and_is_not_repeated(fake):
 
 def test_what_the_user_broke_off_may_be_asked_automatically_later(fake):
     """Ctrl-C twice ends Chronicle in the middle of a call that is not automatic."""
-    fake.plan("hangs", "ok")
+    _killed_during_a_call(fake, ASK.replace(", automatic=True", ""))
     fake.answer = {"title": "Renamed"}
-    _kill(fake, _asks(fake, ASK.replace(", automatic=True", "")))
     assert gate.ask("Summarize: a function was renamed.", {"type": "object"}, purpose="summary", automatic=True).called
     assert [row["outcome"] for row in rows()] == ["lost", "ok"]
 

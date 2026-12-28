@@ -28,6 +28,7 @@ from .wording import many
 
 TIME_LIMIT = 15 * 60
 STOP_GRACE = 3.0     # between SIGTERM and SIGKILL
+END_GRACE = 1.0      # between a second Ctrl-C and the end of the program
 LINGER = 10.0        # for a process that stays after its result
 POLL = 0.05
 
@@ -68,7 +69,6 @@ class Result:
 # --- Stopping ---
 
 _stopping = False
-_ending = False  # at once
 _running: dict[str, subprocess.Popen | None] = {}  # the directories of the calls at work, with None until a process is known
 
 
@@ -84,16 +84,21 @@ def stopping() -> bool:
 
 @contextlib.contextmanager
 def stop_on_signals(patient: bool = False) -> Iterator[None]:
-    """Turn Ctrl-C, SIGTERM and SIGHUP into stop(). A second one ends the program at once, unless `patient`.
+    """Turn Ctrl-C, SIGTERM and SIGHUP into stop(). After a second one the work has a moment left, unless `patient`.
 
-    Handlers somebody else installed stay, and only the main thread can do this.
+    An exception would not do: it could come while this thread has a lock that another one waits for, and a thread that
+    waits for another process would go on. Handlers somebody else installed stay, and only the main thread can do this.
     """
+    previous, ending = {}, False
+
     def handle(number, frame):
-        if _stopping and not patient and number != signal.SIGHUP:  # which comes twice when a terminal with zsh is closed
-            _end_at_once()
+        nonlocal ending
+        if _stopping and not (patient or ending or number == signal.SIGHUP):  # that comes twice when a terminal with zsh is closed
+            ending = True
+            signal.signal(signal.SIGALRM, _end)
+            signal.setitimer(signal.ITIMER_REAL, END_GRACE)
         stop()
 
-    previous = {}
     if threading.current_thread() is threading.main_thread():
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if signal.getsignal(number) in (signal.SIG_DFL, signal.default_int_handler):
@@ -103,18 +108,15 @@ def stop_on_signals(patient: bool = False) -> Iterator[None]:
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+        if ending:
+            signal.setitimer(signal.ITIMER_REAL, 0)
 
 
-def _end_at_once() -> None:
-    """End the program and its calls as a crash would, which what is stored survives at any moment.
-
-    An exception could come while this thread has a lock that another one waits for, and it would not end a thread that
-    waits for another process. While a call only starts nothing could end it, so _run() comes back here once it has.
-    """
-    global _ending
-    _ending = True
+def _end(*_: object) -> None:
+    """End the program and its calls as a crash would, which what is stored survives at any moment."""
     calls = dict(_running)
     if None in calls.values():
+        signal.setitimer(signal.ITIMER_REAL, 0.1)  # one is only starting, and nothing could end it yet
         return
     try:
         for directory, process in calls.items():
@@ -270,8 +272,6 @@ def _run(command: list[str], prompt: str, schema: dict, env: dict, time_limit: f
             stdin.seek(0)
             process = _running[directory] = subprocess.Popen(
                 command, stdin=stdin, stdout=stdout, stderr=stderr, cwd=directory, env=env, start_new_session=True)
-            if _ending:
-                _end_at_once()
             events = _Events(stdout.fileno())
             cut_short = _follow(process, events, time_limit, api_key_billing)
             if cut_short and (events.result is None or cut_short.outcome is Outcome.AUTH):
