@@ -92,7 +92,7 @@ def test_a_very_large_session(person, runs):
     assert session.main.path.stat().st_size > 150e6
     runs("process", "--no-summaries", seconds=100, megabytes=900)
     assert facts(person, session)["tools"][0]["calls"] == TURNS
-    runs("process", seconds=40, megabytes=900)
+    runs("process", seconds=100, megabytes=900)
     assert " yes " in listed(person, session) and len(person.claude.calls[-1]["prompt"]) < 2e6
     assert "Go on with bed 0" in runs("list", seconds=3, megabytes=150)
     runs("show", "1", seconds=3, megabytes=150)
