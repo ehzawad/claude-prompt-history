@@ -348,10 +348,11 @@ def _main() -> None:
     prompt = sys.stdin.buffer.read().decode("utf-8")
     entry = json.dumps({"args": args, "prompt": prompt, "env": dict(os.environ), "cwd": os.getcwd(),
                         "files": os.listdir("."), "pid": os.getpid(), "at": time.time()}) + "\n"
-    log = os.open(state / "calls", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    os.write(log, entry.encode())
     plan = json.loads((state / "plan").read_text())
     mode = plan[min(take_turn(state), len(plan)) - 1]
+    # After its turn, because a test that knows of this call may end it at once, or make another plan.
+    log = os.open(state / "calls", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.write(log, entry.encode())
     getattr(_Run(state, args, prompt), mode)()
 
 
