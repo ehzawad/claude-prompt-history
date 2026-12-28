@@ -20,13 +20,20 @@ concurrency:
 
 jobs:
   test:
-    name: Tests on ${{ matrix.os }}
+    name: Tests on ${{ matrix.os }}, ${{ matrix.half }} half
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-22.04, ubuntu-latest]
+        # They take about as long, side by side. The second is whatever the first does not have.
+        half: [first, second]
+        include:
+          - half: first
+            tests: tests/oracle tests/regressions tests/scenarios
+          - half: second
+            tests: tests --ignore=tests/oracle --ignore=tests/regressions --ignore=tests/scenarios
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -41,8 +48,8 @@ jobs:
       - name: Check the shell scripts
         if: runner.os == 'Linux'
         run: shellcheck install.sh packaging/*.sh
-      - name: Full test suite
-        run: python -m pytest -n auto
+      - name: Half of the test suite
+        run: python -m pytest -n auto ${{ matrix.tests }}
 
   build:
     name: Build ${{ matrix.target }}
