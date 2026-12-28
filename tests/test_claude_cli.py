@@ -392,9 +392,13 @@ class Slow(subprocess.Popen):
 subprocess.Popen = Slow
 """
 SLOW_END = """
-import shutil, time
-rmtree, seconds = shutil.rmtree, [60]
-shutil.rmtree = lambda *names, **options: (time.sleep(seconds.pop() if seconds else 0), rmtree(*names, **options))
+import shutil, sys, time
+rmtree = shutil.rmtree
+def slowly(directory, **options):
+    if sys._getframe(1).f_code.co_name == "_run":
+        time.sleep(60)
+    rmtree(directory, **options)
+shutil.rmtree = slowly
 """
 
 
@@ -425,7 +429,7 @@ def test_a_second_signal_leaves_the_work_a_moment_and_foreign_handlers_stay(monk
     ended = []
     monkeypatch.setattr(claude_cli.os, "_exit", ended.append)
     monkeypatch.setattr(claude_cli, "_stopping", False)
-    monkeypatch.setattr(claude_cli, "END_GRACE", 0.2)
+    monkeypatch.setattr(claude_cli, "END_GRACE", 60)
     before = signal.getsignal(signal.SIGINT)
     mine = lambda number, frame: None
     signal.signal(signal.SIGTERM, mine)
@@ -435,11 +439,14 @@ def test_a_second_signal_leaves_the_work_a_moment_and_foreign_handlers_stay(monk
             signal.raise_signal(signal.SIGINT)
             assert claude_cli.stopping()
             signal.raise_signal(signal.SIGINT)
-        time.sleep(0.3)
-        assert not ended  # it was done in time
+            assert 0 < signal.getitimer(signal.ITIMER_REAL)[0] <= 60
+        assert signal.getitimer(signal.ITIMER_REAL)[0] == 0 and not ended  # it was done in time
+        monkeypatch.setattr(claude_cli, "END_GRACE", 0.05)
         with claude_cli.stop_on_signals():
             signal.raise_signal(signal.SIGINT)
-            time.sleep(0.3)
+            until = time.monotonic() + 20
+            while not ended and time.monotonic() < until:
+                time.sleep(0.01)
         assert ended == [130] and signal.getsignal(signal.SIGINT) is before
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
