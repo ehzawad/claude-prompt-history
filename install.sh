@@ -5,7 +5,7 @@
 #   bash install.sh [--version vX.Y.Z] [--service | --no-service]
 #
 # --service turns the background service on, --no-service turns it off. Without
-# them it stays as it is, which is off after the first installation.
+# them it stays as it is, and a new installation turns it on where that is possible.
 #
 # Environment:
 #   CHRONICLE_HOME      where Chronicle keeps its data and program (default: ~/.chronicle)

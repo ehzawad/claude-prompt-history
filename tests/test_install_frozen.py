@@ -91,9 +91,8 @@ def ok(result: subprocess.CompletedProcess) -> str:
 def test_install_record_uninstall(pc):
     write_session(pc.home)
     said = ok(pc.run("/bin/bash", pc.releases / "latest/install.sh"))
-    assert f"Chronicle {released_version()} is installed." in said and "service  off" in said and pc.service_pid() is None
+    assert f"Chronicle {released_version()} is installed." in said and "service  on and running" in said
     assert ok(pc.run(pc.command, "--version")) == f"chronicle {released_version()}\n"
-    ok(pc.run(pc.command, "service", "on"))
     assert pc.holder() == pc.service_pid() is not None
     wait_for(recorded(pc.home).exists, 90)
     assert "Add a retry to the uploader" in recorded(pc.home).read_text()
@@ -137,9 +136,11 @@ def test_real_service():
     def daemon() -> str:
         return ((chronicle / "daemon.pid").read_text().splitlines() or [""])[0]  # empty for an instant while it starts
 
-    assert "service  off" in run("/bin/bash", mirror / "install.sh") and not (chronicle / "daemon.pid").exists()
-    assert "service  on and running" in run("/bin/bash", mirror / "install.sh", "--service")
+    assert "service  on and running" in run("/bin/bash", mirror / "install.sh")
     wait_for(recorded(home).exists, 90)
+    for options in (["--no-service"], []):
+        assert "service  off" in run("/bin/bash", mirror / "install.sh", *options) and "service is off" in run(command, "service")
+    assert "service  on and running" in run("/bin/bash", mirror / "install.sh", "--service")
     first = daemon()
     assert "service  on" in run("/bin/bash", mirror / "install.sh"), "again, over a running daemon"
     assert daemon() != first

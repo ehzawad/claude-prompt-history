@@ -552,7 +552,7 @@ def test_an_update_is_refused_when_nothing_can_be_stored(account, runs):
     """The index can be read, so that everything looks well until something is recorded."""
     person = account()
     person.release()
-    ok(person.runs_installer(*(["--service"] if runs else [])))
+    ok(person.runs_installer("--service" if runs else "--no-service"))
     person.works("Plant beans")
     ok(person("process", "--no-summaries"))
     index, daemon = person.chronicle / "chronicle.db", person.computer.holder()
@@ -702,14 +702,14 @@ def test_a_program_whose_hook_cannot_be_taken_out_stays(account):
     assert person.starts_a_session("{}").returncode == 0
 
 
-@pytest.mark.parametrize("options", [["--service"], []])
-def test_uninstall_finds_the_hook_in_another_config_directory(account, options):
+@pytest.mark.parametrize("option", ["--service", "--no-service"])
+def test_uninstall_finds_the_hook_in_another_config_directory(account, option):
     """The shell that uninstalls does not have to know the directory, and there need not be a service that does."""
     person = account()
     work = person.computer.home / "work-claude"
     work.mkdir()
     person.release()
-    ok(person.runs_installer(*options, CLAUDE_CONFIG_DIR=str(work)))
+    ok(person.runs_installer(option, CLAUDE_CONFIG_DIR=str(work)))
     ok(person("config", "session_titles", "on", env={"CLAUDE_CONFIG_DIR": str(work)}))
     assert "session-titles" in (work / "settings.json").read_text()
     ok(person("uninstall"))

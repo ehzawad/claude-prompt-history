@@ -115,7 +115,9 @@ jobs:
             apt-get update -qq && apt-get install -qq -y curl >/dev/null
             version="$(sed -n "s/^RELEASE=\"\(.*\)\"$/\1/p" /release/install.sh)"
             mkdir -p "/mirror/download/$version" && cp /release/* "/mirror/download/$version"
-            CHRONICLE_BASE_URL=file:///mirror bash /release/install.sh
+            CHRONICLE_BASE_URL=file:///mirror bash /release/install.sh >/tmp/said
+            grep "service  off" /tmp/said
+            grep "could not be turned on: systemctl was not found" /tmp/said
             ~/.local/bin/chronicle --version
             echo yes | ~/.local/bin/chronicle uninstall --purge
             test ! -e ~/.chronicle && test ! -e ~/.local/bin/chronicle'

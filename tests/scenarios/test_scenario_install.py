@@ -40,7 +40,9 @@ def daemon_runs(person) -> bool:
 def test_first_install_and_first_process(newcomer):
     person = newcomer
     old, today = person.works("Plant beans", hours=50), person.works("Mow the lawn", hours=2)
-    done = person.installs("service")
+    person.release()
+    done = person.runs_installer()
+    assert done.code == 0, done
     told = said(done)
     assert f"Chronicle {VERSION} is installed." in told and str(person.command) in told and str(person.chronicle) in told
     assert "it records sessions on this computer and makes no Claude calls by itself" in told

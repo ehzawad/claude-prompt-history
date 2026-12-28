@@ -63,7 +63,7 @@ def main(argv: list[str]) -> int:
 def install(new: Path, with_service: bool | None = None) -> None:
     """Switch to the runtime in `new`, a directory in <home>/runtime, or change nothing.
 
-    Without `with_service` the background work stays as it is, which is off on a new computer.
+    Without `with_service` the background work stays as it is, and a new installation begins with it where that is possible.
     """
     check_modules()
     home = paths.home()
@@ -80,6 +80,8 @@ def install(new: Path, with_service: bool | None = None) -> None:
     with _only_installer(), _undo_on_error() as undo:
         # Somebody may have disabled the service without Chronicle, which is as good as `chronicle service off`.
         wanted = service.is_ours() and service.is_enabled() if with_service is None else with_service
+        # Recording uses no Claude. Summaries do, and settings from before may have them on.
+        begins = with_service is None and old is None and not service.status().installed and not _automatic_summaries()
         if with_service:
             _check_service()
         if wanted:
@@ -98,7 +100,7 @@ def install(new: Path, with_service: bool | None = None) -> None:
         _switch(paths.runtime_dir() / "current", new.name, undo)
         _switch(links.command(), str(paths.runtime_dir() / "current/chronicle"), undo)
         _check_command()
-        service_note = _set_up_service(wanted, before)
+        service_note, why_off = _begin_service(before) if begins else (_set_up_service(wanted, before), "")
         if before.by_hand and locks.running_daemon() is None:
             service_note += f". The daemon that ran without it (process {before.pid}) was stopped"
         _ignore_signals()
@@ -109,7 +111,7 @@ def install(new: Path, with_service: bool | None = None) -> None:
     say(f"  data     {home}")
     say(terminal.fitted(service_note, sys.stdout, "  service  "))
     try:
-        for note in [_refresh_hook(), *_hints()]:
+        for note in [why_off, _refresh_hook(), *_hints()]:
             if note:
                 say(f"\n{note}")
         problems = _remove_old_runtimes(keep={"current", new.name, old or ""})
@@ -260,6 +262,16 @@ def _check_command() -> None:
         raise InstallError(f"{links.command()} does not work: {(result.stderr or result.stdout).strip()}")
 
 
+def _begin_service(before: service.Before) -> tuple[str, str]:
+    """For a new installation: the service is on, or off where it does not work. Describes that, and then says why it is off."""
+    try:
+        service.check()
+        return _set_up_service(True, before), ""
+    except service.ServiceError as error:
+        service.turn_off()
+        return _set_up_service(False, before), f"The background service could not be turned on: {error}"
+
+
 def _set_up_service(wanted: bool, before: service.Before) -> str:
     """Bring the background service to its new state and describe it."""
     if not wanted:
@@ -273,7 +285,7 @@ def _set_up_service(wanted: bool, before: service.Before) -> str:
     try:
         pid = service.turn_on(keep_environment=True)
         if trouble := service.status().trouble:
-            raise InstallError(f"The background service would record nothing. {trouble}")
+            raise service.ServiceError(f"The background service would record nothing. {trouble}")
     except service.ManagerUnavailable as error:
         service.write_file(keep_environment=True)
         if before.pid is None:
@@ -311,9 +323,9 @@ def _hints() -> list[str]:
     except settings.SettingsError as error:
         hints.append(str(error))
         summaries = False
-    if not summaries:
-        hints.append("Automatic summaries are off. `chronicle config summaries on` turns them on; "
-                     "they use your Claude plan.")
+    hints.append("Automatic summaries are on: the service writes them, and they use your Claude plan. "
+                 "`chronicle config summaries off` turns them off." if summaries else
+                 "Automatic summaries are off. `chronicle config summaries on` turns them on; they use your Claude plan.")
     path = os.environ.get("PATH", "")
     found = shutil.which("chronicle", path=path)
     if found is None:
