@@ -18,30 +18,32 @@ curl -fsSLO https://github.com/ehzawad/claude-prompt-history/releases/latest/dow
 bash install.sh
 ```
 
-At the end the installer says whether anything runs in the background. After the first installation nothing does.
+From then on Chronicle records every session in the background. This happens on your computer and does not use Claude. `bash install.sh --no-service` installs it without that. At the end the installer says what runs and how to turn it off.
 
 ## You decide what runs
 
-There are two switches, and both are off at first: the background service, which records, and automatic summaries, which use your Claude plan. Recording does not use your plan, so you can leave the service on and still get a summary only when you ask for one.
+There are two switches. The background service records, without using your Claude plan, and is on after the first installation. Automatic summaries use your plan and are off. So everything is recorded, and you get a summary only when you ask for one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/switches-dark.svg">
-  <img src="images/switches-light.svg" alt="Two switches decide what runs by itself. After the first installation both are off and nothing runs. The service records in the background without Claude. Automatic summaries need the service too and use your Claude plan.">
+  <img src="images/switches-light.svg" alt="Two switches decide what runs by itself. After the first installation the service is on and records every session in the background, without Claude. Automatic summaries are off; they need the service and use your Claude plan.">
 </picture>
 
 | To | Run |
 |---|---|
-| record everything new once, now | `chronicle process --no-summaries` |
-| record in the background from now on | `chronicle service on` |
-| stop that; what is recorded stays | `chronicle service off` |
+| stop recording in the background; what is recorded stays | `chronicle service off` |
+| start it again | `chronicle service on` |
 | see whether it is running | `chronicle service` |
+| record everything new once, now | `chronicle process --no-summaries` |
 | have summaries written automatically | `chronicle config summaries on` |
 
 - **The service makes way for other programs:** it runs at low priority.
-- **Turned on again after a break,** it first catches up: it records every session that is new or has changed, as long as Claude Code still has it.
+- **At the start, and after a break,** it catches up: it records every session that is new or has changed, as long as Claude Code still has it.
 - **An update** leaves both switches as you set them, and the service goes on recording the same Claude Code folder.
 - **While the service is off,** record at least every few weeks. What Claude Code deletes before Chronicle has recorded it is lost.
-- **To choose while installing,** use `bash install.sh --service` or `bash install.sh --no-service`.
+- **To leave out a project,** use `chronicle config skip_projects NAME`, or several names with commas between them. Nothing new of it is recorded or sent to Claude.
+- **Where the service cannot run,** as in most containers, a first installation goes without it and says so.
+- **To choose while installing or updating,** use `bash install.sh --service` or `bash install.sh --no-service`.
 
 ## Commands
 
@@ -75,7 +77,7 @@ There are two switches, and both are off at first: the background service, which
 
 A session is named by its number in the last list, the first 4 or more characters of its id, or words of its title in quotes. One that is not recorded yet has only its id, which `chronicle process --dry-run` shows. A project is named by its folder or the last part of that. Add `-h` to any command to see all its options.
 
-For example, to record one project and nothing else, list and number its sessions, and open the page of the newest one:
+The background service records all projects. To choose yourself what is recorded, turn it off with `chronicle service off`. For example, this records one project and nothing else, lists and numbers its sessions, and opens the page of the newest one:
 
 ```bash
 cd ~/deepseek-harness

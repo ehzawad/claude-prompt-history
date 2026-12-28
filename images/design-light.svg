@@ -25,7 +25,7 @@
 <rect x="348.5" y="140.5" width="231" height="85" rx="10" fill="#f3f5f6" stroke="#dde1e4"/>
 <text x="364.0" y="167" textLength="157.7" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Background service</text>
 <text x="364.0" y="188" textLength="140.9" lengthAdjust="spacingAndGlyphs" font-size="13" class="m" fill="#56606a">launchd or systemd</text>
-<text x="364.0" y="213" textLength="149.4" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Off until you turn it on.</text>
+<text x="364.0" y="213" textLength="148.6" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">On until you turn it off.</text>
 <rect x="316.5" y="266.5" width="263" height="107" rx="10" fill="#e9f0f4" stroke="#0a5a86"/>
 <text x="332.0" y="293" textLength="72.9" lengthAdjust="spacingAndGlyphs" font-size="16.5" font-weight="700" fill="#1d2226">Recorder</text>
 <text x="332.0" y="318" textLength="166.1" lengthAdjust="spacingAndGlyphs" font-size="14.5" fill="#1d2226">Reads what is new, hides</text>
