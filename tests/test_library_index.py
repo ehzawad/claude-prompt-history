@@ -194,7 +194,7 @@ def test_what_a_killed_process_had_begun_to_write_goes_too(home):
     library.scan()
     dead = subprocess.Popen([sys.executable, "-c", ""])
     dead.wait()
-    places = [paths.home() / "config.json", paths.insight_page(), paths.story_file(session.project),
+    places = [paths.home() / "config.json", paths.insight_page(), paths.story_file(library.folder(session.project)),
               stored(other.id) / "summary.json", stored(other.id) / "files" / "x.png"]
     begun = [paths.make_dir(place.parent) / f".{place.name}.{dead.pid}.abcd1234.tmp" for place in places]
     ours = paths.temp_name(paths.insight_page())

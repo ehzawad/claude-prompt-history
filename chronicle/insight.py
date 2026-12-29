@@ -22,7 +22,7 @@ from pathlib import Path
 from string import Template
 from urllib.parse import quote
 
-from . import charts, db, gate, library, paths, projects, settings
+from . import charts, db, gate, library, naming, paths, projects, settings
 from .bodies import dig, seconds
 from .charts import Axis, Row, Series, compact, duration, long_date, share
 from .claude_cli import schema_problem
@@ -40,11 +40,9 @@ _WEEKS = 53          # in the calendar
 
 
 def write(project: str | None = None, before_call: Callable[[], None] = lambda: None) -> Written:
-    """Write the page of one project, named as under `sessions/`, or of all. `before_call` is as in story.write."""
-    path = paths.story_file(project).with_name("insight.html") if project else paths.insight_page()
-
+    """Write the page of one project, or of all. `before_call` is as in story.write."""
     def material() -> list[Session]:
-        return library.index(_sessions, project, path.parent)
+        return library.index(_sessions, project)
 
     def tell(sessions: list[Session], to_claude: ToClaude) -> tuple[list[dict] | None, gate.Reply]:
         figures = _figures(Use(sessions, project))
@@ -52,7 +50,10 @@ def write(project: str | None = None, before_call: Callable[[], None] = lambda: 
 
     def put(sessions: list[Session], seen: list[dict] | None, reply: gate.Reply | None) -> Written:
         if not sessions:
-            return Written(None, message=f"there is no session{f' of {project}' if project else ''} with anything in it to write about")
+            return Written(None, message=f"there is no session{f' of {naming.typed(project)}' if project else ''} with anything in it to write about")
+        path = paths.insight_page()
+        if project:  # its folder may have changed while Claude was writing
+            path = paths.story_file(library.folder(project)).with_name(path.name)
         used = Use(sessions, project)
         if seen:
             kept, why = {"on": long_date(date.fromtimestamp(reply.at)), "model": reply.model, "observations": seen}, ""
@@ -75,7 +76,6 @@ class Session:
     project: str
     directory: str
     title: str
-    link: str
     facts: dict
     begun: datetime          # local, like all times here
     prompts: list[datetime]
@@ -91,7 +91,7 @@ class Session:
         return shares
 
 
-def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list[Session]:
+def _sessions(conn: sqlite3.Connection, project: str | None) -> list[Session]:
     """Sessions in which something happened, oldest first."""
     prompts, active = defaultdict(list), defaultdict(Counter)
     # The first 15 characters of a time name its ten minutes, which is exact enough in any time zone.
@@ -110,10 +110,9 @@ def _sessions(conn: sqlite3.Connection, project: str | None, base: Path) -> list
             begun = datetime.fromtimestamp(begun)
             # The index has no time of a prompt that is only an image, and also has prompts that were taken back.
             asked = (prompts[stored.id] + [begun] * stored.prompts)[:stored.prompts]
-            page = paths.sessions_dir() / stored.project / stored.id / paths.DETAIL_NAME
             found.append(Session(
                 stored.id, stored.project, stored.cwd, " ".join(stored.called.split())[:200],
-                quote(os.path.relpath(page, base)), stored.facts, begun, asked, active[stored.id] or Counter([begun.date()])))
+                stored.facts, begun, asked, active[stored.id] or Counter([begun.date()])))
     return sorted(found, key=lambda session: (session.begun, session.id))
 
 
@@ -147,7 +146,7 @@ class Use:
             self.projects[session.project].append(session)
         names = {name: projects.called(name, (one.directory for one in found)) for name, found in self.projects.items()}
         twice = Counter(names.values())
-        self.names = {project: name if twice[name] == 1 else project for project, name in names.items()}
+        self.names = {project: name if twice[name] == 1 else library.folder(project) for project, name in names.items()}
         self.tools = self._tools()
         self.models = self._models()
         self.files = self._files()
@@ -360,7 +359,7 @@ def _page(used: Use, kept: dict | None, missing: str, base: Path) -> str:
     sections = (
         ("When you work", _activity(used, axis)), ("Tokens and models", _tokens(used, axis)),
         ("Tools and errors", _used_tools(used, axis)), ("Projects", "" if used.project else _projects(used, base)),
-        ("Files that change most", _changed(used)), ("Longest sessions", _sessions_shown(used)))
+        ("Files that change most", _changed(used)), ("Longest sessions", _sessions_shown(used, base)))
     return Template(_asset("insight.html")).substitute(
         style_hash=_hash(style), script_hash=_hash(script), style=style, script=script,
         # `chronicle delete` looks for these: the numbers and names of files come from every one of them.
@@ -482,7 +481,7 @@ def _busiest(used: Use) -> list[tuple[str, list[Session]]]:
 def _projects(used: Use, base: Path) -> str:
     rows = []
     for name, sessions in _busiest(used):
-        story, shown = paths.story_file(name), escape(used.names[name])
+        story, shown = paths.story_file(library.folder(name)), escape(used.names[name])
         prompts, worked = (sum(one.facts[fact] for one in sessions) for fact in ("prompts", "worked_ms"))
         note = f"{many(len(sessions), 'session')}, last on {long_date(max(day for one in sessions for day in one.active))}"
         note += f", Claude worked {duration(worked)}" if worked >= 60_000 else ""
@@ -505,11 +504,12 @@ def _longest(used: Use) -> list[Session]:
     return sorted((one for one in used.sessions if one.facts["worked_ms"] >= 60_000), key=lambda one: -one.facts["worked_ms"])
 
 
-def _sessions_shown(used: Use) -> str:
+def _sessions_shown(used: Use, base: Path) -> str:
     rows = []
     for one in _longest(used):
         where, worked = "" if used.project else f"{used.names[one.project]}, ", one.facts["worked_ms"]
-        rows.append(Row(f'<a href="{escape(one.link)}">{escape(one.title)}</a>', worked, duration(worked),
+        link = quote(os.path.relpath(library.place(one.id, one.project) / paths.DETAIL_NAME, base))
+        rows.append(Row(f'<a href="{escape(link)}">{escape(one.title)}</a>', worked, duration(worked),
                         f"{where}{long_date(one.begun.date())}, {many(one.facts['prompts'], 'prompt')}, "
                         f"{many(one.facts['calls'], 'tool call')}"))
     return f"<p>By the time Claude worked in them.</p>\n{charts.ranking(rows, _SHOWN // 2, _MOST)}" if rows else ""

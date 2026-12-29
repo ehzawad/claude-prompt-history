@@ -9,7 +9,6 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import shlex
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -17,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
-from . import db, deletions, gate, library, locks, paths, projects, settings
+from . import db, deletions, gate, library, naming, paths, projects, settings
 from .bodies import seconds
 from .claude_cli import PROMPT_TOKENS, Outcome, estimate_tokens, schema_problem
 from .listing import has_content
@@ -51,7 +50,6 @@ class Session:
     title: str
     at: str               # ISO 8601 UTC, "" when unknown
     directory: str
-    link: str
     about: str            # a few numbers
     notes: dict | None    # title, outcome, what_happened, decisions and open_items, or None without a summary
     stale: bool = False   # it went on after its summary
@@ -87,12 +85,10 @@ class Story:
 
 
 def write(project: str, before_call: Callable[[], None] = lambda: None) -> Written:
-    """Write the story of one project, named as under `sessions/`. A story by Claude is only replaced by a new one.
+    """Write the story of one project. A story by Claude is only replaced by a new one.
 
     `before_call` is for telling the user: it is called before each call of Claude, and not when a stored answer will do.
     """
-    path = paths.story_file(project)
-
     def material() -> list[Session]:
         return _sessions(project)
 
@@ -102,14 +98,15 @@ def write(project: str, before_call: Callable[[], None] = lambda: None) -> Writt
 
     def put(sessions: list[Session], story: Story | None, reply: gate.Reply | None) -> Written:
         if not sessions:
-            return Written(None, message=f"there is no session of {project} with anything in it to write about")
+            return Written(None, message=f"there is no session of {naming.typed(project)} with anything in it to write about")
+        path = paths.story_file(library.folder(project))  # which may have changed while Claude was writing
         outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
         said = [f"Claude did not write the text: {reply.message.rstrip('.')}"] if reply and not story else []
         if not story and _keep(path):
             return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
         message = ". ".join((*said, *_missing(project, sessions)))
         paths.make_dir(path.parent)
-        paths.write_atomic(path, paths.with_notes(path, _render(project, sessions, story, message)))
+        paths.write_atomic(path, paths.with_notes(path, _render(project, sessions, story, message, path.parent)))
         return Written(path, outcome, message, hint)
 
     return written_of_what_is_there(material, tell, put, before_call)
@@ -132,7 +129,7 @@ def written_of_what_is_there[Told](
     deleted, sessions = read()
     told, reply = tell(sessions, partial(gate.ask, gone=gone, before_call=before_call)) if sessions else (None, None)
     while True:
-        with locks.work_lock():  # which a deletion holds
+        with library.working():  # which a deletion does too
             if not gone():
                 return put(sessions, told, reply)
         deleted, sessions = read()
@@ -176,7 +173,7 @@ _NOTES = {
 def _sessions(project: str) -> list[Session]:
     """The sessions in which something happened, oldest first."""
     config = library.with_named(settings.load(), project)
-    found = [_stored(stored, project) for stored in library.index(db.list_sessions, project)
+    found = [_stored(stored) for stored in library.index(db.list_sessions, project)
              if not library.is_left_out(stored, config) and has_content(stored)]
     short = {}
     for session in sorted(found, key=lambda session: (session.at, session.id)):
@@ -185,15 +182,12 @@ def _sessions(project: str) -> list[Session]:
     return list(short.values())
 
 
-def _stored(stored: db.Stored, project: str) -> Session:
-    directory = paths.sessions_dir() / project / stored.id
-    page = directory / paths.SUMMARY_NAME
-    notes = _notes(directory / paths.SUMMARY_DATA_NAME)
+def _stored(stored: db.Stored) -> Session:
+    notes = _notes(library.place(stored.id, stored.project) / paths.SUMMARY_DATA_NAME)
     facts = stored.facts
     counts = ((stored.prompts, "prompt"), (len(facts.get("files") or ()), "changed file"), (len(facts.get("commits") or ()), "commit"))
     return Session(
         stored.id, stored.id, notes["title"] if notes else stored.title, stored.started_at, stored.cwd,
-        _link(page if page.exists() else directory / paths.DETAIL_NAME, project),
         ", ".join(many(count, what) for count, what in counts if count), notes, stored.summary.state == "stale", stored.summary.given_up)
 
 
@@ -208,8 +202,9 @@ def _notes(file: Path) -> dict | None:
     return {name: data[name] for name in _NOTES["required"]} | {"decisions": decisions}
 
 
-def _link(target: Path, project: str) -> str:
-    return quote(os.path.relpath(target, paths.story_file(project).parent))
+def _link(session: Session, project: str, beside: Path) -> str:
+    page = library.place(session.id, project) / paths.SUMMARY_NAME
+    return quote(os.path.relpath(page if page.exists() else page.with_name(paths.DETAIL_NAME), beside))
 
 
 def _each_text(value: object, change: Callable[[str], str]) -> object:
@@ -222,7 +217,7 @@ def _each_text(value: object, change: Callable[[str], str]) -> object:
 
 def _missing(project: str, sessions: list[Session]) -> list[str]:
     """What more summaries would add, in sentences, or nothing."""
-    command = shlex.join(("chronicle", "process", f"--project={project}"))
+    command = f"chronicle process{naming.option(project)}"
     without, stale, given_up = (sum(map(which, sessions)) for which in (
         lambda one: not one.notes and not one.given_up, lambda one: one.stale and not one.given_up, lambda one: one.given_up))
     parts = [f"{without:,} of {many(len(sessions), 'session')} {'has' if without == 1 else 'have'} no summary"] if without else []
@@ -418,7 +413,7 @@ def _keep(path: Path) -> bool:
     return BY_CLAUDE.strip() in page.splitlines() and not any(gone in page for gone in deletions.ids())
 
 
-def _render(project: str, sessions: list[Session], story: Story | None, message: str) -> str:
+def _render(project: str, sessions: list[Session], story: Story | None, message: str, beside: Path) -> str:
     name = projects.called(project, (session.directory for session in sessions))
     used = [session for session in sessions if session.notes or not story]
     dates = [day(session.at) for session in used if session.at]
@@ -433,7 +428,8 @@ def _render(project: str, sessions: list[Session], story: Story | None, message:
         body = _section("Left open in the latest sessions, perhaps finished since",
                         (_point(Passage(item, [session])) for session in recent for item in session.notes["open_items"]))
     missing = [f"*{prose(message)}.*"] if message else []
-    links = "\n".join(f'[{session.label}]: {session.link} "{one_line(session.title).translate(_IN_QUOTES)}"' for session in sessions)
+    links = "\n".join(f'[{session.label}]: {_link(session, project, beside)} "{one_line(session.title).translate(_IN_QUOTES)}"'
+                      for session in sessions)
     parts = [f"# The story of {prose(name)}", f"*{made}*", *missing, *body, "## All sessions",
              *_all(sessions, outcomes=not story), links]
     return "\n\n".join(parts) + "\n" + (f"\n{BY_CLAUDE}" if story else "")

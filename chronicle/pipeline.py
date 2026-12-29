@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -29,17 +29,14 @@ def is_left_out(session: Session, settings: dict) -> bool:
     return projects.leaves_out(settings["skip_projects"], been_in(session), from_record=True)
 
 
-def capture_session(session: Session, home: Path, settings: dict, check: bool = False) -> Captured:
-    """Bring a session's record, then its page up to date; the caller holds the work lock and indexes last.
+def capture_session(session: Session, directory: Path, settings: dict, check: bool = False) -> Captured:
+    """Bring a session's record in this directory, then its page up to date; the caller holds the work lock and indexes last.
 
     Every step can be repeated: after a crash at any point the next call finishes the work.
     With `check` damage to what is stored is looked for in every byte, and repaired as far as anything still holds
     what was lost. `result.problems` says what is left of it.
     """
-    # A session stays in the directory and the project it was first stored in, also when its transcript moves.
-    directory = min((home / "sessions").glob(f"*/{session.id}"), key=paths.in_use_first,
-                    default=home / "sessions" / session.project / session.id)
-    if (home / "deleted" / session.id).exists():
+    if paths.deleted_marker(session.id).exists():
         return Captured("deleted", directory)
     detail = directory / paths.DETAIL_NAME
     if is_left_out(session, settings):  # nothing new is recorded, but what was recorded before keeps its page
@@ -53,8 +50,6 @@ def capture_session(session: Session, home: Path, settings: dict, check: bool = 
                     raise
                 digest = ""  # the page still shows everything
         return Captured("skipped", directory, digest, None, *made)
-    session = replace(session, project=directory.parent.name)
-
     shown = partial(page.sources, detail)
     result = record.capture(session, directory, shown=shown)
     if result.status == "unchanged" and ran_out(detail):

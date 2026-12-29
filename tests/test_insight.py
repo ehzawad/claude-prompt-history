@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from chronicle import charts, claude_cli, db, insight, paths, story
+from chronicle import charts, claude_cli, db, insight, library, paths, story
 from chronicle.claude_cli import Outcome
 from tests.browser.chrome import drive, needs_chrome
 from tests.support.fake_claude import FakeClaude
@@ -74,7 +74,7 @@ class Page(HTMLParser):
 
 def page(project=None):
     insight.write(project)
-    return Page(paths.story_file(project).with_name("insight.html") if project else paths.insight_page())
+    return Page(paths.story_file(library.folder(project)).with_name("insight.html") if project else paths.insight_page())
 
 
 def given(prompt):
@@ -128,7 +128,7 @@ def test_links_lead_to_files(garden, project):
     story.write(GARDEN)
     shown = page(project)
     links = [attrs["href"] for tag, attrs in shown.tags if tag == "a"]
-    base = paths.insight_page().parent if project is None else paths.story_file(project).parent
+    base = paths.insight_page().parent if project is None else paths.story_file(library.folder(project)).parent
     assert len(links) == (2 if project is None else 1) and all((base / link).is_file() for link in links)
 
 

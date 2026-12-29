@@ -950,7 +950,7 @@ def test_a_session_that_moved_is_not_named_after_the_folder_it_left(shell):
     assert "1 summary" in shell("process", "--session", session.id).out
     assert "Folder: /work/orchard, /work/shed\n" in shell.claude.calls[-1]["prompt"]
     shell("story", "orchard")
-    story = (shell.chronicle / "stories/-work-orchard/story.md").read_text()
+    story = (shell.chronicle / "stories/orchard/story.md").read_text()
     assert "orchard" in story.splitlines()[0]
 
 

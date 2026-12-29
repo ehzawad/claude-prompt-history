@@ -80,7 +80,7 @@ def break_daemon(release: Path) -> None:
 
 
 def recorded(home: Path) -> Path:
-    return home / ".chronicle/sessions/-work-demo" / SESSION / "detail.html"
+    return home / ".chronicle/sessions/demo" / SESSION / "detail.html"
 
 
 def ok(result: subprocess.CompletedProcess) -> str:

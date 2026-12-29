@@ -84,7 +84,8 @@ def test_a_session_that_moved_into_a_worktree_stays_in_one_project(shell):
     shell.settle(session)
     shell("process")
     assert "Red ones." in page(shell, session) and "Project folder -work-garden " in page(shell, session)
-    assert json.loads((stored(shell, session) / "summary.json").read_text())["project"] == stored(shell, session).parent.name == "-work-garden"
+    assert json.loads((stored(shell, session) / "summary.json").read_text())["project"] == "-work-garden"
+    assert stored(shell, session).parent.name == "garden"
     assert "Folder /work/garden and 1 more " in said(shell("show", session.id))
     assert re.search(r"^ +1 .+ garden +yes ", shell("list", "--project", "garden").out, re.M)
 

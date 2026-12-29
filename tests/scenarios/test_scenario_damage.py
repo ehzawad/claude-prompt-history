@@ -181,7 +181,7 @@ def test_a_damaged_summary_file(garden):
     garden.claude_tells("The garden grows.", garden.lawn.id)
     done = garden("story", "garden")
     assert (done.code, done.err) == (0, "") and "1 of 2 sessions has no summary" in said(done), done
-    assert "The garden grows." in (garden.chronicle / "stories/-work-garden/story.md").read_text()
+    assert "The garden grows." in (garden.chronicle / "stories/garden/story.md").read_text()
     garden.claude_summarizes("Beans are planted.")
     done = garden("process", "--force")
     assert (done.code, done.err) == (0, "")

@@ -259,13 +259,13 @@ def test_a_model_that_was_corrected_is_no_problem_any_more(shell):
 
 def test_verify_reads_every_record(shell):
     assert "ok: 2 of 2 records complete and undamaged" in doctor(shell, "--verify")["records"]
-    record = next((shell.chronicle / "sessions/-work-api").glob("*/record.jsonl.gz"))
+    record = next((shell.chronicle / "sessions/api").glob("*/record.jsonl.gz"))
     content = bytearray(record.read_bytes())
     content[len(content) // 2] ^= 0xFF
     record.chmod(0o600)
     record.write_bytes(content)
     checks = doctor(shell, "--verify", problems=["records"])
-    assert f"problem: -work-api/{record.parent.name}: " in checks["records"] and "1 of 2 records" in checks["records"]
+    assert f"problem: api/{record.parent.name}: " in checks["records"] and "1 of 2 records" in checks["records"]
     assert "`chronicle process --force --no-summaries` repairs it." in checks["records"]
     assert "records" not in doctor(shell)
 
@@ -275,22 +275,22 @@ def test_verify_reads_every_record(shell):
     assert "cannot be recorded again" in checks["records"] and "--force" not in checks["records"]
     transcript.with_suffix(".away").rename(transcript)
     told = shell("process", "--force", "--no-summaries")
-    assert told.code == 0 and f"updated: -work-api/{record.parent.name}\n" in told.out  # the transcript has all that was damaged
+    assert told.code == 0 and f"updated: api/{record.parent.name}\n" in told.out  # the transcript has all that was damaged
     assert shell("process", "--no-summaries").code == 0
     assert "2 of 2 records" in doctor(shell, "--verify")["records"]
 
 
 def test_verify_takes_a_second_folder_of_a_session_for_no_damage(shell):
     """As a copy that the user made. Nothing repairs it, and deleting the session would delete both."""
-    folder = shell.chronicle / "sessions/-work-api"
-    shutil.copytree(folder, folder.with_name("-work-api copy"))
+    folder = shell.chronicle / "sessions/api"
+    shutil.copytree(folder, folder.with_name("api copy"))
     (session,), said = [one.name for one in folder.iterdir()], doctor(shell, "--verify")["records"]
-    assert said.startswith(f"note: -work-api copy/{session} is a second folder of a session that is kept in -work-api. ")
+    assert said.startswith(f"note: api copy/{session} is a second folder of a session that is kept in api. ")
     assert "ok: 2 of 2 records complete and undamaged" in said
 
 
 def test_verify_finds_a_page_that_lacks_what_the_record_has(shell):
-    page = next((shell.chronicle / "sessions/-work-api").glob("*/detail.html"))
+    page = next((shell.chronicle / "sessions/api").glob("*/detail.html"))
     before = page.read_bytes()
     transcript = next(shell.home.projects.glob(f"*/{page.parent.name}.jsonl"))
     with transcript.open("a") as file:
@@ -349,7 +349,7 @@ def test_verify_promises_no_repair_that_will_not_happen(shell):
 
 @pytest.mark.parametrize("gone", [False, True])
 def test_verify_reads_every_page(shell, gone):
-    page = next((shell.chronicle / "sessions/-work-api").glob("*/detail.html"))
+    page = next((shell.chronicle / "sessions/api").glob("*/detail.html"))
     whole = page.read_bytes()
     page.write_bytes(whole[:-500] + b"?" + whole[-499:])
     if gone:

@@ -265,7 +265,7 @@ def test_what_another_command_recorded_meanwhile_survives_a_failed_install(compu
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     wait_for((pc.state / "hanging").exists)
     pc.set_flag("hang", False)
-    record = pc.chronicle / "sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz"
+    record = pc.chronicle / "sessions/demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz"
     record.parent.mkdir(parents=True)
     record.write_text("mine")
     os.killpg(going.pid, signal.SIGTERM)

@@ -44,7 +44,7 @@ def told(home, text="Plant lavender", **options):
 
 
 def directory(session):
-    return paths.session_dir(session.id, session.project)
+    return library.place(session.id, session.project)
 
 
 def deletes(session, restore):

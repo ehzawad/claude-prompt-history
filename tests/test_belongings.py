@@ -41,21 +41,21 @@ INSIGHT = '<!doctype html><meta name="chronicle-sessions" content="x">'
 
 
 def test_whole_directories_are_named_and_others_item_by_item(home):
-    session(home / "sessions/-work-garden")
-    write(home / "stories/insight.html", home / "stories/-work-garden/insight.html", text=INSIGHT)
-    write(home / "stories/-work-garden/story.md", text=STORY)
+    session(home / "sessions/garden")
+    write(home / "stories/insight.html", home / "stories/garden/insight.html", text=INSIGHT)
+    write(home / "stories/garden/story.md", text=STORY)
     write(home / "stories/novel.md", home / "chronicle.db")
     write(home / "deleted" / ID, home / f"deleted/{ID}.restored", text="0123456789abcdef")
-    write(home / "sessions/-work-garden/.DS_Store")
+    write(home / "sessions/garden/.DS_Store")
     assert belongings.found(RECORDED) == [home / name for name in (
-        "chronicle.db", "deleted", "sessions", "stories/-work-garden", "stories/insight.html")]
+        "chronicle.db", "deleted", "sessions", "stories/garden", "stories/insight.html")]
     assert belongings.delete(home, RECORDED) == [] and files(home) == {"stories/novel.md"} and not (home / "sessions").exists()
 
 
 def test_nothing_goes_for_the_folder_it_is_in(home):
     mine = write(*(home / name for name in (
-        f"sessions/-work-garden/{ID}/my notes.md", f"sessions/{ID}/record.jsonl.gz", "sessions/-work-garden/notes.md", "deleted/letter",
-        f"sessions/-work-garden/{ID}/files/photo.png", "projects/boat/plan.md", "projects/boat/sessions/friday.md", ".failed/exams.txt",
+        f"sessions/garden/{ID}/my notes.md", f"sessions/{ID}/record.jsonl.gz", "sessions/garden/notes.md", "deleted/letter",
+        f"sessions/garden/{ID}/files/photo.png", "projects/boat/plan.md", "projects/boat/sessions/friday.md", ".failed/exams.txt",
         "runtime/chronicle", "runtime/bin/build", "runtime.old/_internal/tool", "runtime/1.2.3/chronicle",
         ".notes.tmp", ".notes.2026.copy.tmp", "record.jsonl.gz")))
     (home / "runtime/current").symlink_to("bin")
@@ -136,8 +136,8 @@ def test_what_the_daemon_wrote_goes(home):
 @pytest.mark.parametrize("name", ["sessions/novel", "stories/novel", "projects/novel/sessions", "deleted", "runtime"])
 def test_an_empty_folder_of_the_user_stays(home, name):
     (home / name).mkdir(parents=True)
-    write(home / "stories/-work-garden/story.md", text=STORY)
-    session(home / "sessions/-work-garden")
+    write(home / "stories/garden/story.md", text=STORY)
+    session(home / "sessions/garden")
     assert not [path for layout in (RECORDED, PROGRAM) for path in belongings.found(layout) if (home / name).is_relative_to(path)]
     for layout in (RECORDED, PROGRAM):
         assert belongings.delete(home, layout) == []
@@ -146,7 +146,7 @@ def test_an_empty_folder_of_the_user_stays(home, name):
 
 def test_pages_are_known_by_what_is_in_them(home):
     """Also those that lost what lay beside them."""
-    place = home / "sessions/-work-garden" / ID
+    place = home / "sessions/garden" / ID
     write(place / "summary.md", text=STORY)
     write(place / "summary.json", text=json.dumps({"schema": 1, "record_sha256": "0"}))
     write(place / "detail.html", text='<meta name="chronicle-record" content="0">')
@@ -156,7 +156,7 @@ def test_pages_are_known_by_what_is_in_them(home):
 def test_temporary_files_are_left_over_only_when_nobody_else_uses_the_home(home):
     """Before that somebody may still write them."""
     name = f".chronicle.db.{os.getpid()}.0a1b2c3d.tmp"
-    write(home / name, home / f"{name}-wal", home / "stories/-work-garden/.story.md.4711.0a1b2c3d.tmp")
+    write(home / name, home / f"{name}-wal", home / "stories/garden/.story.md.4711.0a1b2c3d.tmp")
     assert belongings.ours(home, RECORDED) == []
     assert belongings.delete(home, RECORDED) == [] and list(home.iterdir()) == []
 
@@ -179,24 +179,24 @@ def test_programs(home):
 
 def test_what_was_moved_away_is_deleted_there(home, tmp_path):
     disk = tmp_path / "disk"
-    session(disk / "sessions/-work-garden")
+    session(disk / "sessions/garden")
     session(disk / "one project")
     write(disk / "sessions/mine", disk / "database", disk / "settings.json")
     home.mkdir()
     (home / "sessions").symlink_to(disk / "sessions")
-    (disk / "sessions/-work-shed").symlink_to(disk / "one project")
+    (disk / "sessions/shed").symlink_to(disk / "one project")
     (home / "chronicle.db").symlink_to(disk / "database")
     (home / "config.json").symlink_to(disk / "settings.json")
     assert belongings.delete(home, RECORDED) == []
     assert files(disk) == {"sessions/mine", "settings.json"}, "these settings are in a folder of the user's own"
     assert os.listdir(home) == ["sessions"] and os.listdir(disk / "sessions") == ["mine"]
     (disk / "sessions/mine").unlink()
-    session(disk / "sessions/-work-garden")
+    session(disk / "sessions/garden")
     assert belongings.delete(home, RECORDED) == [] and os.listdir(home) == [] and (disk / "sessions").is_dir()
 
 
 def test_a_directory_that_cannot_be_read_is_reported(home):
-    closed = home / "sessions/-work-garden"
+    closed = home / "sessions/garden"
     session(closed)
     closed.chmod(0)
     try:
@@ -210,17 +210,17 @@ def test_a_directory_that_cannot_be_read_is_reported(home):
 
 
 def test_what_is_in_the_way_is_known_before(home, tmp_path):
-    session(home / "sessions/-work-garden")
+    session(home / "sessions/garden")
     session(tmp_path / "disk/shed")
-    (home / "sessions/-work-shed").symlink_to(tmp_path / "disk/shed")
-    write(home / "sessions/-work-garden/mine/notes.md", home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
+    (home / "sessions/shed").symlink_to(tmp_path / "disk/shed")
+    write(home / "sessions/garden/mine/notes.md", home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
     write(tmp_path / "disk/database")
     (home / "chronicle.db").symlink_to(tmp_path / "disk/database")
     assert not [why for layout in (RECORDED, PROGRAM) for why in belongings.obstacles(home, layout)] and belongings.obstacles(home / "none", RECORDED) == []
     if os.access("/", os.W_OK):
         pytest.skip("this user can write anything")
-    for layout, name in ((RECORDED, ""), (RECORDED, "sessions"), (RECORDED, "sessions/-work-garden"), (RECORDED, f"sessions/-work-garden/{ID}/files"),
-                         (RECORDED, f"sessions/-work-garden/{ID}/pending/tmp/-work-garden"), (RECORDED, f"sessions/-work-shed/{ID}"),
+    for layout, name in ((RECORDED, ""), (RECORDED, "sessions"), (RECORDED, "sessions/garden"), (RECORDED, f"sessions/garden/{ID}/files"),
+                         (RECORDED, f"sessions/garden/{ID}/pending/tmp/-work-garden"), (RECORDED, f"sessions/shed/{ID}"),
                          (RECORDED, "../disk"), (RECORDED, "../disk/shed"), (PROGRAM, "runtime"), (PROGRAM, "runtime/1.0.0-aB3xYz/_internal/lib")):
         folder = home / name
         for mode in (0o500, 0):
@@ -228,16 +228,16 @@ def test_what_is_in_the_way_is_known_before(home, tmp_path):
             found = belongings.obstacles(home, layout)
             folder.chmod(0o700)
             assert found and all(os.path.realpath(why.split(": ")[0].split(" ", 3)[-1]).startswith(str(folder.resolve())) for why in found), (name, mode, found)
-    (home / "sessions/-work-garden/mine").chmod(0o500)
+    (home / "sessions/garden/mine").chmod(0o500)
     assert belongings.obstacles(home, RECORDED) == [], "nothing in there goes"
-    (home / "sessions/-work-garden/mine").chmod(0o700)
+    (home / "sessions/garden/mine").chmod(0o700)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="files are locked like this on a Mac")
 def test_what_the_finder_locked_is_known_before(home):
-    session(home / "sessions/-work-garden")
+    session(home / "sessions/garden")
     write(home / "runtime/1.0.0-aB3xYz/chronicle", home / "runtime/1.0.0-aB3xYz/_internal/lib/library")
-    for layout, name in ((RECORDED, f"sessions/-work-garden/{ID}/summary.md"), (RECORDED, "sessions/-work-garden"),
+    for layout, name in ((RECORDED, f"sessions/garden/{ID}/summary.md"), (RECORDED, "sessions/garden"),
                          (PROGRAM, "runtime/1.0.0-aB3xYz/_internal/lib/library")):
         os.chflags(home / name, stat.UF_IMMUTABLE)
         try:

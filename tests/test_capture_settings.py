@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from chronicle import paths, settings
+from chronicle import library, paths, settings
 
 ID = "00000000-0000-4000-8000-0000000000ab"
 
@@ -39,17 +39,21 @@ def test_places_do_not_need_the_folders_that_the_way_to_them_passes(monkeypatch,
         assert paths.home() == paths.claude_root() == place
 
 
-def test_a_session_keeps_its_first_directory():
-    first = paths.session_dir(ID, "-work-garden")
-    assert first == paths.sessions_dir() / "-work-garden" / ID
+def test_a_session_keeps_its_first_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    first = library.place(ID, "-work-garden")
+    assert first == paths.sessions_dir() / "-work-garden" / ID  # no session tells where that project is
     paths.make_dir(first)
-    assert paths.session_dir(ID, "-work-shed") == first
+    assert library.place(ID, "-work-shed") == first
 
 
-@pytest.mark.parametrize("session_id, project", [("../../x", "p"), (ID, "../p"), (ID, ".."), (ID, ""), (ID + "/x", "p")])
-def test_no_path_leaves_the_store(session_id, project):
-    with pytest.raises(ValueError):
-        paths.session_dir(session_id, project)
+def test_no_path_leaves_the_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    for session_id in ("../../x", ID + "/x"):
+        with pytest.raises(ValueError):
+            library.place(session_id, "p")
+    for project in ("../p", "..", ".", "", "a/b", "\0"):
+        assert library.place(ID, project).parent.parent == paths.sessions_dir(), project
     with pytest.raises(ValueError):
         paths.deleted_marker("../x")
 

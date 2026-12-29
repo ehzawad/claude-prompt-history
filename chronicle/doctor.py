@@ -269,39 +269,38 @@ def waiting(pause: gate.Pause) -> str:
 # --- --verify ---
 
 def _records() -> Iterator[Check]:
-    here = {session_id: directory.parent.name for session_id, directory in library.directories().items()}  # the user may have moved it
-    known = {f"{here.get(session_id, state.project)}/{session_id}": state.record_sha256
-             for session_id, state in library.index(db.states).items()}
-    stored = {f"{directory.parent.name}/{directory.name}" for directory in paths.sessions_dir().glob("*/*")
-              if paths.is_session_id(directory.name)}
-    for name in sorted(copies := stored - {f"{project}/{session_id}" for session_id, project in here.items()}):
-        yield Check("records", NOTE, f"{name} is a second folder of a session that is kept in {here[name.partition('/')[2]]}. It is not "
-                                     "used. `chronicle delete` would remove both.")
+    here, known = library.directories(), library.index(db.states)
+    for copy in sorted(paths.sessions_dir().glob("*/*")):
+        if copy != here.get(copy.name, copy):
+            yield Check("records", NOTE, f"{copy.parent.name}/{copy.name} is a second folder of a session that is kept in "
+                                         f"{here[copy.name].parent.name}. It is not used. `chronicle delete` would remove both.")
+    every = sorted((here | {one: library.place(one, state.project) for one, state in known.items() if one not in here}).items(),
+                   key=lambda item: item[1])
+    first = library.first_projects(here, known)
     in_claude_code = {session.id: session for session in sources.discover()}
     damaged = 0
     with Progress() as progress:
-        for number, name in enumerate(names := sorted(known.keys() | stored - copies), 1):
-            progress.show(f"Checking record {number} of {len(names)}")
-            directory = paths.sessions_dir() / name
+        for number, (session_id, directory) in enumerate(every, 1):
+            progress.show(f"Checking record {number} of {len(every)}")
             harm, whole = record.damage(directory), page.is_whole(directory / paths.DETAIL_NAME)
             problems = [*harm.said, *([] if whole else [f"{paths.DETAIL_NAME} is damaged or missing"])]
             if not problems and not (page.is_made_from(directory / paths.DETAIL_NAME, digest := record.sha256(directory))
-                                     and known.get(name) == digest):
+                                     and session_id in known and known[session_id].record_sha256 == digest):
                 problems = [f"a capture was cut off, so {paths.DETAIL_NAME} or the index lacks what the record has"]
             if problems:
                 damaged += 1
-                yield Check("records", PROBLEM, f"{name}: {'; '.join(problems[:5])}. "
-                            + _what_helps(directory, in_claude_code.get(directory.name), harm, whole))
-    yield Check("records", OK, f"{len(names) - damaged:,} of {many(len(names), 'record')} complete and undamaged")
+                gone = sources.Session(session_id, first.get(session_id, directory.parent.name), (), paths.claude_root(), paths.task_output_root())
+                yield Check("records", PROBLEM, f"{directory.parent.name}/{session_id}: {'; '.join(problems[:5])}. "
+                            + _what_helps(directory, in_claude_code.get(session_id, gone), harm, whole))
+    yield Check("records", OK, f"{len(every) - damaged:,} of {many(len(every), 'record')} complete and undamaged")
 
 
 _REPAIR = "`chronicle process --force --no-summaries`"
 
 
-def _what_helps(directory: Path, session: sources.Session | None, harm: record.Damage, whole: bool) -> str:
+def _what_helps(directory: Path, session: sources.Session, harm: record.Damage, whole: bool) -> str:
     """Whether the damage to a stored session can be repaired, and how. `whole` says that of its page."""
-    is_gone = session is None  # its page can still be made from its record
-    session = session or sources.Session(directory.name, directory.parent.name, (), paths.claude_root(), paths.task_output_root())
+    is_gone = not session.files  # its page can still be made from its record
     if harm.said and pipeline.is_left_out(session, settings.load()):
         return "The setting skip_projects leaves this session out, so it is not repaired."
     loss = record.beyond_repair(session, directory, harm, partial(page.sources, directory / paths.DETAIL_NAME)) \

@@ -23,6 +23,7 @@ WORDS = (
 MORE = "`chronicle COMMAND -h` explains a command, `chronicle --version` prints the version."
 
 
+COPY = "chronicle copy"
 _NUMBER_OR_ID = re.compile("[0-9]+|[0-9a-f-]{8,36}")
 
 
@@ -33,7 +34,7 @@ class _Parser(argparse.ArgumentParser):
         given, left = self.parse_known_args(words)
         if left:
             self.error(f"unrecognized arguments: {' '.join(left)}"
-                       + (". A title or name of several words needs quotes" if self._is_cut_name(given, words, left) else ""))
+                       + (". A title or name of several words needs quotes" if self.prog == COPY or self._is_cut_name(given, words, left) else ""))
         return given
 
     def _is_cut_name(self, given: argparse.Namespace, words: list[str], left: list[str]) -> bool:
@@ -47,6 +48,9 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
         if message == "argument P: not allowed with argument --session":  # P can be a project or the second word of a title
             message = "--session goes without a project, and a title of several words needs quotes"
+        elif self.prog == COPY and "required" in message:
+            message = (f"copy what, and where to? For example `{COPY} 3 ~/Desktop` or `{COPY} deepseek-harness ~/Desktop`. "
+                       f"For everything, copy the folder {paths.home()} itself.")
         warn(f"{message}\nSee `{self.prog} -h`.")
         raise SystemExit(USAGE)
 
@@ -133,6 +137,10 @@ COMMANDS = {
     "insight": Command("Look", "make a page of charts about how Claude Code was used", commands.write_insight, (
         _argument("project", metavar="P", nargs="?", help="project (default: all of them)"),),
         "The observations beside the charts are one call to Claude."),
+    "copy": Command("Look", "copy a session or a whole project into another folder, to read or to share", commands.copy, (
+        _argument("what", metavar="ID|P", help="a session, or a project by its whole name or its folder"),
+        _argument("folder", metavar="FOLDER", help="a folder that exists, such as ~/Desktop; the copy gets a folder of its own there")),
+        "Nothing is overwritten. Look through a copy before you share it: no program recognizes every secret."),
     "delete": Command("Tidy up", "delete what is recorded of a session", commands.delete, (
         _argument("ids", metavar="ID", nargs="*", help=_ID[1]["help"]),
         _argument("--prune", action="store_true", help="delete a whole kind of sessions, which --empty names"),
@@ -164,6 +172,8 @@ def _with_dashes(words: list[str], command: Command, parser: argparse.ArgumentPa
     """Names of projects begin with dashes, two for a folder like /.config, and argparse would take them for options."""
     if "--" in words:
         return words
+    if command is COMMANDS["copy"]:  # which has no options, and whose words must stay in their order
+        return words if {"-h", "--help"}.intersection(words) else ["--", *words]
     known = {"-h", "--help", *(name for names, _ in command.arguments for name in names if name.startswith("-"))}
     takes_project, takes_text = (any(names == (one,) for names, _ in command.arguments) for one in ("project", "text"))
     options, names = [], []
@@ -257,7 +267,7 @@ def _run(words: list[str]) -> int:
 
 
 # What is spelled like another command that does something else, or even the opposite.
-_MEANT = {"undelete": "restore", "remove": "delete", "start": "service on", "stop": "service off"}
+_MEANT = {"record": "process --no-summaries", "export": "copy", "undelete": "restore", "remove": "delete", "start": "service on", "stop": "service off"}
 
 
 def _unknown(name: str) -> int:

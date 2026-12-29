@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, settings, sources, summary
 from .claude_cli import Outcome
@@ -23,6 +24,7 @@ from .wording import many
 NEWEST = 10  # sessions summarized when the user names no number
 AT_ONCE = 2  # calls to Claude
 GIVE_UP = 4  # after so many failures in a row, for example without a network
+_FOLDERS_SHOWN = 10
 _LONG = ", more only if a session is too long to be read at once"
 _EXTRA = "Note: the usage of your plan is used up, so calls are billed as extra usage now."
 _PERHAPS_EXTRA = "Note: at the last call the usage of your plan was used up. As long as it is, calls are billed as extra usage."
@@ -59,7 +61,6 @@ class Choice:
 def run(wanted: Wanted, dry_run: bool = False) -> int:
     """Do it and say how it went. Returns the exit code."""
     config = settings.load()
-    library.find_moved()  # a scan does this too, but the project is looked up before
     found, stored, known = discover(), library.directories(), library.index(db.states)
     found += library.left_behind(stored, found, known)  # a scan finishes these too
     project = None if wanted.project is None else naming.project(wanted.project, found)
@@ -68,13 +69,15 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     else:
         session = naming.session_to_record(wanted.session, found)
         if project not in (None, session.project):
-            raise library.NotFound(f"session {session.id[:8]} belongs to {session.project}, not to {project}. Leave out --project")
+            raise library.NotFound(f"session {session.id[:8]} belongs to {project_called(session.project, '')}, not to "
+                                   f"{project_called(project, '')}. Leave out --project")
         project, wanted = session.project, replace(wanted, project=None, session=session.id)
     for_claude = with_named(project, config) if wanted.limit != 0 else config
     others = [session for session in found if not wanted.means(session.id, session.project)]
     found = [session for session in found if wanted.means(session.id, session.project)]
     if wanted.force:  # every byte of these is read
-        meant = {one: directory for one, directory in stored.items() if wanted.means(one, directory.parent.name)}
+        first = library.first_projects(stored, known)
+        meant = {one: directory for one, directory in stored.items() if wanted.means(one, first.get(one, directory.parent.name))}
         found += library.left_behind(meant, found, known, force=True)
     due, pages, left_out = look(found, config, wanted.force)
     most, choice = _foreseen(found, due, wanted, for_claude)
@@ -108,7 +111,11 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
             if not (scan.results or scan.left_out or library.index(db.list_sessions)):
                 say(nothing_waits(found))
                 return code
-            return max(code, _summaries(wanted, scan, for_claude)) if wanted.limit != 0 else code
+            saved = [result.directory for result in scan.results if result.status != "failed"]
+            code = max(code, _summaries(wanted, scan, for_claude, saved)) if wanted.limit != 0 else code
+            if code != INTERRUPTED and (saved or not scan.results):
+                _say_where(saved, wanted)
+            return code
         except BrokenPipeError:
             return INTERRUPTED  # whoever read the output has left
 
@@ -118,6 +125,19 @@ def discover() -> list[sources.Session]:
     if (folder := sources.out_of_reach()) and folder.is_dir():
         raise library.LibraryError(f"the sessions of Claude Code cannot be read: this user may not open {folder}")
     return library.discover()
+
+
+def _say_where(saved: list[Path], wanted: Wanted) -> None:
+    """The folders of the sessions that something was saved of or, if that is none, of those that were asked for."""
+    if not saved and (wanted.session or wanted.project):
+        saved = [library.place(one.id, one.project) for one in library.index(db.list_sessions, wanted.project)
+                 if wanted.session in (None, one.id)]
+        if not saved:
+            return
+    folders = sorted({directory if wanted.session else directory.parent for directory in saved})
+    if not 0 < len(folders) <= _FOLDERS_SHOWN:
+        folders = [paths.sessions_dir()]
+    say("\n".join(("Saved in:", *(f"  {folder}" for folder in folders))))
 
 
 # --- Recording ---
@@ -142,19 +162,19 @@ def look(found: list[sources.Session], config: dict, force: bool = False) -> tup
     """What a scan will do: the sessions that it will record, newest first; of how many it will only make the page again; and how
     many it will not record because of skip_projects."""
     known, asides, removed = library.index(db.states), library.asides_now(config), set(library.removed())
-    due, pages, left_out = [], 0, 0
+    stored, due, pages, left_out = library.directories(), [], 0, 0
     for session in sorted(found, key=lambda session: -session.last_write_ns):
         state, aside = known.get(session.id), asides.get(session.id)
         if session.id in removed:
             continue
-        lacking, is_there = library.lacking(session, state), bool(session.files)
+        lacking, is_there = library.lacking(state, stored.get(session.id)), bool(session.files)
         changed = library.is_changed(session, state) and library.has_sources(session)
         records = force or changed or lacking == "record" or library.is_overdue(state)
         if records and (library.is_unwanted(aside, config) or pipeline.is_left_out(session, config)):
             left_out += changed and is_there
             records = not is_there and (force or lacking == "record")  # what is in its record already is not left out
             if force and not lacking:
-                lacking = library.lacking(session, state, every_byte=True)
+                lacking = library.lacking(state, stored.get(session.id), every_byte=True)
         due += [session] if records else []
         pages += lacking == "page" and not records
     return due, pages, left_out
@@ -211,7 +231,7 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
             done += 1
             progress.show(so_far())
             if not is_terminal():
-                say(one_line(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else "")))
+                say(one_line(f"{result.status}: {result.name}" + (f": {result.error}" if result.error else "")))
 
         progress.show(so_far())
         scan = library.scan(only=wanted.session, within=wanted.project, force=wanted.force, on_result=tell)
@@ -230,7 +250,7 @@ def _capture(expected: int, wanted: Wanted) -> library.Scan:
         for result in scan.results:
             if result.error:
                 what = "Not recorded" if result.status == "failed" else "Recorded with a gap"
-                say(wrap(f"{what}: {result.project}/{result.id}: {result.error}"))
+                say(wrap(f"{what}: {result.name}: {result.error}"))
     return scan
 
 
@@ -262,7 +282,8 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
     return choice
 
 
-def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
+def _summaries(wanted: Wanted, scan: library.Scan, config: dict, saved: list[Path]) -> int:
+    """Write them and add the directories of those that were written to `saved`."""
     choice = _choose(wanted, config, scan.busy)
     if not choice.now:
         skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.failed
@@ -281,6 +302,7 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict) -> int:
         calls = Calls(progress, f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}), "
                                 f"{_one_each(len(choice.now))}{_LONG}.")
         outcomes = _ask_for_all(choice.now, wanted.force, progress, calls)
+    saved += [library.place(one.id, one.project) for one in choice.now if one.id in outcomes and outcomes[one.id].state == "ok"]
     code = _report(choice, outcomes, wanted)
     calls.end()
     return code
@@ -328,7 +350,7 @@ def _ask_for_all(sessions: list[db.Stored], fresh: bool, progress: Progress, cal
         try:
             while True:
                 while len(running) < AT_ONCE and not hopeless and (session := next(waiting, None)):
-                    directory = paths.sessions_dir() / session.project / session.id
+                    directory = library.place(session.id, session.project)
                     running[pool.submit(library.summarize, directory, fresh=fresh, before_call=calls.begin)] = session
                 if not running:
                     return outcomes
@@ -341,7 +363,8 @@ def _ask_for_all(sessions: list[db.Stored], fresh: bool, progress: Progress, cal
                     hopeless |= outcome.stops_all or failures >= GIVE_UP or claude_cli.stopping()
                     if not is_terminal():
                         said = outcome.message or (outcome.data or {}).get("title", "")
-                        say(one_line(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {said}" if said else "")))
+                        name = library.place(session.id, session.project).parent.name
+                        say(one_line(f"summary {outcome.state}: {name}/{session.id}" + (f": {said}" if said else "")))
         except BaseException:
             claude_cli.stop()  # or the pool would wait until Claude has answered
             raise
@@ -409,7 +432,7 @@ def after_the_limit() -> str:
 
 
 def _say_skipped(choice: Choice, wanted: Wanted) -> None:
-    command = "chronicle process" + (f" --project={wanted.project}" if wanted.project else "") + "".join(
+    command = f"chronicle process{naming.option(wanted.project)}" + "".join(
         f" --{option}" for option in ("force", "failed") if getattr(wanted, option))
     these = f"{'it' if choice.later == 1 else 'them'} too, {_one_each(choice.later, 'Claude call')}"
     if wanted.force:  # begins with the newest every time
@@ -459,11 +482,11 @@ def _foreseen(found: list[sources.Session], due: list[sources.Session], wanted: 
     """How many summaries there can be at most, as what is recorded only now may turn out to be empty, and which."""
     if wanted.limit == 0:
         return 0, Choice([])
-    known, busy = library.index(db.states), {session.id for session in found if library.is_busy(session)}
+    known, stored, busy = library.index(db.states), library.directories(), {session.id for session in found if library.is_busy(session)}
     # What failed before fails no more once its session is another one, but only its recording finds out whether it is.
     changed = set() if wanted.failed else {
         session.id for session in due if library.is_changed(session, state := known.get(session.id)) or library.is_overdue(state)
-        or library.lacking(session, state) == "record"}
+        or library.lacking(state, stored.get(session.id)) == "record"}
     choice = _choose(replace(wanted, limit=None), config, busy, changed)
     if not (wanted.force or wanted.session):
         choice.busy += changed & busy

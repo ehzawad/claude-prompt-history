@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from chronicle import db, paths
+from chronicle import db, library, paths
 
 START = datetime(2031, 3, 1, 10, tzinfo=UTC)
 MODEL = "claude-test-1"
@@ -69,7 +69,7 @@ class Project:
         said = [db.Entry("prompt", f"Prompt {n}", f"t-{n}", (start + (end - start) * n / prompts).isoformat()) for n in range(prompts)]
         with db.connect() as conn:  # first, or a new database would want to read the files below
             db.save_session(conn, row, said, db.Summary("stale" if stale else "ok" if given else "none"))
-        directory = paths.make_dir(paths.session_dir(session, self.name))
+        directory = paths.make_dir(library.place(session, self.name))
         for name in (paths.RECORD_NAME, paths.DETAIL_NAME, paths.SUMMARY_NAME):
             (directory / name).write_text("invented")
         if given is not None:

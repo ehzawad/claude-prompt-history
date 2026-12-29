@@ -137,7 +137,7 @@ def test_list_says_when_there_are_more(garden):
 def test_list_names_the_command_that_writes_missing_summaries(garden):
     hint = "summarizes the newest 10 without one, a Claude call each."
     assert garden("list").out.endswith(f"\n\n`chronicle process` {hint}\n")
-    assert f"`chronicle process --project=-work-api` {hint}" in " ".join(garden("list", "--project", "api").out.split())
+    assert f"`chronicle process --project api` {hint}" in " ".join(garden("list", "--project", "api").out.split())
     assert hint not in garden("list", "--limit", 1).out  # of these every one is as it can be
     garden("config", "skip_projects", "api")
     assert "process" not in garden("list", "--project", "api").out and hint in garden("list").out
@@ -156,7 +156,7 @@ def test_projects_are_named_by_folder_name_or_part(garden):
     missing = garden("list", "--project", "cellar")
     assert missing.code == 2 and "no project fits 'cellar'. Recorded projects: " in missing.err and "tea-house" in missing.err
     several = garden("list", "--project", "work")
-    assert several.code == 2 and "'work' fits 4 projects." in several.err and "\n  -work-tea-house  /work/tea-house" in several.err
+    assert several.code == 2 and "'work' fits 4 projects." in several.err and "\n  /work/tea-house\n" in several.err
 
 
 def test_a_project_is_left_out_as_the_shell_would_name_it(shell):
@@ -230,7 +230,7 @@ def test_compare_two_sessions(shell):
 
 def test_open_starts_the_browser(garden):
     done = garden("open", 2)
-    page = garden.chronicle / f"sessions/-work-api/{garden.uploader.id}/detail.html"
+    page = garden.chronicle / f"sessions/api/{garden.uploader.id}/detail.html"
     assert (done.code, done.out) == (0, f"Opened {page}\n")
     page.unlink()
     done = garden("open", 2)
@@ -416,7 +416,7 @@ def test_a_full_disk_under_the_output_is_told_in_one_line(garden, words):
 def test_prompts_that_a_page_does_not_show_yet_are_printed(shell):
     session = shell.session("/work/garden", "Plant beans", hours=3)
     shell("process", "--no-summaries")
-    page = shell.chronicle / f"sessions/-work-garden/{session.id}/detail.html"
+    page = shell.chronicle / f"sessions/garden/{session.id}/detail.html"
     before = page.read_bytes()
     session.main.prompt("Plant leeks")
     session.main.reply("Planted.")
@@ -447,7 +447,7 @@ def test_a_prompt_without_a_time_stays_in_its_place(shell):
 
 def test_prompts_are_read_from_the_record_where_the_page_is_damaged(garden):
     whole = garden("prompts", "--all")
-    directory = garden.chronicle / f"sessions/-work-api/{garden.uploader.id}"
+    directory = garden.chronicle / f"sessions/api/{garden.uploader.id}"
     page = (directory / "detail.html").read_bytes()
     for harm in (page[:len(page) // 2], page.replace(b"H4sI", b"H4sJ"), b""):
         (directory / "detail.html").write_bytes(harm)
@@ -468,9 +468,9 @@ def test_story_and_insight(garden):
     garden.claude.answer = {"overview": "An uploader.", "chapters": [{"title": "Retries", "paragraphs": [{"text": "It tried.", "sessions": [label]}]}],
                             "turning_points": [], "still_open": []}
     done = garden("story", "api")
-    file = garden.chronicle / "stories/-work-api/story.md"
+    file = garden.chronicle / "stories/api/story.md"
     assert done.code == 0 and done.out.endswith(f"Wrote {file}\n") and "An uploader." in file.read_text()
-    assert "for the story of -work-api: one call" in done.out
+    assert "for the story of api: one call" in done.out
     assert garden("story").code == 2
 
 
@@ -503,13 +503,13 @@ def test_a_stored_answer_is_used_without_announcing_a_call(garden, words):
 def test_story_without_summaries_does_not_claim_to_ask_claude(garden):
     done = garden("story", "api")
     assert done.code == 0 and "Asking" not in done.out and not garden.claude.calls
-    assert "1 of 1 session has no summary: `chronicle process --project=-work-api --all`" in " ".join(done.out.split())
+    assert "1 of 1 session has no summary: `chronicle process --project api --all`" in " ".join(done.out.split())
 
 
 # --- Delete and restore ---
 
 def test_delete_shows_what_goes_and_asks(garden):
-    directory = garden.chronicle / f"sessions/-work-api/{garden.uploader.id}"
+    directory = garden.chronicle / f"sessions/api/{garden.uploader.id}"
     for typed in ("no\n", "\n", "y\n"):
         done = garden("delete", 2, input=typed)
         assert done.code == 0 and "Nothing was deleted." in done.out and directory.exists()
@@ -546,7 +546,7 @@ def test_delete_warns_of_what_cannot_come_back_and_what_still_tells(garden):
     garden.uploader.main.path.unlink()
     said = " ".join(garden("delete", 2, "--yes").out.split())
     assert f"No transcript is left of {garden.uploader.id[:8]}: deleting it cannot be undone." in said
-    assert "stories/-work-api/story.md Delete this file." in said  # no session is left to write it again from
+    assert "stories/api/story.md Delete this file." in said  # no session is left to write it again from
 
 
 def test_delete_all_empty_sessions(garden):

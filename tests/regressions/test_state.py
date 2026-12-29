@@ -224,7 +224,7 @@ def test_strange_times_in_one_file_do_not_hold_up_the_others(home, fake, stamp):
     age(home, HOUR)
     library.scan()
     for row in rows():
-        assert library.summarize(paths.sessions_dir() / row.project / row.id).state in ("ok", "empty")
+        assert library.summarize(stored(row.id)).state in ("ok", "empty")
     assert {bed.id: "ok" for bed in good}.items() <= states().items()
     assert [asked_for(fake, f"number{place}") for place in range(2)] == [1, 1]
     for written in (story.write(GARDEN), insight.write(None)):
@@ -629,7 +629,7 @@ def test_the_daemon_logs_one_line_for_a_failed_call_and_none_for_a_call_it_did_n
                 conn.execute("UPDATE sessions SET summary_retry_at = 0 WHERE summary_retry_at < 9e99")
     lines = [line for line in said if "summary " in line]
     assert waits and len(fake.calls) == 1 + len(gate.RETRY_DELAYS) == len(lines), lines
-    assert all(f"summary transient: {session.project}/{session.id}: " in line and "internal trouble" in line for line in lines)
+    assert all(f"summary transient: garden/{session.id}: " in line and "internal trouble" in line for line in lines)
     assert library.index(db.get_session, session.id).summary.given_up
 
 
@@ -785,7 +785,7 @@ def test_no_command_replaces_settings_it_cannot_read(shell, words):
 
 
 @pytest.mark.parametrize("there", [True, False], ids=["to a file", "to nothing yet"])
-@pytest.mark.parametrize("place", ["stories/-work-garden/story.md", "stories/insight.html"])
+@pytest.mark.parametrize("place", ["stories/garden/story.md", "stories/insight.html"])
 def test_a_page_that_is_a_link_is_written_where_it_leads(home, tmp_path, place, there):
     told(home)
     library.scan()
@@ -862,7 +862,7 @@ def test_a_story_that_an_editor_saved_in_another_encoding(home, fake, encoding, 
     session = told(home)
     library.scan()
     summarize(session)
-    path = paths.story_file(GARDEN)
+    path = paths.story_file(library.folder(GARDEN))
     path.parent.mkdir(parents=True)
     saved = f"# Der Garten im März\n\n{session.id}\n\n{story.BY_CLAUDE}".replace("\n", newline).encode(encoding)
     path.write_bytes(saved)

@@ -144,8 +144,9 @@ def insight_page() -> Path:
     return stories_dir() / "insight.html"
 
 
-def story_file(project: str) -> Path:
-    return stories_dir() / project / "story.md"
+def story_file(folder: str) -> Path:
+    """The story of the project that has this folder below `sessions/`."""
+    return stories_dir() / folder / "story.md"
 
 
 def find_session_dir(session_id: str) -> Path | None:
@@ -161,16 +162,6 @@ def find_session_dir(session_id: str) -> Path | None:
 def in_use_first(directory: Path) -> tuple[bool, Path]:
     """Sorts the directories of one session, if the user left several: the first that holds a record is used."""
     return not (directory / RECORD_NAME).exists(), directory
-
-
-def session_dir(session_id: str, project: str) -> Path:
-    """Where a session is stored: its first directory, for ever."""
-    found = find_session_dir(session_id)
-    if found:
-        return found
-    if project in ("", ".", "..") or "/" in project or "\0" in project:
-        raise ValueError(f"not a project name: {project!r}")
-    return sessions_dir() / project / session_id
 
 
 def _checked(session_id: str) -> str:
@@ -282,14 +273,14 @@ def private(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
-_FULL = {errno.ENOSPC, errno.EDQUOT}
+FULL = {errno.ENOSPC, errno.EDQUOT}
 
 
 def told(error: Exception, folder: Path | None = None) -> str:
     """The words of an error for the user. On a full disk they say what to do, and not the name of a temporary file.
 
     `folder`, or else the home, is where something was written, for an error that does not say so."""
-    if not isinstance(error, OSError) or error.errno not in _FULL:
+    if not isinstance(error, OSError) or error.errno not in FULL:
         return str(error)
     name = error.filename2 or error.filename  # of a link the first is what it leads to
     folder = Path(name).parent if isinstance(name, str) else folder or home()
@@ -302,7 +293,7 @@ def check_writable(directory: Path) -> None:
         with tempfile.TemporaryFile(dir=directory) as out:
             out.write(b"x" * 4096)  # an empty file has a place on a full disk
     except OSError as error:
-        if error.errno in _FULL:
+        if error.errno in FULL:
             raise OSError(error.errno, error.strerror, str(directory / "x")) from error
         raise OSError(f"cannot write to {directory}: {error.strerror}") from error
 
