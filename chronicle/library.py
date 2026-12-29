@@ -316,8 +316,7 @@ def stories() -> dict[str, Path]:
     folders below `sessions/` can get other names."""
     first, found = first_projects(directories(), index(db.states)), {}
     for folder in sorted(paths.stories_dir().glob("*")):
-        named = Counter(first[one] for file in _written_in(folder) for one in set(_NAMED.findall(paths.read_edited(file))) if one in first)
-        for project, _ in named.most_common(1):
+        for project, _ in Counter(first[one] for one in _told_of(folder) if one in first).most_common(1):
             found.setdefault(project, folder)
     return found
 
@@ -326,13 +325,15 @@ def _written_in(folder: Path) -> list[Path]:
     return [file for file in (folder / "story.md", folder / paths.insight_page().name) if file.is_file()]
 
 
+def _told_of(folder: Path) -> set[str]:
+    """The ids of the sessions, also of deleted ones, that what was written there names."""
+    return {one for file in _written_in(folder) for one in _NAMED.findall(paths.read_edited(file))}
+
+
 def story_folder(project: str) -> Path:
-    """Where what is written about a project belongs: where it is already, or else in a folder that is not another one's."""
-    if there := stories().get(project):
-        return there
-    name = folder(project)
-    taken = [paths.insight_page().name, *(item.name for item in paths.stories_dir().glob("*"))]
-    return paths.stories_dir() / projects.name_like(name, taken)
+    """Where what is written about a project belongs: where it is already, or else in a folder that tells of no other sessions."""
+    others = [item.name for item in paths.stories_dir().glob("*") if _told_of(item)]
+    return stories().get(project) or paths.stories_dir() / projects.name_like(folder(project), [paths.insight_page().name, *others])
 
 
 def _mend_stories() -> None:
