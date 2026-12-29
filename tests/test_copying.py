@@ -208,7 +208,7 @@ def test_dots_lead_where_the_shell_would_go(shell):
 def test_a_project_that_is_not_recorded_yet(shell):
     shell.session("/work/new", "Start")
     done = shell("copy", "new", shell.out)
-    assert done.code == 2 and "`chronicle process --project new --no-summaries` records it" in said(done)
+    assert done.code == 2 and "`chronicle record --project new` records it" in said(done)
 
 
 # --- Inside ---

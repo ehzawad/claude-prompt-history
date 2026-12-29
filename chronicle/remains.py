@@ -23,7 +23,7 @@ def why_not_empty(session_id: str) -> str:
         return ""
     now = next(iter(sources.discover(only=session_id)), None)
     if now and library.is_changed(now, library.index(db.states, session_id).get(session_id)):
-        return "its files changed after it was recorded; `chronicle process --no-summaries` records them"
+        return "its files changed after it was recorded; `chronicle record` records them"
     if now and now.last_write_ns / 1e9 > time.time() - library.ACTIVE_SECONDS:
         return "it was in use in the last hour and may go on"
     directory = library.place(session_id, stored.project)

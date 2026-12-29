@@ -170,7 +170,7 @@ def _check_service() -> None:
     except service.ManagerUnavailable as error:
         if not service.is_ours():
             raise InstallError(f"The background service cannot be turned on here: {error}. Install without `--service`; "
-                               "`chronicle process --no-summaries` records sessions then.") from error
+                               "`chronicle record` records sessions then.") from error
 
 
 @contextlib.contextmanager
@@ -277,11 +277,11 @@ def _set_up_service(wanted: bool, before: service.Before) -> str:
     if not wanted:
         if before.file is None and service.status().installed:
             return ("off for this Chronicle, because the service of this account belongs to another Chronicle or program. "
-                    "`chronicle process --no-summaries` records sessions once")
+                    "`chronicle record` records sessions once")
         if before.file is not None:
             service.turn_off()
         return ("off, nothing runs in the background. `chronicle service on` records sessions as they happen; "
-                "`chronicle process --no-summaries` records them once")
+                "`chronicle record` records them once")
     try:
         pid = service.turn_on(keep_environment=True)
         if trouble := service.status().trouble:

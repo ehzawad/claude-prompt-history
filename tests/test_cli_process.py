@@ -257,7 +257,7 @@ def test_only_the_project_that_is_named_is_recorded_and_summarized(shell):
     done = shell("process", "--project", "api", "--limit", 1)
     assert done.code == 0 and "Recorded 2 sessions: 2 new." in done.out and pages(shell) == {"api"}
     assert f"summary ok: api/{second.id}" in done.out and len(shell.claude.calls) == 1
-    others = "3 other sessions are new or changed. `chronicle process --no-summaries` records them too."
+    others = "3 other sessions are new or changed. `chronicle record` records them too."
     assert others in said(done)
     assert said(shell("process", "--project", "api")).startswith(f"Nothing new: every session of api is recorded already (2). {others} ")
     assert "Recorded 3 sessions: 3 new." in shell("process", "--no-summaries").out and len(pages(shell)) == 4
@@ -298,7 +298,7 @@ def test_a_page_that_is_missing_is_foreseen_and_made_again(shell):
     shell("process", "--no-summaries")
     transcript, = shell.home.projects.glob("-work-api/*.jsonl")
     page, = shell.chronicle.glob("sessions/api/*/detail.html")
-    whole, words = page.read_bytes(), ("process", "--session", transcript.stem[:8], "--no-summaries")
+    whole, words = page.read_bytes(), ("record", "--session", transcript.stem[:8])
 
     def made_again() -> str:
         page.unlink()
@@ -353,6 +353,27 @@ def test_the_folder_that_process_tells_of_names_the_project(shell):
     moved = shell.chronicle.rename(shell.root / "other disk")
     shell.chronicle.symlink_to(moved)
     assert shell("list", "--project", cwd=where).out == listed
+
+
+@pytest.mark.parametrize("words", [[], ["--project", "api"], ["--session", "on the api"], ["--force"], ["--dry-run"], ["--project", "api", "--dry-run"]])
+def test_record_is_process_without_summaries(shell, words):
+    """Before and after there is something recorded, and also where there is no Claude."""
+    shell.without_claude()
+    if words[:1] == ["--session"]:
+        shell("record")
+    before = shell("process", *words, "--no-summaries", "--dry-run").out
+    assert shell("record", *words, *([] if "--dry-run" in words else ["--dry-run"])).out == before
+    done = shell("record", *words)
+    assert (done.code, done.err) == (0, "") and not shell.claude.calls
+    if "--dry-run" not in words:
+        assert "Saved in:" in done.out and shell("record", *words).out == shell("process", *words, "--no-summaries").out
+
+
+def test_record_has_no_options_for_summaries(shell):
+    for option in ("--all", "--failed", "--no-summaries", "--limit=2"):
+        done = shell("record", option)
+        assert done.code == 2 and "unrecognized arguments" in done.err, option
+    assert "without using Claude" in shell("-h").out and "--session ID" in shell("record", "-h").out
 
 
 def test_the_folders_are_told_of_last_and_as_they_are_then(shell):

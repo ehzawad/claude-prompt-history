@@ -114,7 +114,7 @@ def test_first_run_says_what_to_do(shell):
     for words in (["list"], ["search", "beans"], ["insight"]):
         done = shell(*words)
         assert done.code == 0 and "Nothing is recorded yet. Claude Code has 1 session here:" in done.out, words
-        assert "chronicle process --no-summaries" in done.out
+        assert "chronicle record" in done.out
     assert not shell.claude.calls
 
 
@@ -234,7 +234,7 @@ def test_open_starts_the_browser(garden):
     assert (done.code, done.out) == (0, f"Opened {page}\n")
     page.unlink()
     done = garden("open", 2)
-    again = "process", "--session", garden.uploader.id[:8], "--no-summaries"
+    again = "record", "--session", garden.uploader.id[:8]
     assert done.code == 1 and f"{page} is missing. `chronicle {' '.join(again)}` makes it again." in done.err
     assert garden(*again).code == 0 and page.exists()
 
@@ -666,7 +666,7 @@ def test_a_claude_that_moved_is_found_by_the_service_once_it_is_turned_on_again(
 def test_service_that_cannot_be_turned_on(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")
-    assert done.code == 1 and "`chronicle process --no-summaries` records sessions without the service" in done.err
+    assert done.code == 1 and "`chronicle record` records sessions without the service" in done.err
     (shell.manager / "no-manager").unlink()
     (shell.manager / "reject").touch()
     assert shell("service", "on").code == 1
@@ -686,12 +686,12 @@ def test_update_and_uninstall_from_source(garden):
 
 def test_an_id_of_which_nothing_is_recorded_says_what_helps(shell):
     first = shell.session("/work/garden")
-    assert "is not recorded yet. `chronicle process --session " in shell("show", first.id[:8]).err, "where nothing is"
+    assert "is not recorded yet. `chronicle record --session " in shell("show", first.id[:8]).err, "where nothing is"
     shell("process", "--no-summaries")
     new, secret = shell.session("/work/kitchen", "Oil the pans"), shell.session("/work/diary", "Dear diary")
     shell("config", "skip_projects", "diary")
     shell("delete", first.id, "--yes")
-    for one, says in ((new, f"is not recorded yet. `chronicle process --session {new.id[:8]} --no-summaries` records it"),
+    for one, says in ((new, f"is not recorded yet. `chronicle record --session {new.id[:8]}` records it"),
                       (secret, "is not recorded, because the setting skip_projects leaves it out"),
                       (first, f"was deleted. `chronicle restore {first.id[:8]}` records it again")):
         for words in (["show"], ["open"], ["delete", "--yes"], *([] if one is new else [["process", "--session"]])):  # which records it

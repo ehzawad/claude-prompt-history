@@ -164,7 +164,7 @@ def _say_waiting(others: list[sources.Session], config: dict) -> None:
     """Tell of the sessions that were not asked for and that nobody records, because Claude Code deletes them in time."""
     if others and locks.running_daemon() is None and (count := len(look(others, config)[0])):
         say(wrap(f"{many(count, 'other session')} {'is' if count == 1 else 'are'} new or changed. "
-                 f"`chronicle process --no-summaries` records {'it' if count == 1 else 'them'} too."))
+                 f"`chronicle record` records {'it' if count == 1 else 'them'} too."))
 
 
 def look(found: list[sources.Session], config: dict, force: bool = False) -> tuple[list[sources.Session], int, int]:
@@ -461,7 +461,7 @@ def _say_skipped(choice: Choice, wanted: Wanted) -> None:
 
 def _say_no_claude(summaries: int) -> None:
     say(wrap(f"{_missing(summaries)}, because Claude Code's `claude` command was not found. Install Claude Code or put `claude` on "
-             "your PATH. The same command with `--no-summaries` only records and does not need it."))
+             "your PATH. `chronicle record` only records and does not need it."))
 
 
 def _count(summaries: int) -> str:

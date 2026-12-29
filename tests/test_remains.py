@@ -65,7 +65,7 @@ def test_a_session_that_goes_on_is_not_empty(home, capsys):
     prompted.main.prompt("Remember the primroses")
     age(home, DAY, prompted)
     said = prune(home, capsys, long_ago=0)
-    assert f"Kept {prompted.id[:8]}, although it looks empty: its files changed" in said and "`chronicle process --no-summaries`" in said
+    assert f"Kept {prompted.id[:8]}, although it looks empty: its files changed" in said and "`chronicle record`" in said
     assert "Deleted 1 session." in said and library.removed() == [session.id]
 
 
