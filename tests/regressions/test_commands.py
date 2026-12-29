@@ -408,8 +408,8 @@ def test_only_a_name_that_was_cut_at_a_space_is_said_to_need_quotes(shell, line,
 
 
 def fits(done, width: int) -> bool:
-    """Whether every line fits, but for a path that is longer than a line. It stands alone, or behind the name of its row."""
-    return all(len(line) <= width or re.fullmatch(r"(.*  |- )?/\S+", line) for line in done.lines)
+    """Whether every line fits, but for a path or a command that is longer than a line. It stands alone, or behind the name of its row."""
+    return all(len(line) <= width or re.fullmatch(r"(.*  |- )?(/\S+|\(?`chronicle [^`]+`\S*)", line) for line in done.lines)
 
 
 @from_source

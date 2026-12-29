@@ -25,6 +25,10 @@ class AmbiguousProject(library.LibraryError):
     pass
 
 
+class NotRecorded(library.NotFound):
+    """The project is known, but nothing of it is recorded."""
+
+
 def session(text: str) -> db.Stored:
     """The session that `text` names: a number, the start of an id or words of a title, in this order. Raises library.NotFound or
     library.Ambiguous."""
@@ -45,18 +49,43 @@ def session_or_project(text: str) -> db.Stored | str:
     """What `text` names for a command that takes both: a session by a number of the last list, the start of an id or its folder below
     `sessions/`, a project by its whole name or its folder, or a session by words of its title, in this order.
     """
-    if _is_folder(text) and paths.is_session_id((folder := paths.to_stay(paths.absolute(os.path.expanduser(text)))).name) and _below_sessions(folder):
-        return session(folder.name)
-    if re.fullmatch("-?[0-9]{1,3}", text) or numbered(text) or library.index(db.sessions_by_id, text.strip()) or _why_not_recorded(text):
+    if _is_folder(text) and len(kept_in := _below_sessions(folder := _folder(text))) > 1:
+        if paths.is_session_id(kept_in[1]):
+            return session(kept_in[1])
+        raise library.NotFound(f"{folder} is not the folder of a session")
+    if numbered(text) or library.index(db.sessions_by_id, text.strip()) or _why_not_recorded(text):
         return session(text)
     try:
         return _meant(text, every_project(), to_record=False, whole=True)
+    except NotRecorded:
+        raise
     except library.NotFound as error:
         no_project = error
     try:
         return session(text)
-    except library.NotFound:
-        raise library.NotFound(f"no recorded session has a title with {text!r}, and {no_project}") from None
+    except library.NotFound as error:
+        if re.fullmatch("-?[0-9]{1,3}", text):
+            raise
+        raise library.NotFound(f"no recorded session has a title with {text!r}, and {no_project}") from error
+
+
+def of_project(project: str, text: str) -> tuple[str, list[db.Stored]]:
+    """The recorded sessions of the project that `text` named, and what they are called together.
+
+    Claude Code has one name for several folders, such as my-api and my_api. If only one of them was named, the others are not meant.
+    """
+    every = library.index(db.list_sessions, project)
+    homes = {one.id: projects.folder_of(project, one.facts["directories"]) or ("" if project.startswith("-") else one.cwd) for one in every}
+    if len(set(homes.values()) - {""}) > 1:
+        if _is_folder(text):
+            around = {spelling for place in (_folder(text), *_folder(text).parents) for spelling in projects.spelled(str(place))}
+            named = {home for home in homes.values() if home in around}
+        else:
+            named = {home for home in homes.values() if home and projects.fits(text, Path(home).name, ()) == projects.WHOLE}
+        if named:
+            home = max(named, key=len)
+            return Path(home).name, [one for one in every if homes[one.id] == home]
+    return library.folder(project), every
 
 
 def session_to_record(text: str, found: list[sources.Session]) -> db.Stored | sources.Session:
@@ -164,8 +193,8 @@ def typed(project: str) -> str:
     one = known.get(project) or Project(project)
     for text in (one.called, *one.homes, *one.folders):
         with contextlib.suppress(library.NotFound, AmbiguousProject):
-            # What is printed has one space for several, and a line may end inside of what quotes make of a '.
-            if text == " ".join(text.split()) and "'" not in text and not text.startswith("-") and _meant(text, known, to_record=True) == project:
+            # What is printed has one space for several, and commands stand in backquotes.
+            if text == " ".join(text.split()) and "`" not in text and not text.startswith("-") and _meant(text, known, to_record=True) == project:
                 return text
     return project
 
@@ -191,39 +220,49 @@ def _is_folder(text: str) -> bool:
     return text in (HERE, "..") or "/" in text or text.startswith("~")
 
 
-def _below_sessions(folder: Path) -> str:
-    """The name of the folder of a project that this one is or is in, "" if it is elsewhere. The home may stand behind a link."""
+def _folder(text: str) -> Path:
+    return paths.to_stay(paths.absolute(os.path.expanduser(text)))
+
+
+def _below_sessions(folder: Path) -> tuple[str, ...]:
+    """The way from `sessions/` to this folder, () if it is elsewhere. The home may stand behind a link."""
     for top in (paths.sessions_dir(), paths.sessions_dir().resolve()):
         if top in folder.parents:
-            return folder.relative_to(top).parts[0]
-    return ""
+            return folder.relative_to(top).parts
+    return ()
+
+
+def _fitting(text: str, known: dict[str, Project], whole: bool = False) -> list[Project]:
+    """The projects that `text` may mean. `whole` is for a name that must not be only a part of the project's, and a folder that must
+    not be one inside it."""
+    if _is_folder(text):
+        folder = _folder(text)
+        if kept_in := _below_sessions(folder):  # that `chronicle process` tells of; Claude Code can have been used there, too
+            itself = _of_folder(folder, known, here=False, alone=True)
+            return [one for one in known.values() if kept_in[0] in one.kept_in or one in itself]
+        return _of_folder(folder, known, text == HERE, alone=whole and text != HERE)
+    if text in known:
+        return [known[text]]
+    how_well = {name: max((projects.fits(text, name, chain(one.homes or one.folders, one.kept_in)), True),
+                          (projects.fits(text, name, chain(*one.ways)), False)) for name, one in known.items()}
+    best = max(how_well.values(), default=(projects.NO, True))
+    least = projects.WHOLE if whole or text.startswith("-") else projects.PART  # `-a` may be a mistyped option
+    return [known[name] for name in sorted(known) if how_well[name] == best and best[0] >= least]
 
 
 def _meant(text: str, known: dict[str, Project], to_record: bool, whole: bool = False) -> str:
-    """`whole` is for a name that must not be only a part of the project's, and a folder that must not be one inside it."""
     names = _names([one for one in known.values() if to_record or one.recorded], to_record)
     if not text:
         raise library.NotFound("no project has an empty name" + names)
-    folder = paths.to_stay(paths.absolute(os.path.expanduser(text))) if _is_folder(text) else None
-    if folder and (kept_in := _below_sessions(folder)):  # that `chronicle process` tells of
-        fitting = [one for one in known.values() if kept_in in one.kept_in]
-    elif text in known and not folder:
-        fitting = [known[text]]
-    elif folder:
-        fitting = _of_folder(folder, known, text == HERE, alone=whole and text != HERE)
-    else:
-        how_well = {name: max((projects.fits(text, name, chain(one.homes or one.folders, one.kept_in)), True),
-                              (projects.fits(text, name, chain(*one.ways)), False)) for name, one in known.items()}
-        best = max(how_well.values(), default=(projects.NO, True))
-        least = projects.WHOLE if whole or text.startswith("-") else projects.PART  # `-a` may be a mistyped option
-        fitting = [known[name] for name in sorted(known) if how_well[name] == best and best[0] >= least]
+    folder = _folder(text) if _is_folder(text) else None
+    fitting = _fitting(text, known, whole)
     choice = not to_record and [one for one in fitting if one.recorded] or fitting
     if len(choice) > 1:
         raise _ambiguous(str(folder or text), choice, known)
     if choice and (to_record or choice[0].recorded):
         return choice[0].name
     if choice:
-        raise library.NotFound(_why_not(choice[0]) + (names if any(one.recorded for one in known.values()) else ""))
+        raise NotRecorded(_why_not(choice[0]) + (names if any(one.recorded for one in known.values()) else ""))
     if re.match("-.", text):
         raise library.NotFound(f"unrecognized arguments: {text}. No option and no project has this name" + names)
     if folder:
@@ -253,7 +292,7 @@ def _ambiguous(text: str, found: list[Project], known: dict[str, Project]) -> Am
     """Lists what can be typed instead: their folders, or Claude Code's names where a folder does not tell which one is meant."""
     folders = [max(one.folders, key=one.folders.count, default="") for one in found]
     longest = max(len(one.name) for one in found)
-    is_clear = all(folder and _of_folder(Path(folder), known, here=False) == [one] for one, folder in zip(found, folders))
+    is_clear = all(folder and _fitting(folder, known) == [one] for one, folder in zip(found, folders))
     choices = map(shlex.quote, folders) if is_clear else [f"{one.name:{longest}}  {folder}".rstrip() for one, folder in zip(found, folders)]
     return AmbiguousProject("\n  ".join((
         f"{text!r} fits {len(found)} projects. Give the {'folder' if is_clear else 'whole name'} of one:", *choices)))

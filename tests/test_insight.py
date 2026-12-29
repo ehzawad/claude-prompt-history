@@ -75,7 +75,7 @@ class Page(HTMLParser):
 
 def page(project=None):
     insight.write(project)
-    return Page(paths.story_file(library.folder(project)).with_name("insight.html") if project else paths.insight_page())
+    return Page(library.story_folder(project) / "insight.html" if project else paths.insight_page())
 
 
 def given(prompt):
@@ -129,7 +129,7 @@ def test_links_lead_to_files(garden, project):
     story.write(GARDEN)
     shown = page(project)
     links = [attrs["href"] for tag, attrs in shown.tags if tag == "a"]
-    base = paths.insight_page().parent if project is None else paths.story_file(library.folder(project)).parent
+    base = paths.insight_page().parent if project is None else library.story_folder(project)
     assert len(links) == (2 if project is None else 1) and all((base / link).is_file() for link in links)
 
 

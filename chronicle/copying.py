@@ -18,52 +18,56 @@ _BETWEEN_WORDS = re.compile(r"[\s\x00-/:-@\[-`{-\x9f]+")  # everything in ASCII 
 
 def copy(what: str, folder: str) -> int:
     """Copy the sessions into a new folder inside this one, all of them or nothing."""
-    into = _into(folder)
-    meant = naming.session_or_project(what)
-    if is_project := isinstance(meant, str):
-        chosen = library.index(db.list_sessions, meant)
-        target = into / f"{projects.file_name(library.folder(meant)) or 'project'}-sessions"
-    else:
-        chosen = [meant]
-        target = into / _name(meant)
+    into, meant = _into(folder), naming.session_or_project(what)
+    called, chosen = naming.of_project(meant, what) if isinstance(meant, str) else ("", [meant])
+    target = into / (f"{projects.file_name(called) or 'project'}-sessions" if called else _name(meant))
     if os.path.lexists(target):
         raise library.LibraryError(f"{target} is there already, and nothing is overwritten. Rename it, or name another folder")
     paths.check_writable(into)
     process.say_if_waiting()
-    done, copied, new = 0, 0, paths.temp_name(target)
-    with claude_cli.stop_on_signals(), Progress() as progress:
+    new = paths.temp_name(target)
+    # Patient, or a second Ctrl-C would end this while it removes what was begun.
+    with claude_cli.stop_on_signals(patient=True), Progress() as progress:
         try:
-            if is_project:
-                new.mkdir(mode=0o700)
-            for number, session in enumerate(chosen):
-                progress.show(f"Copying: {number} of {len(chosen)} done")
-                place = new / _name(session) if is_project else new
-                if place.exists():  # the start of an id can be that of another one, too
-                    place = place.with_name(f"{place.name}{session.id[8:]}")
-                with library.working():
-                    directory = paths.find_session_dir(session.id)
-                    if directory and any((directory / name).exists() for name in (paths.DETAIL_NAME, paths.RECORD_NAME)):
-                        copied += _copy(directory, place, directory.resolve() / sources.STASH_NAME)
-                        done += 1
-            if claude_cli.stopping():
-                raise library.Stopped
+            done, copied = _copy_all(chosen, new, bool(called), progress)
             if done:
                 new.rename(target)
         except library.Stopped:
-            say("Stopped. Nothing was copied.")
-            return INTERRUPTED
+            done = None
         except OSError as error:
             if error.errno in paths.FULL:
                 raise OSError(error.errno, error.strerror, str(target)) from error
             raise
         finally:
             shutil.rmtree(new, ignore_errors=True)
+    if done is None:
+        say("Stopped. Nothing was copied.")
+        return INTERRUPTED
     if done < len(chosen):
         warn(f"the files of {many(len(chosen) - done, 'session')} are missing. `chronicle doctor --verify` says more")
     if done:
-        of = f" of {naming.typed(meant)}" if is_project else ""
-        say(wrap(f"Copied {many(done, 'session')}{of} ({size(copied)}) to:") + f"\n  {target}")
+        say(wrap(f"Copied {many(done, 'session')}{f' of {called}' if called else ''} ({size(copied)}) to:") + f"\n  {target}")
     return OK if done == len(chosen) else SOME_FAILED
+
+
+def _copy_all(chosen: list[db.Stored], new: Path, is_project: bool, progress: Progress) -> tuple[int, int]:
+    """How many sessions were there to copy, and how many bytes that is. Raises library.Stopped."""
+    done = copied = 0
+    if is_project:
+        new.mkdir(mode=0o700)
+    for number, session in enumerate(chosen):
+        progress.show(f"Copying: {number} of {len(chosen)} done")
+        place = new / _name(session) if is_project else new
+        if place.exists():  # the start of an id can be that of another one, too
+            place = place.with_name(f"{place.name}{session.id[8:]}")
+        with library.working():
+            directory = paths.find_session_dir(session.id)
+            if directory and any((directory / name).exists() for name in (paths.DETAIL_NAME, paths.RECORD_NAME)):
+                copied += _copy(directory, place, directory.resolve() / sources.STASH_NAME)
+                done += 1
+    if claude_cli.stopping():
+        raise library.Stopped
+    return done, copied
 
 
 def _into(folder: str) -> Path:

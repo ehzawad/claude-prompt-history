@@ -13,7 +13,6 @@ from collections import Counter, defaultdict
 from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
 from . import claude_cli, db, gate, library, locks, naming, paths, pipeline, settings, sources, summary
 from .claude_cli import Outcome
@@ -59,7 +58,18 @@ class Choice:
 
 
 def run(wanted: Wanted, dry_run: bool = False) -> int:
-    """Do it and say how it went. Returns the exit code."""
+    """Do it and say how it went, and last in which folders the sessions are. Returns the exit code."""
+    code, where = _run(wanted, dry_run)
+    if code == OK and wanted.limit != 0 and not dry_run:
+        code = try_claude()
+    if where and code != INTERRUPTED:
+        _say_where(*where)
+    return code
+
+
+def _run(wanted: Wanted, dry_run: bool) -> tuple[int, tuple[list[str], Wanted] | None]:
+    """The exit code and, where there is something to say about their folders, the ids of the sessions of which something was saved,
+    with what was asked for."""
     config = settings.load()
     found, stored, known = discover(), library.directories(), library.index(db.states)
     found += library.left_behind(stored, found, known)  # a scan finishes these too
@@ -87,12 +97,12 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
         _say_skipped(replace(choice, now=[], later=0, empty=0), wanted)
         if wanted.limit != 0 and not most and gate.failed():
             say(wrap(_TRYING))
-        return OK
+        return OK, None
     if not _in_claude_code(found):
         say(wrap(f"Claude Code no longer has session {wanted.session[:8]}." if wanted.session and not sources.out_of_reach() else
                  f"Claude Code has no sessions{_of(wanted)} in {paths.claude_root() / 'projects'}."))
         if not found and not library.index(db.list_sessions):
-            return OK
+            return OK, None
     if due:
         then = f", then writing up to {_count(most)}, {_one_each(most, 'Claude call')}" if most and claude_cli.find_claude() else ""
         count = many(len(due), "session")
@@ -105,19 +115,17 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
             scan = _capture(len(due) + pages, wanted)
             if scan.stopped:
                 say(wrap("Stopped before everything was recorded." + ("" if wanted.force else " The same command goes on where it stopped.")))
-                return INTERRUPTED
+                return INTERRUPTED, None
             _say_waiting(others, config)
             code = SOME_FAILED if any(result.error for result in scan.results) else OK
             if not (scan.results or scan.left_out or library.index(db.list_sessions)):
                 say(nothing_waits(found))
-                return code
-            saved = [result.directory for result in scan.results if result.status != "failed"]
+                return code, None
+            saved = [result.id for result in scan.results if result.status != "failed"]
             code = max(code, _summaries(wanted, scan, for_claude, saved)) if wanted.limit != 0 else code
-            if code != INTERRUPTED and (saved or not scan.results):
-                _say_where(saved, wanted)
-            return code
+            return code, (saved, wanted) if saved or not scan.results else None
         except BrokenPipeError:
-            return INTERRUPTED  # whoever read the output has left
+            return INTERRUPTED, None  # whoever read the output has left
 
 
 def discover() -> list[sources.Session]:
@@ -127,17 +135,17 @@ def discover() -> list[sources.Session]:
     return library.discover()
 
 
-def _say_where(saved: list[Path], wanted: Wanted) -> None:
+def _say_where(saved: list[str], wanted: Wanted) -> None:
     """The folders of the sessions that something was saved of or, if that is none, of those that were asked for."""
     if not saved and (wanted.session or wanted.project):
-        saved = [directory for one in library.index(db.list_sessions, wanted.project)
-                 if wanted.session in (None, one.id) and (directory := paths.find_session_dir(one.id))]
+        saved = [one.id for one in library.index(db.list_sessions, wanted.project) if wanted.session in (None, one.id)]
         if not saved:
             return
-    folders = sorted({directory if wanted.session else directory.parent for directory in saved})
-    if not 0 < len(folders) <= _FOLDERS_SHOWN:
-        folders = [paths.sessions_dir()]
-    if folders[0].is_dir():
+    stored = library.directories()  # some may have been deleted or moved while Claude was writing
+    folders = sorted({stored[one] if wanted.session else stored[one].parent for one in saved if one in stored})
+    if not saved or len(folders) > _FOLDERS_SHOWN:
+        folders = [paths.sessions_dir()] if stored else []
+    if folders:
         say("\n".join(("Saved in:", *(f"  {folder}" for folder in folders))))
 
 
@@ -283,8 +291,8 @@ def _choose(wanted: Wanted, config: dict, busy: Collection[str] = (), changed: C
     return choice
 
 
-def _summaries(wanted: Wanted, scan: library.Scan, config: dict, saved: list[Path]) -> int:
-    """Write them and add the directories of those that were written to `saved`."""
+def _summaries(wanted: Wanted, scan: library.Scan, config: dict, saved: list[str]) -> int:
+    """Write them and add the sessions of those that were written to `saved`."""
     choice = _choose(wanted, config, scan.busy)
     if not choice.now:
         skipped = choice.busy or choice.given_up or choice.left_out or scan.left_out or wanted.failed
@@ -303,7 +311,7 @@ def _summaries(wanted: Wanted, scan: library.Scan, config: dict, saved: list[Pat
         calls = Calls(progress, f"Writing {_count(len(choice.now))} with Claude ({config['model']}, effort {config['effort']}), "
                                 f"{_one_each(len(choice.now))}{_LONG}.")
         outcomes = _ask_for_all(choice.now, wanted.force, progress, calls)
-    saved += [library.place(one.id, one.project) for one in choice.now if one.id in outcomes and outcomes[one.id].state == "ok"]
+    saved += [one for one, outcome in outcomes.items() if outcome.state == "ok"]
     code = _report(choice, outcomes, wanted)
     calls.end()
     return code

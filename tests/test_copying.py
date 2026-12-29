@@ -3,6 +3,7 @@ import errno
 import os
 import re
 import shutil
+import signal
 
 import pytest
 
@@ -120,7 +121,55 @@ def test_the_folder_that_process_tells_of_can_be_named(shell):
         (shell.out / str(number)).mkdir()
         done = shell("copy", what, shell.out / str(number), cwd=cwd)
         assert "Copied 1 session (" in done.out and len(list((shell.out / str(number)).glob(f"*-{shell.login.id[:8]}"))) == 1, done.err
+    page = f"{where}/detail.html"  # as `chronicle show` prints it
+    (shell.out / "page").mkdir()
+    assert "Copied 1 session (" in shell("copy", page, shell.out / "page").out
     assert "Copied 2 sessions of web" in shell("copy", ".", shell.out, cwd=shell.chronicle / "sessions/web").out
+    missing = shell("copy", f"{shell.chronicle}/sessions/web/nothing", shell.out)
+    assert missing.code == 2 and f"{shell.chronicle}/sessions/web/nothing is not the folder of a session" in said(missing)
+
+
+def test_of_two_folders_with_one_name_of_claude_codes_only_the_one_that_was_named_is_copied(shell):
+    """What is copied may be given to somebody."""
+    shell.session("/work/my-api", "Plan the public one", hours=8)
+    shell.session("/work/my_api", "A private note", hours=7)
+    shell("process", "--no-summaries")
+    for number, (what, count, called) in enumerate((("/work/my-api", 1, "my-api"), ("my-api", 1, "my-api"), ("my_api", 1, "my_api"), ("-work-my-api", 2, None))):
+        (into := shell.out / str(number)).mkdir()
+        done = shell("copy", what, into)
+        copy, = into.iterdir()
+        assert done.code == 0 and f"Copied {count} session" in done.out and len(list(copy.iterdir())) == count, what
+        if called:
+            assert copy.name == f"{called}-sessions" and f" of {called} (" in done.out
+            assert copy.joinpath(next(copy.iterdir())).name.startswith("20") and ("private" in next(copy.iterdir()).name) == (called == "my_api")
+
+
+def test_a_name_that_was_chosen_for_claude_code_does_not_mix_folders(shell):
+    for folder, hours in (("/work/public", 8), ("/work/private", 7)):
+        session = shell.home.session(project="tenant")
+        session.main.prompt(f"Work in {folder}")
+        session.main.reply("Done.")
+        shell.settle(session, folder, hours)
+    shell("process", "--no-summaries")
+    assert "Copied 1 session of public" in shell("copy", "/work/public", shell.out).out
+    assert "Copied 2 sessions of tenant" in shell("copy", "tenant", shell.out).out
+
+
+def test_a_project_that_is_named_but_not_recorded_gives_no_other_session_that_has_the_word(shell):
+    shell.session("/work/login", "Start", hours=2)
+    done = shell("copy", "login", shell.out)
+    assert done.code == 2 and "no session of login is recorded yet." in said(done) and list(shell.out.iterdir()) == []
+    shell("config", "skip_projects", "/work/login")
+    assert "nothing of login is recorded, because the setting skip_projects leaves it out" in said(shell("copy", "login", shell.out))
+
+
+def test_a_project_that_is_called_by_a_number(shell):
+    shell.session("/work/days/07", "Solve the seventh", hours=2)
+    shell("process", "--no-summaries")
+    shell("list")
+    assert "Copied 1 session of 07 (" in shell("copy", "07", shell.out).out
+    assert "Copied 1 session (" in shell("copy", "2", shell.out).out
+    assert "number 77 is not in the last list" in shell("copy", "77", shell.out).err
 
 
 def test_dots_lead_where_the_shell_would_go(shell):
@@ -174,7 +223,7 @@ def test_sessions_with_ids_that_begin_alike_do_not_get_into_one_folder(home, out
     assert len(list((out / "garden-sessions").iterdir())) == 2
 
 
-@pytest.mark.parametrize("trouble", ["full disk", "Ctrl-C", "Ctrl-C at the last file", "a file that cannot be read"])
+@pytest.mark.parametrize("trouble", ["full disk", "Ctrl-C", "Ctrl-C twice", "Ctrl-C at the last file", "a file that cannot be read"])
 def test_a_copy_is_whole_or_not_there(home, out, monkeypatch, capsys, trouble):  # noqa: F811
     for _ in range(3):
         sessions.small(home)
@@ -185,7 +234,8 @@ def test_a_copy_is_whole_or_not_there(home, out, monkeypatch, capsys, trouble): 
     def limited(source, target):
         if len(done) == (files - 1 if "last" in trouble else 4):
             if "Ctrl-C" in trouble:
-                claude_cli.stop()
+                for _ in range(2 if "twice" in trouble else 1):
+                    os.kill(os.getpid(), signal.SIGINT)
             else:
                 number = errno.ENOSPC if trouble == "full disk" else errno.EACCES
                 raise OSError(number, os.strerror(number), str(source), None, str(target))
@@ -195,6 +245,7 @@ def test_a_copy_is_whole_or_not_there(home, out, monkeypatch, capsys, trouble): 
     code = cli.main(["copy", "garden", str(out)])
     told = capsys.readouterr()
     assert list(out.iterdir()) == [] and "Copied" not in told.out
+    assert not 0 < signal.getitimer(signal.ITIMER_REAL)[0] < 60  # else a second Ctrl-C ends the command while it cleans up
     if "Ctrl-C" in trouble:
         assert code == 130 and told.out == "Stopped. Nothing was copied.\n"
     else:

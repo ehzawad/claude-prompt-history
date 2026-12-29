@@ -80,12 +80,18 @@ def name_for_folder(project: str, folders: Iterable[str], taken: Iterable[str]) 
     names looks like that, with the folder above in front. A file system may not tell capital letters from small ones.
     Claude Code's name stands in where nothing tells the project's folder.
     """
-    known, taken = _best_folder(project, folders), set(map(_plain, taken))
+    known = _best_folder(project, folders)
     if not known and project.startswith("-"):
         return project
     folder = Path(known or project)
     names = [*filter(None, map(file_name, (folder.name, "-".join(folder.parts[-2:]))))] or ["project"]
-    return next(name for name in chain(names, (f"{names[0]}-{number}" for number in count(2))) if _plain(name) not in taken)
+    return name_like(names[0], taken, *names[1:])
+
+
+def name_like(name: str, taken: Iterable[str], *others: str) -> str:
+    """This name, or if it is taken one of the others, or else this one with a number."""
+    taken = set(map(_plain, taken))
+    return next(one for one in chain((name, *others), (f"{name}-{number}" for number in count(2))) if _plain(one) not in taken)
 
 
 def fits(text: str, project: str, folders: Iterable[str]) -> int:

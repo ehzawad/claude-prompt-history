@@ -355,6 +355,23 @@ def test_the_folder_that_process_tells_of_names_the_project(shell):
     assert shell("list", "--project", cwd=where).out == listed
 
 
+def test_the_folders_are_told_of_last_and_as_they_are_then(shell):
+    """Also when something is deleted or renamed while Claude writes, and when a question finds out whether Claude can be used again."""
+    shell.claude.plan("slow")
+    process = shell.start("process", "--limit", 1, stdout=subprocess.PIPE, text=True)
+    while not shell.claude.calls:
+        time.sleep(0.05)
+    shell("delete", "on the api", "--yes")
+    (shell.chronicle / "sessions/garden").rename(shell.chronicle / "sessions/plot")
+    told = process.communicate(timeout=30)[0].partition("Saved in:\n")[2].split()
+    assert [Path(folder).name for folder in told] == ["empty", "plot", "shed"]
+    shell.claude.plan("signed_out")
+    shell("process", "--project", "plot")
+    shell.claude.plan("ok")
+    done = shell("process", "--project", "shed")
+    assert "Claude can be used again." in done.out and done.out.endswith(f"\nSaved in:\n  {shell.chronicle}/sessions/shed\n")
+
+
 def test_only_folders_that_are_there_are_told_of(shell):
     shell("process", "--no-summaries")
     transcript, = shell.home.projects.glob("-work-api/*.jsonl")

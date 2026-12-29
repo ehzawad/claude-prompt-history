@@ -37,7 +37,7 @@ def garden():
 
 
 def text(project=GARDEN):
-    return paths.story_file(library.folder(project)).read_text("utf-8")
+    return (library.story_folder(project) / "story.md").read_text("utf-8")
 
 
 def answer(*sessions, **changed):
@@ -81,7 +81,7 @@ def test_a_story(garden, fake):
     water = garden.add(40, "Water", notes=None, prompts=1, files=0)
     fake.answer = answer(bed, beans)
     done = story.write(GARDEN)
-    assert (done.path, done.outcome, done.hint) == (paths.story_file(library.folder(GARDEN)), Outcome.OK, "")
+    assert (done.path, done.outcome, done.hint) == ((library.story_folder(GARDEN) / "story.md"), Outcome.OK, "")
     assert done.message.startswith("1 of 3 sessions has no summary: `chronicle process --project garden --all`")
     written = re.sub(r"on \d{4}-\d\d-\d\d from", "on TODAY from", text())
     assert written == f"""\
@@ -284,11 +284,11 @@ def test_a_story_that_a_person_changed_is_still_one_by_claude(garden, fake, chan
     fake.answer = answer(garden.add(1))
     story.write(GARDEN)
     changed = change(text()).encode()
-    paths.story_file(library.folder(GARDEN)).write_bytes(changed)
+    (library.story_folder(GARDEN) / "story.md").write_bytes(changed)
     garden.add(2, "Water")
     fake.plan("overloaded")
     assert story.write(GARDEN).message.endswith("The story written before stays as it was")
-    assert paths.story_file(library.folder(GARDEN)).read_bytes() == changed
+    assert (library.story_folder(GARDEN) / "story.md").read_bytes() == changed
 
 
 def test_a_stopped_command_asks_nothing(garden, fake, monkeypatch):

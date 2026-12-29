@@ -130,8 +130,7 @@ def print_prompts(given: Namespace) -> int:
 
 def record_and_summarize(given: Namespace) -> int:
     limit = 0 if given.no_summaries else None if given.all else given.limit or process.NEWEST
-    code = process.run(process.Wanted(given.project, limit, given.force, given.failed, given.session), given.dry_run)
-    return code if code or limit == 0 or given.dry_run else process.try_claude()
+    return process.run(process.Wanted(given.project, limit, given.force, given.failed, given.session), given.dry_run)
 
 
 def write_story(given: Namespace) -> int:

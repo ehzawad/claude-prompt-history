@@ -235,14 +235,14 @@ def test_what_doctor_advises_ends_the_problem_also_when_no_summary_is_missing(sh
     assert len(shell.claude.calls) == calls
     done = shell("process")
     assert done.code == 3 and len(shell.claude.calls) == calls + 1 and "beans" not in str(shell.claude.calls[-1]).lower()
-    said = " ".join(done.out.split())
+    said = " ".join(done.out.partition("Saved in:")[0].split())
     assert f"Claude could not be used the last time: Not logged in · Please run /login. {tries}" in said
     assert said.endswith("Claude Code's sign-in does not work (Not logged in · Please run /login). Sign in with `claude auth login` "
                          "(or renew CLAUDE_CODE_OAUTH_TOKEN if you use one).")
     doctor(shell, problems=["calls"])
     shell.claude.plan("ok")
     done = shell("process")
-    assert done.code == 0 and done.out.endswith("\nClaude can be used again.\n") and "calls" not in doctor(shell)
+    assert done.code == 0 and done.out.partition("Saved in:")[0].endswith("\nClaude can be used again.\n") and "calls" not in doctor(shell)
     assert "Claude" not in shell("process").out.replace("Claude Code", "") and len(shell.claude.calls) == calls + 2
 
 

@@ -144,11 +144,6 @@ def insight_page() -> Path:
     return stories_dir() / "insight.html"
 
 
-def story_file(folder: str) -> Path:
-    """The story of the project that has this folder below `sessions/`."""
-    return stories_dir() / folder / "story.md"
-
-
 def find_session_dir(session_id: str) -> Path | None:
     """The directory a session is already stored in, under whichever project."""
     _checked(session_id)

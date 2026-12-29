@@ -338,16 +338,39 @@ def test_every_name_that_an_ambiguous_one_lists_is_accepted(shell):
         assert len(rows(shell("list", "--project", *shlex.split(name)))) == 1
 
 
-@pytest.mark.parametrize("columns", [40, 60, 80])
-@pytest.mark.parametrize("name", ["the garden plan for next spring", "家計簿と仕事の記録と庭の計画表", "Team  Alpha", "it's mine", "--plan"])
+@pytest.mark.parametrize("columns", [40, 60, 76, 80, 100, 200])
+@pytest.mark.parametrize("name", ["the garden plan for next spring", "家計簿と仕事の記録と庭の計画表", "Team  Alpha", "it's mine", "a`b c and more words", "--plan"])
 def test_a_hint_can_be_pasted_whatever_the_project_is_called(shell, name, columns):
     recorded(shell, f"/work/{name}", "/work/Team Alpha", "/work/plan")
-    printed = "\n".join(line.rstrip() for line in shell.terminal("list", "--project", f"/work/{name}", columns=columns).lines)
-    command = re.search("`(chronicle process[^`]*)`", printed)[1]
-    given = shlex.split(command.replace("\n", " ") if "'" not in command else command)
-    done = shell(*given[1:])
-    assert done.code == 0 and "Wrote 1 summary" in done.out, (command, done.err)
-    assert re.findall("summary ok: .*", done.out) and f"Work in /work/{name}" in shell.claude.calls[0]["prompt"]
+    done = pasted(shell, shell.terminal("list", "--project", f"/work/{name}", columns=columns), "chronicle process")
+    assert "Wrote 1 summary" in done.stdout and not done.stderr
+    assert len(shell.claude.calls) == 1 and f"Work in /work/{name}" in shell.claude.calls[0]["prompt"]
+
+
+def pasted(shell, done, start: str) -> subprocess.CompletedProcess:
+    """What a shell does with the first command in backquotes that begins so, if somebody copies it from the screen as it stands there."""
+    command = re.search(f"`({start}[^`]*)`", "\n".join(line.rstrip() for line in done.lines))[1]
+    script = shell.root / "bin/chronicle"
+    script.write_text(f"#!/bin/sh\nexec {shlex.join(PROGRAM)} \"$@\"\n")
+    script.chmod(0o700)
+    return subprocess.run(["bash", "-c", command], env=shell.env, cwd=shell.root, capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize("columns", [40, 60, 76, 80, 100, 200])
+def test_a_command_that_uses_no_claude_stays_one_when_it_is_pasted(shell, columns):
+    recorded(shell, "/work/web", "/work/shed")
+    shell.session("/work/new-deepseek-harness")
+    done = pasted(shell, shell.terminal("copy", "new-deepseek-harness", ".", columns=columns), "chronicle process")
+    assert "Recorded 1 session: 1 new." in done.stdout and not done.stderr and not shell.claude.calls
+
+
+def test_the_folders_that_an_error_offers_lead_to_different_projects(shell):
+    """Also where Claude Code was used in Chronicle's own folder of a project."""
+    recorded(shell, "/work/web")
+    recorded(shell, str(shell.chronicle / "sessions/web"))
+    offered = re.findall(r"^  (\S+)", shell("list", "--project", "web").err, re.M)
+    listed = {shell("list", f"--project={name}").out for name in offered}
+    assert len(offered) == len(listed) == 2 and all(listed)
 
 
 def test_sessions_that_ran_in_the_root_folder_are_found(shell):

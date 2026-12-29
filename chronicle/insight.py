@@ -53,7 +53,7 @@ def write(project: str | None = None, before_call: Callable[[], None] = lambda: 
             return Written(None, message=f"there is no session{f' of {naming.typed(project)}' if project else ''} with anything in it to write about")
         path = paths.insight_page()
         if project:  # its folder may have changed while Claude was writing
-            path = paths.story_file(library.folder(project)).with_name(path.name)
+            path = library.story_folder(project) / path.name
         used = Use(sessions, project)
         if seen:
             kept, why = {"on": long_date(date.fromtimestamp(reply.at)), "model": reply.model, "observations": seen}, ""
@@ -479,9 +479,9 @@ def _busiest(used: Use) -> list[tuple[str, list[Session]]]:
 
 
 def _projects(used: Use, base: Path) -> str:
-    rows = []
+    rows, stories = [], library.stories()
     for name, sessions in _busiest(used):
-        story, shown = paths.story_file(library.folder(name)), escape(used.names[name])
+        story, shown = stories.get(name, base) / "story.md", escape(used.names[name])
         prompts, worked = (sum(one.facts[fact] for one in sessions) for fact in ("prompts", "worked_ms"))
         note = f"{many(len(sessions), 'session')}, last on {long_date(max(day for one in sessions for day in one.active))}"
         note += f", Claude worked {duration(worked)}" if worked >= 60_000 else ""

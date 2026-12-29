@@ -99,7 +99,7 @@ def write(project: str, before_call: Callable[[], None] = lambda: None) -> Writt
     def put(sessions: list[Session], story: Story | None, reply: gate.Reply | None) -> Written:
         if not sessions:
             return Written(None, message=f"there is no session of {naming.typed(project)} with anything in it to write about")
-        path = paths.story_file(library.folder(project))  # which may have changed while Claude was writing
+        path = library.story_folder(project) / "story.md"  # which may have changed while Claude was writing
         outcome, hint = (reply.outcome, reply.hint) if reply else (Outcome.OK, "")
         said = [f"Claude did not write the text: {reply.message.rstrip('.')}"] if reply and not story else []
         if not story and _keep(path):
