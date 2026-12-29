@@ -42,7 +42,7 @@ def test_places_do_not_need_the_folders_that_the_way_to_them_passes(monkeypatch,
 def test_a_session_keeps_its_first_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     first = library.place(ID, "-work-garden")
-    assert first == paths.sessions_dir() / "-work-garden" / ID  # no session tells where that project is
+    assert first == paths.sessions_dir() / "work-garden" / ID  # no session tells where that project is
     paths.make_dir(first)
     assert library.place(ID, "-work-shed") == first
 

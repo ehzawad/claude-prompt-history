@@ -270,7 +270,7 @@ def folder(project: str) -> str:
     own = [name for name, projects_there in sorted(held.items()) if projects_there.keys() - {""} == {project}]
     if len(own) == 1:
         return own[0]
-    ran_in = index(db.folders, project) or [sources.folder_of_project(project)]
+    ran_in = _ran_in(project)
     if own:
         usual = projects.name_for_folder(project, ran_in, [])
         return max(own, key=lambda name: (name == usual, held[name].total()))
@@ -279,20 +279,34 @@ def folder(project: str) -> str:
     return projects.name_for_folder(project, ran_in, [*held, *away])
 
 
+def _ran_in(project: str) -> list[str]:
+    """Where its sessions ran. If none tells, a folder of this name in the user's home is looked for."""
+    there = Path.home() / project.removeprefix(f"{paths.project_of(str(Path.home()))}-")
+    return index(db.folders, project) or [sources.folder_of_project(project) or (str(there) if there.is_dir() else "")]
+
+
 def _name_folders() -> None:
-    """Give each folder below `sessions/` that has Claude Code's name of a project, as all had before version 1.5, its own. As long as
-    no session tells where the project is, it keeps that name."""
+    """Give each folder below `sessions/` that has Claude Code's name of a project its own: before version 1.5 all had that, and now
+    one has it, without the dash, as long as no session tells where the project is."""
     stored = directories()
     first = first_projects(stored, index(db.states))
-    for old in sorted({directory.parent for directory in stored.values() if directory.parent.name.startswith("-")}):
+    for old in sorted({directory.parent for directory in stored.values()}):
         inside = [one.name for one in old.glob("*") if one.name in stored]
-        if any(first.get(one, old.name) != old.name or stored[one].parent != old for one in inside):
+        known = {first[one] for one in inside if one in first} or {old.name}
+        if len(known) > 1 or any(stored[one].parent != old for one in inside):
             continue  # it is not of one project alone, or a copy that the user made
-        with contextlib.suppress(OSError), _after_installation(), working():  # the next scan tries again
-            ran_in = index(db.folders, old.name) or [sources.folder_of_project(old.name)]
-            new = projects.name_for_folder(old.name, ran_in, [other.name for other in old.parent.iterdir()])
-            _note_folders(new)  # first, or a copy of it could seem to be the one in use
-            old.rename(old.with_name(new))
+        project, = known
+        if old.name not in (project, projects.file_name(project)):
+            continue
+
+        def new_name() -> str:
+            return projects.name_for_folder(project, _ran_in(project), [other.name for other in old.parent.iterdir() if other != old])
+
+        if new_name() != old.name:
+            with contextlib.suppress(OSError), _after_installation(), working():  # the next scan tries again
+                new = new_name()
+                _note_folders(new)  # first, or a copy of it could seem to be the one in use
+                old.rename(old.with_name(new))
 
 
 def _note_folders(*coming: str) -> None:
@@ -306,6 +320,12 @@ def _note_folders(*coming: str) -> None:
     if names != paths.folders_in_use():
         with working():
             paths.write_atomic(paths.folders_file(), json.dumps(names, ensure_ascii=False))
+
+
+def _tidy_folders() -> None:
+    for bring_up_to_date in (_note_folders, _name_folders, _mend_stories):
+        with contextlib.suppress(OSError):  # whatever is in the way of that must not keep anything from being recorded
+            bring_up_to_date()
 
 
 @contextlib.contextmanager
@@ -459,9 +479,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
             _remove_stale_temps()
-            for bring_up_to_date in (_note_folders, _name_folders, _mend_stories):
-                with contextlib.suppress(OSError):  # whatever is in the way of that must not keep anything from being recorded
-                    bring_up_to_date()
+            _tidy_folders()
         _finish_removals(known, thorough)
         found = [session for session in discover(only) if is_meant(session.id, session.project)]
         now = time.time()
@@ -502,9 +520,8 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             if claude_cli.stopping():
                 raise Stopped
             tell(_capture(session, state, aside, config, force, chosen))
-        if any(result.status == "new" for result in done.results):
-            with contextlib.suppress(OSError):
-                _note_folders()
+        if done.results:
+            _tidy_folders()  # now more may be known of a project
         asides = index(db.asides)
         done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id))
                             for session in found if session.files)

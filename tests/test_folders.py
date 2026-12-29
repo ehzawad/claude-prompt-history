@@ -1,5 +1,6 @@
 """The folders below sessions/ and stories/: what they are called, and how those that have Claude Code's names get their own."""
 import contextlib
+import errno
 import os
 import re
 import shutil
@@ -33,7 +34,7 @@ GARDEN, SHED = "-work-garden", "-work-shed"
     ("-work-caf-", f"/work/{unicodedata.normalize('NFD', 'café')}", [], "café"),
     ("-work-caf-", f"/work/{unicodedata.normalize('NFD', 'café')}", ["CAFÉ"], "work-café"),
     ("tenant-1", "/work/api", [], "tenant-1"),  # a name that somebody chose for Claude Code
-    ("-work-api", "", [], "-work-api")])  # nobody knows yet where that is
+    ("-work-api", "", [], "work-api")])  # nobody knows yet where that is
 def test_what_a_folder_is_called(project, folder, taken, name):
     assert projects.name_for_folder(project, [folder], taken) == name
 
@@ -198,9 +199,12 @@ def test_a_session_that_was_taken_elsewhere_before_it_was_recorded_belongs_there
 
 
 def test_others_go_where_a_capture_that_failed_began(home, monkeypatch):
+    def full(*_) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
     in_folder(home, "/work/garden")
     with monkeypatch.context() as patched:
-        patched.setattr(paths, "commit", lambda *_: 1 / 0)
+        patched.setattr(paths, "commit", full)
         assert [result.status for result in library.scan().results] == ["failed"]
     in_folder(home, "/work/garden")
     library.scan()
@@ -251,14 +255,36 @@ def test_a_summary_is_stored_although_its_folder_got_another_name_meanwhile(home
     assert summary.read(stored(session.id))["title"] == "Beds" and rows()[0].summary.state == "ok"
 
 
-def test_a_project_gets_its_name_as_soon_as_a_session_tells_where_it_is(home):
+@pytest.mark.parametrize("before", [False, True])
+def test_a_project_gets_its_name_as_soon_as_a_session_tells_where_it_is(home, before):
     silent = home.session(project=GARDEN)
     silent.main.note("mode", mode="normal")
     library.scan()
-    assert names() == {GARDEN}
+    assert names() == {"work-garden"}
+    if before:
+        (paths.sessions_dir() / "work-garden").rename(paths.sessions_dir() / GARDEN)
+        library.scan()
+        assert names() == {"work-garden"}
+    in_folder(home, "/work/garden")
+    library.scan(wait_for_quiet=True)  # as the service does it all day
+    assert names() == {"garden"} and len(list((paths.sessions_dir() / "garden").iterdir())) == 2
+
+
+def test_a_folder_in_the_home_of_the_user_is_found_by_its_name(home):
+    (Path.home() / "scaling").mkdir(parents=True)
+    for name in ("scaling", "other"):
+        silent = home.session(project=paths.project_of(str(Path.home() / name)))
+        silent.main.note("mode", mode="normal")
+    library.scan()
+    assert "scaling" in names() and not any(name.startswith("-") for name in names()) and len(names()) == 2
+
+
+def test_a_name_that_the_user_gave_is_left_alone(home):
+    scanned(home, "/work/garden")
+    (paths.sessions_dir() / "garden").rename(paths.sessions_dir() / "the work-garden")
     scanned(home, "/work/garden")
     library.scan()
-    assert names() == {"garden"} and len(list((paths.sessions_dir() / "garden").iterdir())) == 2
+    assert names() == {"the work-garden"}
 
 
 # --- What versions before 1.5 left ---

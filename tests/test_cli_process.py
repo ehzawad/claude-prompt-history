@@ -523,7 +523,7 @@ def test_a_session_that_cannot_be_recorded(shell):
     broken.main.path.chmod(0)
     done = shell("process")
     broken.main.path.chmod(0o600)
-    assert done.code == 1 and re.search(rf"^(failed|incomplete): -work-broken/{broken.id}: .+", done.out, re.M)  # nothing tells where it ran
+    assert done.code == 1 and re.search(rf"^(failed|incomplete): work-broken/{broken.id}: .+", done.out, re.M)  # nothing tells where it ran
     assert "Wrote 3 summaries" in done.out
 
 

@@ -78,12 +78,9 @@ def file_name(text: str) -> str:
 def name_for_folder(project: str, folders: Iterable[str], taken: Iterable[str]) -> str:
     """What Chronicle calls the folder that it makes for a project: what a person calls the project or, if one of the `taken`
     names looks like that, with the folder above in front. A file system may not tell capital letters from small ones.
-    Claude Code's name stands in where nothing tells the project's folder.
+    Claude Code's name, without its dash, stands in where nothing tells the project's folder.
     """
-    known = _best_folder(project, folders)
-    if not known and project.startswith("-"):
-        return project
-    folder = Path(known or project)
+    folder = Path(_best_folder(project, folders) or project)
     names = [*filter(None, map(file_name, (folder.name, "-".join(folder.parts[-2:]))))] or ["project"]
     return name_like(names[0], taken, *names[1:])
 
