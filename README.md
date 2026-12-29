@@ -60,6 +60,7 @@ There are two switches. The background service records, without using your Claud
 | `chronicle list` | list the newest 25 sessions and number them; `--all` lists every one |
 | `chronicle open 3` | open the page with everything in session 3 |
 | `chronicle show 3` | print its summary and facts |
+| `chronicle copy deepseek-harness ~/Desktop` | copy the sessions of a project into a new folder there; with a number instead of the name, only that session |
 | `chronicle search TEXT` | find sessions by what was said or done; `--full` also searches what tools printed |
 | `chronicle prompts` | print every prompt of the project in this folder |
 | `chronicle story` | tell how the project in this folder went, from its summaries; uses Claude |
@@ -84,6 +85,14 @@ cd ~/deepseek-harness
 chronicle process --project --no-summaries
 chronicle list --project
 chronicle open 1
+```
+
+`chronicle process` ends with the full path of the folder in which the sessions are:
+
+```
+Recorded 3 sessions: 3 new.
+Saved in:
+  /home/sam/.chronicle/sessions/deepseek-harness
 ```
 
 None of this uses Claude. `chronicle process --session 1` then writes the summary of that session: one call to Claude, more if it is long.
@@ -165,7 +174,9 @@ Chronicle hides the passwords and keys it recognizes in the text that it records
 ~/.chronicle/config.json   your settings
 ```
 
-`PROJECT` is the folder you worked in, written the way Claude Code writes it: `/home/sam/deepseek-harness` becomes `-home-sam-deepseek-harness`. `SESSION` is the id of the session.
+`PROJECT` is the last part of the folder you worked in: `/home/sam/deepseek-harness` becomes `deepseek-harness`. A second project with the same name gets the folder above in front, such as `old-deepseek-harness`. You can rename these folders; Chronicle goes on in them. `SESSION` is the id of the session.
+
+To read or share what is recorded somewhere else, copy it. `chronicle copy deepseek-harness ~/Desktop` makes the folder `deepseek-harness-sessions` there, and in it one folder for each session, such as `2026-05-04-fix-the-retry-loop-5e81c0d4`. Nothing is overwritten. Look through a copy before you give it to somebody: it holds everything that was said and done.
 
 ## Update and remove
 
