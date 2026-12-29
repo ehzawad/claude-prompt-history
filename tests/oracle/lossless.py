@@ -30,7 +30,7 @@ class Lossless(Placing):
             self.fault("record-value", name, why=why)
         header = self.record.header
         # One that moved keeps the project that it was first stored in.
-        known = (*self.session.folders, f"{self.output.parent.name}/{self.output.name}")
+        known = (*self.session.folders, *(f"{home}/{self.output.name}" for home in self.session.homes()))
         if header.get("schema") != 1 or f"{header.get('project')}/{header.get('session')}" not in known:
             self.fault("record-header", "header")
         for kind, field in (("event", "events"), ("value", "values")):

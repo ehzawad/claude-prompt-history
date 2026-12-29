@@ -794,6 +794,12 @@ class Session:
     def row(self, source: Source, position: int):
         return self._row(source.name, position)
 
+    def homes(self) -> list[str]:
+        """How Claude Code calls the projects of the folders in which its transcripts begin: the session stays in the first of them, also
+        when it has moved."""
+        begun = (next((row["cwd"] for row in (self.row(main, p) for p in range(len(main.rows))) if row.get("cwd")), "") for main in self.mains)
+        return [re.sub("[^a-zA-Z0-9]", "-", folder) for folder in begun if folder]
+
     def trust(self, source: Source) -> None:
         """A hash cannot be made again from rows with masks in them, so there the record says what it proved."""
         for request in source.requests.values() if source.held is not None else ():

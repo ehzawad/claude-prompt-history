@@ -1,6 +1,8 @@
 """The stored sessions: captured, indexed, found, summarized, removed and brought back.
 
     scan(...)               bring everything up to date with Claude Code's files
+    place(id, project)      the directory of a session, folder(project) the name of the one around it,
+    story_folder(project)   where what is written about it belongs
     index(work, ...)        work(connection, ...) on the database; every command reads it this way
     resolve(text)           the stored session a user means; remember(ids) numbers a list for it
     summarize(directory)    summary.write, then the index
@@ -21,9 +23,11 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import quote
 
 from . import __version__, claude_cli, db, deletions, gate, locks, model, page, paths, pipeline, projects, record, redact, settings, sources, summary
 from . import facts as counted
@@ -95,7 +99,7 @@ def rebuild() -> None:
             problems[row.id] = "; ".join(row.facts["unread"])
         return row, told, entries
 
-    with _working(), db.connect() as conn:
+    with working(), db.connect() as conn:
         if db.needs_rebuild(conn):
             problems |= {directory.name: said(error) for directory, error in db.rebuild(conn, next_one)}
             for session_id, why in problems.items():
@@ -112,15 +116,17 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     return row, told, entries
 
 
-def _described(directory: Path, session: model.Session, facts: dict,
-               record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
+def _described(directory: Path, session: model.Session, facts: dict, record_sha256: str,
+               project: str = "") -> tuple[db.Session, db.Summary, list[db.Entry]]:
+    """`project` is what the index calls it, if it knows the session. Its record may still have an earlier name."""
+    project = project or session.project
     entries = list(_entries(session, facts, directory))
     first = next((entry.text for entry in entries if entry.kind == "prompt"), "")  # in a page, when the record was damaged
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
-        id=directory.name, project=directory.parent.name,
-        cwd=projects.folder_or_first(directory.parent.name, facts["directories"]),
+        id=directory.name, project=project,
+        cwd=projects.folder_or_first(project, facts["directories"]),
         title=facts["name"] or short(first, 90), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
@@ -223,6 +229,195 @@ def _text(parts: list[dict]) -> str:
     return "\n".join(part["text"] for part in parts if "text" in part)
 
 
+# --- Places ---
+
+def directories() -> dict[str, Path]:
+    """The directory of each stored session, by its id."""
+    return {directory.name: directory for directory in sorted(paths.sessions_dir().glob("*/*"), key=paths.in_use_first(), reverse=True)
+            if paths.is_session_id(directory.name)}
+
+
+def first_projects(stored: dict[str, Path], known: dict[str, db.State]) -> dict[str, str]:
+    """The project that each session was first stored in, by its id: it belongs to that one, also when Claude Code moves it.
+
+    What the index does not know, as after a capture that was cut off, the record of the `stored` session tells, if it can.
+    """
+    lost = {session_id: record.project(directory) for session_id, directory in stored.items() if session_id not in known}
+    return {session_id: state.project for session_id, state in known.items()} | {one: project for one, project in lost.items() if project}
+
+
+def place(session_id: str, project: str, chosen: dict[str, Path] | None = None) -> Path:
+    """Where a session is stored, in whichever folder below `sessions/`, or else where it will be.
+
+    `chosen` keeps for a scan where the first new session of each project went, as looking for a folder takes time when there are many.
+    """
+    if found := paths.find_session_dir(session_id):
+        return found
+    chosen = {} if chosen is None else chosen
+    if project not in chosen or not chosen[project].is_dir():  # nothing was stored after all
+        chosen[project] = paths.sessions_dir() / folder(project) / session_id
+    return chosen[project].with_name(session_id)
+
+
+def folder(project: str) -> str:
+    """The folder of a project below `sessions/`: of those that hold only its sessions the one that Chronicle would make, or else the
+    one with the most, whatever the user called it. If there is none, a name for a new one.
+    """
+    stored, known, held = directories(), index(db.states), defaultdict(Counter)
+    first = first_projects(stored, known)
+    for session_id, directory in stored.items():
+        held[directory.parent.name][first.get(session_id, "")] += 1  # "" where nobody knows
+    own = [name for name, projects_there in sorted(held.items()) if projects_there.keys() - {""} == {project}]
+    if len(own) == 1:
+        return own[0]
+    ran_in = _ran_in(project)
+    if own:
+        usual = projects.name_for_folder(project, ran_in, [])
+        return max(own, key=lambda name: (name == usual, held[name].total()))
+    # Behind a link that leads nowhere may be the sessions of a disk that is away. Its project waits for it, another one does not.
+    away = [] if project in first.values() else [item.name for item in paths.sessions_dir().glob("*") if not item.is_dir()]
+    return projects.name_for_folder(project, ran_in, [*held, *away])
+
+
+def _ran_in(project: str) -> list[str]:
+    """Where its sessions ran. If none tells, a folder of this name in the user's home is looked for."""
+    there = Path.home() / project.removeprefix(f"{paths.project_of(str(Path.home()))}-")
+    return index(db.folders, project) or [sources.folder_of_project(project) or (str(there) if there.is_dir() else "")]
+
+
+def _name_folders() -> None:
+    """Give each folder below `sessions/` that has Claude Code's name of a project its own: before version 1.5 all had that, and now
+    one has it, without the dash, as long as no session tells where the project is."""
+    stored = directories()
+    first = first_projects(stored, index(db.states))
+    for old in sorted({directory.parent for directory in stored.values()}):
+        inside = [one.name for one in old.glob("*") if one.name in stored]
+        known = {first[one] for one in inside if one in first} or {old.name}
+        if len(known) > 1 or any(stored[one].parent != old for one in inside):
+            continue  # it is not of one project alone, or a copy that the user made
+        project, = known
+        if old.name not in (project, projects.file_name(project)):
+            continue
+
+        def new_name() -> str:
+            return projects.name_for_folder(project, _ran_in(project), [other.name for other in old.parent.iterdir() if other != old])
+
+        if new_name() != old.name:
+            with contextlib.suppress(OSError), _after_installation(), working():  # the next scan tries again
+                new = new_name()
+                _note_folders(new)  # first, or a copy of it could seem to be the one in use
+                old.rename(old.with_name(new))
+
+
+def _note_folders(*coming: str) -> None:
+    """Note which folders below `sessions/` are in use, so that none that the user copies there is taken for one of them, whatever it
+    is called: the sessions would go on in the copy, and be lost with it."""
+    stored, inside = directories(), defaultdict(list)
+    for directory in paths.sessions_dir().glob("*/*"):
+        if directory.name in stored:
+            inside[directory.parent.name].append(directory == stored[directory.name])
+    names = sorted({*coming, *(name for name, in_use in inside.items() if all(in_use))})
+    if names != paths.folders_in_use():
+        with working():
+            paths.write_atomic(paths.folders_file(), json.dumps(names, ensure_ascii=False))
+
+
+def _tidy_folders() -> None:
+    for bring_up_to_date in (_note_folders, _name_folders, _mend_stories):
+        with contextlib.suppress(OSError):  # whatever is in the way of that must not keep anything from being recorded
+            bring_up_to_date()
+
+
+@contextlib.contextmanager
+def _after_installation() -> Iterator[None]:
+    """Until an installation is done, the version before this one may have to go on with what is stored."""
+    while True:
+        with locks.program_lock() as alone:
+            if alone:
+                break
+        if claude_cli.stopping():
+            raise Stopped
+        time.sleep(0.2)
+    yield
+
+
+# --- What was written about several sessions ---
+
+_NAMED = re.compile(paths.SESSION_ID.pattern)
+_LINK = re.compile(rb"(?<=\.\./sessions/)[^/\"\s]+(?=/(%b)/)" % paths.SESSION_ID.pattern.encode())
+
+
+def stories() -> dict[str, Path]:
+    """The folder below `stories/` that tells of a project, by its name."""
+    return {project: folder for _, folder, project in sorted(_told(), reverse=True) if project}
+
+
+def _told() -> list[tuple[bool, Path, str]]:
+    """Every folder below `stories/` in which something is written, whether it only is a copy that the user made of one, and the project
+    that it tells of, "" if nothing says so."""
+    first = first_projects(directories(), index(db.states))
+    found = [(folder, *_told_of(folder, first)) for folder in paths.stories_dir().glob("*") if _written_in(folder)]
+    return [(not is_own, folder, project) for folder, project, is_own in found]
+
+
+def _written_in(folder: Path) -> list[Path]:
+    return [file for file in (folder / "story.md", folder / paths.insight_page().name) if file.is_file()]
+
+
+def _told_of(folder: Path, first: dict[str, str]) -> tuple[str, bool]:
+    """The project of a folder of stories, and whether Chronicle made that folder. Before version 1.5 its name told both, and nothing
+    beside the story."""
+    with contextlib.suppress(FileNotFoundError):
+        project, _, name = (folder / paths.TOLD_OF_NAME).read_text("utf-8", "replace").strip().partition("\n")
+        return project, name == folder.name
+    if folder.name.startswith("-"):
+        return folder.name, True
+    named = {one for file in _written_in(folder) for one in _NAMED.findall(paths.read_edited(file))}
+    return max(Counter(first[one] for one in named if one in first).items(), key=lambda item: item[1], default=("", 0))[0], False
+
+
+def _note_whose(folder: Path, project: str, name: str) -> None:
+    paths.write_atomic(folder / paths.TOLD_OF_NAME, f"{project}\n{name}\n")
+
+
+def story_folder(project: str) -> Path:
+    """Where what is written about a project belongs: where it is already, or else in a folder that is no other project's. The
+    folder is there then, and says whose it is. Whoever writes holds the work lock."""
+    others = [folder.name for _, folder, told_of in _told() if told_of]
+    mine = stories().get(project) or paths.stories_dir() / projects.name_like(folder(project), [paths.insight_page().name, *others])
+    _note_whose(paths.make_dir(mine), project, mine.name)
+    return mine
+
+
+def _mend_stories() -> None:
+    """Let what was written about sessions lead to where they are now, and keep it in a folder with the name that theirs has."""
+    stored, everything = directories(), paths.insight_page()
+
+    def now(link: re.Match) -> bytes:
+        directory = stored.get(link[1].decode())
+        return quote(directory.parent.name).encode() if directory else link[0]
+
+    def change(file: Path, by: Callable[[bytes], bytes]) -> None:
+        if file.is_file() and by(text := file.read_bytes()) != text:
+            with working():
+                paths.write_atomic(file, by(file.read_bytes()))
+
+    for file in (everything, *(file for folder in paths.stories_dir().glob("*") for file in _written_in(folder))):
+        with contextlib.suppress(OSError):  # the next scan tries again
+            change(file, lambda text: _LINK.sub(now, text))
+    first = first_projects(stored, index(db.states))
+    recorded = {first.get(one) for one in stored}
+    for project, old in stories().items():
+        new = old.with_name(folder(project)) if project in recorded else old
+        if new != old and new != everything and not new.exists():
+            with contextlib.suppress(OSError):
+                old_link, new_link = (f'href="{quote(name)}/story.md"'.encode() for name in (old.name, new.name))
+                change(everything, lambda text: text.replace(old_link, new_link))
+                with working():
+                    _note_whose(old, project, new.name)
+                    old.rename(new)
+
+
 # --- Scanning ---
 
 PAGE_MADE = "page made"  # again, of what was recorded before
@@ -238,7 +433,13 @@ class Result:
     id: str
     project: str
     status: str
+    directory: Path
     error: str = ""
+
+    @property
+    def name(self) -> str:
+        """Its path below `sessions/`."""
+        return f"{self.directory.parent.name}/{self.id}"
 
 
 @dataclass
@@ -274,17 +475,19 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         return only in (None, session_id) and within in (None, project)
 
     try:
-        find_moved()
         (known, checked), asides = index(_what_is_known), asides_now(config)
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
             _remove_stale_temps()
+            _tidy_folders()
         _finish_removals(known, thorough)
         found = [session for session in discover(only) if is_meant(session.id, session.project)]
         now = time.time()
         whole = thorough and only is None and within is None
+        stored = directories() if thorough else {}
         if thorough:
-            stored = {session_id: directory for session_id, directory in directories().items() if is_meant(session_id, directory.parent.name)}
+            first = first_projects(stored, known)
+            stored = {one: directory for one, directory in stored.items() if is_meant(one, first.get(one, directory.parent.name))}
             found += left_behind(stored, found, known, force)
         here = {session.id for session in found}
         found += [_without_files(session_id, state.project) for session_id, state in known.items()
@@ -295,12 +498,13 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             for session_id in index(db.asides).keys() - {session.id for session in found}:
                 if whole or session_id == only or session_id in stored:
                     index(db.set_aside, session_id, None)  # nothing can be tried again
-        due = []
+        due, chosen = [], {}
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             state, aside = known.get(session.id), asides.get(session.id)
-            if is_unwanted(aside, config) and not force and not (thorough and lacking(session, state) == "page"):
+            if is_unwanted(aside, config) and not force and not (
+                    thorough and lacking(state, stored.get(session.id)) == "page"):
                 continue
-            at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough)
+            at = 0 if force else _when(session, state, aside, now, wait_for_quiet, thorough, stored.get(session.id))
             if at <= now:
                 due.append((session, state, aside))
             quiet_at, active_until = (_written_at(session, now) + time for time in (QUIET_SECONDS, ACTIVE_SECONDS))
@@ -308,11 +512,16 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             done.active += [session.id] if active_until > now else []
             done.look_again = min(done.look_again, *(time for time in (at, quiet_at, math.inf) if time > now))
             if at < math.inf and is_changed(session, state):
-                tell(_save_output(session, config))
+                tell(_save_output(session, config, chosen))
+        for session, state, _ in due:
+            if state is None and (begun := paths.find_session_dir(session.id)):  # as by a capture that failed: the others go there, too
+                chosen.setdefault(session.project, begun)
         for session, state, aside in due:
             if claude_cli.stopping():
                 raise Stopped
-            tell(_capture(session, state, aside, config, force))
+            tell(_capture(session, state, aside, config, force, chosen))
+        if done.results:
+            _tidy_folders()  # now more may be known of a project
         asides = index(db.asides)
         done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id))
                             for session in found if session.files)
@@ -331,18 +540,12 @@ def _what_is_known(conn: sqlite3.Connection) -> tuple[dict[str, db.State], str |
     return db.states(conn), db.get_meta(conn, _CHECKED)
 
 
-def find_moved() -> None:
-    """Tell the index where the sessions are whose directories the user moved or renamed below `sessions/`."""
-    index(db.set_projects, {session_id: directory.parent.name for session_id, directory in directories().items()})
-
-
 def _left_out(config: dict) -> str:
     return f"left out by skip_projects: {json.dumps(config['skip_projects'])}"  # in ASCII, as db changes how accents are written
 
 
 def is_left_out(session: db.Stored, config: dict) -> bool:
     """Whether the setting skip_projects keeps a stored session from Claude."""
-    # It stays where it was first stored, also when Claude Code moves it.
     return projects.leaves_out(config["skip_projects"], projects.places([session.project], session.facts["been_in"]))
 
 
@@ -375,14 +578,8 @@ def _today() -> str:
 
 def discover(only: str | None = None) -> list[sources.Session]:
     """Claude Code's sessions. One that is stored belongs to the project that it was first stored in, also when Claude Code moves it."""
-    first = {session_id: state.project for session_id, state in index(db.states).items()}
-    first |= {session_id: directory.parent.name for session_id, directory in directories().items()}
+    first = first_projects(directories(), index(db.states))
     return [replace(session, project=first.get(session.id, session.project)) for session in sources.discover(only=only)]
-
-
-def directories() -> dict[str, Path]:
-    """The directory of each stored session, by its id."""
-    return {directory.name: directory for directory in sorted(paths.sessions_dir().glob("*/*"), key=paths.in_use_first, reverse=True)}
 
 
 def is_changed(session: sources.Session, state: db.State | None) -> bool:
@@ -395,7 +592,7 @@ def is_overdue(state: db.State | None) -> bool:
 
 
 def _when(session: sources.Session, state: db.State | None, aside: db.Aside | None, now: float,
-          waiting: bool, thorough: bool) -> float:
+          waiting: bool, thorough: bool, directory: Path | None) -> float:
     """When to capture a session: 0 for at once, infinite for never as long as it stays as it is."""
     if aside and now < aside.until <= now + RETRY_DELAYS[-1] and waiting:  # else the clock was ahead when that was noted
         return aside.until
@@ -403,7 +600,7 @@ def _when(session: sources.Session, state: db.State | None, aside: db.Aside | No
         if state is None or not waiting:
             return 0
         return min(_written_at(session, now) + QUIET_SECONDS, _believed(seconds(state.captured_at) or 0, now) + LONGEST_WAIT)
-    if thorough and lacking(session, state):
+    if thorough and lacking(state, directory):
         return 0
     return state.look_at or math.inf
 
@@ -432,12 +629,13 @@ def left_behind(stored: dict[str, Path], found: list[sources.Session], known: di
     What was saved of their background output is recorded only if Claude Code's other files are in reach.
     """
     left, here, in_reach = [], {session.id for session in found}, not sources.out_of_reach()
+    first = first_projects(stored, known)
     for session_id, directory in stored.items():
-        if session_id in here or not paths.is_session_id(session_id):
+        if session_id in here:
             continue
-        session = _without_files(session_id, directory.parent.name)
+        session = _without_files(session_id, first.get(session_id) or sources.stashed_project(directory) or directory.parent.name)
         if in_reach and sources.with_stash(session, directory).files or (directory / paths.RECORD_NAME).exists() and (
-                is_overdue(state := known.get(session.id)) or lacking(session, state, every_byte=force)):
+                is_overdue(state := known.get(session.id)) or lacking(state, directory, every_byte=force)):
             left.append(session)
     return left
 
@@ -448,20 +646,19 @@ def _without_files(session_id: str, project: str) -> sources.Session:
 
 def has_sources(session: sources.Session) -> bool:
     """Whether Claude Code still has files of the session, or the output of a background command was saved and is not recorded yet."""
-    return bool(session.files or sources.with_stash(session, paths.session_dir(session.id, session.project)).files)
+    return bool(session.files or (directory := paths.find_session_dir(session.id)) and sources.with_stash(session, directory).files)
 
 
-def lacking(session: sources.Session, state: db.State | None, every_byte: bool = False) -> str:
+def lacking(state: db.State | None, directory: Path | None, every_byte: bool = False) -> str:
     """What a session needs even if nobody went on with it: "page" if only that is missing, damaged or of another version, "record"
     if that is missing or another one than the page and the index know, or "" for nothing.
 
     Only a record that is younger than its page, as after a capture that was cut off, is read for this, or with
     `every_byte` each one.
     """
-    directory = paths.sessions_dir() / session.project / session.id
-    kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
-    if state is None:
+    if state is None or directory is None:
         return "record"
+    kept, detail = directory / paths.RECORD_NAME, directory / paths.DETAIL_NAME
     try:
         if not page.is_current(detail, state.record_sha256, every_byte):
             return "page" if kept.exists() else "record"
@@ -473,33 +670,37 @@ def lacking(session: sources.Session, state: db.State | None, every_byte: bool =
         return "page"  # the capture of this session tells what is wrong, and the others go on
 
 
-def _save_output(session: sources.Session, config: dict) -> Result | None:
+def _save_output(session: sources.Session, config: dict, chosen: dict[str, Path]) -> Result | None:
     """Copy the output of background commands, which the next capture may find gone."""
     if not any(file.kind == "task-output" for file in session.files) or pipeline.is_left_out(session, config):
         return None
-    try:
-        with _working():
+    with working():
+        directory = place(session.id, session.project, chosen)
+        try:
             if not paths.deleted_marker(session.id).exists():
-                sources.stash(session, paths.session_dir(session.id, session.project))
-    except OSError as error:
-        return Result(session.id, session.project, "incomplete", f"background output is not saved: {said(error)}")
+                sources.stash(session, directory)
+        except OSError as error:
+            return Result(session.id, session.project, "incomplete", directory, f"background output is not saved: {said(error)}")
     return None
 
 
 def _capture(session: sources.Session, state: db.State | None, aside: db.Aside | None, config: dict,
-             force: bool) -> Result | None:
+             force: bool, chosen: dict[str, Path]) -> Result | None:
     """Capture and index one session. None when there was nothing to store after all."""
-    with _working():
-        session = sources.refresh(session)  # the lock may have taken long
-        now_known = index(db.states, session.id).get(session.id)
+    with working():
+        session, known = sources.refresh(session), index(db.states, session.id)  # the lock may have taken long
+        now_known, stored = known.get(session.id), paths.find_session_dir(session.id)
+        first = first_projects({session.id: stored} if stored else {}, known)
+        session = replace(session, project=first.get(session.id, session.project))
         if now_known != state and not force and not is_changed(session, now_known):
             return None  # another process was faster
         tries = aside.tries + 1 if aside else 1
         until = time.time() + RETRY_DELAYS[min(tries, len(RETRY_DELAYS)) - 1]
+        directory = place(session.id, session.project, chosen)
         # Written first, so that a session that ends the process every time does not hold up the others.
         index(db.set_aside, session.id, db.Aside(UNDERWAY, tries, until))
         try:
-            captured = _page_again(session, config) or pipeline.capture_session(session, paths.home(), config, force)
+            captured = _page_again(session, directory, config) or pipeline.capture_session(session, directory, config, force)
             if captured.status == "busy":
                 raise LibraryError("its files were rewritten while they were read")
             if captured.status == "skipped":
@@ -507,10 +708,10 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
                 if captured.record_sha256 and not _is_known(captured, now_known):  # its capture was cut off
                     news = _index_capture(session, now_known, captured, incomplete=True)
                 index(db.set_aside, session.id, db.Aside(_left_out(config), 0, math.inf))
-                return Result(session.id, captured.directory.parent.name, _what_came(captured, now_known)) if news else None
+                return Result(session.id, session.project, _what_came(captured, now_known), directory) if news else None
             problems = "; ".join(captured.result.problems) if captured.result else ""
             if captured.status == "damaged":
-                detail = captured.directory / paths.DETAIL_NAME
+                detail = directory / paths.DETAIL_NAME
                 raise LibraryError(problems + (f". {detail} still shows everything" if page.is_whole(detail) else ""))
             if not captured.record_sha256:
                 index(db.set_aside, session.id, None)
@@ -523,10 +724,10 @@ def _capture(session: sources.Session, state: db.State | None, aside: db.Aside |
             raise
         except Exception as error:
             index(db.set_aside, session.id, db.Aside(said(error), tries, until))
-            return Result(session.id, session.project, "failed", said(error))
+            return Result(session.id, session.project, "failed", directory, said(error))
         if not news and not problems:
             return None
-        return Result(session.id, captured.directory.parent.name, "incomplete" if problems else _what_came(captured, now_known), problems)
+        return Result(session.id, session.project, "incomplete" if problems else _what_came(captured, now_known), directory, problems)
 
 
 def _what_came(captured: pipeline.Captured, before: db.State | None) -> str:
@@ -540,14 +741,13 @@ def _is_known(captured: pipeline.Captured, state: db.State | None) -> bool:
     return state is not None and state.record_sha256 == captured.record_sha256
 
 
-def _page_again(session: sources.Session, config: dict) -> pipeline.Captured | None:
+def _page_again(session: sources.Session, directory: Path, config: dict) -> pipeline.Captured | None:
     """Write the page of a session that Claude Code no longer has from its record alone.
 
     A capture would only note that every source is gone. None when there is something to capture, to repair or, by
     the rules of a newer version, to mask, and when something must now be shown as interrupted. Nothing of that is
     done for a session that is left out, which pipeline.capture_session gives its page.
     """
-    directory = paths.session_dir(session.id, session.project)
     if has_sources(session) or not (directory / paths.RECORD_NAME).exists() or pipeline.is_left_out(session, config):
         return None
     digest = record.sha256(directory)
@@ -576,7 +776,7 @@ def _index_capture(session: sources.Session, state: db.State | None, captured: p
     # What Claude could not summarize is still the same, if only the page is another one.
     before = index(db.get_session, session.id).summary if _is_known(captured, state) else db.Summary()
     summary.refresh(captured.directory, facts, before.note)
-    row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256)
+    row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256, session.project)
     row.fingerprint, row.look_at = fingerprint, look_at
     index(db.save_session, row, entries, replace(told, note=before.note, retry_at=before.retry_at))
     return True
@@ -621,10 +821,11 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False,
     except Exception as error:
         outcome = summary.Outcome("failed", message=said(error))
     # Two threads that a signal stopped may come here together. What the index misses then is still in the files.
-    with contextlib.suppress(Stopped), _working():
+    with contextlib.suppress(Stopped), working():
         stored = index(db.get_session, directory.name)
         if outcome.state in ("deleted", "unwanted") or stored is None:
             return outcome
+        directory = place(directory.name, stored.project)  # which may have changed meanwhile
         written = summary.read(directory)
         if written and written["record_sha256"] != stored.record_sha256:
             summary.refresh(directory, stored.facts)  # the session was captured again while Claude was working
@@ -682,8 +883,10 @@ def resolve(text: str) -> db.Stored:
             raise NotFound(f"number {text} of the last list is not stored any more")
         return found
     words = [] if paths.is_session_id(text.lower()) else text.split()
-    candidates = index(db.sessions_by_id, text) or [one for one in index(db.list_sessions) if words and any(
-        db.holds(title, words) for title in _titles(one))]
+    candidates = index(db.sessions_by_id, text)
+    if words and not candidates:
+        stored = directories()
+        candidates = [one for one in index(db.list_sessions) if any(db.holds(title, words) for title in _titles(one, stored.get(one.id)))]
     if not candidates:
         raise NotFound(f"no session fits {text!r}")
     if len(candidates) > 1:
@@ -691,10 +894,10 @@ def resolve(text: str) -> db.Stored:
     return candidates[0]
 
 
-def _titles(session: db.Stored) -> Iterator[str]:
+def _titles(session: db.Stored, directory: Path | None) -> Iterator[str]:
     yield session.called
     with contextlib.suppress(OSError):  # one that cannot be read keeps no other session from being found
-        if written := summary.read(paths.sessions_dir() / session.project / session.id):
+        if directory and (written := summary.read(directory)):
             yield written["title"]
 
 
@@ -709,7 +912,7 @@ def remove(ids: Iterable[str], unless: Callable[[str], bool] = lambda _: False) 
     problems = {}
     _remove_stale_temps()
     for session_id in ids:
-        with _working():
+        with working():
             try:
                 if not unless(session_id):
                     deletions.mark(session_id)
@@ -741,8 +944,9 @@ def restore(text: str) -> db.Stored:
     if not session:
         raise NotFound(f"session {session_id} cannot come back: {why_gone()}")
     if pipeline.is_left_out(session, settings.load()):
-        raise LibraryError(f"session {session_id} of {session.project} is or was in a project that the setting skip_projects leaves out")
-    with _working():
+        raise LibraryError(f"session {session_id} of {projects.called(session.project, sources.folders(session))} is or was in a project "
+                           "that the setting skip_projects leaves out")
+    with working():
         _erase(session_id)  # what a removal that was cut short left would pass for a whole session
         deletions.undo(session_id)
     results = scan(only=session_id).results
@@ -756,7 +960,7 @@ def _finish_removals(known: dict[str, db.State], thorough: bool) -> None:
     """Delete what is left of removed sessions, whichever sessions a scan is for: the user wanted all of it gone."""
     left = known.keys() | (directories() if thorough else {})
     for session_id in left.intersection(removed()):
-        with _working(), contextlib.suppress(OSError):
+        with working(), contextlib.suppress(OSError):
             if paths.deleted_marker(session_id).exists():  # it was not restored while this waited
                 _erase(session_id)
 
@@ -784,7 +988,7 @@ _mine = threading.local()
 
 
 @contextlib.contextmanager
-def _working() -> Iterator[None]:
+def working() -> Iterator[None]:
     """The work lock, which a thread can take again while it has it. A signal ends the wait for it."""
     if getattr(_mine, "held", False):
         yield

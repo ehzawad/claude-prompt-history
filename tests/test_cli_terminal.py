@@ -45,7 +45,8 @@ def test_progress_is_one_line_that_goes_away(shell):
         "Recording 3 sessions that are new or changed, then writing up to 3 summaries,", "one Claude call each.",
         "Recorded 3 sessions: 3 new.",
         "Writing 3 summaries with Claude (sonnet, effort medium), one call each, more", "only if a session is too long to be read at once.",
-        "Wrote 3 summaries with 3 Claude calls.", ""]
+        "Wrote 3 summaries with 3 Claude calls.", "Saved in:",
+        *(f"  {shell.chronicle}/sessions/{name}" for name in ("garden", "tea-house", "uploader")), ""]
 
 
 def test_no_progress_line_where_nothing_can_be_written_again(shell):
@@ -214,7 +215,7 @@ def test_ctrl_c_while_waiting(shell, words, when):
 @pytest.mark.parametrize("words", [["search", "--full", "zeppelin"], ["doctor", "--verify"]])
 def test_ctrl_c_while_reading_every_record(shell, words):
     shell("process", "--no-summaries")
-    record = next((shell.chronicle / "sessions/-work-tea-house").glob("*/record.jsonl.gz"))
+    record = next((shell.chronicle / "sessions/tea-house").glob("*/record.jsonl.gz"))
     record.unlink()
     os.mkfifo(record)  # takes for ever to read
     assert interrupted(shell.terminal(*words, interrupt=lambda out: re.search(r"(session|record) \d of 3", out)))

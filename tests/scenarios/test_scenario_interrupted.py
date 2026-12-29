@@ -115,7 +115,7 @@ def test_kill_9_during_a_claude_call(person):
 
 
 @pytest.mark.parametrize("words, place", [
-    (("story", "garden"), "stories/-work-garden/story.md"), (("insight",), "stories/insight.html"), (("config", "model", "opus"), "config.json")])
+    (("story", "garden"), "stories/garden/story.md"), (("insight",), "stories/insight.html"), (("config", "model", "opus"), "config.json")])
 def test_kill_9_while_another_file_is_written(person, words, place):
     session, file = person.works("Plant beans"), person.chronicle / place
     person("process")
@@ -140,8 +140,8 @@ def test_what_a_killed_command_had_begun_to_write_does_not_stay(person):
     assert any(killed_while_writing(person, "summary.json", person.stored(session), "process", "--force") for _ in range(40))
     assert person("process").code == 0
     person.claude_tells(LONG, session.id)
-    (person.chronicle / "stories/-work-garden").mkdir(parents=True)
-    assert any(killed_while_writing(person, "story.md", person.chronicle / "stories/-work-garden", "story", "garden") for _ in range(40))
+    (person.chronicle / "stories/garden").mkdir(parents=True)
+    assert any(killed_while_writing(person, "story.md", person.chronicle / "stories/garden", "story", "garden") for _ in range(40))
     assert person("story", "garden").code == 0
     assert person("process", "--force", "--no-summaries").code == 0
     assert [str(path.relative_to(person.chronicle)) for path in person.chronicle.rglob(".*.tmp")] == []

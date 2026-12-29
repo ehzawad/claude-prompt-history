@@ -74,13 +74,14 @@ def pad(text: str, room: int) -> str:
 
 
 # A path goes on after a space if one of the next words has a slash inside it.
-_PATH_OR_CHARACTER = re.compile(r"""(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|.""")
+_WHOLE_OR_CHARACTER = re.compile(r"""`(?:chronicle|claude) [^`]*`|(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|.""")
 
 
 def wrap(text: str, first: str = "", rest: str | None = None) -> str:
     """The text in lines that fit: `first` stands before the first one, `rest`, by default as much space, before the others.
 
-    A path stays whole, also one with spaces or longer than a line, because somebody may want to copy it.
+    A path stays whole, also one with spaces or longer than a line, and so does a command, because somebody may want to copy it. Of
+    a command that is pasted in two lines, a shell would run the first one alone.
     """
     rest = " " * columns(first) if rest is None else rest
     room = min(width(), WIDEST)
@@ -95,9 +96,9 @@ def wrap(text: str, first: str = "", rest: str | None = None) -> str:
 
 
 def _words(text: str) -> list[str]:
-    """Spaces as one, words with paths, and wide characters one by one, because a line can end after any of them."""
+    """Spaces as one, words with paths, commands, and wide characters one by one, because a line can end after any of them."""
     words, word, joins = [], "", False
-    for piece in _PATH_OR_CHARACTER.findall(" ".join(text.split())):
+    for piece in _WHOLE_OR_CHARACTER.findall(" ".join(text.split())):
         wide = len(piece) == 1 and _columns(piece) == 2
         if joins and piece != " " and not wide or word and columns(piece) == 0:
             word += piece  # an item of the list would be copied each time, which is slow for a very long word

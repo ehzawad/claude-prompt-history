@@ -104,7 +104,7 @@ def test_only_one_project(home):
     assert [result.id for result in library.scan().results] == [bed.id]
 
 
-def test_a_session_belongs_to_the_project_that_it_is_stored_in(home):
+def test_a_session_belongs_to_the_project_that_it_was_first_stored_in(home):
     """Also when Claude Code has it in another one by now."""
     session = sessions.small(home)
     library.scan()
@@ -120,7 +120,7 @@ def test_a_session_belongs_to_the_project_that_it_is_stored_in(home):
 
 
 @pytest.mark.parametrize("lost", ["row", "directory"])
-def test_the_first_project_is_known_from_the_directory_or_from_the_index(home, lost):
+def test_the_first_project_is_known_from_the_record_or_from_the_index(home, lost):
     """A capture was cut off before the index knew of it, or the directory was deleted. Claude Code moved the transcript since."""
     session = sessions.small(home)
     library.scan()
@@ -131,7 +131,7 @@ def test_the_first_project_is_known_from_the_directory_or_from_the_index(home, l
     (home.projects / "-work-garden").rename(home.projects / "-work-shed")
     assert library.scan(within="-work-shed").results == []
     assert [(result.id, result.project) for result in library.scan(within="-work-garden").results] == [(session.id, "-work-garden")]
-    assert library.index(db.get_session, session.id).project == stored(session.id).parent.name == "-work-garden"
+    assert library.index(db.get_session, session.id).project == "-work-garden" and stored(session.id).parent.name == "garden"
 
 
 def test_a_session_that_moves_while_the_scan_begins_is_still_the_one_that_was_asked_for(home, monkeypatch):
@@ -146,9 +146,9 @@ def test_a_session_that_moves_while_the_scan_begins_is_still_the_one_that_was_as
 
 
 @pytest.mark.parametrize("before", ["nothing", "left out", "went on and left out", "deleted by Claude Code"])
-@pytest.mark.parametrize("to", ["-aaa", "-zzz"])
+@pytest.mark.parametrize("to", ["aaa", "-zzz"])
 def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, before):
-    """As when the folder of a project was renamed below `sessions/` too. Of the session itself nothing has changed."""
+    """As when the folder of a project was renamed below `sessions/` too. Of the session itself nothing has changed, nor its project."""
     session = sessions.small(home)
     library.scan()
     if "left out" in before:
@@ -163,7 +163,8 @@ def test_a_directory_that_was_moved_by_hand_is_known_where_it_is(home, to, befor
     for _ in range(2):
         assert process.look(process.discover(), settings.load()) == ([], 0, "went on" in before)
         scan = library.scan()
-        assert (scan.results, scan.left_out) == ([], "went on" in before) and library.resolve(session.id).project == to
+        assert (scan.results, scan.left_out) == ([], "went on" in before) and library.resolve(session.id).project == "-work-garden"
+        assert library.place(session.id, "-work-garden") == paths.sessions_dir() / to / session.id
 
 
 @pytest.mark.parametrize("gone", [False, True])
@@ -175,7 +176,7 @@ def test_an_empty_directory_does_not_hide_a_session(home, gone):
     (paths.sessions_dir() / "-aaa" / session.id).mkdir(parents=True)
     if gone:
         session.main.path.unlink()
-    assert library.scan().results == [] and library.resolve(session.id).project == directory.parent.name
+    assert library.scan().results == [] and library.place(session.id, "-work-garden") == directory
     (directory / paths.DETAIL_NAME).unlink()
     assert statuses(library.scan()) == ["page made"] and (directory / paths.DETAIL_NAME).exists() and library.scan().results == []
 
@@ -501,7 +502,7 @@ def test_nothing_is_announced_of_a_session_that_is_left_out_and_gone(home, monke
         process.run(process.Wanted(limit=0), dry_run=True)
         assert " 0 sessions would be recorded." in capsys.readouterr().out
         process.run(process.Wanted(limit=0))
-        assert capsys.readouterr().out == "Nothing new: every session is recorded already (1).\n"
+        assert capsys.readouterr().out == f"Nothing new: every session is recorded already (1).\nSaved in:\n  {paths.sessions_dir()}\n"
     (stored(session.id) / paths.DETAIL_NAME).unlink()
     process.run(process.Wanted(limit=0))
     assert "Made 1 detail page again." in capsys.readouterr().out and library.scan().results == []
@@ -750,7 +751,7 @@ def test_a_stored_session_without_row_or_source_gets_its_row(home):
     session.main.path.unlink()
     with db.connect() as conn:  # as if Chronicle had been killed just before the row
         db.forget_session(conn, session.id)
-    (stored_dir := paths.session_dir(session.id, row.project)).joinpath(sources.STASH_NAME).mkdir(exist_ok=True)
+    (stored_dir := library.place(session.id, row.project)).joinpath(sources.STASH_NAME).mkdir(exist_ok=True)
     assert [result.status for result in library.scan().results] == ["new"]
     assert [(again.id, again.prompts) for again in rows()] == [(row.id, row.prompts)]
     assert not any(event.old for event in record.load(stored_dir / paths.RECORD_NAME).events)
@@ -817,7 +818,7 @@ def test_a_session_that_vanished_before_its_first_capture_is_not_lost_with_its_o
     session = sessions.small(home)
     session.task_output("b1", "drip drip")
     found, = sources.discover()
-    directory = paths.session_dir(session.id, found.project)
+    directory = library.place(session.id, found.project)
     sources.stash(found, directory)
     session.main.path.unlink()
     shutil.rmtree(home.tasks)

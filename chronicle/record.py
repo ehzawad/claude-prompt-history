@@ -157,6 +157,14 @@ def load(path: Path) -> Record:
     return record
 
 
+def project(directory: Path) -> str:
+    """The project of a stored session, as Claude Code calls it, "" where the record does not tell."""
+    try:
+        return next(read(directory / paths.RECORD_NAME)).get("project") or ""
+    except (OSError, Damaged):
+        return ""
+
+
 def sha256(directory: Path) -> str:
     """The hash of a stored record, by which its page, its summary and the index know what they were made from."""
     with open(directory / paths.RECORD_NAME, "rb") as file:

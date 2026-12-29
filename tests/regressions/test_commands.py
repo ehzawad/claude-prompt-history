@@ -147,7 +147,7 @@ def test_one_summary_is_not_announced_as_several(shell):
     assert "then writing up to 1 summary, one Claude call." in done
     assert "Writing 1 summary with Claude (sonnet, effort medium), one call, more only if" in done
     assert "Skipped 1 session without an up-to-date summary, to stay within the limit of 1. " \
-           "`chronicle process --project=-work-shed --all` summarizes it too, one Claude call." in done
+           "`chronicle process --project shed --all` summarizes it too, one Claude call." in done
     assert "each" not in foreseen + done
 
 
@@ -204,7 +204,8 @@ def test_a_project_in_which_nothing_was_asked_is_not_said_to_have_its_summaries(
     three(shell, "shed")
     shell("process")
     for words in (["--project", "empty"], ["--session", session.id]):
-        assert shell("process", *words).out.endswith("No summary to write.\nSkipped 1 session in which nothing was asked or done.\n"), words
+        assert shell("process", *words).out.partition("Saved in:")[0].endswith(
+            "No summary to write.\nSkipped 1 session in which nothing was asked or done.\n"), words
     assert "Every session has its summary.\n" in shell("process").out
 
 
@@ -216,10 +217,10 @@ def test_a_session_that_is_not_recorded_yet_can_be_named(shell):
     foreseen = shell("process", "--session", new[0].id[:8], "--dry-run")
     assert foreseen.code == 0 and "Then up to 1 summary would be written" in said(foreseen)
     done = shell("process", "--session", new[0].id[:8].upper())
-    assert done.code == 0 and "Recorded 1 session: 1 new." in done.out and f"summary ok: -work-gate/{new[0].id}" in done.out
+    assert done.code == 0 and "Recorded 1 session: 1 new." in done.out and f"summary ok: gate/{new[0].id}" in done.out
     assert "Wrote 1 summary with 1 Claude call." in done.out
     last = shell.session("/work/well", "Work on the well")
-    assert f"summary ok: -work-well/{last.id}" in shell("process", "--session", last.id).out
+    assert f"summary ok: well/{last.id}" in shell("process", "--session", last.id).out
     assert "no recorded session fits 'cafe'" in shell("process", "--session", "cafe").err
 
 
@@ -242,7 +243,7 @@ def test_why_an_unrecorded_session_that_was_named_gets_no_summary(shell):
     first, second = (path.stem for path in alike)
     several = shell("process", "--session", "cafe")
     assert several.code == 2 and f"'cafe' fits 2 sessions. Give the whole id of one: {first} {second}" in said(several)
-    assert f"new: -work-shed/{first}\n" in shell("process", "--session", first, "--no-summaries").out
+    assert f"new: shed/{first}\n" in shell("process", "--session", first, "--no-summaries").out
     unclear = shell("process", "--session", "cafe")  # one that is recorded, and one that is not
     assert unclear.code == 2 and f"'cafe' fits 2 sessions. Give the whole id of one: {second} {first}" in said(unclear)
     shell("config", "skip_projects", "shed")
@@ -259,7 +260,7 @@ def test_an_id_goes_before_words_of_a_title(shell):
         done = shell(*words)
         assert done.code == 2 and f"session {new.id[:8]} is not recorded yet." in done.err, words
     done = shell("process", "--session", new.id[:8])
-    assert f"new: -work-well/{new.id}\n" in done.out and f"summary ok: -work-well/{new.id}" in done.out and len(shell.claude.calls) == 1
+    assert f"new: well/{new.id}\n" in done.out and f"summary ok: well/{new.id}" in done.out and len(shell.claude.calls) == 1
     assert shell("show", "go on with session").code == 0
 
 
@@ -407,8 +408,8 @@ def test_only_a_name_that_was_cut_at_a_space_is_said_to_need_quotes(shell, line,
 
 
 def fits(done, width: int) -> bool:
-    """Whether every line fits, but for a path that is longer than a line. It stands alone, or behind the name of its row."""
-    return all(len(line) <= width or re.fullmatch(r"(.*  |- )?/\S+", line) for line in done.lines)
+    """Whether every line fits, but for a path or a command that is longer than a line. It stands alone, or behind the name of its row."""
+    return all(len(line) <= width or re.fullmatch(r"(.*  |- )?(/\S+|\(?`chronicle [^`]+`\S*)", line) for line in done.lines)
 
 
 @from_source

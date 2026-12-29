@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from chronicle import charts, claude_cli, db, insight, paths, story
+from chronicle import charts, claude_cli, db, insight, library, paths, story
 from chronicle.claude_cli import Outcome
 from tests.browser.chrome import drive, needs_chrome
 from tests.support.fake_claude import FakeClaude
@@ -28,6 +28,7 @@ TAGS = set("""html head meta title style body main header section h1 h2 h3 p dl 
 def fake(tmp_path, monkeypatch):
     fake = FakeClaude(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
     monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
     monkeypatch.setenv("TZ", "UTC")
@@ -74,7 +75,7 @@ class Page(HTMLParser):
 
 def page(project=None):
     insight.write(project)
-    return Page(paths.story_file(project).with_name("insight.html") if project else paths.insight_page())
+    return Page(library.story_folder(project) / "insight.html" if project else paths.insight_page())
 
 
 def given(prompt):
@@ -128,7 +129,7 @@ def test_links_lead_to_files(garden, project):
     story.write(GARDEN)
     shown = page(project)
     links = [attrs["href"] for tag, attrs in shown.tags if tag == "a"]
-    base = paths.insight_page().parent if project is None else paths.story_file(project).parent
+    base = paths.insight_page().parent if project is None else library.story_folder(project)
     assert len(links) == (2 if project is None else 1) and all((base / link).is_file() for link in links)
 
 

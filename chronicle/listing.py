@@ -140,7 +140,7 @@ def _everywhere(text: str, project: str | None) -> Iterator[db.Hit]:
         for number, session in enumerate(stored, 1):
             progress.show(f"Looking through session {number} of {len(stored)}")
             try:
-                nodes = list(library.every_node(paths.sessions_dir() / session.project / session.id, lambda: _tell_of_loss(session)))
+                nodes = list(library.every_node(library.place(session.id, session.project), lambda: _tell_of_loss(session)))
             except (record.Damaged, OSError) as error:
                 warn(f"one session cannot be searched: {library.said(error)}")
                 nodes = []
@@ -192,7 +192,7 @@ def prompts(sessions: list[db.Stored]) -> tuple[int, int, int]:
     count = asked_in = unread = 0
     for session in sorted(sessions, key=lambda one: seconds(one.started_at) or 0):
         try:
-            asked = library.prompts(paths.sessions_dir() / session.project / session.id, lambda: _tell_of_loss(session))
+            asked = library.prompts(library.place(session.id, session.project), lambda: _tell_of_loss(session))
         except (record.Damaged, OSError) as error:
             warn(f"the prompts of session {session.id[:8]} cannot be read: {library.said(error)}")
             unread += 1
@@ -239,7 +239,7 @@ def _is_masked(marked: str, text: str) -> bool:
 
 def told(session: db.Stored, why_none: str) -> str:
     """The summary, or the facts and why there is none, as plain text."""
-    directory = paths.sessions_dir() / session.project / session.id
+    directory = library.place(session.id, session.project)
     written = summary.read(directory)
     text = summary.render(written, session.facts | {"title": session.title}, why_none).replace(summary.PAGE, f"the detail page, which `chronicle open {session.id[:8]}` opens")
     title = [wrap(session.called, "Title    ")] if written else []  # what the other commands call it, where that is not its heading
@@ -289,7 +289,7 @@ def compared(first: db.Stored, second: db.Stored) -> str:
             text.append(f"{mark} {name:15}" + "".join(pad(cut(value or "-", room), room + 2) for value in values).rstrip())
     text.append("\nA star marks what differs.")
     for which, one in zip(("first", "second"), both):
-        if data := summary.read(paths.sessions_dir() / one.project / one.id):
+        if data := summary.read(library.place(one.id, one.project)):
             text += [f"\nTHE {which} SESSION".upper(), wrap(data["outcome"]), *(wrap(made["what"], "- ") for made in data["decisions"])]
     files = [{file["path"] for file in one.facts["files"]} for one in both]
     for which, group in (("both", files[0] & files[1]), ("the first only", files[0] - files[1]), ("the second only", files[1] - files[0])):

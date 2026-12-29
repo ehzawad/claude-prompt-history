@@ -62,7 +62,7 @@ def capture(home):
     """Records every session and gives their directories, oldest first."""
     def capture():
         library.scan()
-        return [paths.session_dir(row.id, row.project) for row in reversed(library.index(db.list_sessions))]
+        return [library.place(row.id, row.project) for row in reversed(library.index(db.list_sessions))]
     return capture
 
 

@@ -1,12 +1,13 @@
 """`chronicle delete` and `chronicle restore`."""
 from __future__ import annotations
 
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 
 from . import claude_cli, db, library, listing, naming, paths, process, remains, sources
 from .terminal import INTERRUPTED, OK, SOME_FAILED, USAGE, Progress, ask, cut, say, warn, width, wrap
-from .wording import many
+from .wording import many, size
 
 
 def delete(ids: list[str], all_empty: bool = False, sure: bool = False) -> int:
@@ -87,14 +88,13 @@ def _until_stopped(chosen: list[db.Stored], begun: list[db.Stored]) -> Iterator[
 
 
 def _size(session: db.Stored) -> str:
-    directory = paths.sessions_dir() / session.project / session.id
-    size = sum(file.stat().st_size for file in directory.rglob("*") if file.is_file())
-    return f"{size / 1e6:,.1f} MB" if size >= 100_000 else f"{size / 1e3:,.1f} kB"
+    directory = library.place(session.id, session.project)
+    return size(sum(file.stat().st_size for file in directory.rglob("*") if file.is_file()))
 
 
 def _behind_links(session: db.Stored) -> list[Path]:
     """Files of the session that the user keeps elsewhere, such as a summary among other notes."""
-    directory = paths.session_dir(session.id, session.project)
+    directory = library.place(session.id, session.project)
     return [file.resolve() for file in sorted(directory.glob("*")) if file.is_symlink() and file.is_file()]
 
 
@@ -102,12 +102,12 @@ def _still_told(gone: list[db.Stored]) -> Iterator[str]:
     """What was written from several sessions and names one of these."""
     for path in sorted(paths.stories_dir().rglob("*.*")):
         # An editor's lock is a link with such a name that leads nowhere.
-        if path.suffix in (".md", ".html") and path.is_file() and any(
-                one.id in paths.read_edited(path) for one in gone):
+        if path.suffix in (".md", ".html") and path.is_file() and (
+                told := next((one for one in gone if one.id in paths.read_edited(path)), None)):
             command = "story" if path.suffix == ".md" else "insight"
-            project = None if path == paths.insight_page() else path.parent.name
+            project = None if path == paths.insight_page() else told.project
             left = library.index(db.list_sessions, project)
-            again = f", or write it again with `chronicle {command}{f' {project}' if project else ''}`" if left else ""
+            again = f", or write it again with `chronicle {command}{f' {shlex.quote(naming.typed(project))}' if project else ''}`" if left else ""
             yield f"{path} Delete this file{again}."
 
 

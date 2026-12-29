@@ -52,7 +52,7 @@ def capture(home):
 
     def capture():
         found, = sources.discover(home.root, home.tasks)
-        captured = pipeline.capture_session(found, paths.home(), {"skip_projects": []})
+        captured = pipeline.capture_session(found, paths.sessions_dir() / "garden" / found.id, {"skip_projects": []})
         if captured.facts:
             summary.refresh(captured.directory, captured.facts)
         return captured.directory

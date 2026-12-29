@@ -203,6 +203,7 @@ def refresh(directory: Path, facts: dict, why: str = "") -> None:
 def _settle(directory: Path, outcome: Outcome, facts: dict, deleted: dict[str, str]) -> Outcome:
     """Store what there is to store, unless the user deleted the session since it was read, even if it is back."""
     with locks.work_lock():
+        directory = paths.find_session_dir(directory.name) or directory  # its folder may have another name by now
         if not directory.is_dir() or deletions.any_since(deleted, [directory.name]):
             return Outcome("deleted", message="the session was deleted meanwhile", calls=outcome.calls)
         if outcome.state in ("ok", "current"):

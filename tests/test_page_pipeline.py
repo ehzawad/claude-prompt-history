@@ -18,13 +18,14 @@ def home(tmp_path):
 
 
 @pytest.fixture
-def chronicle(tmp_path):
+def chronicle(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
     return tmp_path / "chronicle"
 
 
 def capture(home, chronicle, check=False, **settings):
     found, = sources.discover(home.root, home.tasks)
-    return pipeline.capture_session(found, chronicle, SETTINGS | settings, check)
+    return pipeline.capture_session(found, chronicle / "sessions/garden" / found.id, SETTINGS | settings, check)
 
 
 def digest(directory):
@@ -34,7 +35,7 @@ def digest(directory):
 def test_a_session_gets_a_record_and_a_page_that_names_it(home, chronicle):
     session = sessions.small(home)
     made = capture(home, chronicle)
-    assert (made.status, made.directory) == ("written", chronicle / "sessions" / "-work-garden" / session.id)
+    assert (made.status, made.directory) == ("written", chronicle / "sessions" / "garden" / session.id)
     assert made.record_sha256 == digest(made.directory) == made.result.sha256
     assert made.record_sha256 in (made.directory / "detail.html").read_text()
     assert (made.session.id, made.facts["prompts"]) == (session.id, 1)
@@ -138,17 +139,6 @@ def _failing(write, name):
             raise OSError("disk full")
         write(path, data)
     return fail
-
-
-def test_a_session_that_moved_keeps_its_directory(home, chronicle):
-    session = sessions.small(home)
-    first = capture(home, chronicle)
-    moved = home.projects / "-work-orchard"
-    moved.mkdir()
-    shutil.move(session.main.path, moved / session.main.path.name)
-    again = capture(home, chronicle)
-    assert again.directory == first.directory
-    assert len(list(chronicle.glob("sessions/*/*"))) == 1
 
 
 def test_deleted_and_skipped_sessions_are_left_alone(home, chronicle):

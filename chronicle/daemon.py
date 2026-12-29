@@ -202,7 +202,7 @@ def _begin() -> dict:
 
 def _scan() -> dict:
     def tell(result: library.Result) -> None:
-        _say(f"{result.status}: {result.project}/{result.id}" + (f": {result.error}" if result.error else ""))
+        _say(f"{result.status}: {result.name}" + (f": {result.error}" if result.error else ""))
 
     first_look()  # a folder that cannot be opened looks to the scan like an empty one
     done = library.scan(wait_for_quiet=True, on_result=tell)
@@ -212,7 +212,6 @@ def _scan() -> dict:
 def _summarize_one(busy: list[str]) -> dict:
     """Write the summary of the newest quiet session that lacks one. `next` is when to come again."""
     config = settings.load()
-    library.find_moved()  # since the last scan
     lacking = [session for session in library.index(db.list_sessions, states=("none", "stale"))
                if (session.prompts or session.replies) and session.id not in busy and not library.is_left_out(session, config)]
     now = time.time()
@@ -222,9 +221,10 @@ def _summarize_one(busy: list[str]) -> dict:
         return {"next": min((session.summary.retry_at for session in lacking), default=math.inf)}
     if blocked := gate.blocked(automatic=True):
         return {"next": blocked.not_before or math.inf}
-    outcome = library.summarize(paths.sessions_dir() / session.project / session.id, automatic=True)
+    directory = library.place(session.id, session.project)
+    outcome = library.summarize(directory, automatic=True)
     if outcome.calls or not outcome.not_before:  # else the gate only said that it is too early to ask again, or too late
-        _say(f"summary {outcome.state}: {session.project}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
+        _say(f"summary {outcome.state}: {directory.parent.name}/{session.id}" + (f": {outcome.message}" if outcome.message else ""))
     return {"next": (outcome.not_before or math.inf) if outcome.stops_all else 0}
 
 

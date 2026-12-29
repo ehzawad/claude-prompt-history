@@ -358,12 +358,20 @@ def test_processes_write_at_the_same_time():
         assert db.problems(conn) == [] and not db.needs_rebuild(conn)
 
 
+def _count() -> int:
+    with db.connect() as conn:
+        return len(db.list_sessions(conn))
+
+
 def test_killing_a_writer_leaves_whole_sessions(home):
     script = ("from tests.test_db import _write_sessions\n"
               "class Go:\n    wait = staticmethod(lambda: None)\n_write_sessions(1, 100000, Go)")
     for _ in range(4):
         writer = subprocess.Popen([sys.executable, "-c", script], cwd=ROOT)
         time.sleep(0.6)
+        while not _count():  # a slow computer has not even started Python by then
+            assert writer.poll() is None
+            time.sleep(0.05)
         writer.send_signal(signal.SIGKILL)
         assert writer.wait() == -signal.SIGKILL
         with db.connect() as conn:

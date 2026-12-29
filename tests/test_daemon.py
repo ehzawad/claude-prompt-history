@@ -100,7 +100,7 @@ def test_it_captures_what_is_there_and_what_comes(home, start):
     until(lambda: library.index(db.get_session, first.id).prompts == 2)
     assert running.stop()[0] == 0
     said = running.said()
-    assert f"new: -work-garden/{second.id}" in said and f"updated: -work-garden/{first.id}" in said
+    assert f"new: garden/{second.id}" in said and f"updated: garden/{first.id}" in said
     assert "seeds" not in said and said.rstrip().endswith("Stopped.")
     assert paths.daemon_log().stat().st_mode & 0o777 == 0o600
 
@@ -437,7 +437,7 @@ def test_a_summary_is_written_where_the_session_is_now(home, monkeypatch):
     """The folder of its project was renamed below `sessions/` after the last scan."""
     session = sessions.small(home)
     library.scan()
-    (paths.sessions_dir() / "-work-garden").rename(paths.sessions_dir() / "-work-plot")
+    (paths.sessions_dir() / "garden").rename(paths.sessions_dir() / "plot")
     asked = []
     monkeypatch.setattr(library, "summarize", lambda directory, automatic: asked.append(directory) or summary.Outcome("ok", calls=1))
     daemon._summarize_one([])

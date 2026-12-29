@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from . import (claude_cli, db, doctor, gate, insight, install_hooks, library, listing, locks, naming, paths, process, removing, service,
+from . import (claude_cli, copying, db, doctor, gate, insight, install_hooks, library, listing, locks, naming, paths, process, removing, service,
                settings, story)
 from .claude_cli import Outcome
 from .terminal import INTERRUPTED, NEEDS_USER, OK, SOME_FAILED, USAGE, Progress, is_terminal, say, warn, wrap
@@ -23,17 +23,12 @@ def list_sessions(given: Namespace) -> int:
     if count == 0:
         say(_nothing_yet())
         return OK
-    more = [f"{limit} of {count:,} sessions. `chronicle list{_for(project)} --all` shows all of them."] if limit and count > limit else []
+    more = [f"{limit} of {count:,} sessions. `chronicle list{naming.option(project)} --all` shows all of them."] if limit and count > limit else []
     if without and (hint := _how_to_summarize(project, without)):
         more.append(hint)
     if more:
         say("\n" + "\n".join(map(wrap, more)))
     return OK
-
-
-def _for(project: str | None) -> str:
-    """The option that keeps a command to the same project."""
-    return f" --project={project}" if project else ""
 
 
 def _how_to_summarize(project: str | None, without: set[str]) -> str:
@@ -44,7 +39,7 @@ def _how_to_summarize(project: str | None, without: set[str]) -> str:
         return ""  # `chronicle doctor` tells of those
     if config["summaries"] or all(library.is_left_out(one, config) for one in library.index(db.list_sessions, project) if one.id in without):
         return ""
-    return f"`chronicle process{_for(project)}` summarizes the newest {process.NEWEST} without one, a Claude call each."
+    return f"`chronicle process{naming.option(project)}` summarizes the newest {process.NEWEST} without one, a Claude call each."
 
 
 def _nothing_yet() -> str:
@@ -76,7 +71,7 @@ def show(given: Namespace) -> int:
 
 def open_page(given: Namespace) -> int:
     session = naming.session(given.id)
-    page = paths.sessions_dir() / session.project / session.id / paths.DETAIL_NAME
+    page = library.place(session.id, session.project) / paths.DETAIL_NAME
     if not page.exists():
         raise library.LibraryError(f"{page} is missing. `chronicle process --session {session.id[:8]} --no-summaries` makes it again.")
     return _browse(page)
@@ -112,6 +107,10 @@ def search(given: Namespace) -> int:
     return OK
 
 
+def copy(given: Namespace) -> int:
+    return copying.copy(given.what, given.folder)
+
+
 def print_prompts(given: Namespace) -> int:
     if given.session is not None:
         sessions = [naming.session(given.session)]
@@ -131,14 +130,13 @@ def print_prompts(given: Namespace) -> int:
 
 def record_and_summarize(given: Namespace) -> int:
     limit = 0 if given.no_summaries else None if given.all else given.limit or process.NEWEST
-    code = process.run(process.Wanted(given.project, limit, given.force, given.failed, given.session), given.dry_run)
-    return code if code or limit == 0 or given.dry_run else process.try_claude()
+    return process.run(process.Wanted(given.project, limit, given.force, given.failed, given.session), given.dry_run)
 
 
 def write_story(given: Namespace) -> int:
     project = naming.project(naming.HERE if given.project is None else given.project)
     _say_left_out(project)
-    return _written(partial(story.write, project), f"the story of {project}: one call, more for a long history")
+    return _written(partial(story.write, project), f"the story of {naming.typed(project)}: one call, more for a long history")
 
 
 def write_insight(given: Namespace) -> int:

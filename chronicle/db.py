@@ -35,7 +35,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,
-  project TEXT NOT NULL,          -- directory under sessions/
+  project TEXT NOT NULL,          -- as Claude Code calls the first one that the session was in
   cwd TEXT NOT NULL,
   title TEXT NOT NULL,
   started_at TEXT NOT NULL,       -- ISO 8601 UTC, '' when unknown
@@ -491,15 +491,6 @@ def states(conn: sqlite3.Connection, session_id: str | None = None) -> dict[str,
     names = [f.name for f in fields(State)]
     rows = conn.execute(f"SELECT id, {', '.join(names)} FROM sessions WHERE ? IS NULL OR id = ?", (session_id, session_id))
     return {row["id"]: State(**{name: row[name] for name in names} | {"open": bool(row["open"])}) for row in rows}
-
-
-def set_projects(conn: sqlite3.Connection, projects: dict[str, str]) -> None:
-    """The project below whose directory each session is stored now, by its id."""
-    moved = [(project, session_id) for session_id, state in states(conn).items()
-             if (project := _clean(projects.get(session_id, state.project))) != state.project]
-    if moved:
-        with writing(conn):
-            conn.executemany("UPDATE sessions SET project = ? WHERE id = ?", moved)
 
 
 def seen_unchanged(conn: sqlite3.Connection, session_id: str, fingerprint: str, look_at: float) -> None:

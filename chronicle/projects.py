@@ -12,7 +12,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from itertools import chain
+from itertools import chain, count
 from pathlib import Path
 
 from . import paths
@@ -56,9 +56,39 @@ def called(project: str, folders: Iterable[str]) -> str:
 
     Where its folder is not among `folders`, the one that is there most often stands in.
     """
-    known = [folder for folder, _ in Counter(filter(None, folders)).most_common()]
-    folder = folder_of(project, known) or (known[0] if known and project.startswith("-") else "")
+    folder = _best_folder(project, folders)
     return Path(folder).name or folder or project
+
+
+def _best_folder(project: str, folders: Iterable[str]) -> str:
+    known = [folder for folder, _ in Counter(filter(None, folders)).most_common()]
+    return folder_of(project, known) or (known[0] if known and project.startswith("-") else "")
+
+
+_NO_NAME = re.compile("[/\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]+")  # what no name of a file has, or a terminal does not print
+_NAME_BYTES = 200  # a file system takes 255
+
+
+def file_name(text: str) -> str:
+    """The text as the name of a file that is easy to type: it is not hidden, looks like no option, and may be "" in the end."""
+    name = _NO_NAME.sub("-", unicodedata.normalize("NFC", text)).encode("utf-8", "replace")[:_NAME_BYTES].decode("utf-8", "ignore")
+    return name.lstrip(".- ").rstrip(". ")
+
+
+def name_for_folder(project: str, folders: Iterable[str], taken: Iterable[str]) -> str:
+    """What Chronicle calls the folder that it makes for a project: what a person calls the project or, if one of the `taken`
+    names looks like that, with the folder above in front. A file system may not tell capital letters from small ones.
+    Claude Code's name, without its dash, stands in where nothing tells the project's folder.
+    """
+    folder = Path(_best_folder(project, folders) or project)
+    names = [*filter(None, map(file_name, (folder.name, "-".join(folder.parts[-2:]))))] or ["project"]
+    return name_like(names[0], taken, *names[1:])
+
+
+def name_like(name: str, taken: Iterable[str], *others: str) -> str:
+    """This name, or if it is taken one of the others, or else this one with a number."""
+    taken = set(map(_plain, taken))
+    return next(one for one in chain((name, *others), (f"{name}-{number}" for number in count(2))) if _plain(one) not in taken)
 
 
 def fits(text: str, project: str, folders: Iterable[str]) -> int:

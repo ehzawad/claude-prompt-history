@@ -26,7 +26,7 @@ def why_not_empty(session_id: str) -> str:
         return "its files changed after it was recorded; `chronicle process --no-summaries` records them"
     if now and now.last_write_ns / 1e9 > time.time() - library.ACTIVE_SECONDS:
         return "it was in use in the last hour and may go on"
-    directory = paths.session_dir(session_id, stored.project)
+    directory = library.place(session_id, stored.project)
     try:
         held = record.load(directory / paths.RECORD_NAME)
         nodes = [*model.derive(held).nodes, *(node for _, node in library.in_earlier_pages(directory, set()))]
@@ -54,12 +54,12 @@ def _was_typed_last(row: dict | str) -> bool:
 
 def notes(session: db.Stored) -> str:
     """What the user wrote below the summary."""
-    return paths.page_and_notes(paths.session_dir(session.id, session.project) / paths.SUMMARY_NAME)[1].strip()
+    return paths.page_and_notes(library.place(session.id, session.project) / paths.SUMMARY_NAME)[1].strip()
 
 
 def only_here(session: db.Stored) -> str:
     """How much of a stored session Claude Code has no longer, so that `restore` cannot bring it back: "all", "some" or ""."""
-    directory = paths.session_dir(session.id, session.project)
+    directory = library.place(session.id, session.project)
     now = next(iter(sources.discover(only=session.id)), None)
     if not now:
         return "all"

@@ -866,7 +866,7 @@ def test_purge_leaves_a_running_command_alone(account):
         refused = person("uninstall", "--purge", input="yes\n")
         writer.communicate(timeout=20)
     assert refused.code == 1 and "Another `chronicle` command is running" in refused.err and writer.returncode == 0
-    assert person.is_stored(session) and person.chronicle.joinpath("stories/-work-garden/story.md").is_file()
+    assert person.is_stored(session) and person.chronicle.joinpath("stories/garden/story.md").is_file()
     ok(person("uninstall", "--purge", input="yes\n"))
     assert not person.chronicle.exists()
 

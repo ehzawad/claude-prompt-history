@@ -84,7 +84,7 @@ def test_damaged_record(garden, harm):
     sick = garden("doctor", "--verify")
     assert sick.code == 1 and garden.beans.id in sick.out.replace("\n", "") and garden.lawn.id not in sick.out
     done = garden("process", "--force", "--no-summaries")
-    assert "Traceback" not in done.err and f"-work-garden/{garden.beans.id}" in done.out
+    assert "Traceback" not in done.err and f"garden/{garden.beans.id}" in done.out
     done = garden("process")
     assert (done.code, done.err) == (0, "")
     kept, = garden.stored(garden.beans).glob("damaged-*")
@@ -181,7 +181,7 @@ def test_a_damaged_summary_file(garden):
     garden.claude_tells("The garden grows.", garden.lawn.id)
     done = garden("story", "garden")
     assert (done.code, done.err) == (0, "") and "1 of 2 sessions has no summary" in said(done), done
-    assert "The garden grows." in (garden.chronicle / "stories/-work-garden/story.md").read_text()
+    assert "The garden grows." in (garden.chronicle / "stories/garden/story.md").read_text()
     garden.claude_summarizes("Beans are planted.")
     done = garden("process", "--force")
     assert (done.code, done.err) == (0, "")

@@ -13,7 +13,7 @@ import pytest
 from chronicle import belongings, paths, uninstall as uninstalling
 from tests.support.computer import Computer, wait_for
 
-NEW_DATA = ["sessions/-work-demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz", "stories/x/story.md",
+NEW_DATA = ["sessions/demo/11111111-1111-4111-8111-111111111111/record.jsonl.gz", "stories/x/story.md",
             "deleted/22222222-2222-4222-8222-222222222222", "chronicle.db", "chronicle.db-wal", "chronicle.lock"]
 
 
@@ -167,7 +167,7 @@ def test_a_folder_that_cannot_be_written_to_stops_everything(pc, closed):
     assert str(pc.command) not in pc.settings.read_text() + work.read_text()
 
 
-@pytest.mark.parametrize("closed", ["sessions", "sessions/-work-demo", "sessions/-work-demo/11111111-1111-4111-8111-111111111111", "deleted",
+@pytest.mark.parametrize("closed", ["sessions", "sessions/demo", "sessions/demo/11111111-1111-4111-8111-111111111111", "deleted",
                                     "stories/x", "runtime/VERSION", "runtime/VERSION/_internal"])
 def test_a_folder_that_cannot_be_emptied_stops_everything(pc, closed):
     install(pc)
@@ -188,7 +188,7 @@ def test_a_folder_that_cannot_be_emptied_stops_everything(pc, closed):
 
 def test_a_closed_folder_does_not_matter_when_nothing_in_it_goes(pc):
     install(pc)
-    folder = pc.chronicle / "sessions/-work-demo"
+    folder = pc.chronicle / "sessions/demo"
     folder.chmod(0o500)
     try:
         assert uninstall(pc).returncode == 0 and program_is_gone(pc) and data_left(pc)
@@ -248,7 +248,7 @@ def test_the_same_command_finishes_a_purge_that_was_cut_short(pc, number):
     (pc.root / "slow/sitecustomize.py").write_text(
         "import os, shutil, time\nrmdir = os.rmdir\nos.rmdir = lambda *a, **k: (time.sleep(0.02), rmdir(*a, **k))[1]\n")
     for session in range(1000):
-        folder = pc.chronicle / f"sessions/-work-demo/22222222-2222-4222-8222-{session:012}"
+        folder = pc.chronicle / f"sessions/demo/22222222-2222-4222-8222-{session:012}"
         folder.mkdir()
         (folder / "record.jsonl.gz").touch()
     before = len(list(pc.chronicle.glob("sessions/*/*")))

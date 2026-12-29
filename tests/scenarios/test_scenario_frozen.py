@@ -78,7 +78,7 @@ def test_both_programs_write_and_print_the_same(garden, tmp_path):
         assert (shown[0], packed.code) == (shown[1], source.returncode), words
     packed, source = files(person.chronicle), files(home)
     assert set(packed) == set(source) and len([name for name in packed if name.endswith("record.jsonl.gz")]) == 3
-    assert "Beans and peas." in packed["stories/-work-one/story.md"] and "Beans came first." in packed["stories/insight.html"]
+    assert "Beans and peas." in packed["stories/one/story.md"] and "Beans came first." in packed["stories/insight.html"]
     for name in packed:
         one, other = packed[name], source[name]
         if name.endswith("detail.html"):

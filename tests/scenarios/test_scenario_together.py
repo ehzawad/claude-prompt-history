@@ -94,7 +94,7 @@ def test_nothing_of_a_deleted_session_stays(person):
     person("insight")
     done = person("delete", session.id[:8], "--yes")
     told = said(done)
-    assert done.code == 0 and "stories/-work-garden/story.md" in told.replace(" ", "") and "Delete this file, or write it again" in told
+    assert done.code == 0 and "stories/garden/story.md" in told.replace(" ", "") and "Delete this file, or write it again" in told
     for path in person.chronicle.rglob("stories/**/*.*"):
         path.unlink()
     left = [path for path in person.chronicle.rglob("*") if path.is_file() and "runtime" not in path.parts and b"zanzibar" in path.read_bytes()]

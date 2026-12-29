@@ -86,14 +86,14 @@ def _is_log(file: Path) -> bool:
 
 RECORDED: Layout = {
     "sessions": {_PROJECT: {_ID: _SESSION}},
-    "stories": {r"insight\.html": If(_INSIGHT), _PROJECT: {r"story\.md": If(_PAGE), r"insight\.html": If(_INSIGHT)}},
+    "stories": {r"insight\.html": If(_INSIGHT), _PROJECT: {r"story\.md": If(_PAGE), r"insight\.html": If(_INSIGHT), re.escape(paths.TOLD_OF_NAME): FILE}},
     "deleted": {rf"{_ID}(\.restored)?": If(_holds(r"\A([0-9a-f]{16})?\Z"))},
     r"config\.json": If(_is_settings),
     r"chronicle\.db(-wal|-shm)?": If(lambda _: not db.is_of_others()),
     r"chronicle\.lock": If(_holds(r"\A\Z")),
     r"daemon\.log": If(_is_log),
     r"daemon\.pid": If(_PID),
-    r"chronicle\.damaged|chronicle-hooked\.json": FILE}
+    r"chronicle\.damaged|chronicle-(hooked|folders)\.json": FILE}
 
 _VERSION = r"\d+\.\d+\.\d+[\w.-]*-\w{6}"
 RUNTIME: Layout = {"current": If(lambda link: is_version(links.target(link) or "")), _VERSION: {"chronicle": FILE, "_internal": ALL}}

@@ -7,6 +7,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import errno
+import json
 import os
 import re
 import secrets
@@ -14,7 +15,7 @@ import string
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from urllib.parse import quote
 
@@ -31,6 +32,7 @@ DETAIL_NAME = "detail.html"
 SUMMARY_NAME = "summary.md"
 SUMMARY_DATA_NAME = "summary.json"
 FILES_NAME = "files"
+TOLD_OF_NAME = ".chronicle-project"  # beside a story: Claude Code's name of the project that it is about
 
 # Around the random part of the working directories of Chronicle's own `claude -p` calls. A transcript
 # left behind by one of them is recognisable by its project name, which no folder of a user has by chance.
@@ -58,7 +60,7 @@ def absolute(path: str) -> Path:
                        "Name it, or go to another folder") from None
 
 
-def _to_stay(path: Path) -> Path:
+def to_stay(path: Path) -> Path:
     """The same place without "..", which leads there only while the folder in front of it exists."""
     if ".." not in path.parts:
         return path
@@ -80,11 +82,23 @@ def home() -> Path:
     if not os.path.isabs(place):
         raise NoPlace(f"CHRONICLE_HOME is {value!r}, which is another place in every folder. Give it the whole path, "
                       "which begins with / or ~/.")
-    return _to_stay(Path(place))
+    return to_stay(Path(place))
 
 
 def config_file() -> Path:
     return home() / "config.json"
+
+
+def folders_file() -> Path:
+    """Holds the names of the folders below `sessions/` that Chronicle uses. A copy that the user made there is not among them."""
+    return home() / "chronicle-folders.json"
+
+
+def folders_in_use() -> list[str]:
+    try:
+        return [name for name in json.loads(folders_file().read_text("utf-8")) if isinstance(name, str)]
+    except (OSError, ValueError, TypeError):
+        return []
 
 
 def hooked_file() -> Path:
@@ -144,10 +158,6 @@ def insight_page() -> Path:
     return stories_dir() / "insight.html"
 
 
-def story_file(project: str) -> Path:
-    return stories_dir() / project / "story.md"
-
-
 def find_session_dir(session_id: str) -> Path | None:
     """The directory a session is already stored in, under whichever project."""
     _checked(session_id)
@@ -155,22 +165,15 @@ def find_session_dir(session_id: str) -> Path | None:
         projects = sorted(p for p in sessions_dir().iterdir() if p.is_dir())
     except FileNotFoundError:
         return None
-    return min((p / session_id for p in projects if (p / session_id).is_dir()), key=in_use_first, default=None)
+    found = [p / session_id for p in projects if (p / session_id).is_dir()]
+    return found[0] if len(found) == 1 else min(found, key=in_use_first(), default=None)
 
 
-def in_use_first(directory: Path) -> tuple[bool, Path]:
-    """Sorts the directories of one session, if the user left several: the first that holds a record is used."""
-    return not (directory / RECORD_NAME).exists(), directory
-
-
-def session_dir(session_id: str, project: str) -> Path:
-    """Where a session is stored: its first directory, for ever."""
-    found = find_session_dir(session_id)
-    if found:
-        return found
-    if project in ("", ".", "..") or "/" in project or "\0" in project:
-        raise ValueError(f"not a project name: {project!r}")
-    return sessions_dir() / project / session_id
+def in_use_first() -> Callable[[Path], tuple[bool, bool, Path]]:
+    """Sorts the directories of one session, if the user left several: the first that holds a record is used, before all others one in a
+    folder that was in use before."""
+    known = set(folders_in_use())
+    return lambda directory: (not (directory / RECORD_NAME).exists(), directory.parent.name not in known, directory)
 
 
 def _checked(session_id: str) -> str:
@@ -184,7 +187,7 @@ def _checked(session_id: str) -> str:
 def claude_root() -> Path:
     # Claude Code does not expand "~" in this variable, so neither does this.
     value = os.environ.get("CLAUDE_CONFIG_DIR")
-    return _to_stay(absolute(value)) if value else Path.home() / ".claude"
+    return to_stay(absolute(value)) if value else Path.home() / ".claude"
 
 
 def project_of(folder: str) -> str:
@@ -282,14 +285,14 @@ def private(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
-_FULL = {errno.ENOSPC, errno.EDQUOT}
+FULL = {errno.ENOSPC, errno.EDQUOT}
 
 
 def told(error: Exception, folder: Path | None = None) -> str:
     """The words of an error for the user. On a full disk they say what to do, and not the name of a temporary file.
 
     `folder`, or else the home, is where something was written, for an error that does not say so."""
-    if not isinstance(error, OSError) or error.errno not in _FULL:
+    if not isinstance(error, OSError) or error.errno not in FULL:
         return str(error)
     name = error.filename2 or error.filename  # of a link the first is what it leads to
     folder = Path(name).parent if isinstance(name, str) else folder or home()
@@ -302,7 +305,7 @@ def check_writable(directory: Path) -> None:
         with tempfile.TemporaryFile(dir=directory) as out:
             out.write(b"x" * 4096)  # an empty file has a place on a full disk
     except OSError as error:
-        if error.errno in _FULL:
+        if error.errno in FULL:
             raise OSError(error.errno, error.strerror, str(directory / "x")) from error
         raise OSError(f"cannot write to {directory}: {error.strerror}") from error
 

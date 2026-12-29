@@ -212,7 +212,7 @@ class Facts(Reported):
         """Facts that are words: names, versions, folders, the cost."""
         # A session that has moved has more than one folder, and any of them is right, also the one that it was first stored in.
         projects, session = zip(*(folder.split("/", 1) for folder in self.session.folders))
-        project = max((*projects, self.output.parent.name), key=lambda name: name == self.page_figures.get("Project folder"))
+        project = max((*projects, *self.session.homes()), key=lambda name: name == self.page_figures.get("Project folder"))
         title = (self.last_of("custom-title") or {}).get("customTitle") or \
             (self.last_of("ai-title") or {}).get("aiTitle")
         title = title and drawable(one_line(title))
