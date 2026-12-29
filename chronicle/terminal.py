@@ -74,7 +74,7 @@ def pad(text: str, room: int) -> str:
 
 
 # A path goes on after a space if one of the next words has a slash inside it.
-_WHOLE_OR_CHARACTER = re.compile(r"""`chronicle [^`]*`|(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|.""")
+_WHOLE_OR_CHARACTER = re.compile(r"""`(?:chronicle|claude) [^`]*`|(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|.""")
 
 
 def wrap(text: str, first: str = "", rest: str | None = None) -> str:

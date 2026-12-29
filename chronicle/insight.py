@@ -479,13 +479,13 @@ def _busiest(used: Use) -> list[tuple[str, list[Session]]]:
 
 
 def _projects(used: Use, base: Path) -> str:
-    rows, stories = [], {project: folder / "story.md" for folder, project in library.stories().items()}
+    rows, stories = [], library.stories()
     for name, sessions in _busiest(used):
-        story, shown = stories.get(name), escape(used.names[name])
+        story, shown = stories.get(name, base) / "story.md", escape(used.names[name])
         prompts, worked = (sum(one.facts[fact] for one in sessions) for fact in ("prompts", "worked_ms"))
         note = f"{many(len(sessions), 'session')}, last on {long_date(max(day for one in sessions for day in one.active))}"
         note += f", Claude worked {duration(worked)}" if worked >= 60_000 else ""
-        link = f'<a href="{escape(quote(os.path.relpath(story, base)))}">{shown}</a>' if story and story.exists() else shown
+        link = f'<a href="{escape(quote(os.path.relpath(story, base)))}">{shown}</a>' if name in stories and story.exists() else shown
         rows.append(Row(link, prompts, many(prompts, "prompt"), note))
     return charts.ranking(rows, _SHOWN, _MOST)
 

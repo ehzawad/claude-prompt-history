@@ -93,7 +93,7 @@ RECORDED: Layout = {
     r"chronicle\.lock": If(_holds(r"\A\Z")),
     r"daemon\.log": If(_is_log),
     r"daemon\.pid": If(_PID),
-    r"chronicle\.damaged|chronicle-hooked\.json": FILE}
+    r"chronicle\.damaged|chronicle-(hooked|folders)\.json": FILE}
 
 _VERSION = r"\d+\.\d+\.\d+[\w.-]*-\w{6}"
 RUNTIME: Layout = {"current": If(lambda link: is_version(links.target(link) or "")), _VERSION: {"chronicle": FILE, "_internal": ALL}}

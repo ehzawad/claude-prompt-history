@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from chronicle import hook, record
+from chronicle import claude_cli, hook, record, terminal
 from tests.support import notes
 from tests.support.sessions import Home, branched, call
 from tests.support.shell import PROGRAM, REPO, Shell, from_source
@@ -354,6 +354,14 @@ def pasted(shell, done, start: str) -> subprocess.CompletedProcess:
     script.write_text(f"#!/bin/sh\nexec {shlex.join(PROGRAM)} \"$@\"\n")
     script.chmod(0o700)
     return subprocess.run(["bash", "-c", command], env=shell.env, cwd=shell.root, capture_output=True, text=True, timeout=60)
+
+
+def test_commands_of_claude_code_are_not_broken_either(monkeypatch):
+    for columns in range(40, 121, 4):
+        monkeypatch.setattr(terminal, "width", lambda: columns)
+        for hint in (claude_cli.SIGN_IN, "Claude cannot be used now: it does not start. `claude -p hello` shows when Claude Code works again."):
+            command = re.search("`claude [^`]*`", hint)[0]
+            assert any(command in line for line in terminal.wrap(f"Claude Code's sign-in does not work (Not logged in). {hint}").split("\n"))
 
 
 @pytest.mark.parametrize("columns", [40, 60, 76, 80, 100, 200])

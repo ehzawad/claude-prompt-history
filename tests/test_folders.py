@@ -133,7 +133,7 @@ def test_stories_stay_with_their_projects_when_the_user_exchanges_the_names_of_f
         for project, session in (("-work-api", first), ("-new-api", second)):
             assert session.id in stories[project].read_text() and len(set(stories.values())) == 2
         library.scan()
-    assert {folder.name: project for folder, project in library.stories().items()} == {"archive": "-work-api", "api": "-new-api"}
+    assert {project: folder.name for project, folder in library.stories().items()} == {"-work-api": "archive", "-new-api": "api"}
 
 
 def test_a_story_whose_only_session_was_deleted_is_written_again_in_its_place(home):
@@ -299,7 +299,7 @@ def before(home):
 
 def is_as_now(made, texts) -> bool:
     assert {path.name for path in paths.stories_dir().iterdir()} == {"my beds", "insight.html"}
-    assert (paths.stories_dir() / "my beds/.chronicle-project").read_text() == "-work-my-beds"
+    assert (paths.stories_dir() / "my beds/.chronicle-project").read_text() == "-work-my-beds\nmy beds\n"
     assert {path: path.read_text() for path in texts} == texts
     assert [stored(session.id).parent.name for session in made] == ["my beds", "my beds", "shed"]
     assert (paths.sessions_dir() / "my beds/notes.txt").read_text() == "Mine."
@@ -351,13 +351,62 @@ def test_what_was_cut_off_while_folders_were_renamed_is_finished(before, monkeyp
     assert library.scan().results == [] and is_as_now(made, texts)
 
 
-def test_a_session_that_the_user_also_has_elsewhere_stays_the_one_that_is_used(home):
-    """Another name could put the copy first, which may be older."""
-    session, other = scanned(home, "/work/garden", "/work/shed")
-    as_before("garden", "shed")
-    shutil.copytree(paths.sessions_dir() / GARDEN, paths.sessions_dir() / "backup")
+@pytest.mark.parametrize("made", ["before the update", "after it"])
+def test_a_copy_that_the_user_makes_beside_a_folder_is_not_used(home, made):
+    """Whatever it is called. If it is deleted, nothing is lost with it."""
+    session, = scanned(home, "/work/garden")
+    if made == "before the update":
+        as_before("garden")
+        paths.folders_file().unlink()
+    folder, = paths.sessions_dir().iterdir()
+    shutil.copytree(folder, paths.sessions_dir() / "backup")
+    later, = scanned(home, "/work/garden")
+    session.main.prompt("And the leeks?")
     library.scan()
-    assert names() == {GARDEN, "backup", "shed"} and library.place(session.id, GARDEN).parent.name == GARDEN
+    assert names() == {"garden", "backup"} and {library.place(one.id, GARDEN).parent.name for one in (session, later)} == {"garden"}
+    assert paths.folders_in_use() == ["garden"] and next(row for row in rows() if row.id == session.id).prompts == 2
+    shutil.rmtree(home.projects / GARDEN)
+    shutil.rmtree(paths.sessions_dir() / "backup")
+    assert library.scan().results == [] and {stored(one.id).parent.name for one in (session, later)} == {"garden"}
+
+
+@pytest.mark.parametrize("name", ["before", "zzz", "garden copy"])
+def test_a_copy_that_the_user_makes_of_a_story_stays_as_it_is(home, name):
+    first, = scanned(home, "/work/garden")
+    written = noted(story.write(GARDEN).path, "My note.")
+    kept = paths.stories_dir() / name
+    shutil.copytree(written.parent, kept)
+    before = (kept / "story.md").read_text()
+    later, = scanned(home, "/work/garden")
+    assert story.write(GARDEN).path == written and later.id in written.read_text()
+    insight.write(None)
+    assert 'href="garden/story.md"' in paths.insight_page().read_text()
+    (paths.sessions_dir() / "garden").rename(paths.sessions_dir() / "plot")
+    library.scan()
+    assert (kept / "story.md").read_text().replace("/sessions/plot/", "/sessions/garden/") == before
+    assert "My note." in (paths.stories_dir() / "plot/story.md").read_text() and later.id in (paths.stories_dir() / "plot/story.md").read_text()
+
+
+def test_sessions_that_were_put_together_before_stay_together(home):
+    """Before version 1.5 the folder was the project. Making a page again does not take that back."""
+    made = scanned(home, "/work/garden", "/work/garden")
+    with db.connect() as conn:
+        conn.execute("UPDATE sessions SET project = 'beds'")
+    (paths.sessions_dir() / "garden").rename(paths.sessions_dir() / "beds")
+    for session in made:
+        (stored(session.id) / paths.DETAIL_NAME).unlink()
+    assert {result.status for result in library.scan().results} == {"page made"}
+    assert {row.project for row in rows()} == {"beds"} and names() == {"beds"}
+
+
+def test_new_sessions_do_not_go_into_the_archive(home):
+    garden = scanned(home, *["/work/garden"] * 5)
+    story.write(GARDEN)
+    (paths.sessions_dir() / "archive").mkdir()
+    for session in garden[:3]:
+        stored(session.id).rename(paths.sessions_dir() / "archive" / session.id)
+    later, = scanned(home, "/work/garden")
+    assert stored(later.id).parent.name == "garden" and story.write(GARDEN).path.parent.name == "garden"
 
 
 def test_two_processes_that_begin_at_once_rename_a_folder_only_once(before, monkeypatch):

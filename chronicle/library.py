@@ -116,15 +116,17 @@ def describe(directory: Path) -> tuple[db.Session, db.Summary, list[db.Entry]]:
     return row, told, entries
 
 
-def _described(directory: Path, session: model.Session, facts: dict,
-               record_sha256: str) -> tuple[db.Session, db.Summary, list[db.Entry]]:
+def _described(directory: Path, session: model.Session, facts: dict, record_sha256: str,
+               project: str = "") -> tuple[db.Session, db.Summary, list[db.Entry]]:
+    """`project` is what the index calls it, if it knows the session. Its record may still have an earlier name."""
+    project = project or session.project
     entries = list(_entries(session, facts, directory))
     first = next((entry.text for entry in entries if entry.kind == "prompt"), "")  # in a page, when the record was damaged
     replies = sum(node["branch"] == "live" and node["t"] == "step" and node["stop"] != "tool_use" and bool(_said_in(node))
                   for node in session.threads[0].nodes)
     row = db.Session(
-        id=directory.name, project=session.project,
-        cwd=projects.folder_or_first(session.project, facts["directories"]),
+        id=directory.name, project=project,
+        cwd=projects.folder_or_first(project, facts["directories"]),
         title=facts["name"] or short(first, 90), started_at=facts["started"] or "", ended_at=facts["ended"] or "",
         captured_at=facts["captured"] or "", open=facts["open"], prompts=facts["prompts"], replies=replies,
         tool_calls=facts["calls"], errors=facts["failed_calls"] + facts["api_errors"], agents=facts["agents"]["count"],
@@ -231,7 +233,7 @@ def _text(parts: list[dict]) -> str:
 
 def directories() -> dict[str, Path]:
     """The directory of each stored session, by its id."""
-    return {directory.name: directory for directory in sorted(paths.sessions_dir().glob("*/*"), key=paths.in_use_first, reverse=True)
+    return {directory.name: directory for directory in sorted(paths.sessions_dir().glob("*/*"), key=paths.in_use_first(), reverse=True)
             if paths.is_session_id(directory.name)}
 
 
@@ -258,8 +260,8 @@ def place(session_id: str, project: str, chosen: dict[str, Path] | None = None) 
 
 
 def folder(project: str) -> str:
-    """The folder of a project below `sessions/`: of those that hold only its sessions the one with the most, whatever the user
-    called it, or else a name for a new one.
+    """The folder of a project below `sessions/`: of those that hold only its sessions the one that Chronicle would make, or else the
+    one with the most, whatever the user called it. If there is none, a name for a new one.
     """
     stored, known, held = directories(), index(db.states), defaultdict(Counter)
     first = first_projects(stored, known)
@@ -271,7 +273,7 @@ def folder(project: str) -> str:
     ran_in = index(db.folders, project) or [sources.folder_of_project(project)]
     if own:
         usual = projects.name_for_folder(project, ran_in, [])
-        return max(own, key=lambda name: (held[name].total(), name == usual))
+        return max(own, key=lambda name: (name == usual, held[name].total()))
     # Behind a link that leads nowhere may be the sessions of a disk that is away. Its project waits for it, another one does not.
     away = [] if project in first.values() else [item.name for item in paths.sessions_dir().glob("*") if not item.is_dir()]
     return projects.name_for_folder(project, ran_in, [*held, *away])
@@ -282,14 +284,28 @@ def _name_folders() -> None:
     no session tells where the project is, it keeps that name."""
     stored = directories()
     first = first_projects(stored, index(db.states))
-    folders = Counter(one.name for one in paths.sessions_dir().glob("*/*") if one.name in stored)
     for old in sorted({directory.parent for directory in stored.values() if directory.parent.name.startswith("-")}):
         inside = [one.name for one in old.glob("*") if one.name in stored]
-        if any(first.get(one, old.name) != old.name or folders[one] > 1 for one in inside):
-            continue  # it is not of one project alone, or another name could make the other folder of a session the one in use
+        if any(first.get(one, old.name) != old.name or stored[one].parent != old for one in inside):
+            continue  # it is not of one project alone, or a copy that the user made
         with contextlib.suppress(OSError), _after_installation(), working():  # the next scan tries again
             ran_in = index(db.folders, old.name) or [sources.folder_of_project(old.name)]
-            old.rename(old.with_name(projects.name_for_folder(old.name, ran_in, [other.name for other in old.parent.iterdir()])))
+            new = projects.name_for_folder(old.name, ran_in, [other.name for other in old.parent.iterdir()])
+            _note_folders(new)  # first, or a copy of it could seem to be the one in use
+            old.rename(old.with_name(new))
+
+
+def _note_folders(*coming: str) -> None:
+    """Note which folders below `sessions/` are in use, so that none that the user copies there is taken for one of them, whatever it
+    is called: the sessions would go on in the copy, and be lost with it."""
+    stored, inside = directories(), defaultdict(list)
+    for directory in paths.sessions_dir().glob("*/*"):
+        if directory.name in stored:
+            inside[directory.parent.name].append(directory == stored[directory.name])
+    names = sorted({*coming, *(name for name, in_use in inside.items() if all(in_use))})
+    if names != paths.folders_in_use():
+        with working():
+            paths.write_atomic(paths.folders_file(), json.dumps(names, ensure_ascii=False))
 
 
 @contextlib.contextmanager
@@ -311,34 +327,45 @@ _NAMED = re.compile(paths.SESSION_ID.pattern)
 _LINK = re.compile(rb"(?<=\.\./sessions/)[^/\"\s]+(?=/(%b)/)" % paths.SESSION_ID.pattern.encode())
 
 
-def stories() -> dict[Path, str]:
-    """The folders below `stories/` in which something is written, each with the project that it tells of, "" if nothing says so."""
+def stories() -> dict[str, Path]:
+    """The folder below `stories/` that tells of a project, by its name."""
+    return {project: folder for _, folder, project in sorted(_told(), reverse=True) if project}
+
+
+def _told() -> list[tuple[bool, Path, str]]:
+    """Every folder below `stories/` in which something is written, whether it only is a copy that the user made of one, and the project
+    that it tells of, "" if nothing says so."""
     first = first_projects(directories(), index(db.states))
-    return {folder: _told_of(folder, first) for folder in sorted(paths.stories_dir().glob("*")) if _written_in(folder)}
+    found = [(folder, *_told_of(folder, first)) for folder in paths.stories_dir().glob("*") if _written_in(folder)]
+    return [(not is_own, folder, project) for folder, project, is_own in found]
 
 
 def _written_in(folder: Path) -> list[Path]:
     return [file for file in (folder / "story.md", folder / paths.insight_page().name) if file.is_file()]
 
 
-def _told_of(folder: Path, first: dict[str, str]) -> str:
-    """The project of a folder of stories. Before version 1.5 its name told that, and nothing beside the story."""
+def _told_of(folder: Path, first: dict[str, str]) -> tuple[str, bool]:
+    """The project of a folder of stories, and whether Chronicle made that folder. Before version 1.5 its name told both, and nothing
+    beside the story."""
     with contextlib.suppress(FileNotFoundError):
-        return (folder / paths.TOLD_OF_NAME).read_text("utf-8", "replace").strip()
+        project, _, name = (folder / paths.TOLD_OF_NAME).read_text("utf-8", "replace").strip().partition("\n")
+        return project, name == folder.name
     if folder.name.startswith("-"):
-        return folder.name
+        return folder.name, True
     named = {one for file in _written_in(folder) for one in _NAMED.findall(paths.read_edited(file))}
-    return max(Counter(first[one] for one in named if one in first).items(), key=lambda item: item[1], default=("", 0))[0]
+    return max(Counter(first[one] for one in named if one in first).items(), key=lambda item: item[1], default=("", 0))[0], False
+
+
+def _note_whose(folder: Path, project: str, name: str) -> None:
+    paths.write_atomic(folder / paths.TOLD_OF_NAME, f"{project}\n{name}\n")
 
 
 def story_folder(project: str) -> Path:
     """Where what is written about a project belongs: where it is already, or else in a folder that is no other project's. The
     folder is there then, and says whose it is. Whoever writes holds the work lock."""
-    known = stories()
-    others = [folder.name for folder, told_of in known.items() if told_of]
-    mine = next((folder for folder, told_of in known.items() if told_of == project), None)
-    mine = mine or paths.stories_dir() / projects.name_like(folder(project), [paths.insight_page().name, *others])
-    paths.write_atomic(paths.make_dir(mine) / paths.TOLD_OF_NAME, project)
+    others = [folder.name for _, folder, told_of in _told() if told_of]
+    mine = stories().get(project) or paths.stories_dir() / projects.name_like(folder(project), [paths.insight_page().name, *others])
+    _note_whose(paths.make_dir(mine), project, mine.name)
     return mine
 
 
@@ -360,14 +387,14 @@ def _mend_stories() -> None:
             change(file, lambda text: _LINK.sub(now, text))
     first = first_projects(stored, index(db.states))
     recorded = {first.get(one) for one in stored}
-    for old, project in stories().items():
+    for project, old in stories().items():
         new = old.with_name(folder(project)) if project in recorded else old
         if new != old and new != everything and not new.exists():
             with contextlib.suppress(OSError):
                 old_link, new_link = (f'href="{quote(name)}/story.md"'.encode() for name in (old.name, new.name))
                 change(everything, lambda text: text.replace(old_link, new_link))
                 with working():
-                    paths.write_atomic(old / paths.TOLD_OF_NAME, project)
+                    _note_whose(old, project, new.name)
                     old.rename(new)
 
 
@@ -432,7 +459,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
             _remove_stale_temps()
-            for bring_up_to_date in (_name_folders, _mend_stories):
+            for bring_up_to_date in (_note_folders, _name_folders, _mend_stories):
                 with contextlib.suppress(OSError):  # whatever is in the way of that must not keep anything from being recorded
                     bring_up_to_date()
         _finish_removals(known, thorough)
@@ -475,6 +502,9 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             if claude_cli.stopping():
                 raise Stopped
             tell(_capture(session, state, aside, config, force, chosen))
+        if any(result.status == "new" for result in done.results):
+            with contextlib.suppress(OSError):
+                _note_folders()
         asides = index(db.asides)
         done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id))
                             for session in found if session.files)
@@ -729,7 +759,7 @@ def _index_capture(session: sources.Session, state: db.State | None, captured: p
     # What Claude could not summarize is still the same, if only the page is another one.
     before = index(db.get_session, session.id).summary if _is_known(captured, state) else db.Summary()
     summary.refresh(captured.directory, facts, before.note)
-    row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256)
+    row, told, entries = _described(captured.directory, derived, facts, captured.record_sha256, session.project)
     row.fingerprint, row.look_at = fingerprint, look_at
     index(db.save_session, row, entries, replace(told, note=before.note, retry_at=before.retry_at))
     return True

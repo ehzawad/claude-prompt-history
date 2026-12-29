@@ -144,6 +144,16 @@ def test_of_two_folders_with_one_name_of_claude_codes_only_the_one_that_was_name
             assert copy.joinpath(next(copy.iterdir())).name.startswith("20") and ("private" in next(copy.iterdir()).name) == (called == "my_api")
 
 
+def test_the_sessions_of_another_folder_do_not_stand_in_for_those_that_are_not_recorded(shell):
+    shell.session("/work/my_api", "A private note", hours=7)
+    shell("process", "--no-summaries")
+    shell.session("/work/my-api", "Plan the public one", hours=2)
+    for what in ("my-api", "/work/my-api"):
+        done = shell("copy", what, shell.out)
+        assert done.code == 2 and f"no session of {what} is recorded, only of /work/my_api" in said(done) and list(shell.out.iterdir()) == []
+    assert "Copied 1 session of my_api (" in shell("copy", "my_api", shell.out).out
+
+
 def test_a_name_that_was_chosen_for_claude_code_does_not_mix_folders(shell):
     for folder, hours in (("/work/public", 8), ("/work/private", 7)):
         session = shell.home.session(project="tenant")
@@ -170,6 +180,23 @@ def test_a_project_that_is_called_by_a_number(shell):
     assert "Copied 1 session of 07 (" in shell("copy", "07", shell.out).out
     assert "Copied 1 session (" in shell("copy", "2", shell.out).out
     assert "number 77 is not in the last list" in shell("copy", "77", shell.out).err
+
+
+def test_a_folder_that_is_there_is_no_title(shell):
+    """Many titles have a dot in them."""
+    shell.session("/work/web", "Update README.md with api/orders", hours=3)
+    shell("process", "--no-summaries")
+    (shell.root / "blog/api").mkdir(parents=True)
+    for what in (".", "..", "api/", "./api"):
+        done = shell("copy", what, shell.out, cwd=shell.root / "blog")
+        assert done.code == 2 and "is recorded" in done.err and list(shell.out.iterdir()) == [], (what, done.out)
+
+
+def test_only_what_is_in_a_folder_below_sessions_is_copied_from_it(shell):
+    (chosen := shell.chronicle / "sessions/to share").mkdir()
+    (shell.chronicle / "sessions/web" / shell.login.id).rename(chosen / shell.login.id)
+    assert "Copied 1 session of to share (" in shell("copy", chosen, shell.out).out
+    assert [one.name[-8:] for one in (shell.out / "to share-sessions").iterdir()] == [shell.login.id[:8]]
 
 
 def test_dots_lead_where_the_shell_would_go(shell):

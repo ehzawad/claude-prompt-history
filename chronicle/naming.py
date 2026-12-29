@@ -49,7 +49,8 @@ def session_or_project(text: str) -> db.Stored | str:
     """What `text` names for a command that takes both: a session by a number of the last list, the start of an id or its folder below
     `sessions/`, a project by its whole name or its folder, or a session by words of its title, in this order.
     """
-    if _is_folder(text) and len(kept_in := _below_sessions(folder := _folder(text))) > 1:
+    folder = _folder(text) if _is_folder(text) else None
+    if folder and len(kept_in := _below_sessions(folder)) > 1:
         if paths.is_session_id(kept_in[1]):
             return session(kept_in[1])
         raise library.NotFound(f"{folder} is not the folder of a session")
@@ -60,6 +61,8 @@ def session_or_project(text: str) -> db.Stored | str:
     except NotRecorded:
         raise
     except library.NotFound as error:
+        if folder and folder.is_dir():
+            raise  # that is no title
         no_project = error
     try:
         return session(text)
@@ -70,21 +73,27 @@ def session_or_project(text: str) -> db.Stored | str:
 
 
 def of_project(project: str, text: str) -> tuple[str, list[db.Stored]]:
-    """The recorded sessions of the project that `text` named, and what they are called together.
+    """The recorded sessions that `text` named as this project, and what they are called together. Raises NotRecorded.
 
-    Claude Code has one name for several folders, such as my-api and my_api. If only one of them was named, the others are not meant.
+    Those are not meant that `text` does not name: of a folder below `sessions/` the ones in another folder, and where Claude Code has one
+    name for several folders, such as my-api and my_api, the ones of the others.
     """
-    every = library.index(db.list_sessions, project)
+    every, stored = library.index(db.list_sessions, project), library.directories()
+    if _is_folder(text) and (kept_in := _below_sessions(_folder(text))):
+        return kept_in[0], [one for one in every if one.id in stored and stored[one.id].parent.name == kept_in[0]]
     homes = {one.id: projects.folder_of(project, one.facts["directories"]) or ("" if project.startswith("-") else one.cwd) for one in every}
-    if len(set(homes.values()) - {""}) > 1:
-        if _is_folder(text):
-            around = {spelling for place in (_folder(text), *_folder(text).parents) for spelling in projects.spelled(str(place))}
-            named = {home for home in homes.values() if home in around}
-        else:
-            named = {home for home in homes.values() if home and projects.fits(text, Path(home).name, ()) == projects.WHOLE}
-        if named:
-            home = max(named, key=len)
-            return Path(home).name, [one for one in every if homes[one.id] == home]
+    known = set(homes.values()) - {""}
+    if _is_folder(text):
+        around = {spelling for place in (_folder(text), *_folder(text).parents) for spelling in projects.spelled(str(place))}
+        named = known & around
+    else:
+        named = {home for home in known if projects.fits(text, Path(home).name, ()) == projects.WHOLE}
+    if len(known) > 1 and named:
+        home = max(named, key=len)
+        return Path(home).name, [one for one in every if homes[one.id] == home]
+    names = {stored[one.id].parent.name for one in every if one.id in stored}
+    if known and not named and (_is_folder(text) or projects.fits(text, project, names) != projects.WHOLE):
+        raise NotRecorded(f"no session of {text} is recorded, only of {', '.join(sorted(known))}")
     return library.folder(project), every
 
 

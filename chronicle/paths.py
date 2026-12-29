@@ -7,6 +7,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import errno
+import json
 import os
 import re
 import secrets
@@ -14,7 +15,7 @@ import string
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from urllib.parse import quote
 
@@ -88,6 +89,18 @@ def config_file() -> Path:
     return home() / "config.json"
 
 
+def folders_file() -> Path:
+    """Holds the names of the folders below `sessions/` that Chronicle uses. A copy that the user made there is not among them."""
+    return home() / "chronicle-folders.json"
+
+
+def folders_in_use() -> list[str]:
+    try:
+        return [name for name in json.loads(folders_file().read_text("utf-8")) if isinstance(name, str)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
 def hooked_file() -> Path:
     """Holds the settings files of Claude Code that have Chronicle's hook."""
     return home() / "chronicle-hooked.json"
@@ -152,12 +165,15 @@ def find_session_dir(session_id: str) -> Path | None:
         projects = sorted(p for p in sessions_dir().iterdir() if p.is_dir())
     except FileNotFoundError:
         return None
-    return min((p / session_id for p in projects if (p / session_id).is_dir()), key=in_use_first, default=None)
+    found = [p / session_id for p in projects if (p / session_id).is_dir()]
+    return found[0] if len(found) == 1 else min(found, key=in_use_first(), default=None)
 
 
-def in_use_first(directory: Path) -> tuple[bool, Path]:
-    """Sorts the directories of one session, if the user left several: the first that holds a record is used."""
-    return not (directory / RECORD_NAME).exists(), directory
+def in_use_first() -> Callable[[Path], tuple[bool, bool, Path]]:
+    """Sorts the directories of one session, if the user left several: the first that holds a record is used, before all others one in a
+    folder that was in use before."""
+    known = set(folders_in_use())
+    return lambda directory: (not (directory / RECORD_NAME).exists(), directory.parent.name not in known, directory)
 
 
 def _checked(session_id: str) -> str:
