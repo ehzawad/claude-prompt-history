@@ -190,7 +190,7 @@ def test_a_name_means_the_same_project_in_every_command_before_and_after_it_is_r
     shell.session("/work/api", "Not recorded yet")
     for words in (["list", "--project", "api"], ["search", "work", "--project", "api"], ["story", "api"], ["insight", "api"]):
         done = shell(*words)
-        assert done.code == 2 and "no session of api is recorded yet. Claude Code has 1 session there: `chronicle process" in said(done), words
+        assert done.code == 2 and "no session of api is recorded yet. Claude Code has 1 session there: `chronicle record" in said(done), words
     row, = rows(shell("list", "--project", "ap"))  # a part of both, of which only one has something to list
     assert " api-server " in row
     unclear = shell("process", "--project", "ap")
@@ -368,7 +368,7 @@ def test_commands_of_claude_code_are_not_broken_either(monkeypatch):
 def test_a_command_that_uses_no_claude_stays_one_when_it_is_pasted(shell, columns):
     recorded(shell, "/work/web", "/work/shed")
     shell.session("/work/new-deepseek-harness")
-    done = pasted(shell, shell.terminal("copy", "new-deepseek-harness", ".", columns=columns), "chronicle process")
+    done = pasted(shell, shell.terminal("copy", "new-deepseek-harness", ".", columns=columns), "chronicle record")
     assert "Recorded 1 session: 1 new." in done.stdout and not done.stderr and not shell.claude.calls
 
 
@@ -551,7 +551,7 @@ def test_a_project_that_waits_to_be_recorded_is_not_called_unknown(shell):
     recorded(shell, "/work/web")
     shell.session("/work/shop")
     for name in ("shop", "/work/shop"):
-        assert "chronicle process" in said(shell("list", "--project", name)), name
+        assert "chronicle record" in said(shell("list", "--project", name)), name
 
 
 def test_the_command_suggested_for_one_project_summarizes_no_other(shell):
@@ -757,7 +757,7 @@ def test_what_config_doctor_and_list_say_of_an_entry_is_what_process_does(shell)
         assert "No project fits diary, but sessions that were there for a time are left out." in told
         assert "Nothing is left out for cellar in skip_projects: no project fits." in told
     told = said(shell("list", "--project", "shop"))
-    assert "nothing of shop is recorded, because the setting skip_projects leaves it out" in told and "chronicle process" not in told
+    assert "nothing of shop is recorded, because the setting skip_projects leaves it out" in told and "`chronicle " not in told
     shell("config", "skip_projects", "")
     session = shell.session(str(shop), "Sweep the shop")
     assert "Recorded 2 sessions" in shell("process", "--no-summaries").out

@@ -1044,4 +1044,4 @@ def test_starting_a_daemon_that_runs_already(shell):
 def test_a_daemon_that_no_manager_can_start(shell):
     (shell.manager / "no-manager").touch()
     done = shell("service", "on")
-    assert done.code == 1 and "chronicle process" in re.sub(r"\s+", " ", done.err)
+    assert done.code == 1 and "chronicle record" in re.sub(r"\s+", " ", done.err)
