@@ -90,7 +90,8 @@ def test_what_is_refused_and_why(shell):
             (["fix", shell.out], "'fix' fits 2 sessions. Name one by its id:"),
             (["wor", shell.out], "no recorded session has a title with 'wor', and no project fits 'wor'."),  # a part of every path
             (["--all", shell.out], "No option and no project has this name"),
-            (["/nowhere", shell.out], "no session of /nowhere is recorded")):
+            (["/nowhere", shell.out], "no session of /nowhere is recorded"),
+            (["/work/web/src", shell.out], "no session of /work/web/src is recorded")):
         done = shell("copy", *words)
         assert done.code == 2 and why in said(done), (words, said(done))
     assert list(shell.out.iterdir()) == [] and below(shell.root / "home/.chronicle/sessions/shed").keys() != set()
@@ -100,6 +101,32 @@ def test_a_name_that_begins_with_a_dash_keeps_its_place(shell):
     done = shell("copy", "-work-web", shell.out)
     assert done.code == 0 and (shell.out / "web-sessions").is_dir()
     assert "usage: chronicle copy" in shell("copy", "--help").out
+
+
+def test_a_title_with_a_slash_is_no_folder(shell):
+    """From inside a project, a folder that is not there would mean the project around it."""
+    (shell.root / "api").mkdir()
+    folder = str(shell.root / "api")
+    slashed = shell.session(folder, "Fix src/api", hours=5)
+    shell.session(folder, "A private log", hours=4)
+    shell("process", "--no-summaries")
+    done = shell("copy", "Fix src/api", shell.out, cwd=folder)
+    assert done.code == 0 and "Copied 1 session (" in done.out and [one.name[11:] for one in shell.out.iterdir()] == [f"fix-src-api-{slashed.id[:8]}"]
+
+
+def test_the_folder_that_process_tells_of_can_be_named(shell):
+    where = said(shell("process", "--session", shell.login.id, "--no-summaries")).partition("Saved in: ")[2]
+    for number, (what, cwd) in enumerate(((where, shell.root), (".", where))):
+        (shell.out / str(number)).mkdir()
+        done = shell("copy", what, shell.out / str(number), cwd=cwd)
+        assert "Copied 1 session (" in done.out and len(list((shell.out / str(number)).glob(f"*-{shell.login.id[:8]}"))) == 1, done.err
+    assert "Copied 2 sessions of web" in shell("copy", ".", shell.out, cwd=shell.chronicle / "sessions/web").out
+
+
+def test_dots_lead_where_the_shell_would_go(shell):
+    (shell.root / "disk/inside").mkdir(parents=True)
+    (shell.root / "linked").symlink_to(shell.root / "disk/inside")
+    assert shell("copy", "web", "linked/..").code == 0 and (shell.root / "disk/web-sessions").is_dir()
 
 
 def test_a_project_that_is_not_recorded_yet(shell):
@@ -127,6 +154,9 @@ def test_what_is_not_masked_yet_and_what_is_only_begun_stay_behind(home, out):  
     (out / "elsewhere.md").write_text("Kept elsewhere.")
     (directory / "linked.md").symlink_to(out / "elsewhere.md")
     (directory / ".#summary.md").symlink_to("nowhere")
+    (directory / "round and round").symlink_to("..")
+    (directory / "also").symlink_to("pending")
+    (directory / "also.output").symlink_to("pending/tmp/b1.output")
     assert copying.copy(session.id, str(out)) == 0
     copy, = (path for path in out.iterdir() if path.is_dir())
     assert {path.name for path in copy.iterdir()} == {"detail.html", "summary.md", "record.jsonl.gz", "files", "my notes.md", "linked.md"}
@@ -134,16 +164,27 @@ def test_what_is_not_masked_yet_and_what_is_only_begun_stay_behind(home, out):  
     assert (copy / "my notes.md").stat().st_mtime == (directory / "my notes.md").stat().st_mtime
 
 
-@pytest.mark.parametrize("trouble", ["full disk", "Ctrl-C", "a file that cannot be read"])
+def test_sessions_with_ids_that_begin_alike_do_not_get_into_one_folder(home, out):  # noqa: F811
+    for _ in range(2):
+        sessions.small(home)
+    for number, path in enumerate(sorted(home.projects.glob("*/*.jsonl"))):
+        path.rename(path.with_name(f"5e81c0d4-000{number}-4000-8000-000000000000.jsonl"))
+    library.scan()
+    assert copying.copy("garden", str(out)) == 0
+    assert len(list((out / "garden-sessions").iterdir())) == 2
+
+
+@pytest.mark.parametrize("trouble", ["full disk", "Ctrl-C", "Ctrl-C at the last file", "a file that cannot be read"])
 def test_a_copy_is_whole_or_not_there(home, out, monkeypatch, capsys, trouble):  # noqa: F811
     for _ in range(3):
         sessions.small(home)
     library.scan()
     copyfile, done = shutil.copyfile, []
+    files = sum(path.is_file() for path in paths.sessions_dir().rglob("*"))
 
     def limited(source, target):
-        if len(done) == 4:
-            if trouble == "Ctrl-C":
+        if len(done) == (files - 1 if "last" in trouble else 4):
+            if "Ctrl-C" in trouble:
                 claude_cli.stop()
             else:
                 number = errno.ENOSPC if trouble == "full disk" else errno.EACCES
@@ -154,7 +195,7 @@ def test_a_copy_is_whole_or_not_there(home, out, monkeypatch, capsys, trouble): 
     code = cli.main(["copy", "garden", str(out)])
     told = capsys.readouterr()
     assert list(out.iterdir()) == [] and "Copied" not in told.out
-    if trouble == "Ctrl-C":
+    if "Ctrl-C" in trouble:
         assert code == 130 and told.out == "Stopped. Nothing was copied.\n"
     else:
         assert code == 1

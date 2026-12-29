@@ -48,7 +48,7 @@ def test_limit_reached_half_way_then_it_resets(busy):
     later(busy, hours=2)
     busy.claude.plan("ok")
     third = busy("process")
-    assert third.code == 0 and "Wrote 3 summaries with 3 Claude calls." in third.out and "limit" not in third.out
+    assert third.code == 0 and "Wrote 3 summaries with 3 Claude calls." in third.out and "limit" not in third.out.partition("Saved in:")[0]
     all_recorded(busy, 5)
 
 

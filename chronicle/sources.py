@@ -228,6 +228,11 @@ def with_stash(session: Session, out_dir: Path) -> Session:
     return replace(session, files=tuple(sorted((files | stashed).values(), key=_order))) if stashed else session
 
 
+def stashed_project(out_dir: Path) -> str:
+    """The project of a session of which nothing but such output is stored yet, "" when there is none."""
+    return next((project_in(copy.rel) for copy in _walk(out_dir / STASH_NAME, "", task_output=True)), "")
+
+
 def clear_stash(out_dir: Path, captured: Iterable[SourceFile]) -> None:
     """Remove stashed copies that are no newer than what was captured."""
     base = out_dir / STASH_NAME

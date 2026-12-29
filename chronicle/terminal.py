@@ -73,14 +73,14 @@ def pad(text: str, room: int) -> str:
     return text + " " * (room - columns(text))
 
 
-# A path goes on after a space if one of the next words has a slash inside it.
-_PATH_OR_CHARACTER = re.compile(r"""(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|.""")
+# A path goes on after a space if one of the next words has a slash inside it. What a command needs in quotes goes on to their end.
+_PATH_OR_CHARACTER = re.compile(r"""(?<![^\s("'])~?/\S+(?:(?: [^\s/]+){0,3} [^\s/~]+/\S*)*|(?<= )'[^'`]+'(?=[ `])|.""")
 
 
 def wrap(text: str, first: str = "", rest: str | None = None) -> str:
     """The text in lines that fit: `first` stands before the first one, `rest`, by default as much space, before the others.
 
-    A path stays whole, also one with spaces or longer than a line, because somebody may want to copy it.
+    A path stays whole, also one with spaces or longer than a line, and so do words in quotes, because somebody may want to copy them.
     """
     rest = " " * columns(first) if rest is None else rest
     room = min(width(), WIDEST)

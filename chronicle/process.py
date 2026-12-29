@@ -69,8 +69,8 @@ def run(wanted: Wanted, dry_run: bool = False) -> int:
     else:
         session = naming.session_to_record(wanted.session, found)
         if project not in (None, session.project):
-            raise library.NotFound(f"session {session.id[:8]} belongs to {project_called(session.project, '')}, not to "
-                                   f"{project_called(project, '')}. Leave out --project")
+            raise library.NotFound(f"session {session.id[:8]} belongs to {naming.typed(session.project)}, not to "
+                                   f"{naming.typed(project)}. Leave out --project")
         project, wanted = session.project, replace(wanted, project=None, session=session.id)
     for_claude = with_named(project, config) if wanted.limit != 0 else config
     others = [session for session in found if not wanted.means(session.id, session.project)]
@@ -130,14 +130,15 @@ def discover() -> list[sources.Session]:
 def _say_where(saved: list[Path], wanted: Wanted) -> None:
     """The folders of the sessions that something was saved of or, if that is none, of those that were asked for."""
     if not saved and (wanted.session or wanted.project):
-        saved = [library.place(one.id, one.project) for one in library.index(db.list_sessions, wanted.project)
-                 if wanted.session in (None, one.id)]
+        saved = [directory for one in library.index(db.list_sessions, wanted.project)
+                 if wanted.session in (None, one.id) and (directory := paths.find_session_dir(one.id))]
         if not saved:
             return
     folders = sorted({directory if wanted.session else directory.parent for directory in saved})
     if not 0 < len(folders) <= _FOLDERS_SHOWN:
         folders = [paths.sessions_dir()]
-    say("\n".join(("Saved in:", *(f"  {folder}" for folder in folders))))
+    if folders[0].is_dir():
+        say("\n".join(("Saved in:", *(f"  {folder}" for folder in folders))))
 
 
 # --- Recording ---

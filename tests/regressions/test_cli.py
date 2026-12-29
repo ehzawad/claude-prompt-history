@@ -331,11 +331,23 @@ def test_a_printed_name_that_starts_with_dashes_is_accepted(shell, folder):
 
 
 def test_every_name_that_an_ambiguous_one_lists_is_accepted(shell):
-    recorded(shell, "/__w/shop/shop", "/_w/shop/shop")
-    names = re.findall(r"^  (\S+)$", shell("list", "--project", "shop").err, re.M)
-    assert len(names) == 2
+    recorded(shell, "/__w/shop/shop", "/_w/shop/shop", "/work/Bob's team/shop")
+    names = re.findall("^  (.+)$", shell("list", "--project", "shop").err, re.M)
+    assert len(names) == 3
     for name in names:
-        assert len(rows(shell("list", "--project", name))) == 1
+        assert len(rows(shell("list", "--project", *shlex.split(name)))) == 1
+
+
+@pytest.mark.parametrize("columns", [40, 60, 80])
+@pytest.mark.parametrize("name", ["the garden plan for next spring", "家計簿と仕事の記録と庭の計画表", "Team  Alpha", "it's mine", "--plan"])
+def test_a_hint_can_be_pasted_whatever_the_project_is_called(shell, name, columns):
+    recorded(shell, f"/work/{name}", "/work/Team Alpha", "/work/plan")
+    printed = "\n".join(line.rstrip() for line in shell.terminal("list", "--project", f"/work/{name}", columns=columns).lines)
+    command = re.search("`(chronicle process[^`]*)`", printed)[1]
+    given = shlex.split(command.replace("\n", " ") if "'" not in command else command)
+    done = shell(*given[1:])
+    assert done.code == 0 and "Wrote 1 summary" in done.out, (command, done.err)
+    assert re.findall("summary ok: .*", done.out) and f"Work in /work/{name}" in shell.claude.calls[0]["prompt"]
 
 
 def test_sessions_that_ran_in_the_root_folder_are_found(shell):

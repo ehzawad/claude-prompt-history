@@ -28,6 +28,7 @@ TAGS = set("""html head meta title style body main header section h1 h2 h3 p dl 
 def fake(tmp_path, monkeypatch):
     fake = FakeClaude(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("CHRONICLE_HOME", str(tmp_path / "chronicle"))
     monkeypatch.setenv("PATH", f"{fake.bin}:/usr/bin:/bin")
     monkeypatch.setenv("TZ", "UTC")

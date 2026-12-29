@@ -22,7 +22,7 @@ def copy(what: str, folder: str) -> int:
     meant = naming.session_or_project(what)
     if is_project := isinstance(meant, str):
         chosen = library.index(db.list_sessions, meant)
-        target = into / f"{projects.file_name(library.folder(meant))}-sessions"
+        target = into / f"{projects.file_name(library.folder(meant)) or 'project'}-sessions"
     else:
         chosen = [meant]
         target = into / _name(meant)
@@ -33,13 +33,20 @@ def copy(what: str, folder: str) -> int:
     done, copied, new = 0, 0, paths.temp_name(target)
     with claude_cli.stop_on_signals(), Progress() as progress:
         try:
-            new.mkdir(mode=0o700)
+            if is_project:
+                new.mkdir(mode=0o700)
             for number, session in enumerate(chosen):
                 progress.show(f"Copying: {number} of {len(chosen)} done")
+                place = new / _name(session) if is_project else new
+                if place.exists():  # the start of an id can be that of another one, too
+                    place = place.with_name(f"{place.name}{session.id[8:]}")
                 with library.working():
-                    if directory := paths.find_session_dir(session.id):
-                        copied += _copy(directory, new / _name(session) if is_project else new)
+                    directory = paths.find_session_dir(session.id)
+                    if directory and any((directory / name).exists() for name in (paths.DETAIL_NAME, paths.RECORD_NAME)):
+                        copied += _copy(directory, place, directory.resolve() / sources.STASH_NAME)
                         done += 1
+            if claude_cli.stopping():
+                raise library.Stopped
             if done:
                 new.rename(target)
         except library.Stopped:
@@ -60,7 +67,7 @@ def copy(what: str, folder: str) -> int:
 
 
 def _into(folder: str) -> Path:
-    into = Path(os.path.normpath(paths.absolute(os.path.expanduser(folder))))
+    into = paths.to_stay(paths.absolute(os.path.expanduser(folder)))
     if not into.exists():
         raise library.NotFound(f"there is no folder {into}. Make it first, or name one that exists. A title of several words needs quotes")
     if not into.is_dir():
@@ -78,20 +85,22 @@ def _name(session: db.Stored) -> str:
     return "-".join(filter(None, (day(session.ended_at), projects.file_name(title), session.id[:8])))
 
 
-def _copy(directory: Path, new: Path) -> int:
+def _copy(directory: Path, new: Path, unmasked: Path) -> int:
     """Copy what a person reads and what that is made from, and return how many bytes that is.
 
-    Only output that waits to be recorded stays behind, because nothing in it is masked yet.
+    Only output that waits to be recorded stays behind, because nothing in this `unmasked` folder is masked yet.
     """
-    new.mkdir(mode=0o700, exist_ok=True)
+    new.mkdir(mode=0o700)
     copied = 0
     for item in directory.iterdir():
         if claude_cli.stopping():
             raise library.Stopped
-        if item.name == sources.STASH_NAME or paths.TEMP.fullmatch(item.name):
+        if item.resolve().is_relative_to(unmasked) or paths.TEMP.fullmatch(item.name):
             continue
         if item.is_dir():
-            copied += _copy(item, new / item.name)
+            if directory.resolve().is_relative_to(item.resolve()):
+                continue  # a link to a folder around it would go on for ever
+            copied += _copy(item, new / item.name, unmasked)
         elif item.is_file():
             shutil.copyfile(item, new / item.name)
             about = item.stat()

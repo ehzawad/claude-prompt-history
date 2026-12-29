@@ -84,7 +84,7 @@ def test_damaged_record(garden, harm):
     sick = garden("doctor", "--verify")
     assert sick.code == 1 and garden.beans.id in sick.out.replace("\n", "") and garden.lawn.id not in sick.out
     done = garden("process", "--force", "--no-summaries")
-    assert "Traceback" not in done.err and f"-work-garden/{garden.beans.id}" in done.out
+    assert "Traceback" not in done.err and f"garden/{garden.beans.id}" in done.out
     done = garden("process")
     assert (done.code, done.err) == (0, "")
     kept, = garden.stored(garden.beans).glob("damaged-*")

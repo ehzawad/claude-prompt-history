@@ -23,7 +23,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote
@@ -239,83 +239,99 @@ def first_projects(stored: dict[str, Path], known: dict[str, db.State]) -> dict[
 
     What the index does not know, as after a capture that was cut off, the `stored` session tells itself, if it can.
     """
-    lost = {session_id: record.project(directory) for session_id, directory in stored.items() if session_id not in known}
+    lost = {session_id: record.project(directory) or sources.stashed_project(directory)
+            for session_id, directory in stored.items() if session_id not in known}
     return {session_id: state.project for session_id, state in known.items()} | {one: project for one, project in lost.items() if project}
 
 
-def place(session_id: str, project: str) -> Path:
-    """Where a session is stored, in whichever folder below `sessions/`, or else where it will be."""
-    return paths.find_session_dir(session_id) or paths.sessions_dir() / folder(project) / session_id
+def place(session_id: str, project: str, chosen: dict[str, str] | None = None) -> Path:
+    """Where a session is stored, in whichever folder below `sessions/`, or else where it will be.
+
+    `chosen` keeps the folders of projects for a scan, as looking for one takes time when there are many sessions.
+    """
+    if found := paths.find_session_dir(session_id):
+        return found
+    chosen = {} if chosen is None else chosen
+    if project not in chosen or not (paths.sessions_dir() / chosen[project]).is_dir():
+        chosen[project] = folder(project, session_id)
+    return paths.sessions_dir() / chosen[project] / session_id
 
 
-def folder(project: str) -> str:
+def folder(project: str, *new: str) -> str:
     """The folder of a project below `sessions/` and `stories/`: of those that hold only its sessions the one with the most, whatever
-    the user called it, or else a name for a new one.
+    the user called it, or else a name for one that is made now, for `new` sessions with these ids.
     """
     stored, held = directories(), defaultdict(Counter)
-    for session_id, first in first_projects(stored, index(db.states)).items():
-        if session_id in stored:
-            held[stored[session_id].parent.name][first] += 1
+    first = first_projects(stored, index(db.states))
+    for session_id in first.keys() & stored.keys():
+        held[stored[session_id].parent.name][first[session_id]] += 1
     own = [name for name, projects_there in sorted(held.items()) if projects_there.keys() == {project}]
-    return max(own, key=lambda name: held[name].total(), default="") or _new_folder(project, [*held, *_names_in(paths.stories_dir())])
+    return max(own, key=lambda name: held[name].total(), default="") or _new_folder(
+        project, [*held, *(item.name for item in paths.sessions_dir().glob("*") if not item.is_dir())],  # such as a link to a disk that is away
+        [*new, *(one for one in first if first[one] == project)])
 
 
-def _new_folder(project: str, taken: Iterable[str]) -> str:
-    """A name for the folder of a project. As long as no session tells where the project is, that is Claude Code's name, so that
-    _name_folders finds it later."""
+def _new_folder(project: str, taken: Iterable[str], ids: Collection[str]) -> str:
+    """A name for the folder of a project that is not one of the `taken` ones, nor where something was written about other sessions
+    than those with these `ids`. As long as none tells where the project is, that is Claude Code's name, so that _name_folders finds
+    it later.
+    """
+    def tells_of_them(file: Path) -> bool:
+        return file.is_file() and any(one in paths.read_edited(file) for one in ids)
+
+    others = [story.name for story in paths.stories_dir().glob("*") if not any(map(tells_of_them, story.glob("*.*")))]
     ran_in = index(db.folders, project) or [sources.folder_of_project(project)]
-    return projects.name_for_folder(project, ran_in, [*taken, paths.insight_page().name])
-
-
-def _names_in(directory: Path) -> list[str]:
-    return [item.name for item in directory.glob("*")]
+    return projects.name_for_folder(project, ran_in, [*taken, *others, paths.insight_page().name])
 
 
 def _name_folders() -> None:
     """Give each folder below `sessions/` that has Claude Code's name of a project, as all had before version 1.5, its own.
 
-    What was written about its sessions goes first, and what is renamed below `stories/` is not taken for another project's
-    then. So when this is cut off, the next scan does it all once more.
+    It is renamed last. So when this is cut off, the next scan does it all once more.
     """
     stored = directories()
-    twice = {name for name, count in Counter(one.name for one in paths.sessions_dir().glob("*/*")).items() if count > 1}
     first = first_projects(stored, index(db.states))
+    folders = Counter(one.name for one in paths.sessions_dir().glob("*/*") if one.name in stored)
     for old in sorted({directory.parent for directory in stored.values() if directory.parent.name.startswith("-")}):
-        inside = {one.name for one in old.glob("*")}
-        if {first.get(one, old.name) for one in inside & stored.keys()} != {old.name} or inside & twice:
+        inside = [one.name for one in old.glob("*") if one.name in stored]
+        if any(first.get(one, old.name) != old.name or folders[one] > 1 for one in inside):
             continue  # it is not of one project alone, or another name could make the other folder of a session the one in use
-        _wait_for_installation()
-        with working(), contextlib.suppress(OSError):  # the next scan tries again
-            story = paths.stories_dir() / old.name
-            new = _new_folder(old.name, _names_in(old.parent) + (_names_in(story.parent) if story.exists() else []))
+        with contextlib.suppress(OSError), _after_installation(), working():  # the next scan tries again
+            if not old.exists():
+                continue  # another process was faster
+            new = _new_folder(old.name, [other.name for other in old.parent.iterdir()], inside)
             if new != old.name:
-                _relink(old.name, quote(new))
-                if story.exists():
-                    story.rename(story.with_name(new))
+                _relink(old.name, new, inside)
+                story, renamed = (paths.stories_dir() / name for name in (old.name, new))
+                if story.exists() and not renamed.exists():
+                    story.rename(renamed)
                 old.rename(old.with_name(new))
 
 
-def _relink(old: str, new: str) -> None:
-    """Let what was written about several sessions lead to their new folder."""
-    everything = paths.insight_page()
+def _relink(old: str, new: str, ids: Collection[str]) -> None:
+    """Let what was written about several sessions lead to the `new` folder of these, and to their story there. Nothing else is
+    changed in it, as the user may have added words."""
+    everything, linked_as = paths.insight_page(), quote(new).encode()
+    links = re.compile(rb"(?<=\.\./sessions/)[^/\"\s]+(?=/(?:%b)/)" % "|".join(ids).encode())
     for file in (everything, *paths.stories_dir().glob("*/story.md"), *paths.stories_dir().glob(f"*/{everything.name}")):
         with contextlib.suppress(FileNotFoundError):
             text = file.read_bytes()
-            linked = text.replace(f"/sessions/{old}/".encode(), f"/sessions/{new}/".encode())
-            linked = linked.replace(f'"{old}/story.md"'.encode(), f'"{new}/story.md"'.encode())
+            linked = links.sub(linked_as, text).replace(f'href="{old}/story.md"'.encode(), b'href="%b/story.md"' % linked_as)
             if linked != text:
                 paths.write_atomic(file, linked)
 
 
-def _wait_for_installation() -> None:
-    """Until it is done, the version before this one may have to go on with what is stored."""
+@contextlib.contextmanager
+def _after_installation() -> Iterator[None]:
+    """Until an installation is done, the version before this one may have to go on with what is stored."""
     while True:
         with locks.program_lock() as alone:
             if alone:
-                return
+                break
         if claude_cli.stopping():
             raise Stopped
         time.sleep(0.2)
+    yield
 
 
 # --- Scanning ---
@@ -398,7 +414,7 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             for session_id in index(db.asides).keys() - {session.id for session in found}:
                 if whole or session_id == only or session_id in stored:
                     index(db.set_aside, session_id, None)  # nothing can be tried again
-        due = []
+        due, chosen = [], {}
         for session in sorted(found, key=lambda session: -session.last_write_ns):
             state, aside = known.get(session.id), asides.get(session.id)
             if is_unwanted(aside, config) and not force and not (
@@ -412,11 +428,11 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
             done.active += [session.id] if active_until > now else []
             done.look_again = min(done.look_again, *(time for time in (at, quiet_at, math.inf) if time > now))
             if at < math.inf and is_changed(session, state):
-                tell(_save_output(session, config))
+                tell(_save_output(session, config, chosen))
         for session, state, aside in due:
             if claude_cli.stopping():
                 raise Stopped
-            tell(_capture(session, state, aside, config, force))
+            tell(_capture(session, state, aside, config, force, chosen))
         asides = index(db.asides)
         done.left_out = sum(is_unwanted(asides.get(session.id), config) and is_changed(session, known.get(session.id))
                             for session in found if session.files)
@@ -565,33 +581,35 @@ def lacking(state: db.State | None, directory: Path | None, every_byte: bool = F
         return "page"  # the capture of this session tells what is wrong, and the others go on
 
 
-def _save_output(session: sources.Session, config: dict) -> Result | None:
+def _save_output(session: sources.Session, config: dict, chosen: dict[str, str]) -> Result | None:
     """Copy the output of background commands, which the next capture may find gone."""
     if not any(file.kind == "task-output" for file in session.files) or pipeline.is_left_out(session, config):
         return None
-    try:
-        with working():
+    with working():
+        directory = place(session.id, session.project, chosen)
+        try:
             if not paths.deleted_marker(session.id).exists():
-                sources.stash(session, place(session.id, session.project))
-    except OSError as error:
-        return Result(session.id, session.project, "incomplete", place(session.id, session.project),
-                      f"background output is not saved: {said(error)}")
+                sources.stash(session, directory)
+        except OSError as error:
+            return Result(session.id, session.project, "incomplete", directory, f"background output is not saved: {said(error)}")
     return None
 
 
 def _capture(session: sources.Session, state: db.State | None, aside: db.Aside | None, config: dict,
-             force: bool) -> Result | None:
+             force: bool, chosen: dict[str, str]) -> Result | None:
     """Capture and index one session. None when there was nothing to store after all."""
     with working():
-        session = sources.refresh(session)  # the lock may have taken long
-        now_known = index(db.states, session.id).get(session.id)
+        session, known = sources.refresh(session), index(db.states, session.id)  # the lock may have taken long
+        now_known, stored = known.get(session.id), paths.find_session_dir(session.id)
+        first = first_projects({session.id: stored} if stored else {}, known)
+        session = replace(session, project=first.get(session.id, session.project))
         if now_known != state and not force and not is_changed(session, now_known):
             return None  # another process was faster
         tries = aside.tries + 1 if aside else 1
         until = time.time() + RETRY_DELAYS[min(tries, len(RETRY_DELAYS)) - 1]
+        directory = place(session.id, session.project, chosen)
         # Written first, so that a session that ends the process every time does not hold up the others.
         index(db.set_aside, session.id, db.Aside(UNDERWAY, tries, until))
-        directory = place(session.id, session.project)
         try:
             captured = _page_again(session, directory, config) or pipeline.capture_session(session, directory, config, force)
             if captured.status == "busy":
@@ -718,6 +736,7 @@ def summarize(directory: Path, *, automatic: bool = False, fresh: bool = False,
         stored = index(db.get_session, directory.name)
         if outcome.state in ("deleted", "unwanted") or stored is None:
             return outcome
+        directory = place(directory.name, stored.project)  # which may have changed meanwhile
         written = summary.read(directory)
         if written and written["record_sha256"] != stored.record_sha256:
             summary.refresh(directory, stored.facts)  # the session was captured again while Claude was working
@@ -775,8 +794,10 @@ def resolve(text: str) -> db.Stored:
             raise NotFound(f"number {text} of the last list is not stored any more")
         return found
     words = [] if paths.is_session_id(text.lower()) else text.split()
-    candidates = index(db.sessions_by_id, text) or [one for one in index(db.list_sessions) if words and any(
-        db.holds(title, words) for title in _titles(one))]
+    candidates = index(db.sessions_by_id, text)
+    if words and not candidates:
+        stored = directories()
+        candidates = [one for one in index(db.list_sessions) if any(db.holds(title, words) for title in _titles(one, stored.get(one.id)))]
     if not candidates:
         raise NotFound(f"no session fits {text!r}")
     if len(candidates) > 1:
@@ -784,10 +805,10 @@ def resolve(text: str) -> db.Stored:
     return candidates[0]
 
 
-def _titles(session: db.Stored) -> Iterator[str]:
+def _titles(session: db.Stored, directory: Path | None) -> Iterator[str]:
     yield session.called
     with contextlib.suppress(OSError):  # one that cannot be read keeps no other session from being found
-        if written := summary.read(place(session.id, session.project)):
+        if directory and (written := summary.read(directory)):
             yield written["title"]
 
 

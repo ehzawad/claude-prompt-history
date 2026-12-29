@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -341,6 +342,25 @@ def test_the_folder_of_a_project_was_renamed_below_sessions(shell, gone):
     assert shell("process", "--project", "flower bed", "--dry-run").code == 0
     folder.rename(folder.with_name("row"))
     assert shell("process", "--project", "row", "--no-summaries").code == 0 and shell("open", transcript.stem).code == 0
+
+
+def test_the_folder_that_process_tells_of_names_the_project(shell):
+    where = said(shell("process", "--project", "api", "--no-summaries")).partition("Saved in: ")[2]
+    listed = shell("list", "--project", "api").out
+    session, = Path(where).iterdir()
+    for words, cwd in ((["--project", where], None), (["--project"], where), (["--project"], session), ([f"--project={session}"], None)):
+        assert shell("list", *words, cwd=cwd or shell.root).out == listed, words
+    moved = shell.chronicle.rename(shell.root / "other disk")
+    shell.chronicle.symlink_to(moved)
+    assert shell("list", "--project", cwd=where).out == listed
+
+
+def test_only_folders_that_are_there_are_told_of(shell):
+    shell("process", "--no-summaries")
+    transcript, = shell.home.projects.glob("-work-api/*.jsonl")
+    transcript.unlink()
+    shutil.rmtree(shell.chronicle / "sessions/api")
+    assert "Saved in" not in shell("process", "--project", "api", "--no-summaries").out
 
 
 def test_after_an_update_only_the_pages_are_made_again(shell):
