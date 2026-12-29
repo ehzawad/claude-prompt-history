@@ -482,6 +482,8 @@ def test_what_cannot_be_opened_does_not_stop_the_recording(home, closed):
         scanned(home, "/work/shed")
         assert len(rows()) == 2 and "shed" in names()
     finally:
-        place.chmod(0o700)
+        for one in (place, *paths.stories_dir().glob("garden/story.md")):  # its folder may have its new name already
+            if one.exists():
+                one.chmod(0o700)
     library.scan()
     assert names() == {"garden", "shed"} and session.id in (paths.stories_dir() / "garden/story.md").read_text()
