@@ -524,8 +524,8 @@ def test_before_the_first_recording_every_look_leads_to_it(shell):
     shell.session("/work/shop")
     for words in (["list", "--project", "shop"], ["story", "shop"]):
         done = shell(*words)
-        assert done.code == 2 and ("no session of shop is recorded yet. Claude Code has 1 session there: `chronicle process --project shop "
-                                   "--no-summaries` records it") in said(done)
+        assert done.code == 2 and ("no session of shop is recorded yet. Claude Code has 1 session there: "
+                                   "`chronicle record --project shop` records it") in said(done)
     assert "nothing is recorded yet. See `chronicle list`" in shell("list", "--project", "shed").err
     assert "Claude Code has 1 session here: `chronicle process` " in said(shell("list"))
 
@@ -535,7 +535,7 @@ def test_a_hint_promises_only_what_will_be_recorded(shell):
     private = shell.session("/work/shop")
     private.main.path.write_text(private.main.path.read_text().replace('"/work/shop"', '"/work/diary"', 1))
     shell("config", "skip_projects", "diary")
-    assert ("Claude Code has 2 sessions there: `chronicle process --project shop --no-summaries` records 1 of them"
+    assert ("Claude Code has 2 sessions there: `chronicle record --project shop` records 1 of them"
             in said(shell("list", "--project", "shop")))
     assert "Recorded 1 session: 1 new. Not recorded: 1 session that" in said(shell("process", "--project", "shop", "--no-summaries"))
 
@@ -573,7 +573,7 @@ def test_the_command_suggested_for_an_older_session_pays_for_no_other(shell, new
     recorded(shell, "/work/web")
     shell.session("/work/shop", "Dig the newest bed", hours=newer)
     done = shell(*suggested(shell("show", "second bed"), "process"))
-    assert "1 other session is new or changed. `chronicle process --no-summaries` records it too." in said(done)
+    assert "1 other session is new or changed. `chronicle record` records it too." in said(done)
     assert "Wrote 1 summary with 1 Claude call." in done.out and len(shell.claude.calls) == 1
     assert "There is no summary" not in shell("show", re.search(r"summary ok: \S+/(\S+):", done.out)[1]).out
     assert "Dig the second bed" in shell.claude.calls[0]["prompt"]

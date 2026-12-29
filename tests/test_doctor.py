@@ -266,7 +266,7 @@ def test_verify_reads_every_record(shell):
     record.write_bytes(content)
     checks = doctor(shell, "--verify", problems=["records"])
     assert f"problem: api/{record.parent.name}: " in checks["records"] and "1 of 2 records" in checks["records"]
-    assert "`chronicle process --force --no-summaries` repairs it." in checks["records"]
+    assert "`chronicle record --force` repairs it." in checks["records"]
     assert "records" not in doctor(shell)
 
     transcript, = shell.home.projects.glob(f"*/{record.parent.name}.jsonl")
@@ -299,13 +299,13 @@ def test_verify_finds_a_page_that_lacks_what_the_record_has(shell):
     transcript.unlink()
     page.write_bytes(before)  # as if Chronicle had been killed before it wrote the page
     checks = doctor(shell, "--verify", problems=["records"])
-    assert "a capture was cut off" in checks["records"] and "`chronicle process --force --no-summaries` repairs it." in checks["records"]
+    assert "a capture was cut off" in checks["records"] and "`chronicle record --force` repairs it." in checks["records"]
     shell("process", "--force", "--no-summaries")
     assert "2 of 2 records" in doctor(shell, "--verify")["records"] and "amaryllis" in page.read_text()
 
 
 def test_verify_promises_no_repair_that_will_not_happen(shell):
-    repair = "`chronicle process --force --no-summaries`"
+    repair = "`chronicle record --force`"
     session = shell.home.session(project="-work-shed")
     session.main.prompt("Paint the door")
     helper = session.agent(session.main.reply(call("Agent", prompt="Look"))[0])
@@ -355,6 +355,6 @@ def test_verify_reads_every_page(shell, gone):
     if gone:
         next(shell.home.projects.glob(f"*/{page.parent.name}.jsonl")).unlink()
     checks = doctor(shell, "--verify", problems=["records"])
-    assert "detail.html is damaged or missing. `chronicle process --force --no-summaries` repairs it." in checks["records"]
+    assert "detail.html is damaged or missing. `chronicle record --force` repairs it." in checks["records"]
     shell("process", "--force", "--no-summaries")
     assert page.read_bytes() == whole and "2 of 2 records" in doctor(shell, "--verify")["records"]

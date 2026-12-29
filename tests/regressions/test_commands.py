@@ -315,7 +315,7 @@ def test_advice_without_claude_records_no_more_than_was_asked_for(shell):
     shell.without_claude()
     for words in ((), ("--project", "shed"), ("--project", "shed", "--dry-run")):
         done = said(shell("process", *words))
-        assert "The same command with `--no-summaries` only records and does not need it." in done, words
+        assert "`chronicle record` only records and does not need it." in done, words
 
 
 def test_a_dry_run_foresees_what_force_does(shell):

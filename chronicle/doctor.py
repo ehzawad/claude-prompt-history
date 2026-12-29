@@ -160,7 +160,7 @@ def _service() -> Iterator[Check]:
     if not found:
         yield Check("service", OK, f"on, process {now.pid}") if now.installed else Check(
             "service", NOTE, f"off, but a daemon runs (process {now.pid})" if now.pid else
-            "off: sessions are recorded only by `chronicle process --no-summaries`. `chronicle service on` turns it on.")
+            "off: sessions are recorded only by `chronicle record`. `chronicle service on` turns it on.")
     if text := lacking():
         yield Check("service", PROBLEM, text)
 
@@ -295,7 +295,7 @@ def _records() -> Iterator[Check]:
     yield Check("records", OK, f"{len(every) - damaged:,} of {many(len(every), 'record')} complete and undamaged")
 
 
-_REPAIR = "`chronicle process --force --no-summaries`"
+_REPAIR = "`chronicle record --force`"
 
 
 def _what_helps(directory: Path, session: sources.Session, harm: record.Damage, whole: bool) -> str:

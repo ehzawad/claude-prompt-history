@@ -261,7 +261,7 @@ def test_transcripts_that_are_out_of_reach_are_not_taken_for_lost(garden, away, 
     away()
     told, = problems()
     folder = paths.claude_root() / "projects"
-    assert f"{folder} cannot be read, so Claude Code's files are out of reach. Once they are back, `chronicle process --force" in told
+    assert f"{folder} cannot be read, so Claude Code's files are out of reach. Once they are back, `chronicle record --force` repairs" in told
     assert "delete" not in told and ("Until then detail.html still shows everything." in told) == (page_harm == "none")
     if tried:
         before = files(directory)
@@ -291,7 +291,7 @@ def test_what_can_be_done_from_the_record_alone_needs_no_transcript(garden, away
     damage(stored(garden.id) / paths.DETAIL_NAME)
     away()
     told, = problems()
-    assert told.endswith("detail.html is damaged or missing. `chronicle process --force --no-summaries` repairs it.")
+    assert told.endswith("detail.html is damaged or missing. `chronicle record --force` repairs it.")
     library.scan(force=True)
     assert problems() == []
 
@@ -349,7 +349,7 @@ def test_the_page_of_a_session_that_is_left_out_is_repaired_as_doctor_says(garde
         garden.main.path.unlink()
         shutil.rmtree(garden.dir)
     told, = problems()
-    assert told.endswith("`chronicle process --force --no-summaries` repairs it.")
+    assert told.endswith("`chronicle record --force` repairs it.")
     library.scan(force=True)
     assert problems() == [] and (detail.read_bytes(), kept.read_bytes()) == (whole, recorded)
 

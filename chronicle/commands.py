@@ -55,7 +55,7 @@ def _nothing_yet() -> str:
                     "is recording them, which takes some minutes for a very large one. `chronicle doctor` tells of problems.")
     return "\n".join((wrap(f"Nothing is recorded yet. Claude Code has {many(there, 'session')} here:"),
                       wrap("`chronicle process` records them and summarizes the newest.", "  "),
-                      wrap("`chronicle process --no-summaries` only records them, without using Claude.", "  ")))
+                      wrap("`chronicle record` only records them, without using Claude.", "  ")))
 
 
 def show(given: Namespace) -> int:
@@ -73,7 +73,7 @@ def open_page(given: Namespace) -> int:
     session = naming.session(given.id)
     page = library.place(session.id, session.project) / paths.DETAIL_NAME
     if not page.exists():
-        raise library.LibraryError(f"{page} is missing. `chronicle process --session {session.id[:8]} --no-summaries` makes it again.")
+        raise library.LibraryError(f"{page} is missing. `chronicle record --session {session.id[:8]}` makes it again.")
     return _browse(page)
 
 
@@ -131,6 +131,10 @@ def print_prompts(given: Namespace) -> int:
 def record_and_summarize(given: Namespace) -> int:
     limit = 0 if given.no_summaries else None if given.all else given.limit or process.NEWEST
     return process.run(process.Wanted(given.project, limit, given.force, given.failed, given.session), given.dry_run)
+
+
+def record_only(given: Namespace) -> int:
+    return process.run(process.Wanted(given.project, limit=0, force=given.force, session=given.session), given.dry_run)
 
 
 def write_story(given: Namespace) -> int:
@@ -196,13 +200,13 @@ def switch_service(given: Namespace) -> int:
             if not alone:
                 raise service.ServiceError("An installation, or another `chronicle service`, is running. Try again when it is done.")
             if given.state == "off":
-                say(wrap("The background service is off. `chronicle process --no-summaries` records sessions.") if service.turn_off() else
+                say(wrap("The background service is off. `chronicle record` records sessions.") if service.turn_off() else
                     "The background service was not on.")
                 return OK
             try:
                 service.turn_on()
             except service.ManagerUnavailable as error:
-                raise service.ServiceError(f"{error}. `chronicle process --no-summaries` records sessions without the service") from error
+                raise service.ServiceError(f"{error}. `chronicle record` records sessions without the service") from error
     now, found = service.status(), service.problems()
     if found:
         for problem in found:

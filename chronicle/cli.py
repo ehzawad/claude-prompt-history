@@ -97,13 +97,20 @@ _PROJECT = _argument("--project", metavar="P", nargs="?", const=naming.HERE, act
                      help="only this project, by its folder or the last part of that; without P the current folder's")
 
 COMMANDS = {
+    "record": Command("Record", "record new and changed sessions, without using Claude", commands.record_only, (
+        _PROJECT,
+        _argument("--session", metavar="ID", action=_Once, help="only this session"),
+        _argument("--force", action="store_true", help="also look into unchanged sessions, and repair what is damaged"),
+        _argument("--dry-run", action="store_true", help="only say what would be done")),
+        "The same as `chronicle process --no-summaries`. --project and --session leave all other sessions as they are. A session that is not "
+        "recorded yet has only its id: --dry-run shows it."),
     "process": Command("Record", "record new and changed sessions, then summarize the newest", commands.record_and_summarize, (
         _PROJECT,
         _argument("--session", metavar="ID", action=_Once, help="only this session, even if it may go on or could not be summarized before"),
         _argument("--limit", metavar="N", type=_count, help=f"summarize at most N sessions (default {process.NEWEST})"),
         _argument("--all", action="store_true", help="summarize every session that needs it"),
         _argument("--failed", action="store_true", help="summarize only the sessions that Claude could not summarize before"),
-        _argument("--no-summaries", action="store_true", help="only record; Claude is not used"),
+        _argument("--no-summaries", action="store_true", help="only record, as `chronicle record` does; Claude is not used"),
         _argument("--force", action="store_true", help="also look into unchanged sessions, repair what is damaged, and write the summaries again"),
         _argument("--dry-run", action="store_true", help="only say what would be done")),
         "Recording works without Claude. Each summary is one call to Claude, more for a very long session, paid by your plan. --project "
@@ -129,7 +136,7 @@ COMMANDS = {
         _argument("--session", metavar="ID", action=_Once, help="only the prompts of this session"),
         _argument("--all", action="store_true", help="those of every project")),
         "Prompts are what was typed, commands such as /model, and what a program gave to Claude, as with `claude -p`. What was asked in "
-        "the last minutes may not be recorded yet: `chronicle process --no-summaries` does that. `chronicle prompts > FILE` saves them.",
+        "the last minutes may not be recorded yet: `chronicle record` does that. `chronicle prompts > FILE` saves them.",
         either=("project", "--session", "--all")),
     "story": Command("Look", "tell how a project went, from the summaries of its sessions", commands.write_story, (
         _argument("project", metavar="P", nargs="?", help="project (default: that of the current folder)"),),
@@ -267,7 +274,7 @@ def _run(words: list[str]) -> int:
 
 
 # What is spelled like another command that does something else, or even the opposite.
-_MEANT = {"record": "process --no-summaries", "export": "copy", "undelete": "restore", "remove": "delete", "start": "service on", "stop": "service off"}
+_MEANT = {"export": "copy", "undelete": "restore", "remove": "delete", "start": "service on", "stop": "service off"}
 
 
 def _unknown(name: str) -> int:

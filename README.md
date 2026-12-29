@@ -2,12 +2,14 @@
 
 Chronicle keeps a record of every [Claude Code](https://code.claude.com) session on your computer. Each session gets two files: one with everything that was said and done, and one with the big picture.
 
+**The problem.** When you build something with Claude Code, the reasons behind it are in the conversation: what you asked for, what was tried and given up, what was decided and why. Your code only keeps the result. And Claude Code deletes its own session files, after 30 days unless you change that. A few weeks later you can still see what was built, but nobody can tell you why.
+
+**The idea.** The conversation is the best documentation of your project, and it has already been written. So Chronicle keeps it: by itself, in plain files on your own computer, until you delete them. You can open every session as a page, search all of them, and copy one to share it. Recording never uses Claude. Only when you ask for it, Claude reads a session and writes down in short what came of it, what was decided and why, and what is still open.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/how-dark.svg">
   <img src="images/how-light.svg" alt="Chronicle reads the session files of Claude Code and writes two files for each session: detail.html with everything, and summary.md with the big picture.">
 </picture>
-
-Claude Code deletes its own session files, after 30 days unless you change that. Chronicle's stay until you delete them.
 
 ## Install
 
@@ -34,7 +36,7 @@ There are two switches. The background service records, without using your Claud
 | stop recording in the background; what is recorded stays | `chronicle service off` |
 | start it again | `chronicle service on` |
 | see whether it is running | `chronicle service` |
-| record everything new once, now | `chronicle process --no-summaries` |
+| record everything new once, now | `chronicle record` |
 | have summaries written automatically | `chronicle config summaries on` |
 
 - **The service makes way for other programs:** it runs at low priority.
@@ -49,11 +51,14 @@ There are two switches. The background service records, without using your Claud
 
 | Record | |
 |---|---|
+| `chronicle record` | record what is new; Claude is not used |
 | `chronicle process` | record what is new, then summarize up to 10 of the newest sessions |
-| `chronicle process --no-summaries` | only record; Claude is not used |
-| `chronicle process --session ID` | record and summarize only this session |
-| `chronicle process --project NAME` | record and summarize only the sessions of this project, such as `deepseek-harness`; without a name, of the one in this folder |
-| `chronicle process --dry-run` | only say what would be done, with the ids of the sessions that would be recorded |
+
+| Both take | |
+|---|---|
+| `--project NAME` | only the sessions of this project, such as `deepseek-harness`; without a name, of the one in this folder |
+| `--session ID` | only this session |
+| `--dry-run` | only say what would be done, with the ids of the sessions that would be recorded |
 
 | Look | |
 |---|---|
@@ -82,12 +87,12 @@ The background service records all projects. To choose yourself what is recorded
 
 ```bash
 cd ~/deepseek-harness
-chronicle process --project --no-summaries
+chronicle record --project
 chronicle list --project
 chronicle open 1
 ```
 
-`chronicle process` ends with the full path of the folder in which the sessions are:
+`chronicle record` ends with the full path of the folder in which the sessions are:
 
 ```
 Recorded 3 sessions: 3 new.
@@ -100,8 +105,8 @@ None of this uses Claude. `chronicle process --session 1` then writes the summar
 Or to record one session and nothing else, also without Claude. The first command shows what is new, with the id of each session:
 
 ```bash
-chronicle process --dry-run --no-summaries
-chronicle process --session 5e81c0d4 --no-summaries
+chronicle record --dry-run
+chronicle record --session 5e81c0d4
 chronicle open 5e81c0d4
 ```
 
@@ -150,7 +155,7 @@ Everything you typed, the oldest session first. Without a name it takes the proj
   <img src="images/flow-light.svg" alt="The way of one session: Chronicle notices it, reads it, hides secrets, stores the record, makes the page and the index, all without Claude. Only when you ask, it shortens the session, asks Claude, checks the answer and writes the summary.">
 </picture>
 
-**When it records.** `chronicle process` records at once, with `--session` or `--project` only what you name. The background service normally looks for changes every 20 seconds. It records a new session right away, and then again when nothing was written to it for 5 minutes, or at the latest 30 minutes after it was last recorded. So the newest prompts of a running session can be missing for a while.
+**When it records.** `chronicle record` and `chronicle process` record at once, with `--session` or `--project` only what you name. The background service normally looks for changes every 20 seconds. It records a new session right away, and then again when nothing was written to it for 5 minutes, or at the latest 30 minutes after it was last recorded. So the newest prompts of a running session can be missing for a while.
 
 **When it summarizes.** `chronicle process` summarizes the newest sessions that need it, except those written to in the last 5 minutes. `--session ID` does so anyway. If a call fails, the last good summary stays.
 
