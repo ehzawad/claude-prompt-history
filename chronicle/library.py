@@ -311,29 +311,35 @@ _NAMED = re.compile(paths.SESSION_ID.pattern)
 _LINK = re.compile(rb"(?<=\.\./sessions/)[^/\"\s]+(?=/(%b)/)" % paths.SESSION_ID.pattern.encode())
 
 
-def stories() -> dict[str, Path]:
-    """The folders below `stories/` that tell of a project, by its name. The sessions that they name say which one that is, because
-    folders below `sessions/` can get other names."""
-    first, found = first_projects(directories(), index(db.states)), {}
-    for folder in sorted(paths.stories_dir().glob("*")):
-        for project, _ in Counter(first[one] for one in _told_of(folder) if one in first).most_common(1):
-            found.setdefault(project, folder)
-    return found
+def stories() -> dict[Path, str]:
+    """The folders below `stories/` in which something is written, each with the project that it tells of, "" if nothing says so."""
+    first = first_projects(directories(), index(db.states))
+    return {folder: _told_of(folder, first) for folder in sorted(paths.stories_dir().glob("*")) if _written_in(folder)}
 
 
 def _written_in(folder: Path) -> list[Path]:
     return [file for file in (folder / "story.md", folder / paths.insight_page().name) if file.is_file()]
 
 
-def _told_of(folder: Path) -> set[str]:
-    """The ids of the sessions, also of deleted ones, that what was written there names."""
-    return {one for file in _written_in(folder) for one in _NAMED.findall(paths.read_edited(file))}
+def _told_of(folder: Path, first: dict[str, str]) -> str:
+    """The project of a folder of stories. Before version 1.5 its name told that, and nothing beside the story."""
+    with contextlib.suppress(FileNotFoundError):
+        return (folder / paths.TOLD_OF_NAME).read_text("utf-8", "replace").strip()
+    if folder.name.startswith("-"):
+        return folder.name
+    named = {one for file in _written_in(folder) for one in _NAMED.findall(paths.read_edited(file))}
+    return max(Counter(first[one] for one in named if one in first).items(), key=lambda item: item[1], default=("", 0))[0]
 
 
 def story_folder(project: str) -> Path:
-    """Where what is written about a project belongs: where it is already, or else in a folder that tells of no other sessions."""
-    others = [item.name for item in paths.stories_dir().glob("*") if _told_of(item)]
-    return stories().get(project) or paths.stories_dir() / projects.name_like(folder(project), [paths.insight_page().name, *others])
+    """Where what is written about a project belongs: where it is already, or else in a folder that is no other project's. The
+    folder is there then, and says whose it is. Whoever writes holds the work lock."""
+    known = stories()
+    others = [folder.name for folder, told_of in known.items() if told_of]
+    mine = next((folder for folder, told_of in known.items() if told_of == project), None)
+    mine = mine or paths.stories_dir() / projects.name_like(folder(project), [paths.insight_page().name, *others])
+    paths.write_atomic(paths.make_dir(mine) / paths.TOLD_OF_NAME, project)
+    return mine
 
 
 def _mend_stories() -> None:
@@ -352,13 +358,16 @@ def _mend_stories() -> None:
     for file in (everything, *(file for folder in paths.stories_dir().glob("*") for file in _written_in(folder))):
         with contextlib.suppress(OSError):  # the next scan tries again
             change(file, lambda text: _LINK.sub(now, text))
-    for project, old in stories().items():
-        new = old.with_name(folder(project))
+    first = first_projects(stored, index(db.states))
+    recorded = {first.get(one) for one in stored}
+    for old, project in stories().items():
+        new = old.with_name(folder(project)) if project in recorded else old
         if new != old and new != everything and not new.exists():
             with contextlib.suppress(OSError):
                 old_link, new_link = (f'href="{quote(name)}/story.md"'.encode() for name in (old.name, new.name))
                 change(everything, lambda text: text.replace(old_link, new_link))
                 with working():
+                    paths.write_atomic(old / paths.TOLD_OF_NAME, project)
                     old.rename(new)
 
 
@@ -423,8 +432,9 @@ def scan(only: str | None = None, within: str | None = None, force: bool = False
         thorough = force or not wait_for_quiet or checked != _today()
         if thorough:
             _remove_stale_temps()
-            _name_folders()
-            _mend_stories()
+            for bring_up_to_date in (_name_folders, _mend_stories):
+                with contextlib.suppress(OSError):  # whatever is in the way of that must not keep anything from being recorded
+                    bring_up_to_date()
         _finish_removals(known, thorough)
         found = [session for session in discover(only) if is_meant(session.id, session.project)]
         now = time.time()

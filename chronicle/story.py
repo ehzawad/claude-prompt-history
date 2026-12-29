@@ -105,7 +105,6 @@ def write(project: str, before_call: Callable[[], None] = lambda: None) -> Writt
         if not story and _keep(path):
             return Written(path, outcome, ". ".join((*said, "The story written before stays as it was")), hint)
         message = ". ".join((*said, *_missing(project, sessions)))
-        paths.make_dir(path.parent)
         paths.write_atomic(path, paths.with_notes(path, _render(project, sessions, story, message, path.parent)))
         return Written(path, outcome, message, hint)
 

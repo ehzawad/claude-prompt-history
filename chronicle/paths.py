@@ -31,6 +31,7 @@ DETAIL_NAME = "detail.html"
 SUMMARY_NAME = "summary.md"
 SUMMARY_DATA_NAME = "summary.json"
 FILES_NAME = "files"
+TOLD_OF_NAME = ".chronicle-project"  # beside a story: Claude Code's name of the project that it is about
 
 # Around the random part of the working directories of Chronicle's own `claude -p` calls. A transcript
 # left behind by one of them is recognisable by its project name, which no folder of a user has by chance.

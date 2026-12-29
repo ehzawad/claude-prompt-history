@@ -133,7 +133,15 @@ def test_stories_stay_with_their_projects_when_the_user_exchanges_the_names_of_f
         for project, session in (("-work-api", first), ("-new-api", second)):
             assert session.id in stories[project].read_text() and len(set(stories.values())) == 2
         library.scan()
-    assert library.stories()["-work-api"].name == "archive"
+    assert {folder.name: project for folder, project in library.stories().items()} == {"archive": "-work-api", "api": "-new-api"}
+
+
+def test_a_story_whose_only_session_was_deleted_is_written_again_in_its_place(home):
+    old, = scanned(home, "/work/garden")
+    written = noted(story.write(GARDEN).path, "My note.")
+    scanned(home, "/work/garden")
+    library.remove([old.id])
+    assert story.write(GARDEN).path == written and old.id not in written.read_text() and "My note." in written.read_text()
 
 
 def test_a_renamed_folder_takes_its_story_along(home):
@@ -257,6 +265,8 @@ def test_a_project_gets_its_name_as_soon_as_a_session_tells_where_it_is(home):
 
 def as_before(*folders: str) -> None:
     """Give these folders the names that they had then, and what was written about them the links."""
+    for mark in paths.stories_dir().glob("*/.chronicle-project"):
+        mark.unlink()
     files = [file for file in paths.stories_dir().rglob("*.*") if file.is_file()]
     for name in folders:
         old = f"-work-{name.replace(' ', '-')}"
@@ -289,6 +299,7 @@ def before(home):
 
 def is_as_now(made, texts) -> bool:
     assert {path.name for path in paths.stories_dir().iterdir()} == {"my beds", "insight.html"}
+    assert (paths.stories_dir() / "my beds/.chronicle-project").read_text() == "-work-my-beds"
     assert {path: path.read_text() for path in texts} == texts
     assert [stored(session.id).parent.name for session in made] == ["my beds", "my beds", "shed"]
     assert (paths.sessions_dir() / "my beds/notes.txt").read_text() == "Mine."
@@ -459,12 +470,18 @@ def test_a_story_that_was_written_before_the_renaming_went_on_does_not_stop_it(h
     assert names() == {"garden"} and session.id in (paths.stories_dir() / "garden/story.md").read_text()
 
 
-def test_a_program_folder_that_cannot_be_opened_does_not_stop_the_recording(home):
-    scanned(home, "/work/garden")
+@pytest.mark.parametrize("closed", ["runtime", "stories/-work-garden", "stories/-work-garden/story.md", "stories"])
+def test_what_cannot_be_opened_does_not_stop_the_recording(home, closed):
+    session, = scanned(home, "/work/garden")
+    story.write(GARDEN)
     as_before("garden")
-    paths.make_dir(paths.runtime_dir()).chmod(0)
+    paths.make_dir(paths.runtime_dir())
+    place = paths.home() / closed
+    place.chmod(0)
     try:
         scanned(home, "/work/shed")
+        assert len(rows()) == 2 and "shed" in names()
     finally:
-        paths.runtime_dir().chmod(0o700)
-    assert len(rows()) == 2 and names() == {GARDEN, "shed"}
+        place.chmod(0o700)
+    library.scan()
+    assert names() == {"garden", "shed"} and session.id in (paths.stories_dir() / "garden/story.md").read_text()

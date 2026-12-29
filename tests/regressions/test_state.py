@@ -862,8 +862,7 @@ def test_a_story_that_an_editor_saved_in_another_encoding(home, fake, encoding, 
     session = told(home)
     library.scan()
     summarize(session)
-    path = (library.story_folder(GARDEN) / "story.md")
-    path.parent.mkdir(parents=True)
+    path = library.story_folder(GARDEN) / "story.md"
     saved = f"# Der Garten im März\n\n{session.id}\n\n{story.BY_CLAUDE}".replace("\n", newline).encode(encoding)
     path.write_bytes(saved)
     fake.plan("overloaded")
